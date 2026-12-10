@@ -99,7 +99,16 @@ export const AudioGenNode = memo(function AudioGenNode({
             ) : (
               <Mic className="h-3.5 w-3.5 opacity-40" />
             )}
-            <span>{isRunning ? t('node.generating') : nodeData.voice || 'alloy'}</span>
+            <span>
+              {isRunning
+                ? t('node.generating')
+                : nodeData.voice &&
+                    ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'].includes(
+                      nodeData.voice,
+                    )
+                  ? t(`voice.${nodeData.voice}` as 'voice.alloy')
+                  : nodeData.voice || t('voice.alloy')}
+            </span>
           </div>
         )}
       </div>

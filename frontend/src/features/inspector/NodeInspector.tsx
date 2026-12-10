@@ -48,12 +48,12 @@ const IMAGE_SIZES = [
 ]
 
 const AUDIO_VOICES = [
-  { value: 'alloy', label: 'alloy' },
-  { value: 'echo', label: 'echo' },
-  { value: 'fable', label: 'fable' },
-  { value: 'onyx', label: 'onyx' },
-  { value: 'nova', label: 'nova' },
-  { value: 'shimmer', label: 'shimmer' },
+  { value: 'alloy', labelKey: 'voice.alloy' as const },
+  { value: 'echo', labelKey: 'voice.echo' as const },
+  { value: 'fable', labelKey: 'voice.fable' as const },
+  { value: 'onyx', labelKey: 'voice.onyx' as const },
+  { value: 'nova', labelKey: 'voice.nova' as const },
+  { value: 'shimmer', labelKey: 'voice.shimmer' as const },
 ]
 
 const AUDIO_FORMATS = [
@@ -64,9 +64,9 @@ const AUDIO_FORMATS = [
 
 const VIDEO_ASPECT_RATIOS = [
   { value: '', labelKey: 'inspector.imageSizeDefault' as const },
-  { value: '16:9', label: '16:9 (Landscape)' },
-  { value: '9:16', label: '9:16 (Portrait)' },
-  { value: '1:1', label: '1:1 (Square)' },
+  { value: '16:9', labelKey: 'aspect.16_9' as const },
+  { value: '9:16', labelKey: 'aspect.9_16' as const },
+  { value: '1:1', labelKey: 'aspect.1_1' as const },
 ]
 
 const VIDEO_DURATIONS = [
@@ -744,7 +744,11 @@ export function NodeInspector({
                     </label>
                     <Select
                       value={audioData.voice || 'alloy'}
-                      options={AUDIO_VOICES}
+                      options={AUDIO_VOICES.map((v) => ({
+                        value: v.value,
+                        label: t(v.labelKey),
+                        description: v.value,
+                      }))}
                       onChange={(voice) => updateNodeData(node.id, { voice })}
                     />
                   </div>
@@ -818,7 +822,7 @@ export function NodeInspector({
                       value={videoData.aspectRatio ?? ''}
                       options={VIDEO_ASPECT_RATIOS.map((r) => ({
                         value: r.value,
-                        label: r.labelKey ? t(r.labelKey) : r.label,
+                        label: t(r.labelKey),
                       }))}
                       onChange={(aspectRatio) =>
                         updateNodeData(node.id, { aspectRatio })
