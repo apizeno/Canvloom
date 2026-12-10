@@ -10,6 +10,7 @@ import {
   Layers,
   Loader2,
   Maximize2,
+  MessageSquareText,
   Mic,
   Plus,
   Sparkles,
@@ -134,7 +135,21 @@ export function QuickStudio({
 
   const [result, setResult] = useState<StudioResult | null>(null)
   const [galleryTab, setGalleryTab] = useState<'creations' | 'canvases'>('creations')
-  const [directorOpen, setDirectorOpen] = useState(false)
+  const [directorModal, setDirectorModal] = useState<{
+    open: boolean
+    tab: 'clarify' | 'refine'
+  }>({ open: false, tab: 'clarify' })
+  const [askFirst, setAskFirst] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return window.localStorage.getItem('canvloom.studio.askFirst') === '1'
+  })
+  const toggleAskFirst = () => {
+    setAskFirst((prev) => {
+      const next = !prev
+      window.localStorage.setItem('canvloom.studio.askFirst', next ? '1' : '0')
+      return next
+    })
+  }
   const [creatingCanvas, setCreatingCanvas] = useState(false)
 
   const refInputRef = useRef<HTMLInputElement>(null)
@@ -322,10 +337,19 @@ export function QuickStudio({
     )
   }
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (overridePrompt?: string, bypassAskFirst = false) => {
     if (isBusy) return
-    const trimmed = prompt.trim()
+    const trimmed = (overridePrompt ?? prompt).trim()
     if (!trimmed) return
+
+    if (
+      askFirst &&
+      !bypassAskFirst &&
+      (modality === 'image' || modality === 'video')
+    ) {
+      setDirectorModal({ open: true, tab: 'clarify' })
+      return
+    }
 
     // If user hasn't configured any provider yet and isn't using AUTO with a registered model,
     // gracefully run the zero-key demo preview so they get instant feedback rather than a dead wall.
@@ -832,17 +856,37 @@ export function QuickStudio({
               )}
             </div>
 
-            {/* Right Actions: AI Director + Demo / Submit */}
-            <div className="flex items-center gap-1.5">
+            {/* Right Actions: AI Clarify + Ask-First Toggle + Demo / Submit */}
+            <div className="flex flex-wrap items-center gap-1.5">
               {(modality === 'image' || modality === 'video') && (
-                <button
-                  type="button"
-                  onClick={() => setDirectorOpen(true)}
-                  className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2.5 text-xs font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{t('director.btnRefine')}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={toggleAskFirst}
+                    title={t('studio.askFirstTitle')}
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
+                      askFirst
+                        ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                        : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]'
+                    }`}
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5" />
+                    <span>{t('studio.askFirst')}</span>
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        askFirst ? 'bg-[var(--cv-accent)]' : 'bg-[var(--cv-border)]'
+                      }`}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDirectorModal({ open: true, tab: 'clarify' })}
+                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
+                    <span className="hidden sm:inline">{t('director.btnClarify')}</span>
+                  </button>
+                </>
               )}
 
               <button
@@ -1192,14 +1236,18 @@ export function QuickStudio({
       </div>
 
       <DirectorModal
-        open={directorOpen}
-        initialTab="refine"
+        open={directorModal.open}
+        initialTab={directorModal.tab}
         modality={modality === 'video' ? 'video' : 'image'}
         initialPrompt={prompt}
         providers={providers}
         models={models}
         onApply={(refined) => setPrompt(refined)}
-        onClose={() => setDirectorOpen(false)}
+        onApplyAndGenerate={(refined) => {
+          setPrompt(refined)
+          void handleGenerate(refined, true)
+        }}
+        onClose={() => setDirectorModal((prev) => ({ ...prev, open: false }))}
       />
     </div>
   )

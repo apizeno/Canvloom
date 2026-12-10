@@ -44,6 +44,7 @@ interface DirectorModalProps {
   providers: Provider[]
   models: RegisteredModel[]
   onApply: (refinedPrompt: string) => void
+  onApplyAndGenerate?: (refinedPrompt: string) => void
   onClose: () => void
 }
 
@@ -55,6 +56,7 @@ export function DirectorModal({
   providers,
   models,
   onApply,
+  onApplyAndGenerate,
   onClose,
 }: DirectorModalProps) {
   const t = useT()
@@ -137,6 +139,51 @@ export function DirectorModal({
   }
 
   const handleClarify = async () => {
+    if (!idea.trim()) {
+      setErrorMsg(t('director.needPrompt'))
+      return
+    }
+    // Zero-key local preview fallback when no provider is configured yet
+    if (providers.length === 0) {
+      setErrorMsg('')
+      const isZh = locale === 'zh'
+      const mockQs: DirectorQuestion[] =
+        modality === 'video'
+          ? isZh
+            ? [
+                { id: 'q1', question: '希望画面采用什么视觉风格？', options: ['写实电影质感', '商业广告棚拍', '二次元国风动画', '赛博霓虹夜景'] },
+                { id: 'q2', question: '镜头运动节奏偏向哪种？', options: ['缓慢推近特写', '360° 环绕主体', '固定机位微动', '航拍大景拉远'] },
+                { id: 'q3', question: '整体光线与氛围如何设定？', options: ['清晨柔和自然光', '黄金日落逆光', '高对比暗调棚光', '梦幻雾气丁达尔光'] },
+              ]
+            : [
+                { id: 'q1', question: 'What visual style fits best?', options: ['Cinematic Realism', 'Commercial Studio', 'Stylized 3D', 'Cyberpunk Neon'] },
+                { id: 'q2', question: 'Preferred camera movement?', options: ['Slow Dolly Push-In', '360° Orbit', 'Locked Tripod', 'Aerial Pull-Back'] },
+                { id: 'q3', question: 'Lighting & mood?', options: ['Soft Morning Light', 'Golden Hour Backlight', 'Moody High-Contrast', 'Volumetric Mist'] },
+              ]
+          : isZh
+            ? [
+                { id: 'q1', question: '这张图的主要用途与风格是？', options: ['电商高级商品详情图', '电影感宣传海报', '极简杂志摄影风', '精致插画/概念艺术'] },
+                { id: 'q2', question: '主体构图与景别偏好？', options: ['居中主体特写', '三分法留白构图（方便加文案）', '微距细节质感', '广角宏大场景'] },
+                { id: 'q3', question: '光线与色调氛围？', options: ['干净自然日光', '温暖黄金时刻', '高级冷暖轮廓光', '柔和莫兰迪棚拍光'] },
+              ]
+            : [
+                { id: 'q1', question: 'What style and purpose fits best?', options: ['Commercial Product Shot', 'Cinematic Poster', 'Editorial Photography', 'Concept Illustration'] },
+                { id: 'q2', question: 'Preferred framing & composition?', options: ['Centered Hero Shot', 'Rule-of-Thirds Copy Space', 'Macro Detail', 'Wide Establishing'] },
+                { id: 'q3', question: 'Lighting & color mood?', options: ['Clean Natural Daylight', 'Warm Golden Hour', 'Dramatic Rim Light', 'Soft Studio Pastel'] },
+              ]
+      setSummary(
+        isZh
+          ? `已根据「${idea.trim().slice(0, 28)}」为你整理了 3 个关键确认点（免 Key 演示模式）：`
+          : `3 quick questions to lock in "${idea.trim().slice(0, 28)}" (Zero-Key Demo):`,
+      )
+      setQuestions(mockQs)
+      const defaults: Record<string, string> = {}
+      for (const q of mockQs) {
+        if (q.options[0]) defaults[q.id] = q.options[0]
+      }
+      setSelectedAnswers(defaults)
+      return
+    }
     if (!validateDirectorConfig()) return
     setLoadingClarify(true)
     setErrorMsg('')
@@ -168,6 +215,27 @@ export function DirectorModal({
   }
 
   const handleRefine = async (includeAnswers: boolean) => {
+    if (!idea.trim()) {
+      setErrorMsg(t('director.needPrompt'))
+      return
+    }
+    if (providers.length === 0) {
+      setErrorMsg('')
+      const chosen = includeAnswers
+        ? questions
+            .map((q) => selectedAnswers[q.id])
+            .filter(Boolean)
+            .join('，')
+        : ''
+      const extra = extraNote.trim()
+      const parts = [idea.trim(), chosen, extra].filter(Boolean)
+      const suffix =
+        locale === 'zh'
+          ? '，85mm 定焦镜头，细腻材质与真实光影层次，超清商业级画质'
+          : ', 85mm prime lens, refined textures and realistic lighting depth, ultra-high commercial quality'
+      setRefinedPrompt(parts.join('，') + suffix)
+      return
+    }
     if (!validateDirectorConfig()) return
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -485,18 +553,35 @@ export function DirectorModal({
                 onChange={(e) => setRefinedPrompt(e.target.value)}
                 className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
               />
-              <button
-                type="button"
-                disabled={!refinedPrompt.trim() || streamingRefine}
-                onClick={() => {
-                  onApply(refinedPrompt.trim())
-                  onClose()
-                }}
-                className="inline-flex items-center gap-1.5 rounded-md bg-[var(--cv-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
-              >
-                <Check className="h-3.5 w-3.5" />
-                <span>{t('director.apply')}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!refinedPrompt.trim() || streamingRefine}
+                  onClick={() => {
+                    onApply(refinedPrompt.trim())
+                    onClose()
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-3 py-1.5 text-xs font-medium text-[var(--cv-text)] transition hover:bg-[var(--cv-hover)] disabled:opacity-60"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{t('director.apply')}</span>
+                </button>
+                {onApplyAndGenerate && (
+                  <button
+                    type="button"
+                    disabled={!refinedPrompt.trim() || streamingRefine}
+                    onClick={() => {
+                      const finalText = refinedPrompt.trim()
+                      onApplyAndGenerate(finalText)
+                      onClose()
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-[var(--cv-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{t('director.applyAndRun')}</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
         </div>
