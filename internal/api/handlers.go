@@ -36,6 +36,7 @@ type Handlers struct {
 	assets    *asset.Service
 	scheduler *scheduler.Scheduler
 	chat      *openai.ChatAdapter
+	responses *openai.ResponsesAdapter
 	anthropic *anthropic.MessagesAdapter
 	gemini    *gemini.GenerateAdapter
 	fal       *fal.QueueAdapter
@@ -63,6 +64,7 @@ func NewHandlers(
 		assets:    assets,
 		scheduler: sched,
 		chat:      openai.NewChatAdapter(nil),
+		responses: openai.NewResponsesAdapter(nil),
 		anthropic: anthropic.NewMessagesAdapter(nil),
 		gemini:    gemini.NewGenerateAdapter(nil),
 		fal:       fal.NewQueueAdapter(nil),
@@ -481,6 +483,8 @@ func (h *Handlers) StreamTextNode(c *gin.Context) {
 
 	var res *protocol.ChatResult
 	switch decision.ProtocolType {
+	case openai.ProtocolResponses:
+		res, err = h.responses.StreamChat(c.Request.Context(), decision.ChannelConfig, chatReq, deltaFn)
 	case anthropic.ProtocolMessages:
 		res, err = h.anthropic.StreamChat(c.Request.Context(), decision.ChannelConfig, chatReq, deltaFn)
 	case gemini.ProtocolGenerate:

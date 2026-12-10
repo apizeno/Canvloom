@@ -159,7 +159,7 @@ export function ProviderModal({ open, providers, onClose }: ProviderModalProps) 
                     {
                       label: 'OpenAI',
                       placeholder: 'https://api.openai.com',
-                      protos: ['openai.chat', 'openai.images.generate', 'openai.audio.speech', 'openai.videos'],
+                      protos: ['openai.chat', 'openai.responses', 'openai.images.generate', 'openai.audio.speech', 'openai.videos'],
                     },
                     {
                       label: 'Anthropic',
@@ -290,10 +290,11 @@ export function ProviderModal({ open, providers, onClose }: ProviderModalProps) 
               <label className="mb-1.5 block text-[11px] text-[var(--cv-text-muted)]">
                 {t('provider.protocols')}
               </label>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {(
                   [
                     { id: 'openai.chat', label: t('provider.protoChat') },
+                    { id: 'openai.responses', label: t('provider.protoResponses') },
                     { id: 'anthropic.messages', label: t('provider.protoAnthropic') },
                     { id: 'gemini.generate', label: t('provider.protoGemini') },
                     { id: 'openai.images.generate', label: t('provider.protoImage') },

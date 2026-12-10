@@ -526,6 +526,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         provider.channels.find(
           (ch) =>
             (ch.protocolType === 'openai.chat' ||
+              ch.protocolType === 'openai.responses' ||
               ch.protocolType === 'anthropic.messages' ||
               ch.protocolType === 'gemini.generate') &&
             ch.enabled,

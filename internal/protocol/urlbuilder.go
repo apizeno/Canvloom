@@ -24,6 +24,7 @@ type EndpointSpec struct {
 
 var (
 	OpenAIChatEndpoint        = EndpointSpec{FullPath: "/v1/chat/completions", RelativePath: "/chat/completions"}
+	OpenAIResponsesEndpoint   = EndpointSpec{FullPath: "/v1/responses", RelativePath: "/responses"}
 	OpenAIModelsEndpoint      = EndpointSpec{FullPath: "/v1/models", RelativePath: "/models"}
 	OpenAIImagesEndpoint      = EndpointSpec{FullPath: "/v1/images/generations", RelativePath: "/images/generations"}
 	OpenAIAudioSpeechEndpoint = EndpointSpec{FullPath: "/v1/audio/speech", RelativePath: "/audio/speech"}
@@ -40,6 +41,8 @@ func EndpointSpecForProtocol(protocolType string) EndpointSpec {
 	switch protocolType {
 	case "openai.chat":
 		return OpenAIChatEndpoint
+	case "openai.responses":
+		return OpenAIResponsesEndpoint
 	case "openai.images.generate":
 		return OpenAIImagesEndpoint
 	case "openai.audio.speech":

@@ -574,7 +574,10 @@ export function previewEndpointUrl(
     const basePath = u.pathname.replace(/\/+$/, '')
     let full = '/v1/chat/completions'
     let rel = '/chat/completions'
-    if (protocolType === 'openai.images.generate') {
+    if (protocolType === 'openai.responses') {
+      full = '/v1/responses'
+      rel = '/responses'
+    } else if (protocolType === 'openai.images.generate') {
       full = '/v1/images/generations'
       rel = '/images/generations'
     } else if (protocolType === 'openai.audio.speech') {
