@@ -722,13 +722,10 @@ export function QuickStudio({
           {feed.length === 0 ? (
             <>
               {/* Welcoming Hero */}
-              <div className="mb-6 pt-4 text-center">
+              <div className="mb-7 pt-6 text-center">
                 <h1 className="text-2xl font-semibold tracking-tight text-[var(--cv-text)] sm:text-3xl">
                   {t('studio.greeting')}
                 </h1>
-                <p className="mt-2 text-xs text-[var(--cv-text-muted)] sm:text-sm">
-                  {t('studio.subtitle')}
-                </p>
               </div>
 
               {/* 3 Visual Inspiration Cards (Jimeng-style) */}
