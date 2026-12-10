@@ -451,6 +451,122 @@ export async function fetchUsage(): Promise<{
   return apiJson('/api/v1/usage')
 }
 
+export interface DirectorQuestion {
+  id: string
+  question: string
+  options: string[]
+}
+
+export interface DirectorClarifyResponse {
+  summary: string
+  questions: DirectorQuestion[]
+  model: string
+  routeMode: string
+}
+
+export async function directorClarifyApi(params: {
+  modality: 'video' | 'image'
+  prompt: string
+  language: 'zh' | 'en'
+  routeMode: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+}): Promise<DirectorClarifyResponse> {
+  return apiJson('/api/v1/director/clarify', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
+export async function directorRefineStreamApi(params: {
+  modality: 'video' | 'image'
+  prompt: string
+  language: 'zh' | 'en'
+  answers?: { question: string; answer: string }[]
+  extraNote?: string
+  routeMode: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+  signal?: AbortSignal
+  onDelta?: (delta: string) => void
+  onDone?: (payload: { text: string; model?: string }) => void
+  onError?: (message: string) => void
+}): Promise<void> {
+  const res = await fetch('/api/v1/director/refine', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    signal: params.signal,
+    body: JSON.stringify({
+      modality: params.modality,
+      prompt: params.prompt,
+      language: params.language,
+      answers: params.answers ?? [],
+      extraNote: params.extraNote ?? '',
+      routeMode: params.routeMode,
+      providerId: params.providerId ?? '',
+      channelId: params.channelId ?? '',
+      model: params.model ?? '',
+    }),
+  })
+  if (!res.ok) {
+    let msg = `Director refine failed (${res.status})`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) msg = body.error
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+  const reader = res.body?.getReader()
+  if (!reader) throw new Error('Stream is not readable')
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let currentEvent = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd()
+      if (line === '') {
+        currentEvent = ''
+        continue
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim()
+        continue
+      }
+      if (line.startsWith('data:')) {
+        const jsonStr = line.slice(5).trim()
+        if (!jsonStr) continue
+        try {
+          const payload = JSON.parse(jsonStr) as Record<string, unknown>
+          if (currentEvent === 'delta') {
+            params.onDelta?.(String(payload.delta ?? ''))
+          } else if (currentEvent === 'done') {
+            params.onDone?.({
+              text: String(payload.text ?? ''),
+              model: payload.model ? String(payload.model) : undefined,
+            })
+          } else if (currentEvent === 'error') {
+            params.onError?.(String(payload.error ?? 'Unknown error'))
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      }
+    }
+  }
+}
+
 export interface StreamTextParams {
   projectId: string
   nodeId: string

@@ -114,6 +114,10 @@ func NewRouter(
 		v1.PUT("/models/:id", h.UpdateModel)
 		v1.DELETE("/models/:id", h.DeleteModel)
 		v1.GET("/usage", h.GetUsage)
+
+		// AI Director (Pre-generation prompt clarification & refinement)
+		v1.POST("/director/clarify", h.DirectorClarify)
+		v1.POST("/director/refine", h.DirectorRefine)
 	}
 
 	if cfg.StaticDir != "" {
