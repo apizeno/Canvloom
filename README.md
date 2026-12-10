@@ -30,6 +30,16 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 
 用户自带 API Key（BYOK），可以自由接入任意官方 API、模型聚合网关或本地模型服务（如 OpenAI、DeepSeek、OpenRouter、Ollama 等），在同一张无限画布上完成 **文本、图片、音频、视频** 四大模态的生成、组织、预览与持久化管理。
 
+### 界面预览
+
+#### 无限画布工作台（苹果灰白天模式 + 一键整理 + 节点属性面板）
+
+![Canvloom 苹果灰白天模式工作台](docs/screenshots/canvas-light.png)
+
+#### 多协议供应商与 BYOK 密钥管理（黑夜模式 + 实时 URL 预览）
+
+![Canvloom 黑夜模式多协议供应商配置](docs/screenshots/providers-dark.png)
+
 ### 核心能力
 
 - **供应商—协议—模型—路由四层解耦**：同一供应商可按需勾选多协议通道（`openai.chat`、`openai.images.generate`、`openai.audio.speech`、`openai.videos`），内置结构化 URL 构建器（`root` / `prefix` / `custom`）并实时预览最终请求地址。
@@ -127,6 +137,16 @@ cd frontend && pnpm build
 **Canvloom** is an independent, open-source, provider-agnostic, local-first multimodal AI infinite canvas workbench. It houses a modular Go monolith backend and a React Flow canvas frontend in a single repository, deployable as a standalone binary or a single Docker container.
 
 Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways, or local inference servers (OpenAI, DeepSeek, OpenRouter, Ollama, etc.) to generate, organize, and manage **Text, Image, Audio, and Video** workflows on one infinite canvas.
+
+### Screenshots
+
+#### Infinite Canvas Workbench (Apple Gray Light Mode + Auto Layout + Node Inspector)
+
+![Canvloom Apple Gray Light Mode Workbench](docs/screenshots/canvas-light.png)
+
+#### Multi-Protocol Provider & BYOK Credentials (Dark Mode + Live Endpoint Preview)
+
+![Canvloom Dark Mode Provider Manager](docs/screenshots/providers-dark.png)
 
 ### Key Features
 
