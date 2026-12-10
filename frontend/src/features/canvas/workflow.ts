@@ -1,4 +1,5 @@
 import type { Edge } from '@xyflow/react'
+import type { SubjectItem } from '../../api/client'
 import type { CanvloomNode, TextGenNodeData } from './store'
 
 export interface DAGValidationResult {
@@ -175,4 +176,33 @@ export function resolveEffectivePrompt(
     return trimmedOwn.replaceAll('{{upstream}}', combinedUpstream)
   }
   return `${combinedUpstream}\n\n${trimmedOwn}`
+}
+
+/**
+ * Resolves `@SubjectName` mentions in a prompt using the saved Subject Consistency Library,
+ * expanding descriptions inline and returning any referenced subject image asset IDs.
+ */
+export function resolveSubjectMentions(
+  prompt: string,
+  subjects: SubjectItem[],
+): { prompt: string; assetIds: string[] } {
+  if (!prompt || subjects.length === 0) {
+    return { prompt, assetIds: [] }
+  }
+  let resolved = prompt
+  const assetIds: string[] = []
+  // Match longest subject names first so partial prefixes don't collide
+  const ordered = [...subjects].sort((a, b) => b.name.length - a.name.length)
+  for (const sub of ordered) {
+    const token = `@${sub.name}`
+    if (!resolved.includes(token)) continue
+    const replacement = sub.description
+      ? `${sub.name}（${sub.description}）`
+      : sub.name
+    resolved = resolved.replaceAll(token, replacement)
+    if (sub.assetId && !assetIds.includes(sub.assetId)) {
+      assetIds.push(sub.assetId)
+    }
+  }
+  return { prompt: resolved, assetIds }
 }

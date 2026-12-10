@@ -16,6 +16,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/provider"
 	"github.com/apizeno/Canvloom/internal/router"
 	"github.com/apizeno/Canvloom/internal/scheduler"
+	"github.com/apizeno/Canvloom/internal/subject"
 	"github.com/apizeno/Canvloom/internal/usage"
 	"github.com/gin-gonic/gin"
 )
@@ -43,10 +44,11 @@ func NewRouter(
 	routingEng := router.NewEngine(modelSvc, providerSvc)
 	usageSvc := usage.NewService(db, modelSvc)
 	assetSvc := asset.NewService(db, cfg.AssetsDir)
+	subjectSvc := subject.NewService(db)
 	if sched == nil {
 		sched = scheduler.New(db, providerSvc, assetSvc, nil)
 	}
-	h := NewHandlers(db, projectSvc, providerSvc, modelSvc, routingEng, usageSvc, assetSvc, sched)
+	h := NewHandlers(db, projectSvc, providerSvc, modelSvc, routingEng, usageSvc, assetSvc, subjectSvc, sched)
 
 	v1 := r.Group("/api/v1")
 	{
@@ -120,6 +122,16 @@ func NewRouter(
 		v1.POST("/director/clarify", h.DirectorClarify)
 		v1.POST("/director/refine", h.DirectorRefine)
 		v1.POST("/agent/plan", h.AgentPlanWorkflow)
+
+		// Subject / Character Consistency Library
+		v1.GET("/subjects", h.ListSubjects)
+		v1.POST("/subjects", h.CreateSubject)
+		v1.PUT("/subjects/:id", h.UpdateSubject)
+		v1.DELETE("/subjects/:id", h.DeleteSubject)
+
+		// Storyboard Timeline Video Composer
+		v1.GET("/compose/capabilities", h.ComposeCapabilities)
+		v1.POST("/compose/video", h.ComposeStoryboardVideo)
 	}
 
 	if cfg.StaticDir != "" {

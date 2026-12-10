@@ -25,6 +25,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/provider"
 	"github.com/apizeno/Canvloom/internal/router"
 	"github.com/apizeno/Canvloom/internal/scheduler"
+	"github.com/apizeno/Canvloom/internal/subject"
 	"github.com/apizeno/Canvloom/internal/usage"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -38,6 +39,7 @@ type Handlers struct {
 	routing   *router.Engine
 	usage     *usage.Service
 	assets    *asset.Service
+	subjects  *subject.Service
 	scheduler *scheduler.Scheduler
 	chat      *openai.ChatAdapter
 	responses *openai.ResponsesAdapter
@@ -56,6 +58,7 @@ func NewHandlers(
 	routing *router.Engine,
 	usageSvc *usage.Service,
 	assets *asset.Service,
+	subjects *subject.Service,
 	sched *scheduler.Scheduler,
 ) *Handlers {
 	return &Handlers{
@@ -66,6 +69,7 @@ func NewHandlers(
 		routing:   routing,
 		usage:     usageSvc,
 		assets:    assets,
+		subjects:  subjects,
 		scheduler: sched,
 		chat:      openai.NewChatAdapter(nil),
 		responses: openai.NewResponsesAdapter(nil),

@@ -485,6 +485,57 @@ export async function fetchUsage(): Promise<{
   return apiJson('/api/v1/usage')
 }
 
+export interface SubjectItem {
+  id: string
+  name: string
+  kind: 'character' | 'product' | 'style'
+  description: string
+  assetId?: string
+  assetUrl?: string
+  createdAt: string
+  updatedAt: string
+}
+
+export async function listSubjects(): Promise<SubjectItem[]> {
+  const data = await apiJson<{ subjects: SubjectItem[] }>('/api/v1/subjects')
+  return data.subjects
+}
+
+export async function createSubject(input: {
+  name: string
+  kind: 'character' | 'product' | 'style'
+  description: string
+  assetId?: string
+}): Promise<SubjectItem> {
+  return apiJson<SubjectItem>('/api/v1/subjects', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteSubject(id: string): Promise<void> {
+  return apiJson<void>(`/api/v1/subjects/${id}`, { method: 'DELETE' })
+}
+
+export async function getComposeCapabilities(): Promise<{
+  ffmpegAvailable: boolean
+}> {
+  return apiJson('/api/v1/compose/capabilities')
+}
+
+export async function composeStoryboardVideo(params: {
+  clips: { assetId: string; durationSec?: number }[]
+  audioAssetId?: string
+  width?: number
+  height?: number
+  fps?: number
+}): Promise<AssetItem> {
+  return apiJson<AssetItem>('/api/v1/compose/video', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
 export interface AgentPlanNode {
   id: string
   type: 'textGen' | 'imageGen' | 'videoGen' | 'audioGen'
