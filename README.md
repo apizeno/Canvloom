@@ -4,7 +4,7 @@
 
 **开源全模态 AI 无限创作画布 | Open-Source Multimodal AI Infinite Canvas Workbench**
 
-Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md](docs/design.md) | Releases: [v0.2.0](https://github.com/apizeno/Canvloom/releases/tag/v0.2.0)
+Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md](docs/design.md) | Releases: [v0.3.0](https://github.com/apizeno/Canvloom/releases/tag/v0.3.0)
 
 [简体中文](#简体中文) | [English](#english)
 
@@ -47,6 +47,9 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 ### 核心能力
 
 - **「快速创作」+「无限画布」双模式无缝联动**：默认进入极简一体化创作输入框（支持参考图、场景标签、**AI 智能追问**、免 Key 试玩演示），生成结果一键**「转入画布继续延展」**，随时在单步快速出图与多节点 DAG 工作流之间自由切换。
+- **AI 制片 Agent（Prompt-to-Canvas）**：一句话描述完整短片或营销套图，Agent 自动拆解视觉基调、分镜脚本、多镜头生图、首帧视频与旁白配音，一键铺开成无环 DAG 拓扑画布并支持立即全波次自动运行。
+- **画笔局部重绘（Inpainting）+ 视频首尾帧与运镜控制**：内置 HTML5 交互式蒙版画笔（画笔 / 橡皮擦 / 笔刷尺寸 / 撤销 / 清空），导出标准透明镂空 PNG 蒙版透传给 OpenAI `/v1/images/edits` 与 fal.ai；视频节点支持**首帧 + 尾帧双图过渡**与 **7 档可视化运镜预设**。
+- **主体与角色一致性库（`@主体` 引用）+ 故事板时间轴成片**：保存可复用的角色/商品/画风主体卡，在任意节点提示词中 `@主体名` 自动展开外貌描述并附带参考图；内置**故事板时间轴**支持画布分镜调序、浏览器内连续同步预览及本机 FFmpeg **一键合成 MP4 成片**。
 - **6 大原生协议与四层解耦**：原生兼容 **OpenAI Chat**、**OpenAI Responses (`/v1/responses`)**、**Anthropic Messages (`/v1/messages`)**、**Google Gemini (`streamGenerateContent`)**、**fal.ai Queue** 以及 OpenAI Images / Audio / Videos 协议，内置结构化 URL 构建器（`root` / `prefix` / `custom`）并实时预览最终请求地址。
 - **真正的多模态输入闭环（Vision / Img2Img / Img2Video）**：
   - **参考图输入节点**：支持本地拖拽上传、HTTPS 外链安全拉取（SSRF 防护）、Base64 / Data URI 导入与 `Ctrl+V` 剪贴板截图粘贴。
@@ -160,6 +163,9 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 ### Key Features
 
 - **Dual-Mode "Quick Studio" + "Infinite Canvas"**: Start on a clean prompt-first home composer (reference image upload, scene chips, **Ask First** AI Director clarification, zero-key Demo Try), then click **"Continue in Canvas"** anytime to expand your result into a full DAG workflow.
+- **Prompt-to-Canvas AI Production Agent**: Describe a complete short film or campaign in one sentence — the Agent decomposes a cohesive style guide, storyboard script, multi-shot images, first-frame videos, and master voiceover into an auto-laid-out DAG canvas ready to run immediately.
+- **Brush Inpainting Mask Editor & Video First/Last Frame + Camera Motion**: Interactive HTML5 canvas mask brush (brush, eraser, size, undo, clear) exporting standard RGBA transparent-hole PNG masks for OpenAI `/v1/images/edits` and fal.ai; video nodes support **First + Last Frame** transitions and **7 visual camera motion presets**.
+- **Subject Consistency Library (`@Subject`) & Storyboard MP4 Composer**: Save reusable Character, Product, and Style cards and mention `@Name` in any prompt to auto-inject descriptions and reference images; assemble canvas clips + audio into a reorderable **Storyboard Timeline** with synchronized in-browser playback and one-click local FFmpeg **MP4 export**.
 - **6 Native Protocols & 4-Layer Decoupling**: Native adapters for **OpenAI Chat**, **OpenAI Responses (`/v1/responses`)**, **Anthropic Messages (`/v1/messages`)**, **Google Gemini (`streamGenerateContent`)**, **fal.ai Queue**, and OpenAI Images / Audio / Videos — with structured URL building (`root` / `prefix` / `custom`) and live endpoint previews.
 - **Full Multimodal Image Input Closure (Vision / Img2Img / Img2Video)**:
   - **Reference Image Node**: Local drag-and-drop upload, SSRF-guarded HTTPS URL import, Base64 / Data URI import, and `Ctrl+V` clipboard paste.
