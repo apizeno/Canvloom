@@ -7,12 +7,14 @@ import {
   ImageUp,
   Loader2,
   MessageSquareText,
+  Paintbrush,
   Play,
   Plus,
   Sparkles,
   Square,
   Trash2,
   Upload,
+  Video,
   X,
 } from 'lucide-react'
 import {
@@ -26,6 +28,7 @@ import {
 } from '../../api/client'
 import { Select } from '../../components/Select'
 import { DirectorModal } from '../director/DirectorModal'
+import { MaskEditorModal } from '../inpaint/MaskEditorModal'
 import { useT } from '../../i18n'
 import {
   useCanvasStore,
@@ -95,6 +98,16 @@ const VIDEO_FPS_OPTIONS = [
   { value: '60', label: '60 fps' },
 ]
 
+const VIDEO_CAMERA_PRESETS = [
+  { value: '', labelKey: 'video.camDefault' as const },
+  { value: 'dolly_in', labelKey: 'video.camDollyIn' as const },
+  { value: 'dolly_out', labelKey: 'video.camDollyOut' as const },
+  { value: 'orbit', labelKey: 'video.camOrbit' as const },
+  { value: 'pan_right', labelKey: 'video.camPan' as const },
+  { value: 'crane_up', labelKey: 'video.camCraneUp' as const },
+  { value: 'static', labelKey: 'video.camStatic' as const },
+]
+
 export function NodeInspector({
   providers,
   models,
@@ -130,7 +143,10 @@ export function NodeInspector({
   }>({ open: false, tab: 'clarify', modality: 'video' })
   const modelBoxRef = useRef<HTMLDivElement>(null)
   const refUploadInputRef = useRef<HTMLInputElement>(null)
+  const lastFrameInputRef = useRef<HTMLInputElement>(null)
   const [refUploading, setRefUploading] = useState(false)
+  const [lastFrameUploading, setLastFrameUploading] = useState(false)
+  const [maskEditorOpen, setMaskEditorOpen] = useState(false)
   const [refImportInput, setRefImportInput] = useState('')
   const [refImportErr, setRefImportErr] = useState('')
 
@@ -755,6 +771,50 @@ export function NodeInspector({
                   />
                 </div>
 
+                {/* Brush Inpainting Mask Control (available when upstream image or generated image exists) */}
+                {(upstreamImages[0]?.assetUrl || imageData.assetUrl) && (
+                  <div className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5">
+                    {imageData.maskAssetId ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-rose-500">
+                          <Paintbrush className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">{t('inpaint.maskReady')}</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setMaskEditorOpen(true)}
+                            className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-0.5 text-[10px] font-medium text-[var(--cv-text)] hover:bg-[var(--cv-hover)]"
+                          >
+                            {t('inpaint.editMask')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateNodeData(node.id, {
+                                maskAssetId: '',
+                                maskAssetUrl: '',
+                              })
+                            }
+                            className="rounded p-1 text-[var(--cv-text-muted)] hover:bg-rose-500/10 hover:text-rose-500"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setMaskEditorOpen(true)}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-rose-500/40 bg-rose-500/5 py-1.5 text-xs font-medium text-rose-500 transition hover:bg-rose-500/15"
+                      >
+                        <Paintbrush className="h-3.5 w-3.5" />
+                        <span>{t('inpaint.btn')}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <label className="text-[11px] font-medium text-[var(--cv-text-muted)]">
@@ -1010,6 +1070,111 @@ export function NodeInspector({
                       }
                     />
                   </div>
+                </div>
+
+                {/* Camera Motion Presets */}
+                <div>
+                  <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-[var(--cv-text-muted)]">
+                    <Video className="h-3 w-3 text-violet-500" />
+                    <span>{t('video.cameraMotion')}</span>
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {VIDEO_CAMERA_PRESETS.map((cam) => {
+                      const active = (videoData.cameraMotion ?? '') === cam.value
+                      return (
+                        <button
+                          key={cam.value || 'default'}
+                          type="button"
+                          onClick={() =>
+                            updateNodeData(node.id, { cameraMotion: cam.value })
+                          }
+                          className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                            active
+                              ? 'border-violet-500/50 bg-violet-500/15 text-violet-600 dark:text-violet-400'
+                              : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                          }`}
+                        >
+                          {t(cam.labelKey)}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+
+                {/* Optional Last Frame Reference (First + Last Frame Control) */}
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                    {t('video.lastFrame')}
+                  </label>
+                  <input
+                    ref={lastFrameInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0]
+                      e.target.value = ''
+                      if (!f || !f.type.startsWith('image/')) return
+                      setLastFrameUploading(true)
+                      try {
+                        const uploaded = await uploadAsset(f)
+                        updateNodeData(node.id, {
+                          lastFrameAssetId: uploaded.id,
+                          lastFrameAssetUrl: uploaded.url,
+                        })
+                        void queryClient.invalidateQueries({ queryKey: ['assets'] })
+                      } finally {
+                        setLastFrameUploading(false)
+                      }
+                    }}
+                  />
+                  {videoData.lastFrameAssetUrl ? (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] p-2">
+                      <div className="flex items-center gap-2">
+                        <img
+                          src={videoData.lastFrameAssetUrl}
+                          alt="Last frame"
+                          onClick={() =>
+                            openLightbox({
+                              type: 'image',
+                              url: videoData.lastFrameAssetUrl!,
+                              title: t('video.lastFrame'),
+                            })
+                          }
+                          className="h-10 w-10 cursor-zoom-in rounded object-cover"
+                        />
+                        <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-medium text-violet-600 dark:text-violet-400">
+                          {t('video.lastFrameBadge')}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateNodeData(node.id, {
+                            lastFrameAssetId: '',
+                            lastFrameAssetUrl: '',
+                          })
+                        }
+                        className="rounded p-1 text-[var(--cv-text-muted)] hover:bg-rose-500/10 hover:text-rose-500"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={lastFrameUploading}
+                      onClick={() => lastFrameInputRef.current?.click()}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] py-2 text-[11px] font-medium text-[var(--cv-text-muted)] transition hover:border-violet-500 hover:text-[var(--cv-text)] disabled:opacity-50"
+                    >
+                      {lastFrameUploading ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-500" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5" />
+                      )}
+                      <span>{t('video.uploadLastFrame')}</span>
+                    </button>
+                  )}
                 </div>
 
                 <div>
@@ -1366,6 +1531,23 @@ export function NodeInspector({
         onApply={(refined) => updateNodeData(node.id, { prompt: refined })}
         onClose={() => setDirectorModal((prev) => ({ ...prev, open: false }))}
       />
+
+      {isImage && imageData && (upstreamImages[0]?.assetUrl || imageData.assetUrl) && (
+        <MaskEditorModal
+          open={maskEditorOpen}
+          imageUrl={(upstreamImages[0]?.assetUrl || imageData.assetUrl)!}
+          onSaved={(maskAsset) => {
+            updateNodeData(node.id, {
+              maskAssetId: maskAsset.id,
+              maskAssetUrl: maskAsset.url,
+              inpaintSourceAssetId:
+                upstreamImages[0]?.assetId || imageData.assetId || '',
+            })
+            void queryClient.invalidateQueries({ queryKey: ['assets'] })
+          }}
+          onClose={() => setMaskEditorOpen(false)}
+        />
+      )}
     </aside>
   )
 }

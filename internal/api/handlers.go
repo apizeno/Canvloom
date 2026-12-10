@@ -833,6 +833,7 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 		Size          string   `json:"size"`
 		Quality       string   `json:"quality"`
 		InputAssetIDs []string `json:"inputAssetIds"`
+		MaskAssetID   string   `json:"maskAssetId"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -847,6 +848,17 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	var maskImage *protocol.ImageInput
+	if strings.TrimSpace(body.MaskAssetID) != "" {
+		masks, maskErr := h.resolveImageInputs(c.Request.Context(), []string{body.MaskAssetID})
+		if maskErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": maskErr.Error()})
+			return
+		}
+		if len(masks) > 0 {
+			maskImage = &masks[0]
+		}
 	}
 
 	decision, err := h.routing.Resolve(c.Request.Context(), router.Request{
@@ -883,6 +895,7 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 		Size:        body.Size,
 		Quality:     body.Quality,
 		InputImages: inputImages,
+		MaskImage:   maskImage,
 	}
 	var imgRes *protocol.ImageResult
 	switch decision.ProtocolType {
@@ -1021,16 +1034,18 @@ func (h *Handlers) RunAudioNode(c *gin.Context) {
 
 func (h *Handlers) SubmitVideoNode(c *gin.Context) {
 	var body struct {
-		RouteMode    string `json:"routeMode"`
-		ProviderID   string `json:"providerId"`
-		ChannelID    string `json:"channelId"`
-		Model        string `json:"model"`
-		Prompt       string `json:"prompt"`
-		AspectRatio  string `json:"aspectRatio"`
-		DurationSec  int    `json:"durationSec"`
-		Resolution   string `json:"resolution"`
-		FPS          int    `json:"fps"`
-		InputAssetID string `json:"inputAssetId"`
+		RouteMode        string `json:"routeMode"`
+		ProviderID       string `json:"providerId"`
+		ChannelID        string `json:"channelId"`
+		Model            string `json:"model"`
+		Prompt           string `json:"prompt"`
+		AspectRatio      string `json:"aspectRatio"`
+		DurationSec      int    `json:"durationSec"`
+		Resolution       string `json:"resolution"`
+		FPS              int    `json:"fps"`
+		CameraMotion     string `json:"cameraMotion"`
+		InputAssetID     string `json:"inputAssetId"`
+		LastFrameAssetID string `json:"lastFrameAssetId"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -1060,7 +1075,9 @@ func (h *Handlers) SubmitVideoNode(c *gin.Context) {
 		DurationSec:       body.DurationSec,
 		Resolution:        body.Resolution,
 		FPS:               body.FPS,
+		CameraMotion:      body.CameraMotion,
 		InputImageAssetID: body.InputAssetID,
+		LastFrameAssetID:  body.LastFrameAssetID,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

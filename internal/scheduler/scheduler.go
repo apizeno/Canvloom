@@ -70,7 +70,9 @@ type EnqueueVideoInput struct {
 	DurationSec       int
 	Resolution        string
 	FPS               int
+	CameraMotion      string
 	InputImageAssetID string
+	LastFrameAssetID  string
 }
 
 // Scheduler runs persistent SQLite-backed async tasks with crash recovery and SSE broadcasts.
@@ -257,6 +259,22 @@ func (s *Scheduler) processQueued(ctx context.Context, task Task) {
 			FileName: meta.FileName,
 		}
 	}
+	if strings.TrimSpace(req.LastFrameAssetID) != "" && s.assets != nil {
+		raw, meta, assetErr := s.assets.ReadBytes(ctx, strings.TrimSpace(req.LastFrameAssetID))
+		if assetErr != nil {
+			s.failTask(ctx, task.ID, "input_asset_error", "failed to load last frame image: "+assetErr.Error())
+			return
+		}
+		if !strings.HasPrefix(strings.ToLower(meta.MimeType), "image/") {
+			s.failTask(ctx, task.ID, "input_asset_error", "last frame asset is not an image")
+			return
+		}
+		req.LastFrameImage = &protocol.ImageInput{
+			MimeType: meta.MimeType,
+			Base64:   base64.StdEncoding.EncodeToString(raw),
+			FileName: meta.FileName,
+		}
+	}
 
 	cfg, protoType, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos)
 	if err != nil {
@@ -423,7 +441,9 @@ func (s *Scheduler) EnqueueVideo(ctx context.Context, in EnqueueVideoInput) (*Ta
 		DurationSec:       in.DurationSec,
 		Resolution:        strings.TrimSpace(in.Resolution),
 		FPS:               in.FPS,
+		CameraMotion:      strings.TrimSpace(in.CameraMotion),
 		InputImageAssetID: strings.TrimSpace(in.InputImageAssetID),
+		LastFrameAssetID:  strings.TrimSpace(in.LastFrameAssetID),
 	})
 	if err != nil {
 		return nil, err

@@ -66,6 +66,9 @@ export interface ImageGenNodeData extends Record<string, unknown> {
   size: string
   assetId?: string
   assetUrl?: string
+  maskAssetId?: string
+  maskAssetUrl?: string
+  inpaintSourceAssetId?: string
   revisedPrompt?: string
   status?: 'idle' | 'running' | 'done' | 'error'
   error?: string
@@ -99,6 +102,9 @@ export interface VideoGenNodeData extends Record<string, unknown> {
   durationSec: number
   resolution?: string
   fps?: number
+  cameraMotion?: string
+  lastFrameAssetId?: string
+  lastFrameAssetUrl?: string
   taskId?: string
   progress?: number
   assetId?: string
@@ -944,6 +950,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     })
 
     try {
+      const effectiveImageIds =
+        upstreamImageIds.length > 0
+          ? upstreamImageIds
+          : data.inpaintSourceAssetId
+            ? [data.inpaintSourceAssetId]
+            : []
       const res = await runImageNodeApi({
         projectId,
         nodeId,
@@ -953,7 +965,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         model: data.model.trim(),
         prompt: effectivePrompt,
         size: data.size || undefined,
-        inputAssetIds: upstreamImageIds,
+        inputAssetIds: effectiveImageIds,
+        maskAssetId: data.maskAssetId || undefined,
       })
       get().updateNodeData(nodeId, {
         assetId: res.asset.id,
@@ -1110,6 +1123,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     })
 
     try {
+      const firstFrameId = upstreamImageIds[0]
+      const lastFrameId = data.lastFrameAssetId || upstreamImageIds[1]
       const task = await submitVideoNodeApi({
         projectId,
         nodeId,
@@ -1122,7 +1137,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         durationSec: data.durationSec || undefined,
         resolution: data.resolution || undefined,
         fps: data.fps || undefined,
-        inputAssetId: upstreamImageIds[0],
+        cameraMotion: data.cameraMotion || undefined,
+        inputAssetId: firstFrameId,
+        lastFrameAssetId: lastFrameId,
       })
       get().updateNodeData(nodeId, {
         taskId: task.id,

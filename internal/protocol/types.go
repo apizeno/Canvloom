@@ -80,13 +80,14 @@ func (e *UpstreamError) Error() string {
 	return fmt.Sprintf("upstream error (%d %s): %s", e.StatusCode, e.Code, e.Message)
 }
 
-// ImageRequest is the normalized text-to-image or image-to-image generation request.
+// ImageRequest is the normalized text-to-image, image-to-image, or inpainting generation request.
 type ImageRequest struct {
 	Model       string       `json:"model"`
 	Prompt      string       `json:"prompt"`
 	Size        string       `json:"size,omitempty"`
 	Quality     string       `json:"quality,omitempty"`
 	InputImages []ImageInput `json:"inputImages,omitempty"`
+	MaskImage   *ImageInput  `json:"maskImage,omitempty"`
 }
 
 // ImageResult holds either raw decoded image bytes or an upstream URL to persist locally.
@@ -121,8 +122,11 @@ type VideoSubmitRequest struct {
 	DurationSec       int         `json:"durationSec,omitempty"`
 	Resolution        string      `json:"resolution,omitempty"`
 	FPS               int         `json:"fps,omitempty"`
+	CameraMotion      string      `json:"cameraMotion,omitempty"`
 	InputImageAssetID string      `json:"inputImageAssetId,omitempty"`
+	LastFrameAssetID  string      `json:"lastFrameAssetId,omitempty"`
 	InputImage        *ImageInput `json:"-"` // Resolved transiently from InputImageAssetID at submission time
+	LastFrameImage    *ImageInput `json:"-"` // Resolved transiently from LastFrameAssetID at submission time
 }
 
 // VideoSubmitResult holds the upstream task ID returned upon submission.
