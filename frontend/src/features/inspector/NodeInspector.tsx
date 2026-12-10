@@ -551,7 +551,11 @@ export function NodeInspector({
                     onChange={(e) =>
                       updateNodeData(node.id, { prompt: e.target.value })
                     }
-                    placeholder={t('inspector.promptInputPlaceholder')}
+                    placeholder={
+                      upstreamInputs.length > 0
+                        ? t('workflow.promptAutoUpstreamPlaceholder')
+                        : t('inspector.promptInputPlaceholder')
+                    }
                     className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
                   />
                 </div>
@@ -696,7 +700,11 @@ export function NodeInspector({
                     onChange={(e) =>
                       updateNodeData(node.id, { prompt: e.target.value })
                     }
-                    placeholder={t('inspector.promptInputPlaceholder')}
+                    placeholder={
+                      upstreamInputs.length > 0
+                        ? t('workflow.promptAutoUpstreamPlaceholder')
+                        : t('inspector.promptInputPlaceholder')
+                    }
                     className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
                   />
                 </div>
@@ -764,7 +772,11 @@ export function NodeInspector({
                     onChange={(e) =>
                       updateNodeData(node.id, { input: e.target.value })
                     }
-                    placeholder={t('inspector.audioInputPlaceholder')}
+                    placeholder={
+                      upstreamInputs.length > 0
+                        ? t('workflow.promptAutoUpstreamPlaceholder')
+                        : t('inspector.audioInputPlaceholder')
+                    }
                     className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
                   />
                 </div>
@@ -905,7 +917,11 @@ export function NodeInspector({
                     onChange={(e) =>
                       updateNodeData(node.id, { prompt: e.target.value })
                     }
-                    placeholder={t('inspector.promptInputPlaceholder')}
+                    placeholder={
+                      upstreamInputs.length > 0
+                        ? t('workflow.promptAutoUpstreamPlaceholder')
+                        : t('inspector.promptInputPlaceholder')
+                    }
                     className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
                   />
                 </div>
