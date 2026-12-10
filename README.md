@@ -142,11 +142,11 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 
 #### Infinite Canvas Workbench (Apple Gray Light Mode + Auto Layout + Node Inspector)
 
-![Canvloom Apple Gray Light Mode Workbench](docs/screenshots/canvas-light.png)
+![Canvloom Apple Gray Light Mode Workbench](docs/screenshots/canvas-light-en.png)
 
 #### Multi-Protocol Provider & BYOK Credentials (Dark Mode + Live Endpoint Preview)
 
-![Canvloom Dark Mode Provider Manager](docs/screenshots/providers-dark.png)
+![Canvloom Dark Mode Provider Manager](docs/screenshots/providers-dark-en.png)
 
 ### Key Features
 
