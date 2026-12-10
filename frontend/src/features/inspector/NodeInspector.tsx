@@ -833,9 +833,9 @@ export function NodeInspector({
 
             {/* Audio-specific fields */}
             {isAudio && audioData && (() => {
-              const isPresetVoice = AUDIO_VOICES.some(
-                (v) => v.value === (audioData.voice || 'alloy'),
-              )
+              const isPresetVoice =
+                audioData.voice === undefined ||
+                AUDIO_VOICES.some((v) => v.value === audioData.voice)
               return (
               <>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -844,7 +844,7 @@ export function NodeInspector({
                       {t('inspector.audioVoice')}
                     </label>
                     <Select
-                      value={isPresetVoice ? (audioData.voice || 'alloy') : '__custom__'}
+                      value={isPresetVoice ? (audioData.voice ?? 'alloy') : '__custom__'}
                       options={[
                         ...AUDIO_VOICES.map((v) => ({
                           value: v.value,
