@@ -73,6 +73,9 @@ import { UsageModal } from './features/usage/UsageModal'
 import { TemplateModal } from './features/templates/TemplateModal'
 import { ProjectSwitcherModal } from './features/projects/ProjectSwitcherModal'
 import { QuickStudio } from './features/studio/QuickStudio'
+import { AgentPlanModal } from './features/agent/AgentPlanModal'
+import { agentPlanToCanvasGraph } from './features/agent/planUtils'
+import type { AssetItem } from './api/client'
 
 const NODE_ACTIONS: {
   modality: ModalityKind
@@ -108,6 +111,11 @@ export default function App() {
   const [modelsOpen, setModelsOpen] = useState(false)
   const [usageOpen, setUsageOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [agentModal, setAgentModal] = useState<{
+    open: boolean
+    initialGoal: string
+    refAsset: AssetItem | null
+  }>({ open: false, initialGoal: '', refAsset: null })
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
@@ -499,6 +507,15 @@ export default function App() {
             <>
               <button
                 type="button"
+                onClick={() => setAgentModal({ open: true, initialGoal: '', refAsset: null })}
+                title={t('agent.title')}
+                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 text-xs font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden lg:inline">{t('agent.navBtn')}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setTemplatesOpen(true)}
                 title={t('nav.templates')}
                 className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
@@ -665,6 +682,9 @@ export default function App() {
           models={models}
           tasks={tasks}
           onOpenProviders={() => setProvidersOpen(true)}
+          onOpenAgent={(initialGoal, refAsset) =>
+            setAgentModal({ open: true, initialGoal, refAsset })
+          }
           onSwitchProjectAndOpenCanvas={(proj) => {
             window.localStorage.setItem('canvloom.activeProjectId', proj.id)
             hydrateProject(proj)
@@ -953,6 +973,41 @@ export default function App() {
           })
         }}
         onClose={() => setProjectsOpen(false)}
+      />
+
+      <AgentPlanModal
+        open={agentModal.open}
+        initialGoal={agentModal.initialGoal}
+        refAsset={agentModal.refAsset}
+        providers={providers}
+        models={models}
+        onBuildOnCanvas={(plan, autoRun) => {
+          const { nodes: planNodes, edges: planEdges } = agentPlanToCanvasGraph(
+            plan,
+            agentModal.refAsset,
+          )
+          loadTemplate(planNodes, planEdges)
+          switchView('canvas')
+          window.requestAnimationFrame(() => {
+            void rfInstanceRef.current?.fitView({
+              padding: 0.16,
+              duration: 320,
+            })
+            if (autoRun) {
+              if (providers.some((p) => p.enabled)) {
+                void runWorkflow(providers, {
+                  onAssetCreated: () =>
+                    void queryClient.invalidateQueries({ queryKey: ['assets'] }),
+                  onTaskEnqueued: () =>
+                    void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+                })
+              } else {
+                void runDemoWorkflow()
+              }
+            }
+          })
+        }}
+        onClose={() => setAgentModal((prev) => ({ ...prev, open: false }))}
       />
 
       {contextMenu && (() => {
