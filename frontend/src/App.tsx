@@ -11,6 +11,7 @@ import {
 import {
   Activity,
   BarChart3,
+  BookOpen,
   Check,
   Cpu,
   Download,
@@ -24,11 +25,14 @@ import {
   Loader2,
   Mic,
   Moon,
+  Play,
   Redo2,
+  Square,
   Sun,
   Type,
   Undo2,
   Upload,
+  X,
 } from 'lucide-react'
 import { fetchHealth } from './api/health'
 import {
@@ -56,6 +60,7 @@ import { NodeContextMenu } from './features/canvas/NodeContextMenu'
 import { TaskCenter } from './features/tasks/TaskCenter'
 import { ModelRegistryModal } from './features/models/ModelRegistryModal'
 import { UsageModal } from './features/usage/UsageModal'
+import { TemplateModal } from './features/templates/TemplateModal'
 
 const NODE_ACTIONS: {
   modality: ModalityKind
@@ -79,6 +84,7 @@ export default function App() {
   const [providersOpen, setProvidersOpen] = useState(false)
   const [modelsOpen, setModelsOpen] = useState(false)
   const [usageOpen, setUsageOpen] = useState(false)
+  const [templatesOpen, setTemplatesOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
   const [isDraggingFile, setIsDraggingFile] = useState(false)
@@ -100,6 +106,9 @@ export default function App() {
     edges,
     past,
     future,
+    workflowRunning,
+    workflowProgress,
+    workflowError,
     hydrateProject,
     setProjectMeta,
     setSaveStatus,
@@ -114,11 +123,15 @@ export default function App() {
     addAssetNode,
     duplicateNode,
     autoLayout,
+    loadTemplate,
+    clearWorkflowError,
     deleteNode,
     runTextNode,
     runImageNode,
     runAudioNode,
     runVideoNode,
+    runWorkflow,
+    stopWorkflow,
     applyTaskUpdate,
   } = useCanvasStore()
 
@@ -428,6 +441,53 @@ export default function App() {
               <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden xl:inline">{t('nav.autoLayout')}</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setTemplatesOpen(true)}
+              title={t('nav.templates')}
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+            >
+              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">{t('nav.templates')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={nodes.length === 0}
+              onClick={() => {
+                if (workflowRunning) {
+                  stopWorkflow()
+                } else {
+                  void runWorkflow(providers, {
+                    onAssetCreated: () =>
+                      void queryClient.invalidateQueries({ queryKey: ['assets'] }),
+                    onTaskEnqueued: () =>
+                      void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+                  })
+                }
+              }}
+              title={workflowRunning ? t('nav.stopWorkflow') : t('nav.runWorkflow')}
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
+                workflowRunning
+                  ? 'bg-rose-500/20 text-rose-500 hover:bg-rose-500/30'
+                  : 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]'
+              }`}
+            >
+              {workflowRunning ? (
+                <>
+                  <Square className="h-3 w-3 shrink-0 fill-current" />
+                  <span>
+                    {workflowProgress
+                      ? `${workflowProgress.done}/${workflowProgress.total}`
+                      : t('nav.stopWorkflow')}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 shrink-0 fill-current" />
+                  <span className="hidden lg:inline">{t('nav.runWorkflow')}</span>
+                </>
+              )}
+            </button>
           </div>
           {NODE_ACTIONS.map(({ modality, labelKey, icon: Icon }) => (
             <button
@@ -544,6 +604,18 @@ export default function App() {
             onDragLeave={handleCanvasDragLeave}
             onDrop={(e) => void handleCanvasDrop(e)}
           >
+            {workflowError && (
+              <div className="absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-rose-500/40 bg-[var(--cv-card)] px-3.5 py-2 text-xs text-rose-500 shadow-lg">
+                <span>{workflowError}</span>
+                <button
+                  type="button"
+                  onClick={clearWorkflowError}
+                  className="rounded p-0.5 hover:bg-rose-500/10"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
             {isDraggingFile && (
               <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] backdrop-blur-xs">
                 <Upload className="h-8 w-8 text-[var(--cv-accent)]" />
@@ -631,6 +703,20 @@ export default function App() {
       />
 
       <UsageModal open={usageOpen} onClose={() => setUsageOpen(false)} />
+
+      <TemplateModal
+        open={templatesOpen}
+        onSelect={(tplNodes, tplEdges) => {
+          loadTemplate(tplNodes, tplEdges)
+          window.requestAnimationFrame(() => {
+            void rfInstanceRef.current?.fitView({
+              padding: 0.16,
+              duration: 320,
+            })
+          })
+        }}
+        onClose={() => setTemplatesOpen(false)}
+      />
 
       {contextMenu && (() => {
         const targetNode = nodes.find((n) => n.id === contextMenu.nodeId)

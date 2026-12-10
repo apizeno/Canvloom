@@ -30,6 +30,7 @@ import {
   type TextGenNodeData,
   type VideoGenNodeData,
 } from '../canvas/store'
+import { collectUpstreamInputs } from '../canvas/workflow'
 
 interface NodeInspectorProps {
   providers: Provider[]
@@ -100,6 +101,7 @@ export function NodeInspector({
   const projectId = useCanvasStore((s) => s.projectId)
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const nodes = useCanvasStore((s) => s.nodes)
+  const edges = useCanvasStore((s) => s.edges)
   const lastRunVersion = useCanvasStore((s) => s.lastRunVersion)
   const setSelectedNodeId = useCanvasStore((s) => s.setSelectedNodeId)
   const updateNodeData = useCanvasStore((s) => s.updateNodeData)
@@ -127,6 +129,7 @@ export function NodeInspector({
   const isAudio = node?.type === 'audioGen'
   const isVideo = node?.type === 'videoGen'
   const isRunnable = isText || isImage || isAudio || isVideo
+  const upstreamInputs = node ? collectUpstreamInputs(node.id, nodes, edges) : []
 
   const runsQuery = useQuery({
     queryKey: ['nodeRuns', projectId, selectedNodeId, lastRunVersion],
@@ -269,6 +272,54 @@ export function NodeInspector({
 
         {isRunnable ? (
           <>
+            {/* Connected Upstream Inputs Banner */}
+            {upstreamInputs.length > 0 && (
+              <div className="rounded-lg border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] p-2.5 text-xs">
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[var(--cv-accent-text)]">
+                    {t('workflow.upstreamTitle')} ({upstreamInputs.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const field = isAudio ? 'input' : 'prompt'
+                      const cur = isAudio
+                        ? (audioData?.input ?? '')
+                        : isImage
+                          ? (imageData?.prompt ?? '')
+                          : isVideo
+                            ? (videoData?.prompt ?? '')
+                            : (textData?.prompt ?? '')
+                      const next = cur
+                        ? `${cur}\n{{upstream}}`
+                        : '{{upstream}}'
+                      updateNodeData(node.id, { [field]: next })
+                    }}
+                    className="rounded bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-accent-text)] transition hover:opacity-85"
+                  >
+                    {t('workflow.insertUpstream')}
+                  </button>
+                </div>
+                <div className="space-y-1">
+                  {upstreamInputs.map((up) => (
+                    <div
+                      key={up.nodeId}
+                      className="flex items-center justify-between gap-2 text-[11px]"
+                    >
+                      <span className="truncate text-[var(--cv-text)]">
+                        ← {up.label}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-[var(--cv-text-muted)]">
+                        {up.text || up.assetUrl
+                          ? t('workflow.upstreamReady')
+                          : t('workflow.upstreamEmpty')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Route Mode Switcher (Manual vs AUTO Priority) */}
             <div>
               <div className="mb-1.5 flex items-center justify-between">

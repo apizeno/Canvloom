@@ -22,6 +22,11 @@ import {
 } from '../../api/client'
 import { tNow } from '../../i18n'
 import { computeAutoLayout } from './layout'
+import {
+  buildExecutionWaves,
+  collectUpstreamInputs,
+  resolveEffectivePrompt,
+} from './workflow'
 
 export type ModalityKind = 'text' | 'image' | 'audio' | 'video'
 
@@ -142,6 +147,10 @@ interface CanvasState {
   selectedNodeId: string | null
   abortControllers: Record<string, AbortController>
   lastRunVersion: number
+  workflowRunning: boolean
+  workflowProgress: { done: number; total: number } | null
+  workflowError: string | null
+  workflowAborted: boolean
 
   hydrateProject: (project: Project) => void
   setProjectMeta: (name: string, version: number) => void
@@ -159,6 +168,8 @@ interface CanvasState {
   addAssetNode: (asset: AssetItem, position?: { x: number; y: number }) => void
   duplicateNode: (nodeId: string) => void
   autoLayout: () => void
+  loadTemplate: (nodes: CanvloomNode[], edges: Edge[]) => void
+  clearWorkflowError: () => void
   updateNodeData: (nodeId: string, patch: Record<string, unknown>) => void
   deleteNode: (nodeId: string) => void
 
@@ -179,6 +190,14 @@ interface CanvasState {
     providers: Provider[],
     onTaskEnqueued?: (task: TaskItem) => void,
   ) => Promise<void>
+  runWorkflow: (
+    providers: Provider[],
+    callbacks?: {
+      onAssetCreated?: () => void
+      onTaskEnqueued?: (task: TaskItem) => void
+    },
+  ) => Promise<void>
+  stopWorkflow: () => void
   applyTaskUpdate: (task: TaskItem) => void
 }
 
@@ -194,6 +213,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   selectedNodeId: null,
   abortControllers: {},
   lastRunVersion: 0,
+  workflowRunning: false,
+  workflowProgress: null,
+  workflowError: null,
+  workflowAborted: false,
 
   hydrateProject: (project) => {
     const rawNodes = (project.canvas?.nodes ?? []) as CanvloomNode[]
@@ -459,6 +482,20 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     })
   },
 
+  loadTemplate: (templateNodes, templateEdges) => {
+    get().pushHistory()
+    const laidOut = computeAutoLayout(templateNodes, templateEdges)
+    set({
+      nodes: laidOut,
+      edges: templateEdges,
+      selectedNodeId: laidOut[0]?.id ?? null,
+      workflowError: null,
+      saveStatus: 'dirty',
+    })
+  },
+
+  clearWorkflowError: () => set({ workflowError: null }),
+
   updateNodeData: (nodeId, patch) => {
     set((state) => ({
       nodes: state.nodes.map((n) =>
@@ -534,7 +571,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         provider.channels.find((ch) => ch.enabled)
       : undefined
 
-    if (!data.prompt.trim()) {
+    const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
+    const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
         status: 'error',
         error: tNow('node.errEmptyPrompt'),
@@ -567,7 +606,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         channelId: channel?.id,
         model: data.model.trim(),
         systemPrompt: data.systemPrompt,
-        prompt: data.prompt,
+        prompt: effectivePrompt,
         temperature: data.temperatureEnabled ? data.temperature : undefined,
         maxTokens: data.maxTokens,
         signal: controller.signal,
@@ -649,7 +688,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         return
       }
     }
-    if (!data.prompt.trim()) {
+    const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
+    const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
         status: 'error',
         error: tNow('node.errEmptyPrompt'),
@@ -681,7 +722,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         providerId: provider?.id,
         channelId: channel?.id,
         model: data.model.trim(),
-        prompt: data.prompt.trim(),
+        prompt: effectivePrompt,
         size: data.size || undefined,
       })
       get().updateNodeData(nodeId, {
@@ -730,7 +771,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         return
       }
     }
-    if (!data.input.trim()) {
+    const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
+    const effectiveInput = resolveEffectivePrompt(data.input, upstreams)
+    if (!effectiveInput) {
       get().updateNodeData(nodeId, {
         status: 'error',
         error: tNow('node.errEmptyPrompt'),
@@ -759,7 +802,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         providerId: provider?.id,
         channelId: channel?.id,
         model: data.model.trim(),
-        input: data.input.trim(),
+        input: effectiveInput,
         voice: data.voice || 'alloy',
         responseFormat: data.responseFormat || 'mp3',
       })
@@ -808,7 +851,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         return
       }
     }
-    if (!data.prompt.trim()) {
+    const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
+    const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
         status: 'error',
         error: tNow('node.errEmptyPrompt'),
@@ -841,7 +886,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         providerId: provider?.id,
         channelId: channel?.id,
         model: data.model.trim(),
-        prompt: data.prompt.trim(),
+        prompt: effectivePrompt,
         aspectRatio: data.aspectRatio || undefined,
         durationSec: data.durationSec || undefined,
         resolution: data.resolution || undefined,
@@ -859,6 +904,64 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         error: (err as Error).message || 'Video submission failed',
       })
     }
+  },
+
+  stopWorkflow: () => {
+    const ctrls = get().abortControllers
+    for (const id of Object.keys(ctrls)) {
+      ctrls[id].abort()
+    }
+    set({
+      workflowRunning: false,
+      workflowAborted: true,
+      workflowProgress: null,
+      abortControllers: {},
+    })
+  },
+
+  runWorkflow: async (providers, callbacks) => {
+    const state = get()
+    const validation = buildExecutionWaves(state.nodes, state.edges)
+    if (!validation.ok) {
+      set({
+        workflowError: tNow('workflow.cycleError'),
+        workflowRunning: false,
+        workflowProgress: null,
+      })
+      return
+    }
+    const total = validation.waves.reduce((acc, w) => acc + w.length, 0)
+    if (total === 0) return
+
+    set({
+      workflowRunning: true,
+      workflowAborted: false,
+      workflowError: null,
+      workflowProgress: { done: 0, total },
+    })
+
+    let completed = 0
+    for (const wave of validation.waves) {
+      if (get().workflowAborted) break
+      await Promise.all(
+        wave.map(async (node) => {
+          if (get().workflowAborted) return
+          if (node.type === 'textGen') {
+            await get().runTextNode(node.id, providers)
+          } else if (node.type === 'imageGen') {
+            await get().runImageNode(node.id, providers, callbacks?.onAssetCreated)
+          } else if (node.type === 'audioGen') {
+            await get().runAudioNode(node.id, providers, callbacks?.onAssetCreated)
+          } else if (node.type === 'videoGen') {
+            await get().runVideoNode(node.id, providers, callbacks?.onTaskEnqueued)
+          }
+          completed += 1
+          set({ workflowProgress: { done: completed, total } })
+        }),
+      )
+    }
+
+    set({ workflowRunning: false })
   },
 
   applyTaskUpdate: (task) => {
