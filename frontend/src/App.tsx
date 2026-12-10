@@ -72,6 +72,7 @@ import { ModelRegistryModal } from './features/models/ModelRegistryModal'
 import { UsageModal } from './features/usage/UsageModal'
 import { TemplateModal } from './features/templates/TemplateModal'
 import { ProjectSwitcherModal } from './features/projects/ProjectSwitcherModal'
+import { QuickStudio } from './features/studio/QuickStudio'
 
 const NODE_ACTIONS: {
   modality: ModalityKind
@@ -92,6 +93,16 @@ export default function App() {
   const theme = useThemeStore((s) => s.theme)
   const toggleTheme = useThemeStore((s) => s.toggleTheme)
   const queryClient = useQueryClient()
+
+  const [workspaceView, setWorkspaceView] = useState<'studio' | 'canvas'>(() => {
+    if (typeof window === 'undefined') return 'studio'
+    const saved = window.localStorage.getItem('canvloom.view')
+    return saved === 'canvas' ? 'canvas' : 'studio'
+  })
+  const switchView = (next: 'studio' | 'canvas') => {
+    setWorkspaceView(next)
+    window.localStorage.setItem('canvloom.view', next)
+  }
 
   const [providersOpen, setProvidersOpen] = useState(false)
   const [modelsOpen, setModelsOpen] = useState(false)
@@ -335,188 +346,226 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen flex-col bg-[var(--cv-canvas)] text-[var(--cv-text)]">
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface)] px-3">
-        {/* Left: Workspace, Project Switcher, Save Status */}
+        {/* Left: Brand, Studio/Canvas View Switcher, Canvas Workspace Controls */}
         <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
-          <button
-            type="button"
-            onClick={() => setAssetsOpen((prev) => !prev)}
-            title={t('nav.assets')}
-            className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition ${
-              assetsOpen
-                ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]'
-            }`}
-          >
-            <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden lg:inline">{t('nav.assets')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTasksOpen((prev) => !prev)}
-            title={t('nav.tasks')}
-            className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition ${
-              tasksOpen
-                ? 'border-violet-500/40 bg-violet-500/15 text-violet-500'
-                : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]'
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden lg:inline">{t('nav.tasks')}</span>
-            {activeTaskCount > 0 && (
-              <span className="rounded-full bg-violet-500 px-1.5 py-0.2 text-[10px] font-semibold text-white">
-                {activeTaskCount}
-              </span>
-            )}
-          </button>
-
-          <div className="ml-1 flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 pr-1">
             <Layers className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
             <span className="hidden text-sm font-semibold tracking-tight text-[var(--cv-text)] md:inline">
               Canvloom
             </span>
           </div>
-          <span className="hidden text-[var(--cv-border)] md:inline">/</span>
-          <button
-            type="button"
-            onClick={() => setProjectsOpen(true)}
-            title={t('projects.switchTip')}
-            className="inline-flex h-7 max-w-[140px] shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-border)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
-          >
-            <span className="truncate">{projectName}</span>
-            <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
-          </button>
-          <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[var(--cv-hover)] px-1.5 py-0.5 text-[10px] text-[var(--cv-text-muted)] xl:inline-flex">
-            {saveStatus === 'saving' && (
-              <>
-                <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                <span>{t('nav.saving')}</span>
-              </>
-            )}
-            {saveStatus === 'saved' && (
-              <>
-                <Check className="h-2.5 w-2.5 text-[var(--cv-accent)]" />
-                <span>
-                  {t('nav.saved')} v{canvasVersion}
-                </span>
-              </>
-            )}
-            {saveStatus === 'dirty' && <span>{t('nav.unsaved')}</span>}
-            {saveStatus === 'error' && (
-              <span className="text-rose-500">{t('nav.saveFailed')}</span>
-            )}
-            {saveStatus === 'idle' && <span>v{canvasVersion}</span>}
-          </span>
 
-          <div className="hidden shrink-0 items-center gap-1 sm:flex">
-            {projectId && (
-              <a
-                href={`/api/v1/projects/${projectId}/export`}
-                download
-                title={t('nav.exportProject')}
-                aria-label={t('nav.exportProject')}
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-muted)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
-              >
-                <Download className="h-3 w-3" />
-              </a>
-            )}
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".zip"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0]
-                if (!file) return
-                e.target.value = ''
-                void importProjectZip(file).then((imported) => {
-                  hydrateProject(imported)
-                  void queryClient.invalidateQueries({ queryKey: ['projects'] })
-                  void queryClient.invalidateQueries({ queryKey: ['assets'] })
-                })
-              }}
-            />
+          {/* Studio / Canvas Mode Switcher */}
+          <div className="inline-flex shrink-0 items-center rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] p-0.5">
             <button
               type="button"
-              onClick={() => importInputRef.current?.click()}
-              title={t('nav.importProject')}
-              aria-label={t('nav.importProject')}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-muted)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+              onClick={() => switchView('studio')}
+              className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium transition ${
+                workspaceView === 'studio'
+                  ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
+                  : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+              }`}
             >
-              <Upload className="h-3 w-3" />
+              <Sparkles className="h-3 w-3 text-[var(--cv-accent)]" />
+              <span>{t('nav.viewStudio')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => switchView('canvas')}
+              className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium transition ${
+                workspaceView === 'canvas'
+                  ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
+                  : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+              }`}
+            >
+              <LayoutGrid className="h-3 w-3 text-[var(--cv-accent)]" />
+              <span>{t('nav.viewCanvas')}</span>
             </button>
           </div>
+
+          {workspaceView === 'canvas' && (
+            <>
+              <div className="mx-0.5 h-4 w-px bg-[var(--cv-border)]" />
+
+              <button
+                type="button"
+                onClick={() => setAssetsOpen((prev) => !prev)}
+                title={t('nav.assets')}
+                className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition ${
+                  assetsOpen
+                    ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                    : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]'
+                }`}
+              >
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden lg:inline">{t('nav.assets')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTasksOpen((prev) => !prev)}
+                title={t('nav.tasks')}
+                className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition ${
+                  tasksOpen
+                    ? 'border-violet-500/40 bg-violet-500/15 text-violet-500'
+                    : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]'
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden lg:inline">{t('nav.tasks')}</span>
+                {activeTaskCount > 0 && (
+                  <span className="rounded-full bg-violet-500 px-1.5 py-0.2 text-[10px] font-semibold text-white">
+                    {activeTaskCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setProjectsOpen(true)}
+                title={t('projects.switchTip')}
+                className="inline-flex h-7 max-w-[140px] shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-border)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+              >
+                <span className="truncate">{projectName}</span>
+                <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+              </button>
+              <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[var(--cv-hover)] px-1.5 py-0.5 text-[10px] text-[var(--cv-text-muted)] xl:inline-flex">
+                {saveStatus === 'saving' && (
+                  <>
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    <span>{t('nav.saving')}</span>
+                  </>
+                )}
+                {saveStatus === 'saved' && (
+                  <>
+                    <Check className="h-2.5 w-2.5 text-[var(--cv-accent)]" />
+                    <span>
+                      {t('nav.saved')} v{canvasVersion}
+                    </span>
+                  </>
+                )}
+                {saveStatus === 'dirty' && <span>{t('nav.unsaved')}</span>}
+                {saveStatus === 'error' && (
+                  <span className="text-rose-500">{t('nav.saveFailed')}</span>
+                )}
+                {saveStatus === 'idle' && <span>v{canvasVersion}</span>}
+              </span>
+
+              <div className="hidden shrink-0 items-center gap-1 sm:flex">
+                {projectId && (
+                  <a
+                    href={`/api/v1/projects/${projectId}/export`}
+                    download
+                    title={t('nav.exportProject')}
+                    aria-label={t('nav.exportProject')}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-muted)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                  >
+                    <Download className="h-3 w-3" />
+                  </a>
+                )}
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".zip"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    e.target.value = ''
+                    void importProjectZip(file).then((imported) => {
+                      hydrateProject(imported)
+                      void queryClient.invalidateQueries({ queryKey: ['projects'] })
+                      void queryClient.invalidateQueries({ queryKey: ['assets'] })
+                    })
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  title={t('nav.importProject')}
+                  aria-label={t('nav.importProject')}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-muted)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                >
+                  <Upload className="h-3 w-3" />
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
-        {/* Right: Workflow Run, Templates, Demo, Models, Providers, Theme/Lang */}
+        {/* Right: Canvas Run Controls (in Canvas view) + Global Settings */}
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          <button
-            type="button"
-            onClick={() => setTemplatesOpen(true)}
-            title={t('nav.templates')}
-            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
-          >
-            <BookOpen className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden lg:inline">{t('nav.templates')}</span>
-          </button>
-          <button
-            type="button"
-            disabled={workflowRunning}
-            onClick={() => {
-              void runDemoWorkflow()
-              window.requestAnimationFrame(() => {
-                void rfInstanceRef.current?.fitView({
-                  padding: 0.16,
-                  duration: 320,
-                })
-              })
-            }}
-            title={t('nav.demoRunTitle')}
-            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-teal-500/35 bg-teal-500/10 px-2 text-xs font-medium text-teal-600 transition hover:bg-teal-500/20 disabled:opacity-40 dark:text-teal-400"
-          >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden lg:inline">{t('nav.demoRun')}</span>
-          </button>
-          <button
-            type="button"
-            disabled={nodes.length === 0}
-            onClick={() => {
-              if (workflowRunning) {
-                stopWorkflow()
-              } else {
-                void runWorkflow(providers, {
-                  onAssetCreated: () =>
-                    void queryClient.invalidateQueries({ queryKey: ['assets'] }),
-                  onTaskEnqueued: () =>
-                    void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-                })
-              }
-            }}
-            title={workflowRunning ? t('nav.stopWorkflow') : t('nav.runWorkflow')}
-            className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
-              workflowRunning
-                ? 'bg-rose-500/20 text-rose-500 hover:bg-rose-500/30'
-                : 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]'
-            }`}
-          >
-            {workflowRunning ? (
-              <>
-                <Square className="h-3 w-3 shrink-0 fill-current" />
-                <span>
-                  {workflowProgress
-                    ? `${workflowProgress.done}/${workflowProgress.total}`
-                    : t('nav.stopWorkflow')}
-                </span>
-              </>
-            ) : (
-              <>
-                <Play className="h-3 w-3 shrink-0 fill-current" />
-                <span className="hidden md:inline">{t('nav.runWorkflow')}</span>
-              </>
-            )}
-          </button>
+          {workspaceView === 'canvas' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setTemplatesOpen(true)}
+                title={t('nav.templates')}
+                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden lg:inline">{t('nav.templates')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={workflowRunning}
+                onClick={() => {
+                  void runDemoWorkflow()
+                  window.requestAnimationFrame(() => {
+                    void rfInstanceRef.current?.fitView({
+                      padding: 0.16,
+                      duration: 320,
+                    })
+                  })
+                }}
+                title={t('nav.demoRunTitle')}
+                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-teal-500/35 bg-teal-500/10 px-2 text-xs font-medium text-teal-600 transition hover:bg-teal-500/20 disabled:opacity-40 dark:text-teal-400"
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden lg:inline">{t('nav.demoRun')}</span>
+              </button>
+              <button
+                type="button"
+                disabled={nodes.length === 0}
+                onClick={() => {
+                  if (workflowRunning) {
+                    stopWorkflow()
+                  } else {
+                    void runWorkflow(providers, {
+                      onAssetCreated: () =>
+                        void queryClient.invalidateQueries({ queryKey: ['assets'] }),
+                      onTaskEnqueued: () =>
+                        void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+                    })
+                  }
+                }}
+                title={workflowRunning ? t('nav.stopWorkflow') : t('nav.runWorkflow')}
+                className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
+                  workflowRunning
+                    ? 'bg-rose-500/20 text-rose-500 hover:bg-rose-500/30'
+                    : 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]'
+                }`}
+              >
+                {workflowRunning ? (
+                  <>
+                    <Square className="h-3 w-3 shrink-0 fill-current" />
+                    <span>
+                      {workflowProgress
+                        ? `${workflowProgress.done}/${workflowProgress.total}`
+                        : t('nav.stopWorkflow')}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3 w-3 shrink-0 fill-current" />
+                    <span className="hidden md:inline">{t('nav.runWorkflow')}</span>
+                  </>
+                )}
+              </button>
 
-          <div className="mx-0.5 h-4 w-px bg-[var(--cv-border)]" />
+              <div className="mx-0.5 h-4 w-px bg-[var(--cv-border)]" />
+            </>
+          )}
 
           <button
             type="button"
@@ -608,6 +657,36 @@ export default function App() {
         </div>
       </header>
 
+      {workspaceView === 'studio' ? (
+        <QuickStudio
+          projectId={projectId}
+          projects={projectsQuery.data ?? []}
+          providers={providers}
+          models={models}
+          tasks={tasks}
+          onOpenProviders={() => setProvidersOpen(true)}
+          onSwitchProjectAndOpenCanvas={(proj) => {
+            window.localStorage.setItem('canvloom.activeProjectId', proj.id)
+            hydrateProject(proj)
+            switchView('canvas')
+            window.requestAnimationFrame(() => {
+              void rfInstanceRef.current?.fitView({
+                padding: 0.16,
+                duration: 320,
+              })
+            })
+          }}
+          onGoCanvas={() => {
+            switchView('canvas')
+            window.requestAnimationFrame(() => {
+              void rfInstanceRef.current?.fitView({
+                padding: 0.16,
+                duration: 320,
+              })
+            })
+          }}
+        />
+      ) : (
       <div className="flex min-h-0 flex-1">
         <AssetLibrary open={assetsOpen} onClose={() => setAssetsOpen(false)} />
 
@@ -827,6 +906,7 @@ export default function App() {
           onOpenModels={() => setModelsOpen(true)}
         />
       </div>
+      )}
 
       <ProviderModal
         open={providersOpen}

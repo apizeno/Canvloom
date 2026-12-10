@@ -199,6 +199,17 @@ interface CanvasState {
     position: { x: number; y: number },
     connectTo?: { peerNodeId: string; direction: 'downstream' | 'upstream' },
   ) => void
+  importStudioResultToCanvas: (params: {
+    modality: 'text' | 'image' | 'audio' | 'video'
+    prompt: string
+    model: string
+    providerId?: string
+    outputText?: string
+    assetId?: string
+    assetUrl?: string
+    voice?: string
+    refAsset?: { id: string; url: string; fileName: string; mimeType: string } | null
+  }) => void
   addAssetNode: (asset: AssetItem, position?: { x: number; y: number }) => void
   duplicateNode: (nodeId: string) => void
   autoLayout: () => void
@@ -540,6 +551,126 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set((state) => ({
       nodes: [...state.nodes, newNode],
       selectedNodeId: id,
+      saveStatus: 'dirty',
+    }))
+  },
+
+  importStudioResultToCanvas: (params) => {
+    get().pushHistory()
+    const ts = Date.now()
+    const baseOffsetY = 80 + (get().nodes.length % 4) * 50
+    const createdNodes: CanvloomNode[] = []
+    const createdEdges: Edge[] = []
+
+    let refNodeId: string | null = null
+    if (params.refAsset) {
+      refNodeId = `node-mediaInput-${ts}`
+      createdNodes.push({
+        id: refNodeId,
+        type: 'mediaInput',
+        position: { x: 80, y: baseOffsetY },
+        data: {
+          label: params.refAsset.fileName,
+          modality: 'mediaInput',
+          assetId: params.refAsset.id,
+          assetUrl: params.refAsset.url,
+          fileName: params.refAsset.fileName,
+          mimeType: params.refAsset.mimeType,
+        },
+      })
+    }
+
+    const mainId = `node-${params.modality}-${ts + 1}`
+    const mainPos = { x: refNodeId ? 440 : 160, y: baseOffsetY }
+
+    if (params.modality === 'text') {
+      createdNodes.push({
+        id: mainId,
+        type: 'textGen',
+        position: mainPos,
+        data: {
+          label: '',
+          modality: 'text',
+          providerId: params.providerId,
+          model: params.model,
+          systemPrompt: '',
+          prompt: params.prompt,
+          temperatureEnabled: false,
+          temperature: 0.7,
+          output: params.outputText ?? '',
+          status: params.outputText ? 'done' : 'idle',
+        },
+      })
+    } else if (params.modality === 'image') {
+      createdNodes.push({
+        id: mainId,
+        type: 'imageGen',
+        position: mainPos,
+        data: {
+          label: '',
+          modality: 'image',
+          providerId: params.providerId,
+          model: params.model,
+          prompt: params.prompt,
+          size: '',
+          assetId: params.assetId ?? '',
+          assetUrl: params.assetUrl ?? '',
+          status: params.assetUrl ? 'done' : 'idle',
+        },
+      })
+    } else if (params.modality === 'audio') {
+      createdNodes.push({
+        id: mainId,
+        type: 'audioGen',
+        position: mainPos,
+        data: {
+          label: '',
+          modality: 'audio',
+          providerId: params.providerId,
+          model: params.model,
+          input: params.prompt,
+          voice: params.voice || 'alloy',
+          responseFormat: 'mp3',
+          assetId: params.assetId ?? '',
+          assetUrl: params.assetUrl ?? '',
+          status: params.assetUrl ? 'done' : 'idle',
+        },
+      })
+    } else {
+      createdNodes.push({
+        id: mainId,
+        type: 'videoGen',
+        position: mainPos,
+        data: {
+          label: '',
+          modality: 'video',
+          providerId: params.providerId,
+          model: params.model,
+          prompt: params.prompt,
+          aspectRatio: '',
+          durationSec: 0,
+          resolution: '',
+          fps: 0,
+          assetId: params.assetId ?? '',
+          assetUrl: params.assetUrl ?? '',
+          status: params.assetUrl ? 'done' : 'idle',
+        },
+      })
+    }
+
+    if (refNodeId) {
+      createdEdges.push({
+        id: `e-${refNodeId}-${mainId}`,
+        source: refNodeId,
+        target: mainId,
+        animated: true,
+      })
+    }
+
+    set((state) => ({
+      nodes: [...state.nodes, ...createdNodes],
+      edges: [...state.edges, ...createdEdges],
+      selectedNodeId: mainId,
       saveStatus: 'dirty',
     }))
   },
