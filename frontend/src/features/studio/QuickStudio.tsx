@@ -722,8 +722,8 @@ export function QuickStudio({
           {feed.length === 0 ? (
             <>
               {/* Welcoming Hero */}
-              <div className="mb-7 pt-6 text-center">
-                <h1 className="text-2xl font-semibold tracking-tight text-[var(--cv-text)] sm:text-3xl">
+              <div className="mb-8 pt-6 text-center">
+                <h1 className="cv-hero-title text-3xl font-normal sm:text-4xl">
                   {t('studio.greeting')}
                 </h1>
               </div>

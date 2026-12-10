@@ -55,6 +55,27 @@ body,
   overflow: hidden;
   background-color: var(--cv-canvas);
   color: var(--cv-text);
+  font-family: 'Plus Jakarta Sans', 'Noto Sans SC', 'PingFang SC',
+    'HarmonyOS Sans SC', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont,
+    sans-serif;
+}
+
+/* Expressive dreamy display typography for Quick Studio Hero */
+.cv-hero-title {
+  font-family: 'ZCOOL XiaoWei', 'Plus Jakarta Sans', 'PingFang SC',
+    'Microsoft YaHei UI', sans-serif;
+  letter-spacing: 0.06em;
+  background: linear-gradient(120deg, #ffffff 18%, #a7f3d0 62%, #5eead4 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-theme="light"] .cv-hero-title {
+  background: linear-gradient(120deg, #1d1d1f 15%, #047857 68%, #0d9488 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 /* Override React Flow surfaces to match Apple Gray in light mode */
