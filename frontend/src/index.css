@@ -65,6 +65,9 @@ body,
   font-family: 'ZCOOL XiaoWei', 'Plus Jakarta Sans', 'PingFang SC',
     'Microsoft YaHei UI', sans-serif;
   letter-spacing: 0.06em;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
   background: linear-gradient(120deg, #ffffff 18%, #a7f3d0 62%, #5eead4 100%);
   -webkit-background-clip: text;
   background-clip: text;
