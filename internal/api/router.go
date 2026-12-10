@@ -20,7 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const Version = "0.1.0"
+const Version = "0.2.0-dev"
 
 // NewRouter constructs the HTTP router for Canvloom API and optional static frontend.
 func NewRouter(
