@@ -30,7 +30,7 @@ func NewResponsesAdapter(client *http.Client) *ResponsesAdapter {
 
 type openAIResponsesInputItem struct {
 	Role    string `json:"role"`
-	Content string `json:"content"`
+	Content any    `json:"content"`
 }
 
 type openAIResponsesRequest struct {
@@ -67,9 +67,29 @@ func (a *ResponsesAdapter) StreamChat(
 			}
 			continue
 		}
+		if len(m.Images) == 0 {
+			inputs = append(inputs, openAIResponsesInputItem{
+				Role:    m.Role,
+				Content: m.Content,
+			})
+			continue
+		}
+		parts := make([]map[string]any, 0, len(m.Images)+1)
+		if strings.TrimSpace(m.Content) != "" {
+			parts = append(parts, map[string]any{
+				"type": "input_text",
+				"text": m.Content,
+			})
+		}
+		for _, img := range m.Images {
+			parts = append(parts, map[string]any{
+				"type":      "input_image",
+				"image_url": img.DataURL(),
+			})
+		}
 		inputs = append(inputs, openAIResponsesInputItem{
 			Role:    m.Role,
-			Content: m.Content,
+			Content: parts,
 		})
 	}
 

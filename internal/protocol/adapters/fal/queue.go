@@ -78,6 +78,9 @@ func (a *QueueAdapter) SubmitVideo(
 	if req.Resolution != "" {
 		payload["resolution"] = req.Resolution
 	}
+	if req.InputImage != nil && req.InputImage.Base64 != "" {
+		payload["image_url"] = req.InputImage.DataURL()
+	}
 
 	sub, err := a.submitRaw(ctx, cfg, req.Model, payload)
 	if err != nil {
@@ -184,6 +187,16 @@ func (a *QueueAdapter) GenerateImage(
 	}
 	if req.Size != "" {
 		payload["image_size"] = req.Size
+	}
+	if len(req.InputImages) > 0 {
+		payload["image_url"] = req.InputImages[0].DataURL()
+		if len(req.InputImages) > 1 {
+			urls := make([]string, 0, len(req.InputImages))
+			for _, img := range req.InputImages {
+				urls = append(urls, img.DataURL())
+			}
+			payload["image_urls"] = urls
+		}
 	}
 
 	sub, err := a.submitRaw(ctx, cfg, req.Model, payload)

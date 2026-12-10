@@ -24,11 +24,12 @@ import { tNow } from '../../i18n'
 import { computeAutoLayout } from './layout'
 import {
   buildExecutionWaves,
+  collectUpstreamImageAssetIds,
   collectUpstreamInputs,
   resolveEffectivePrompt,
 } from './workflow'
 
-export type ModalityKind = 'text' | 'image' | 'audio' | 'video'
+export type ModalityKind = 'text' | 'image' | 'audio' | 'video' | 'mediaInput'
 
 export interface TextGenNodeData extends Record<string, unknown> {
   label: string
@@ -100,6 +101,15 @@ export interface VideoGenNodeData extends Record<string, unknown> {
   error?: string
 }
 
+export interface MediaInputNodeData extends Record<string, unknown> {
+  label: string
+  modality: 'mediaInput'
+  assetId?: string
+  assetUrl?: string
+  fileName?: string
+  mimeType?: string
+}
+
 export interface MediaPlaceholderData extends Record<string, unknown> {
   label: string
   modality: 'image' | 'audio' | 'video'
@@ -111,6 +121,7 @@ export type CanvloomNodeData =
   | ImageGenNodeData
   | AudioGenNodeData
   | VideoGenNodeData
+  | MediaInputNodeData
   | MediaPlaceholderData
 
 export type CanvloomNode = Node<CanvloomNodeData>
@@ -372,6 +383,20 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           status: 'idle',
         },
       }
+    } else if (modality === 'mediaInput') {
+      newNode = {
+        id,
+        type: 'mediaInput',
+        position,
+        data: {
+          label: '',
+          modality: 'mediaInput',
+          assetId: '',
+          assetUrl: '',
+          fileName: '',
+          mimeType: '',
+        },
+      }
     } else {
       newNode = {
         id,
@@ -427,18 +452,16 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           },
         }
       : {
-          id,
-          type: 'imageGen',
+          id: `node-mediaInput-${Date.now()}`,
+          type: 'mediaInput',
           position: pos,
           data: {
             label: asset.fileName,
-            modality: 'image',
-            model: '',
-            prompt: '',
-            size: '',
+            modality: 'mediaInput',
             assetId: asset.id,
             assetUrl: asset.url,
-            status: 'done',
+            fileName: asset.fileName,
+            mimeType: asset.mimeType,
           },
         }
 
@@ -572,6 +595,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       : undefined
 
     const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
+    const upstreamImageIds = collectUpstreamImageAssetIds(upstreams)
     const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
     if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
@@ -607,6 +631,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         model: data.model.trim(),
         systemPrompt: data.systemPrompt,
         prompt: effectivePrompt,
+        inputAssetIds: upstreamImageIds,
         temperature: data.temperatureEnabled ? data.temperature : undefined,
         maxTokens: data.maxTokens,
         signal: controller.signal,
@@ -689,6 +714,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
     const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
+    const upstreamImageIds = collectUpstreamImageAssetIds(upstreams)
     const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
     if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
@@ -724,6 +750,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         model: data.model.trim(),
         prompt: effectivePrompt,
         size: data.size || undefined,
+        inputAssetIds: upstreamImageIds,
       })
       get().updateNodeData(nodeId, {
         assetId: res.asset.id,
@@ -852,6 +879,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
     const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
+    const upstreamImageIds = collectUpstreamImageAssetIds(upstreams)
     const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
     if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
@@ -891,6 +919,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         durationSec: data.durationSec || undefined,
         resolution: data.resolution || undefined,
         fps: data.fps || undefined,
+        inputAssetId: upstreamImageIds[0],
       })
       get().updateNodeData(nodeId, {
         taskId: task.id,

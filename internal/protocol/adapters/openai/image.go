@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -58,21 +60,83 @@ func (a *ImageAdapter) Generate(
 		return nil, errors.New("prompt is required")
 	}
 
-	endpoint, err := protocol.BuildEndpointURL(cfg.BaseURL, cfg.BaseURLMode, protocol.OpenAIImagesEndpoint)
-	if err != nil {
-		return nil, err
-	}
+	var (
+		endpoint    string
+		bodyBytes   []byte
+		contentType string
+		err         error
+	)
 
-	payload := openAIImageRequest{
-		Model:   req.Model,
-		Prompt:  req.Prompt,
-		N:       1,
-		Size:    strings.TrimSpace(req.Size),
-		Quality: strings.TrimSpace(req.Quality),
-	}
-	bodyBytes, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("marshal image request: %w", err)
+	if len(req.InputImages) > 0 {
+		endpoint, err = protocol.BuildEndpointURL(cfg.BaseURL, cfg.BaseURLMode, protocol.OpenAIImageEditsEndpoint)
+		if err != nil {
+			return nil, err
+		}
+		if cfg.BaseURLMode == protocol.ModeCustom && strings.HasSuffix(endpoint, "/generations") {
+			endpoint = strings.TrimSuffix(endpoint, "/generations") + "/edits"
+		}
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		_ = mw.WriteField("model", req.Model)
+		_ = mw.WriteField("prompt", req.Prompt)
+		_ = mw.WriteField("n", "1")
+		if s := strings.TrimSpace(req.Size); s != "" {
+			_ = mw.WriteField("size", s)
+		}
+		if q := strings.TrimSpace(req.Quality); q != "" {
+			_ = mw.WriteField("quality", q)
+		}
+		fieldName := "image"
+		if len(req.InputImages) > 1 {
+			fieldName = "image[]"
+		}
+		for idx, img := range req.InputImages {
+			rawImg, decErr := base64.StdEncoding.DecodeString(img.Base64)
+			if decErr != nil {
+				return nil, fmt.Errorf("decode input image %d: %w", idx, decErr)
+			}
+			mimeType := img.MimeType
+			if mimeType == "" {
+				mimeType = http.DetectContentType(rawImg)
+			}
+			fileName := img.FileName
+			if fileName == "" {
+				fileName = fmt.Sprintf("reference_%d.png", idx+1)
+			}
+			h := make(textproto.MIMEHeader)
+			h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fieldName, strings.ReplaceAll(fileName, `"`, "")))
+			h.Set("Content-Type", mimeType)
+			part, partErr := mw.CreatePart(h)
+			if partErr != nil {
+				return nil, fmt.Errorf("create image form part: %w", partErr)
+			}
+			if _, writeErr := part.Write(rawImg); writeErr != nil {
+				return nil, fmt.Errorf("write image form part: %w", writeErr)
+			}
+		}
+		if closeErr := mw.Close(); closeErr != nil {
+			return nil, fmt.Errorf("finalize image multipart request: %w", closeErr)
+		}
+		bodyBytes = buf.Bytes()
+		contentType = mw.FormDataContentType()
+	} else {
+		endpoint, err = protocol.BuildEndpointURL(cfg.BaseURL, cfg.BaseURLMode, protocol.OpenAIImagesEndpoint)
+		if err != nil {
+			return nil, err
+		}
+
+		payload := openAIImageRequest{
+			Model:   req.Model,
+			Prompt:  req.Prompt,
+			N:       1,
+			Size:    strings.TrimSpace(req.Size),
+			Quality: strings.TrimSpace(req.Quality),
+		}
+		bodyBytes, err = json.Marshal(payload)
+		if err != nil {
+			return nil, fmt.Errorf("marshal image request: %w", err)
+		}
+		contentType = "application/json"
 	}
 
 	timeout := time.Duration(cfg.TimeoutMs) * time.Millisecond
@@ -86,7 +150,7 @@ func (a *ImageAdapter) Generate(
 	if err != nil {
 		return nil, fmt.Errorf("build image request: %w", err)
 	}
-	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Content-Type", contentType)
 	if cfg.APIKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+cfg.APIKey)
 	}

@@ -249,6 +249,32 @@ func (s *Service) FilePath(a *Asset) (string, error) {
 	return absTarget, nil
 }
 
+// ReadBytes loads an asset's metadata and raw file bytes from disk safely.
+func (s *Service) ReadBytes(ctx context.Context, id string) ([]byte, *Asset, error) {
+	a, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	path, err := s.FilePath(a)
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open asset file: %w", err)
+	}
+	defer f.Close()
+
+	data, err := io.ReadAll(io.LimitReader(f, MaxAssetBytes+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read asset file: %w", err)
+	}
+	if int64(len(data)) > MaxAssetBytes {
+		return nil, nil, ErrFileTooLarge
+	}
+	return data, a, nil
+}
+
 // Delete removes an asset metadata row and deletes the underlying file only if no other rows reference it.
 func (s *Service) Delete(ctx context.Context, id string) error {
 	a, err := s.Get(ctx, id)

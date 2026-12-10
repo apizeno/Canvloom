@@ -27,6 +27,7 @@ var (
 	OpenAIResponsesEndpoint   = EndpointSpec{FullPath: "/v1/responses", RelativePath: "/responses"}
 	OpenAIModelsEndpoint      = EndpointSpec{FullPath: "/v1/models", RelativePath: "/models"}
 	OpenAIImagesEndpoint      = EndpointSpec{FullPath: "/v1/images/generations", RelativePath: "/images/generations"}
+	OpenAIImageEditsEndpoint  = EndpointSpec{FullPath: "/v1/images/edits", RelativePath: "/images/edits"}
 	OpenAIAudioSpeechEndpoint = EndpointSpec{FullPath: "/v1/audio/speech", RelativePath: "/audio/speech"}
 	OpenAIVideosEndpoint      = EndpointSpec{FullPath: "/v1/videos", RelativePath: "/videos"}
 

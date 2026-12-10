@@ -34,13 +34,18 @@ func NewMessagesAdapter(client *http.Client) *MessagesAdapter {
 	return &MessagesAdapter{client: client}
 }
 
+type anthropicMessage struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}
+
 type anthropicRequest struct {
-	Model       string                 `json:"model"`
-	MaxTokens   int                    `json:"max_tokens"`
-	System      string                 `json:"system,omitempty"`
-	Messages    []protocol.ChatMessage `json:"messages"`
-	Stream      bool                   `json:"stream"`
-	Temperature *float64               `json:"temperature,omitempty"`
+	Model       string             `json:"model"`
+	MaxTokens   int                `json:"max_tokens"`
+	System      string             `json:"system,omitempty"`
+	Messages    []anthropicMessage `json:"messages"`
+	Stream      bool               `json:"stream"`
+	Temperature *float64           `json:"temperature,omitempty"`
 }
 
 type anthropicErrorResp struct {
@@ -67,7 +72,7 @@ func (a *MessagesAdapter) StreamChat(
 	}
 
 	var systemParts []string
-	messages := make([]protocol.ChatMessage, 0, len(req.Messages))
+	messages := make([]anthropicMessage, 0, len(req.Messages))
 	for _, m := range req.Messages {
 		if m.Role == "system" {
 			if strings.TrimSpace(m.Content) != "" {
@@ -75,7 +80,38 @@ func (a *MessagesAdapter) StreamChat(
 			}
 			continue
 		}
-		messages = append(messages, m)
+		if len(m.Images) == 0 {
+			messages = append(messages, anthropicMessage{
+				Role:    m.Role,
+				Content: m.Content,
+			})
+			continue
+		}
+		blocks := make([]map[string]any, 0, len(m.Images)+1)
+		for _, img := range m.Images {
+			mediaType := img.MimeType
+			if mediaType == "" {
+				mediaType = "image/png"
+			}
+			blocks = append(blocks, map[string]any{
+				"type": "image",
+				"source": map[string]string{
+					"type":       "base64",
+					"media_type": mediaType,
+					"data":       img.Base64,
+				},
+			})
+		}
+		if strings.TrimSpace(m.Content) != "" {
+			blocks = append(blocks, map[string]any{
+				"type": "text",
+				"text": m.Content,
+			})
+		}
+		messages = append(messages, anthropicMessage{
+			Role:    m.Role,
+			Content: blocks,
+		})
 	}
 
 	maxTokens := defaultMaxTokens

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -390,19 +392,55 @@ func (h *Handlers) ListNodeRuns(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"runs": runs})
 }
 
+// resolveImageInputs loads up to 4 local image assets by ID and encodes them for multimodal adapters.
+func (h *Handlers) resolveImageInputs(ctx context.Context, assetIDs []string) ([]protocol.ImageInput, error) {
+	if len(assetIDs) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(assetIDs))
+	out := make([]protocol.ImageInput, 0, len(assetIDs))
+	for _, rawID := range assetIDs {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		if len(out) >= 4 {
+			break
+		}
+		data, meta, err := h.assets.ReadBytes(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("load input asset %s: %w", id, err)
+		}
+		if !strings.HasPrefix(strings.ToLower(meta.MimeType), "image/") {
+			continue
+		}
+		out = append(out, protocol.ImageInput{
+			MimeType: meta.MimeType,
+			Base64:   base64.StdEncoding.EncodeToString(data),
+			FileName: meta.FileName,
+		})
+	}
+	return out, nil
+}
+
 func (h *Handlers) StreamTextNode(c *gin.Context) {
 	projectID := c.Param("id")
 	nodeID := c.Param("nodeId")
 
 	var body struct {
-		RouteMode    string   `json:"routeMode"`
-		ProviderID   string   `json:"providerId"`
-		ChannelID    string   `json:"channelId"`
-		Model        string   `json:"model"`
-		SystemPrompt string   `json:"systemPrompt"`
-		Prompt       string   `json:"prompt"`
-		Temperature  *float64 `json:"temperature"`
-		MaxTokens    *int     `json:"maxTokens"`
+		RouteMode     string   `json:"routeMode"`
+		ProviderID    string   `json:"providerId"`
+		ChannelID     string   `json:"channelId"`
+		Model         string   `json:"model"`
+		SystemPrompt  string   `json:"systemPrompt"`
+		Prompt        string   `json:"prompt"`
+		InputAssetIDs []string `json:"inputAssetIds"`
+		Temperature   *float64 `json:"temperature"`
+		MaxTokens     *int     `json:"maxTokens"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -410,6 +448,12 @@ func (h *Handlers) StreamTextNode(c *gin.Context) {
 	}
 	if strings.TrimSpace(body.Prompt) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt is required"})
+		return
+	}
+
+	inputImages, err := h.resolveImageInputs(c.Request.Context(), body.InputAssetIDs)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -450,7 +494,7 @@ func (h *Handlers) StreamTextNode(c *gin.Context) {
 	if strings.TrimSpace(body.SystemPrompt) != "" {
 		messages = append(messages, protocol.ChatMessage{Role: "system", Content: body.SystemPrompt})
 	}
-	messages = append(messages, protocol.ChatMessage{Role: "user", Content: body.Prompt})
+	messages = append(messages, protocol.ChatMessage{Role: "user", Content: body.Prompt, Images: inputImages})
 
 	// Set SSE headers.
 	c.Header("Content-Type", "text/event-stream")
@@ -626,13 +670,14 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 	nodeID := c.Param("nodeId")
 
 	var body struct {
-		RouteMode  string `json:"routeMode"`
-		ProviderID string `json:"providerId"`
-		ChannelID  string `json:"channelId"`
-		Model      string `json:"model"`
-		Prompt     string `json:"prompt"`
-		Size       string `json:"size"`
-		Quality    string `json:"quality"`
+		RouteMode     string   `json:"routeMode"`
+		ProviderID    string   `json:"providerId"`
+		ChannelID     string   `json:"channelId"`
+		Model         string   `json:"model"`
+		Prompt        string   `json:"prompt"`
+		Size          string   `json:"size"`
+		Quality       string   `json:"quality"`
+		InputAssetIDs []string `json:"inputAssetIds"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -640,6 +685,12 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 	}
 	if strings.TrimSpace(body.Prompt) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt is required"})
+		return
+	}
+
+	inputImages, err := h.resolveImageInputs(c.Request.Context(), body.InputAssetIDs)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -672,10 +723,11 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 	`, runID, projectID, nodeID, decision.ProviderID, decision.ChannelID, decision.ProviderModelID, string(inputJSON), now, now)
 
 	imgReq := protocol.ImageRequest{
-		Model:   decision.ProviderModelID,
-		Prompt:  body.Prompt,
-		Size:    body.Size,
-		Quality: body.Quality,
+		Model:       decision.ProviderModelID,
+		Prompt:      body.Prompt,
+		Size:        body.Size,
+		Quality:     body.Quality,
+		InputImages: inputImages,
 	}
 	var imgRes *protocol.ImageResult
 	switch decision.ProtocolType {
@@ -814,15 +866,16 @@ func (h *Handlers) RunAudioNode(c *gin.Context) {
 
 func (h *Handlers) SubmitVideoNode(c *gin.Context) {
 	var body struct {
-		RouteMode   string `json:"routeMode"`
-		ProviderID  string `json:"providerId"`
-		ChannelID   string `json:"channelId"`
-		Model       string `json:"model"`
-		Prompt      string `json:"prompt"`
-		AspectRatio string `json:"aspectRatio"`
-		DurationSec int    `json:"durationSec"`
-		Resolution  string `json:"resolution"`
-		FPS         int    `json:"fps"`
+		RouteMode    string `json:"routeMode"`
+		ProviderID   string `json:"providerId"`
+		ChannelID    string `json:"channelId"`
+		Model        string `json:"model"`
+		Prompt       string `json:"prompt"`
+		AspectRatio  string `json:"aspectRatio"`
+		DurationSec  int    `json:"durationSec"`
+		Resolution   string `json:"resolution"`
+		FPS          int    `json:"fps"`
+		InputAssetID string `json:"inputAssetId"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -842,16 +895,17 @@ func (h *Handlers) SubmitVideoNode(c *gin.Context) {
 	}
 
 	task, err := h.scheduler.EnqueueVideo(c.Request.Context(), scheduler.EnqueueVideoInput{
-		ProjectID:   c.Param("id"),
-		NodeID:      c.Param("nodeId"),
-		ProviderID:  decision.ProviderID,
-		ChannelID:   decision.ChannelID,
-		Model:       decision.ProviderModelID,
-		Prompt:      body.Prompt,
-		AspectRatio: body.AspectRatio,
-		DurationSec: body.DurationSec,
-		Resolution:  body.Resolution,
-		FPS:         body.FPS,
+		ProjectID:         c.Param("id"),
+		NodeID:            c.Param("nodeId"),
+		ProviderID:        decision.ProviderID,
+		ChannelID:         decision.ChannelID,
+		Model:             decision.ProviderModelID,
+		Prompt:            body.Prompt,
+		AspectRatio:       body.AspectRatio,
+		DurationSec:       body.DurationSec,
+		Resolution:        body.Resolution,
+		FPS:               body.FPS,
+		InputImageAssetID: body.InputAssetID,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

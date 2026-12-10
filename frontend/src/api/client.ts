@@ -332,6 +332,7 @@ export async function runImageNodeApi(params: {
   model?: string
   prompt: string
   size?: string
+  inputAssetIds?: string[]
 }): Promise<{ runId: string; asset: AssetItem; revisedPrompt?: string; model?: string }> {
   return apiJson(`/api/v1/projects/${params.projectId}/nodes/${params.nodeId}/image`, {
     method: 'POST',
@@ -342,6 +343,7 @@ export async function runImageNodeApi(params: {
       model: params.model ?? '',
       prompt: params.prompt,
       size: params.size ?? '',
+      inputAssetIds: params.inputAssetIds ?? [],
     }),
   })
 }
@@ -383,6 +385,7 @@ export async function submitVideoNodeApi(params: {
   durationSec?: number
   resolution?: string
   fps?: number
+  inputAssetId?: string
 }): Promise<TaskItem> {
   return apiJson(`/api/v1/projects/${params.projectId}/nodes/${params.nodeId}/video`, {
     method: 'POST',
@@ -396,6 +399,7 @@ export async function submitVideoNodeApi(params: {
       durationSec: params.durationSec ?? 0,
       resolution: params.resolution ?? '',
       fps: params.fps ?? 0,
+      inputAssetId: params.inputAssetId ?? '',
     }),
   })
 }
@@ -576,6 +580,7 @@ export interface StreamTextParams {
   model?: string
   systemPrompt?: string
   prompt: string
+  inputAssetIds?: string[]
   temperature?: number
   maxTokens?: number
   signal?: AbortSignal
@@ -603,6 +608,7 @@ export async function streamTextNode(params: StreamTextParams): Promise<void> {
         model: params.model ?? '',
         systemPrompt: params.systemPrompt ?? '',
         prompt: params.prompt,
+        inputAssetIds: params.inputAssetIds ?? [],
         temperature: params.temperature,
         maxTokens: params.maxTokens,
       }),

@@ -11,10 +11,28 @@ type ChannelConfig struct {
 	TimeoutMs    int
 }
 
-// ChatMessage represents a single role/content message.
+// ImageInput carries an inline image (base64 + MIME type) resolved from a local asset
+// for Vision (Chat), Img2Img (Image), and Img2Video (Video) requests.
+type ImageInput struct {
+	MimeType string `json:"mimeType"`
+	Base64   string `json:"base64"`
+	FileName string `json:"fileName,omitempty"`
+}
+
+// DataURL formats the inline image as a standard RFC 2397 data URI.
+func (i ImageInput) DataURL() string {
+	mime := i.MimeType
+	if mime == "" {
+		mime = "image/png"
+	}
+	return "data:" + mime + ";base64," + i.Base64
+}
+
+// ChatMessage represents a single role/content message, optionally carrying inline images for Vision.
 type ChatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role    string       `json:"role"`
+	Content string       `json:"content"`
+	Images  []ImageInput `json:"images,omitempty"`
 }
 
 // ChatRequest is the normalized text generation request.
@@ -62,12 +80,13 @@ func (e *UpstreamError) Error() string {
 	return fmt.Sprintf("upstream error (%d %s): %s", e.StatusCode, e.Code, e.Message)
 }
 
-// ImageRequest is the normalized text-to-image generation request.
+// ImageRequest is the normalized text-to-image or image-to-image generation request.
 type ImageRequest struct {
-	Model   string `json:"model"`
-	Prompt  string `json:"prompt"`
-	Size    string `json:"size,omitempty"`
-	Quality string `json:"quality,omitempty"`
+	Model       string       `json:"model"`
+	Prompt      string       `json:"prompt"`
+	Size        string       `json:"size,omitempty"`
+	Quality     string       `json:"quality,omitempty"`
+	InputImages []ImageInput `json:"inputImages,omitempty"`
 }
 
 // ImageResult holds either raw decoded image bytes or an upstream URL to persist locally.
@@ -96,12 +115,14 @@ type AudioSpeechResult struct {
 
 // VideoSubmitRequest is the normalized async video generation submission request.
 type VideoSubmitRequest struct {
-	Model       string `json:"model"`
-	Prompt      string `json:"prompt"`
-	AspectRatio string `json:"aspectRatio,omitempty"`
-	DurationSec int    `json:"durationSec,omitempty"`
-	Resolution  string `json:"resolution,omitempty"`
-	FPS         int    `json:"fps,omitempty"`
+	Model             string      `json:"model"`
+	Prompt            string      `json:"prompt"`
+	AspectRatio       string      `json:"aspectRatio,omitempty"`
+	DurationSec       int         `json:"durationSec,omitempty"`
+	Resolution        string      `json:"resolution,omitempty"`
+	FPS               int         `json:"fps,omitempty"`
+	InputImageAssetID string      `json:"inputImageAssetId,omitempty"`
+	InputImage        *ImageInput `json:"-"` // Resolved transiently from InputImageAssetID at submission time
 }
 
 // VideoSubmitResult holds the upstream task ID returned upon submission.

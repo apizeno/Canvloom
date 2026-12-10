@@ -36,6 +36,7 @@ type openAIVideoSubmitPayload struct {
 	Seconds     int    `json:"seconds,omitempty"`
 	Resolution  string `json:"resolution,omitempty"`
 	FPS         int    `json:"fps,omitempty"`
+	ImageURL    string `json:"image_url,omitempty"`
 }
 
 type openAIVideoResponse struct {
@@ -80,6 +81,9 @@ func (a *VideoAdapter) Submit(
 		Seconds:     req.DurationSec,
 		Resolution:  strings.TrimSpace(req.Resolution),
 		FPS:         req.FPS,
+	}
+	if req.InputImage != nil && req.InputImage.Base64 != "" {
+		payload.ImageURL = req.InputImage.DataURL()
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {

@@ -31,8 +31,14 @@ func NewGenerateAdapter(client *http.Client) *GenerateAdapter {
 	return &GenerateAdapter{client: client}
 }
 
+type geminiInlineData struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+
 type geminiPart struct {
-	Text string `json:"text"`
+	Text       string            `json:"text,omitempty"`
+	InlineData *geminiInlineData `json:"inlineData,omitempty"`
 }
 
 type geminiContent struct {
@@ -103,9 +109,25 @@ func (a *GenerateAdapter) StreamChat(
 		if m.Role == "assistant" || m.Role == "model" {
 			role = "model"
 		}
+		parts := make([]geminiPart, 0, len(m.Images)+1)
+		for _, img := range m.Images {
+			mimeType := img.MimeType
+			if mimeType == "" {
+				mimeType = "image/png"
+			}
+			parts = append(parts, geminiPart{
+				InlineData: &geminiInlineData{
+					MimeType: mimeType,
+					Data:     img.Base64,
+				},
+			})
+		}
+		if strings.TrimSpace(m.Content) != "" || len(parts) == 0 {
+			parts = append(parts, geminiPart{Text: m.Content})
+		}
 		contents = append(contents, geminiContent{
 			Role:  role,
-			Parts: []geminiPart{{Text: m.Content}},
+			Parts: parts,
 		})
 	}
 

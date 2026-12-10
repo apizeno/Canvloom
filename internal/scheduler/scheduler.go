@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,16 +60,17 @@ type Task struct {
 
 // EnqueueVideoInput specifies parameters for submitting an async video generation job.
 type EnqueueVideoInput struct {
-	ProjectID   string
-	NodeID      string
-	ProviderID  string
-	ChannelID   string
-	Model       string
-	Prompt      string
-	AspectRatio string
-	DurationSec int
-	Resolution  string
-	FPS         int
+	ProjectID         string
+	NodeID            string
+	ProviderID        string
+	ChannelID         string
+	Model             string
+	Prompt            string
+	AspectRatio       string
+	DurationSec       int
+	Resolution        string
+	FPS               int
+	InputImageAssetID string
 }
 
 // Scheduler runs persistent SQLite-backed async tasks with crash recovery and SSE broadcasts.
@@ -239,6 +241,23 @@ func (s *Scheduler) processQueued(ctx context.Context, task Task) {
 		return
 	}
 
+	if strings.TrimSpace(req.InputImageAssetID) != "" && s.assets != nil {
+		raw, meta, assetErr := s.assets.ReadBytes(ctx, strings.TrimSpace(req.InputImageAssetID))
+		if assetErr != nil {
+			s.failTask(ctx, task.ID, "input_asset_error", "failed to load input reference image: "+assetErr.Error())
+			return
+		}
+		if !strings.HasPrefix(strings.ToLower(meta.MimeType), "image/") {
+			s.failTask(ctx, task.ID, "input_asset_error", "input reference asset is not an image")
+			return
+		}
+		req.InputImage = &protocol.ImageInput{
+			MimeType: meta.MimeType,
+			Base64:   base64.StdEncoding.EncodeToString(raw),
+			FileName: meta.FileName,
+		}
+	}
+
 	cfg, protoType, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos)
 	if err != nil {
 		s.failTask(ctx, task.ID, "provider_error", err.Error())
@@ -398,12 +417,13 @@ func (s *Scheduler) EnqueueVideo(ctx context.Context, in EnqueueVideoInput) (*Ta
 	}
 
 	reqBytes, err := json.Marshal(protocol.VideoSubmitRequest{
-		Model:       strings.TrimSpace(in.Model),
-		Prompt:      strings.TrimSpace(in.Prompt),
-		AspectRatio: strings.TrimSpace(in.AspectRatio),
-		DurationSec: in.DurationSec,
-		Resolution:  strings.TrimSpace(in.Resolution),
-		FPS:         in.FPS,
+		Model:             strings.TrimSpace(in.Model),
+		Prompt:            strings.TrimSpace(in.Prompt),
+		AspectRatio:       strings.TrimSpace(in.AspectRatio),
+		DurationSec:       in.DurationSec,
+		Resolution:        strings.TrimSpace(in.Resolution),
+		FPS:               in.FPS,
+		InputImageAssetID: strings.TrimSpace(in.InputImageAssetID),
 	})
 	if err != nil {
 		return nil, err

@@ -31,12 +31,17 @@ func NewChatAdapter(client *http.Client) *ChatAdapter {
 	return &ChatAdapter{client: client}
 }
 
+type openAIChatMessage struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}
+
 type openAIChatRequest struct {
-	Model       string                 `json:"model"`
-	Messages    []protocol.ChatMessage `json:"messages"`
-	Stream      bool                   `json:"stream"`
-	Temperature *float64               `json:"temperature,omitempty"`
-	MaxTokens   *int                   `json:"max_tokens,omitempty"`
+	Model       string              `json:"model"`
+	Messages    []openAIChatMessage `json:"messages"`
+	Stream      bool                `json:"stream"`
+	Temperature *float64            `json:"temperature,omitempty"`
+	MaxTokens   *int                `json:"max_tokens,omitempty"`
 }
 
 type openAIStreamChunk struct {
@@ -78,9 +83,39 @@ func (a *ChatAdapter) StreamChat(
 		return nil, err
 	}
 
+	wireMessages := make([]openAIChatMessage, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		if len(m.Images) == 0 {
+			wireMessages = append(wireMessages, openAIChatMessage{
+				Role:    m.Role,
+				Content: m.Content,
+			})
+			continue
+		}
+		parts := make([]map[string]any, 0, len(m.Images)+1)
+		if strings.TrimSpace(m.Content) != "" {
+			parts = append(parts, map[string]any{
+				"type": "text",
+				"text": m.Content,
+			})
+		}
+		for _, img := range m.Images {
+			parts = append(parts, map[string]any{
+				"type": "image_url",
+				"image_url": map[string]string{
+					"url": img.DataURL(),
+				},
+			})
+		}
+		wireMessages = append(wireMessages, openAIChatMessage{
+			Role:    m.Role,
+			Content: parts,
+		})
+	}
+
 	payload := openAIChatRequest{
 		Model:       req.Model,
-		Messages:    req.Messages,
+		Messages:    wireMessages,
 		Stream:      true,
 		Temperature: req.Temperature,
 		MaxTokens:   req.MaxTokens,

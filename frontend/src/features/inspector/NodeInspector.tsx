@@ -4,6 +4,7 @@ import {
   Check,
   Clock,
   Download,
+  ImageUp,
   Loader2,
   MessageSquareText,
   Play,
@@ -11,11 +12,13 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react'
 import {
   fetchProviderModels,
   listNodeRuns,
+  uploadAsset,
   type Provider,
   type RegisteredModel,
   type RouteMode,
@@ -27,6 +30,7 @@ import {
   useCanvasStore,
   type AudioGenNodeData,
   type ImageGenNodeData,
+  type MediaInputNodeData,
   type TextGenNodeData,
   type VideoGenNodeData,
 } from '../canvas/store'
@@ -122,14 +126,20 @@ export function NodeInspector({
     modality: 'video' | 'image'
   }>({ open: false, tab: 'clarify', modality: 'video' })
   const modelBoxRef = useRef<HTMLDivElement>(null)
+  const refUploadInputRef = useRef<HTMLInputElement>(null)
+  const [refUploading, setRefUploading] = useState(false)
 
   const node = nodes.find((n) => n.id === selectedNodeId)
   const isText = node?.type === 'textGen'
   const isImage = node?.type === 'imageGen'
   const isAudio = node?.type === 'audioGen'
   const isVideo = node?.type === 'videoGen'
+  const isMediaInput = node?.type === 'mediaInput'
   const isRunnable = isText || isImage || isAudio || isVideo
   const upstreamInputs = node ? collectUpstreamInputs(node.id, nodes, edges) : []
+  const upstreamImages = upstreamInputs.filter(
+    (u) => u.modality === 'image' && u.assetUrl,
+  )
 
   const runsQuery = useQuery({
     queryKey: ['nodeRuns', projectId, selectedNodeId, lastRunVersion],
@@ -164,6 +174,7 @@ export function NodeInspector({
   const imageData = isImage ? (node.data as ImageGenNodeData) : null
   const audioData = isAudio ? (node.data as AudioGenNodeData) : null
   const videoData = isVideo ? (node.data as VideoGenNodeData) : null
+  const mediaInputData = isMediaInput ? (node.data as MediaInputNodeData) : null
 
   const currentProviderId =
     textData?.providerId ??
@@ -276,9 +287,20 @@ export function NodeInspector({
             {upstreamInputs.length > 0 && (
               <div className="rounded-lg border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] p-2.5 text-xs">
                 <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-[var(--cv-accent-text)]">
-                    {t('workflow.upstreamTitle')} ({upstreamInputs.length})
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-[var(--cv-accent-text)]">
+                      {t('workflow.upstreamTitle')} ({upstreamInputs.length})
+                    </span>
+                    {upstreamImages.length > 0 && !isAudio && (
+                      <span className="rounded bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-medium text-teal-600 dark:text-teal-400">
+                        {isText
+                          ? t('workflow.modeVision')
+                          : isImage
+                            ? t('workflow.modeImg2Img')
+                            : t('workflow.modeImg2Video')}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -300,6 +322,19 @@ export function NodeInspector({
                     {t('workflow.insertUpstream')}
                   </button>
                 </div>
+                {upstreamImages.length > 0 && !isAudio && (
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {upstreamImages.map((img) => (
+                      <img
+                        key={img.nodeId}
+                        src={img.assetUrl}
+                        alt={img.label}
+                        title={img.label}
+                        className="h-10 w-10 rounded-md border border-[var(--cv-border)] object-cover"
+                      />
+                    ))}
+                  </div>
+                )}
                 <div className="space-y-1">
                   {upstreamInputs.map((up) => (
                     <div
@@ -1025,6 +1060,71 @@ export function NodeInspector({
               </div>
             </div>
           </>
+        ) : isMediaInput && mediaInputData ? (
+          <div className="space-y-3">
+            <input
+              ref={refUploadInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ''
+                if (!file || !file.type.startsWith('image/')) return
+                setRefUploading(true)
+                try {
+                  const asset = await uploadAsset(file)
+                  updateNodeData(node.id, {
+                    assetId: asset.id,
+                    assetUrl: asset.url,
+                    fileName: asset.fileName,
+                    mimeType: asset.mimeType,
+                    label: mediaInputData.label || asset.fileName,
+                  })
+                  void queryClient.invalidateQueries({ queryKey: ['assets'] })
+                } finally {
+                  setRefUploading(false)
+                }
+              }}
+            />
+
+            {mediaInputData.assetUrl ? (
+              <div className="overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)]">
+                <img
+                  src={mediaInputData.assetUrl}
+                  alt={mediaInputData.label || 'Reference image'}
+                  className="max-h-56 w-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="flex h-32 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]">
+                <ImageUp className="h-5 w-5 opacity-60" />
+                <span className="text-[11px]">{t('node.dropOrClickImage')}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={refUploading}
+              onClick={() => refUploadInputRef.current?.click()}
+              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md bg-teal-600 text-xs font-medium text-white transition hover:bg-teal-500 disabled:opacity-60"
+            >
+              {refUploading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Upload className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {mediaInputData.assetUrl
+                  ? t('node.replaceRefImage')
+                  : t('node.uploadRefImage')}
+              </span>
+            </button>
+
+            <div className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 text-[11px] leading-relaxed text-[var(--cv-text-muted)]">
+              {t('node.mediaInputHint')}
+            </div>
+          </div>
         ) : (
           <div className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 text-xs leading-relaxed text-[var(--cv-text-muted)]">
             {t('node.mediaComingSoon')}

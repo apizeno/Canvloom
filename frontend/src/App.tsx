@@ -18,6 +18,7 @@ import {
   Film,
   FolderOpen,
   Image as ImageIcon,
+  ImageUp,
   KeyRound,
   Languages,
   Layers,
@@ -52,6 +53,7 @@ import { TextGenNode } from './features/nodes/TextGenNode'
 import { ImageGenNode } from './features/nodes/ImageGenNode'
 import { AudioGenNode } from './features/nodes/AudioGenNode'
 import { VideoGenNode } from './features/nodes/VideoGenNode'
+import { MediaInputNode } from './features/nodes/MediaInputNode'
 import { MediaPlaceholderNode } from './features/nodes/MediaPlaceholderNode'
 import { NodeInspector } from './features/inspector/NodeInspector'
 import { ProviderModal } from './features/providers/ProviderModal'
@@ -67,6 +69,7 @@ const NODE_ACTIONS: {
   labelKey: TranslationKey
   icon: typeof Type
 }[] = [
+  { modality: 'mediaInput', labelKey: 'nav.refImage', icon: ImageUp },
   { modality: 'text', labelKey: 'nav.text', icon: Type },
   { modality: 'image', labelKey: 'nav.image', icon: ImageIcon },
   { modality: 'audio', labelKey: 'nav.audio', icon: Mic },
@@ -141,6 +144,7 @@ export default function App() {
       imageGen: ImageGenNode,
       audioGen: AudioGenNode,
       videoGen: VideoGenNode,
+      mediaInput: MediaInputNode,
       mediaPlaceholder: MediaPlaceholderNode,
     }),
     [],

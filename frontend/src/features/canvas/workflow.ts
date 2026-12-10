@@ -82,6 +82,7 @@ export interface UpstreamInputInfo {
   label: string
   modality: string
   text: string
+  assetId?: string
   assetUrl?: string
 }
 
@@ -111,18 +112,45 @@ export function collectUpstreamInputs(
         modality: 'text',
         text: (td.output || '').trim(),
       })
-    } else if (src.type === 'imageGen' || src.type === 'audioGen' || src.type === 'videoGen') {
-      const d = src.data as { label?: string; assetUrl?: string; modality: string }
+    } else if (
+      src.type === 'mediaInput' ||
+      src.type === 'imageGen' ||
+      src.type === 'audioGen' ||
+      src.type === 'videoGen'
+    ) {
+      const d = src.data as {
+        label?: string
+        assetId?: string
+        assetUrl?: string
+        modality: string
+      }
       results.push({
         nodeId: src.id,
         label: d.label || src.id,
-        modality: d.modality,
+        modality: src.type === 'mediaInput' ? 'image' : d.modality,
         text: '',
+        assetId: d.assetId,
         assetUrl: d.assetUrl,
       })
     }
   }
   return results
+}
+
+/**
+ * Extracts up to 4 ready image asset IDs from connected upstream image / reference nodes.
+ */
+export function collectUpstreamImageAssetIds(
+  upstreams: UpstreamInputInfo[],
+): string[] {
+  const ids: string[] = []
+  for (const u of upstreams) {
+    if (u.modality === 'image' && u.assetId && !ids.includes(u.assetId)) {
+      ids.push(u.assetId)
+      if (ids.length >= 4) break
+    }
+  }
+  return ids
 }
 
 /**
