@@ -86,6 +86,8 @@ type ImageRequest struct {
 	Prompt      string       `json:"prompt"`
 	Size        string       `json:"size,omitempty"`
 	Quality     string       `json:"quality,omitempty"`
+	Count       int          `json:"count,omitempty"`      // 1..4 variations
+	Background  string       `json:"background,omitempty"` // auto | opaque | transparent
 	InputImages []ImageInput `json:"inputImages,omitempty"`
 	MaskImage   *ImageInput  `json:"maskImage,omitempty"`
 }
@@ -96,6 +98,7 @@ type ImageResult struct {
 	MimeType      string
 	UpstreamURL   string
 	RevisedPrompt string
+	Additional    []ImageResult // Extra images when Count > 1
 }
 
 // AudioSpeechRequest is the normalized TTS generation request.
@@ -116,17 +119,21 @@ type AudioSpeechResult struct {
 
 // VideoSubmitRequest is the normalized async video generation submission request.
 type VideoSubmitRequest struct {
-	Model             string      `json:"model"`
-	Prompt            string      `json:"prompt"`
-	AspectRatio       string      `json:"aspectRatio,omitempty"`
-	DurationSec       int         `json:"durationSec,omitempty"`
-	Resolution        string      `json:"resolution,omitempty"`
-	FPS               int         `json:"fps,omitempty"`
-	CameraMotion      string      `json:"cameraMotion,omitempty"`
-	InputImageAssetID string      `json:"inputImageAssetId,omitempty"`
-	LastFrameAssetID  string      `json:"lastFrameAssetId,omitempty"`
-	InputImage        *ImageInput `json:"-"` // Resolved transiently from InputImageAssetID at submission time
-	LastFrameImage    *ImageInput `json:"-"` // Resolved transiently from LastFrameAssetID at submission time
+	Model             string       `json:"model"`
+	Prompt            string       `json:"prompt"`
+	AspectRatio       string       `json:"aspectRatio,omitempty"`
+	DurationSec       int          `json:"durationSec,omitempty"`
+	Resolution        string       `json:"resolution,omitempty"`
+	FPS               int          `json:"fps,omitempty"`
+	CameraMotion      string       `json:"cameraMotion,omitempty"`
+	InputImageAssetID string       `json:"inputImageAssetId,omitempty"`
+	LastFrameAssetID  string       `json:"lastFrameAssetId,omitempty"`
+	ReferenceAssetIDs []string     `json:"referenceAssetIds,omitempty"`
+	InputImage        *ImageInput  `json:"-"` // Resolved transiently from InputImageAssetID at submission time
+	LastFrameImage    *ImageInput  `json:"-"` // Resolved transiently from LastFrameAssetID at submission time
+	ReferenceImages   []ImageInput `json:"-"` // Resolved multi-reference images (up to 12 total refs)
+	ReferenceVideos   []ImageInput `json:"-"` // Resolved multi-reference videos
+	ReferenceAudios   []ImageInput `json:"-"` // Resolved multi-reference audios
 }
 
 // VideoSubmitResult holds the upstream task ID returned upon submission.

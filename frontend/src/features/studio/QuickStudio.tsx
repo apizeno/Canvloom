@@ -3,8 +3,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowRight,
   ArrowUp,
+  Check,
+  ChevronDown,
+  Cpu,
   Download,
   Film,
+  Grid2x2,
   Image as ImageIcon,
   ImageUp,
   Layers,
@@ -13,8 +17,11 @@ import {
   MessageSquareText,
   Mic,
   Plus,
+  Ratio,
   Sparkles,
+  Trash2,
   Type,
+  Wand2,
   X,
 } from 'lucide-react'
 import {
@@ -33,7 +40,6 @@ import {
   type RouteMode,
   type TaskItem,
 } from '../../api/client'
-import { Select } from '../../components/Select'
 import { useT } from '../../i18n'
 import { DirectorModal } from '../director/DirectorModal'
 import { useCanvasStore } from '../canvas/store'
@@ -43,11 +49,12 @@ import {
   buildDemoTextOutput,
 } from '../canvas/demo'
 
-type StudioModality = 'image' | 'video' | 'text' | 'audio'
+type StudioModality = 'agent' | 'image' | 'video' | 'text' | 'audio'
+type PopoverKey = 'mode' | 'model' | 'ratio' | 'count' | 'bg' | 'voice' | null
 
-interface StudioResult {
+interface StudioTurn {
   id: string
-  modality: StudioModality
+  modality: 'image' | 'video' | 'text' | 'audio'
   prompt: string
   model: string
   providerId?: string
@@ -56,10 +63,11 @@ interface StudioResult {
   text?: string
   assetId?: string
   assetUrl?: string
+  images?: { id?: string; url: string }[]
   taskId?: string
   error?: string
   voice?: string
-  refAsset?: AssetItem | null
+  refAssets?: AssetItem[]
 }
 
 interface QuickStudioProps {
@@ -74,25 +82,31 @@ interface QuickStudioProps {
   onGoCanvas: () => void
 }
 
-const IMAGE_SIZES = [
-  { value: '', labelKey: 'inspector.imageSizeDefault' as const },
-  { value: '1024x1024', label: '1:1 (1024)' },
-  { value: '1792x1024', label: '16:9' },
-  { value: '1024x1792', label: '9:16' },
+const ASPECT_RATIOS: {
+  value: string
+  label: string
+  sizeForImage: string
+  boxClass: string
+}[] = [
+  { value: '', label: 'smart', sizeForImage: '', boxClass: 'h-3.5 w-3.5 rounded-full' },
+  { value: '1:1', label: '1:1', sizeForImage: '1024x1024', boxClass: 'h-3.5 w-3.5 rounded-[2px]' },
+  { value: '3:4', label: '3:4', sizeForImage: '1024x1536', boxClass: 'h-4 w-3 rounded-[2px]' },
+  { value: '16:9', label: '16:9', sizeForImage: '1792x1024', boxClass: 'h-2.5 w-4 rounded-[2px]' },
+  { value: '4:3', label: '4:3', sizeForImage: '1536x1024', boxClass: 'h-3 w-4 rounded-[2px]' },
+  { value: '9:16', label: '9:16', sizeForImage: '1024x1792', boxClass: 'h-4 w-2.5 rounded-[2px]' },
+  { value: '2:3', label: '2:3', sizeForImage: '1024x1536', boxClass: 'h-4 w-2.5 rounded-[2px]' },
+  { value: '3:2', label: '3:2', sizeForImage: '1536x1024', boxClass: 'h-2.5 w-4 rounded-[2px]' },
+  { value: '21:9', label: '21:9', sizeForImage: '1792x1024', boxClass: 'h-2 w-4.5 rounded-[2px]' },
 ]
 
-const VIDEO_RATIOS = [
-  { value: '', labelKey: 'inspector.imageSizeDefault' as const },
-  { value: '16:9', labelKey: 'aspect.16_9' as const },
-  { value: '9:16', labelKey: 'aspect.9_16' as const },
-  { value: '1:1', labelKey: 'aspect.1_1' as const },
+const IMAGE_QUALITIES = [
+  { value: '', label: '1K' },
+  { value: 'high', label: '2K' },
+  { value: 'hd', label: '4K' },
 ]
 
-const VIDEO_DURATIONS = [
-  { value: '0', labelKey: 'inspector.imageSizeDefault' as const },
-  { value: '5', label: '5s' },
-  { value: '10', label: '10s' },
-]
+const VIDEO_RESOLUTIONS = ['720p', '1080p', '4k'] as const
+const VIDEO_DURATIONS = [5, 10] as const
 
 const AUDIO_VOICES = [
   { value: 'alloy', labelKey: 'voice.alloy' as const },
@@ -124,18 +138,22 @@ export function QuickStudio({
 
   const [modality, setModality] = useState<StudioModality>('image')
   const [prompt, setPrompt] = useState('')
-  const [refAsset, setRefAsset] = useState<AssetItem | null>(null)
+  const [refAssets, setRefAssets] = useState<AssetItem[]>([])
   const [refUploading, setRefUploading] = useState(false)
 
   const [routeMode, setRouteMode] = useState<RouteMode>('manual')
   const [providerId, setProviderId] = useState('')
   const [modelId, setModelId] = useState('')
-  const [imageSize, setImageSize] = useState('')
-  const [videoRatio, setVideoRatio] = useState('')
-  const [videoDuration, setVideoDuration] = useState('0')
+  const [aspectRatio, setAspectRatio] = useState('')
+  const [imageQuality, setImageQuality] = useState('')
+  const [imageCount, setImageCount] = useState(1)
+  const [imageBg, setImageBg] = useState<'auto' | 'opaque' | 'transparent'>('auto')
+  const [videoRes, setVideoRes] = useState<string>('720p')
+  const [videoDuration, setVideoDuration] = useState<number>(5)
   const [audioVoice, setAudioVoice] = useState('nova')
 
-  const [result, setResult] = useState<StudioResult | null>(null)
+  const [openPopover, setOpenPopover] = useState<PopoverKey>(null)
+  const [feed, setFeed] = useState<StudioTurn[]>([])
   const [galleryTab, setGalleryTab] = useState<'creations' | 'canvases'>('creations')
   const [directorModal, setDirectorModal] = useState<{
     open: boolean
@@ -145,16 +163,11 @@ export function QuickStudio({
     if (typeof window === 'undefined') return false
     return window.localStorage.getItem('canvloom.studio.askFirst') === '1'
   })
-  const toggleAskFirst = () => {
-    setAskFirst((prev) => {
-      const next = !prev
-      window.localStorage.setItem('canvloom.studio.askFirst', next ? '1' : '0')
-      return next
-    })
-  }
   const [creatingCanvas, setCreatingCanvas] = useState(false)
 
   const refInputRef = useRef<HTMLInputElement>(null)
+  const composerRef = useRef<HTMLDivElement>(null)
+  const feedEndRef = useRef<HTMLDivElement>(null)
 
   const assetsQuery = useQuery({
     queryKey: ['assets'],
@@ -165,51 +178,70 @@ export function QuickStudio({
   const activeProvider =
     enabledProviders.find((p) => p.id === providerId) ?? enabledProviders[0]
 
-  const autoMatch = models
-    .filter((m) => m.enabled && m.modality === modality)
-    .sort((a, b) => a.priority - b.priority)[0]
+  const modalityModels = models
+    .filter((m) => m.enabled && m.modality === (modality === 'agent' ? 'text' : modality))
+    .sort((a, b) => a.priority - b.priority)
 
-  // Sync async video task status into the latest studio result card
+  const toggleAskFirst = () => {
+    setAskFirst((prev) => {
+      const next = !prev
+      window.localStorage.setItem('canvloom.studio.askFirst', next ? '1' : '0')
+      return next
+    })
+  }
+
+  // Close popovers on outside click or Escape
   useEffect(() => {
-    if (!result?.taskId) return
-    const matched = tasks.find((tk) => tk.id === result.taskId)
-    if (!matched) return
-    if (matched.status === 'succeeded') {
-      setResult((prev) =>
-        prev && prev.taskId === matched.id
-          ? {
-              ...prev,
-              status: 'done',
-              progress: 100,
-              assetId: matched.outputAssetId,
-              assetUrl: matched.outputAssetUrl,
-            }
-          : prev,
-      )
-    } else if (matched.status === 'failed' || matched.status === 'canceled') {
-      setResult((prev) =>
-        prev && prev.taskId === matched.id
-          ? {
-              ...prev,
-              status: 'error',
-              error: matched.errorMessage || matched.status,
-            }
-          : prev,
-      )
-    } else {
-      setResult((prev) =>
-        prev && prev.taskId === matched.id
-          ? {
-              ...prev,
-              status: 'polling',
-              progress: matched.progress,
-            }
-          : prev,
-      )
+    if (!openPopover) return
+    const handleDown = (e: MouseEvent) => {
+      if (composerRef.current && !composerRef.current.contains(e.target as Node)) {
+        setOpenPopover(null)
+      }
     }
-  }, [tasks, result?.taskId])
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenPopover(null)
+    }
+    window.addEventListener('mousedown', handleDown)
+    window.addEventListener('keydown', handleKey)
+    return () => {
+      window.removeEventListener('mousedown', handleDown)
+      window.removeEventListener('keydown', handleKey)
+    }
+  }, [openPopover])
 
-  // Allow Ctrl+V pasting a screenshot directly as Reference Image in Quick Studio
+  // Sync async video tasks into feed turns
+  useEffect(() => {
+    setFeed((prev) =>
+      prev.map((turn) => {
+        if (!turn.taskId) return turn
+        const matched = tasks.find((tk) => tk.id === turn.taskId)
+        if (!matched) return turn
+        if (matched.status === 'succeeded') {
+          return {
+            ...turn,
+            status: 'done',
+            progress: 100,
+            assetId: matched.outputAssetId,
+            assetUrl: matched.outputAssetUrl,
+          }
+        }
+        if (matched.status === 'failed' || matched.status === 'canceled') {
+          return {
+            ...turn,
+            status: 'error',
+            error: matched.errorMessage || matched.status,
+          }
+        }
+        return {
+          ...turn,
+          status: 'polling',
+          progress: matched.progress,
+        }
+      }),
+    )
+  }, [tasks])
+
+  // Ctrl+V clipboard image paste into multi-reference tray
   useEffect(() => {
     const handlePaste = async (e: ClipboardEvent) => {
       if (modality === 'audio') return
@@ -220,88 +252,142 @@ export function QuickStudio({
           const file = item.getAsFile()
           if (!file) continue
           e.preventDefault()
-          setRefUploading(true)
-          try {
-            const uploaded = await uploadAsset(file)
-            setRefAsset(uploaded)
-            void queryClient.invalidateQueries({ queryKey: ['assets'] })
-          } finally {
-            setRefUploading(false)
-          }
+          await handleUploadRefs([file])
           break
         }
       }
     }
     window.addEventListener('paste', handlePaste)
     return () => window.removeEventListener('paste', handlePaste)
-  }, [modality, queryClient])
+  }, [modality, refAssets.length])
 
-  const handleUploadRef = async (file: File) => {
-    if (!file.type.startsWith('image/')) return
+  const handleUploadRefs = async (files: File[]) => {
+    const remaining = 12 - refAssets.length
+    if (remaining <= 0) return
+    const allowed = files
+      .filter((f) =>
+        modality === 'video'
+          ? f.type.startsWith('image/') ||
+            f.type.startsWith('video/') ||
+            f.type.startsWith('audio/')
+          : f.type.startsWith('image/'),
+      )
+      .slice(0, remaining)
+    if (allowed.length === 0) return
+
     setRefUploading(true)
     try {
-      const uploaded = await uploadAsset(file)
-      setRefAsset(uploaded)
+      const uploaded: AssetItem[] = []
+      for (const f of allowed) {
+        const asset = await uploadAsset(f)
+        uploaded.push(asset)
+      }
+      setRefAssets((prev) => [...prev, ...uploaded].slice(0, 12))
       void queryClient.invalidateQueries({ queryKey: ['assets'] })
     } finally {
       setRefUploading(false)
     }
   }
 
-  const isBusy =
-    result?.status === 'running' ||
-    result?.status === 'streaming' ||
-    result?.status === 'polling'
+  // Compute human-readable @tag for each attached reference asset (@图片1, @视频1, @音频1)
+  const taggedRefs = (() => {
+    let imgIdx = 0
+    let vidIdx = 0
+    let audIdx = 0
+    return refAssets.map((a) => {
+      if (a.mimeType.startsWith('video/')) {
+        vidIdx += 1
+        return { asset: a, tag: `@${t('studio.refVidPrefix')}${vidIdx}`, kind: 'video' as const }
+      }
+      if (a.mimeType.startsWith('audio/')) {
+        audIdx += 1
+        return { asset: a, tag: `@${t('studio.refAudPrefix')}${audIdx}`, kind: 'audio' as const }
+      }
+      imgIdx += 1
+      return { asset: a, tag: `@${t('studio.refImgPrefix')}${imgIdx}`, kind: 'image' as const }
+    })
+  })()
+
+  const isBusy = feed.some(
+    (turn) =>
+      turn.status === 'running' ||
+      turn.status === 'streaming' ||
+      turn.status === 'polling',
+  )
+
+  const appendTurn = (turn: StudioTurn) => {
+    setFeed((prev) => [...prev, turn])
+    window.requestAnimationFrame(() => {
+      feedEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    })
+  }
+
+  const updateTurn = (id: string, patch: Partial<StudioTurn>) => {
+    setFeed((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x)))
+  }
 
   const handleDemoRun = async () => {
     if (isBusy) return
+    setOpenPopover(null)
+    if (modality === 'agent') {
+      onOpenAgent(prompt.trim() || t('studio.chipProductPrompt'), refAssets[0] ?? null)
+      return
+    }
+
     const sleep = (ms: number) =>
       new Promise<void>((resolve) => window.setTimeout(resolve, ms))
     const trimmed = prompt.trim() || t('studio.chipProductPrompt')
     const id = `studio-demo-${Date.now()}`
+    const snapshotRefs = [...refAssets]
 
     if (modality === 'text') {
       const full = buildDemoTextOutput(t('studio.modeText'), trimmed)
-      setResult({
+      appendTurn({
         id,
         modality: 'text',
         prompt: trimmed,
         model: 'demo-llm',
         status: 'streaming',
         text: '',
-        refAsset,
+        refAssets: snapshotRefs,
       })
       let acc = ''
       for (let i = 0; i < full.length; i += 6) {
         acc += full.slice(i, i + 6)
-        setResult((prev) => (prev?.id === id ? { ...prev, text: acc } : prev))
-        await sleep(24)
+        updateTurn(id, { text: acc })
+        await sleep(22)
       }
-      setResult((prev) =>
-        prev?.id === id ? { ...prev, text: full, status: 'done' } : prev,
-      )
+      updateTurn(id, { text: full, status: 'done' })
       return
     }
 
     if (modality === 'image') {
-      setResult({
+      appendTurn({
         id,
         modality: 'image',
         prompt: trimmed,
         model: 'demo-image',
         status: 'running',
-        refAsset,
+        refAssets: snapshotRefs,
       })
-      await sleep(750)
-      const url = buildDemoImageDataUrl(t('studio.modeImage'), trimmed)
-      setResult((prev) =>
-        prev?.id === id ? { ...prev, status: 'done', assetUrl: url } : prev,
-      )
+      await sleep(700)
+      const count = Math.max(1, Math.min(4, imageCount))
+      const imgs = Array.from({ length: count }, (_, idx) => ({
+        url: buildDemoImageDataUrl(
+          count > 1 ? `${t('studio.modeImage')} #${idx + 1}` : t('studio.modeImage'),
+          trimmed,
+        ),
+      }))
+      updateTurn(id, {
+        status: 'done',
+        assetUrl: imgs[0].url,
+        images: imgs,
+      })
       return
     }
 
     if (modality === 'audio') {
-      setResult({
+      appendTurn({
         id,
         modality: 'audio',
         prompt: trimmed,
@@ -310,39 +396,40 @@ export function QuickStudio({
         status: 'running',
       })
       await sleep(600)
-      const url = buildDemoAudioBlobUrl()
-      setResult((prev) =>
-        prev?.id === id ? { ...prev, status: 'done', assetUrl: url } : prev,
-      )
+      updateTurn(id, { status: 'done', assetUrl: buildDemoAudioBlobUrl() })
       return
     }
 
-    // Video demo simulation
-    setResult({
+    // Video demo
+    appendTurn({
       id,
       modality: 'video',
       prompt: trimmed,
       model: 'demo-video',
       status: 'polling',
       progress: 12,
-      refAsset,
+      refAssets: snapshotRefs,
     })
-    for (const pct of [36, 68, 92, 100]) {
-      await sleep(320)
-      setResult((prev) =>
-        prev?.id === id ? { ...prev, progress: pct } : prev,
-      )
+    for (const pct of [38, 72, 95, 100]) {
+      await sleep(300)
+      updateTurn(id, { progress: pct })
     }
-    const posterUrl = buildDemoImageDataUrl(t('studio.modeVideo'), trimmed)
-    setResult((prev) =>
-      prev?.id === id ? { ...prev, status: 'done', assetUrl: posterUrl } : prev,
-    )
+    updateTurn(id, {
+      status: 'done',
+      assetUrl: buildDemoImageDataUrl(t('studio.modeVideo'), trimmed),
+    })
   }
 
   const handleGenerate = async (overridePrompt?: string, bypassAskFirst = false) => {
     if (isBusy) return
+    setOpenPopover(null)
     const trimmed = (overridePrompt ?? prompt).trim()
     if (!trimmed) return
+
+    if (modality === 'agent') {
+      onOpenAgent(trimmed, refAssets[0] ?? null)
+      return
+    }
 
     if (
       askFirst &&
@@ -353,8 +440,6 @@ export function QuickStudio({
       return
     }
 
-    // If user hasn't configured any provider yet and isn't using AUTO with a registered model,
-    // gracefully run the zero-key demo preview so they get instant feedback rather than a dead wall.
     if (routeMode === 'manual' && !activeProvider) {
       void handleDemoRun()
       return
@@ -364,7 +449,10 @@ export function QuickStudio({
     if (!activeProjectId) return
 
     const id = `studio-${modality}-${Date.now()}`
-    const inputAssetIds = refAsset ? [refAsset.id] : []
+    const snapshotRefs = [...refAssets]
+    const imageRefIds = snapshotRefs
+      .filter((a) => a.mimeType.startsWith('image/'))
+      .map((a) => a.id)
 
     if (modality === 'text') {
       const channel = activeProvider?.channels.find(
@@ -375,15 +463,15 @@ export function QuickStudio({
             ch.protocolType === 'gemini.generate') &&
           ch.enabled,
       )
-      setResult({
+      appendTurn({
         id,
         modality: 'text',
         prompt: trimmed,
-        model: modelId.trim() || autoMatch?.providerModelId || '',
+        model: modelId.trim() || modalityModels[0]?.providerModelId || '',
         providerId: activeProvider?.id,
         status: 'streaming',
         text: '',
-        refAsset,
+        refAssets: snapshotRefs,
       })
       let acc = ''
       try {
@@ -395,32 +483,20 @@ export function QuickStudio({
           channelId: channel?.id,
           model: modelId.trim(),
           prompt: trimmed,
-          inputAssetIds,
+          inputAssetIds: imageRefIds,
           onDelta: (delta) => {
             acc += delta
-            setResult((prev) =>
-              prev?.id === id ? { ...prev, text: acc, status: 'streaming' } : prev,
-            )
+            updateTurn(id, { text: acc, status: 'streaming' })
           },
           onDone: (payload) => {
-            setResult((prev) =>
-              prev?.id === id
-                ? { ...prev, text: payload.text || acc, status: 'done' }
-                : prev,
-            )
+            updateTurn(id, { text: payload.text || acc, status: 'done' })
           },
           onError: (message) => {
-            setResult((prev) =>
-              prev?.id === id ? { ...prev, status: 'error', error: message } : prev,
-            )
+            updateTurn(id, { status: 'error', error: message })
           },
         })
       } catch (err) {
-        setResult((prev) =>
-          prev?.id === id
-            ? { ...prev, status: 'error', error: (err as Error).message }
-            : prev,
-        )
+        updateTurn(id, { status: 'error', error: (err as Error).message })
       }
       return
     }
@@ -432,14 +508,16 @@ export function QuickStudio({
             ch.protocolType === 'fal.queue') &&
           ch.enabled,
       )
-      setResult({
+      const matchedSize =
+        ASPECT_RATIOS.find((r) => r.value === aspectRatio)?.sizeForImage ?? ''
+      appendTurn({
         id,
         modality: 'image',
         prompt: trimmed,
-        model: modelId.trim() || autoMatch?.providerModelId || '',
+        model: modelId.trim() || modalityModels[0]?.providerModelId || '',
         providerId: activeProvider?.id,
         status: 'running',
-        refAsset,
+        refAssets: snapshotRefs,
       })
       try {
         const res = await runImageNodeApi({
@@ -450,26 +528,22 @@ export function QuickStudio({
           channelId: channel?.id,
           model: modelId.trim(),
           prompt: trimmed,
-          size: imageSize || undefined,
-          inputAssetIds,
+          size: matchedSize || undefined,
+          quality: imageQuality || undefined,
+          count: imageCount,
+          background: imageBg !== 'auto' ? imageBg : undefined,
+          inputAssetIds: imageRefIds,
         })
-        setResult((prev) =>
-          prev?.id === id
-            ? {
-                ...prev,
-                status: 'done',
-                assetId: res.asset.id,
-                assetUrl: res.asset.url,
-              }
-            : prev,
-        )
+        const allAssets = res.assets && res.assets.length > 0 ? res.assets : [res.asset]
+        updateTurn(id, {
+          status: 'done',
+          assetId: res.asset.id,
+          assetUrl: res.asset.url,
+          images: allAssets.map((a) => ({ id: a.id, url: a.url })),
+        })
         void queryClient.invalidateQueries({ queryKey: ['assets'] })
       } catch (err) {
-        setResult((prev) =>
-          prev?.id === id
-            ? { ...prev, status: 'error', error: (err as Error).message }
-            : prev,
-        )
+        updateTurn(id, { status: 'error', error: (err as Error).message })
       }
       return
     }
@@ -478,11 +552,11 @@ export function QuickStudio({
       const channel = activeProvider?.channels.find(
         (ch) => ch.protocolType === 'openai.audio.speech' && ch.enabled,
       )
-      setResult({
+      appendTurn({
         id,
         modality: 'audio',
         prompt: trimmed,
-        model: modelId.trim() || autoMatch?.providerModelId || '',
+        model: modelId.trim() || modalityModels[0]?.providerModelId || '',
         providerId: activeProvider?.id,
         voice: audioVoice,
         status: 'running',
@@ -499,43 +573,34 @@ export function QuickStudio({
           voice: audioVoice || 'alloy',
           responseFormat: 'mp3',
         })
-        setResult((prev) =>
-          prev?.id === id
-            ? {
-                ...prev,
-                status: 'done',
-                assetId: res.asset.id,
-                assetUrl: res.asset.url,
-              }
-            : prev,
-        )
+        updateTurn(id, {
+          status: 'done',
+          assetId: res.asset.id,
+          assetUrl: res.asset.url,
+        })
         void queryClient.invalidateQueries({ queryKey: ['assets'] })
       } catch (err) {
-        setResult((prev) =>
-          prev?.id === id
-            ? { ...prev, status: 'error', error: (err as Error).message }
-            : prev,
-        )
+        updateTurn(id, { status: 'error', error: (err as Error).message })
       }
       return
     }
 
-    // Video async submission
+    // Video async submission with progressive multi-ref support (up to 12 assets)
     const channel = activeProvider?.channels.find(
       (ch) =>
         (ch.protocolType === 'openai.videos' ||
           ch.protocolType === 'fal.queue') &&
         ch.enabled,
     )
-    setResult({
+    appendTurn({
       id,
       modality: 'video',
       prompt: trimmed,
-      model: modelId.trim() || autoMatch?.providerModelId || '',
+      model: modelId.trim() || modalityModels[0]?.providerModelId || '',
       providerId: activeProvider?.id,
       status: 'polling',
       progress: 5,
-      refAsset,
+      refAssets: snapshotRefs,
     })
     try {
       const task = await submitVideoNodeApi({
@@ -546,105 +611,464 @@ export function QuickStudio({
         channelId: channel?.id,
         model: modelId.trim(),
         prompt: trimmed,
-        aspectRatio: videoRatio || undefined,
-        durationSec: Number(videoDuration) || undefined,
-        inputAssetId: refAsset?.id,
+        aspectRatio: aspectRatio || undefined,
+        durationSec: videoDuration || undefined,
+        resolution: videoRes || undefined,
+        inputAssetId: imageRefIds[0],
+        lastFrameAssetId: imageRefIds.length === 2 ? imageRefIds[1] : undefined,
+        referenceAssetIds: snapshotRefs.length > 0 ? snapshotRefs.map((a) => a.id) : undefined,
       })
-      setResult((prev) =>
-        prev?.id === id ? { ...prev, taskId: task.id, progress: task.progress } : prev,
-      )
+      updateTurn(id, { taskId: task.id, progress: task.progress })
       void queryClient.invalidateQueries({ queryKey: ['tasks'] })
     } catch (err) {
-      setResult((prev) =>
-        prev?.id === id
-          ? { ...prev, status: 'error', error: (err as Error).message }
-          : prev,
-      )
+      updateTurn(id, { status: 'error', error: (err as Error).message })
     }
   }
 
-  const handleSendResultToCanvas = () => {
-    if (!result) return
+  const handleSendTurnToCanvas = (turn: StudioTurn) => {
+    const firstRef = turn.refAssets?.find((a) => a.mimeType.startsWith('image/'))
     importStudioResultToCanvas({
-      modality: result.modality,
-      prompt: result.prompt,
-      model: result.model,
-      providerId: result.providerId,
-      outputText: result.text,
-      assetId: result.assetId,
-      assetUrl: result.assetUrl,
-      voice: result.voice,
-      refAsset: result.refAsset
+      modality: turn.modality,
+      prompt: turn.prompt,
+      model: turn.model,
+      providerId: turn.providerId,
+      outputText: turn.text,
+      assetId: turn.assetId,
+      assetUrl: turn.assetUrl,
+      voice: turn.voice,
+      refAsset: firstRef
         ? {
-            id: result.refAsset.id,
-            url: result.refAsset.url,
-            fileName: result.refAsset.fileName,
-            mimeType: result.refAsset.mimeType,
+            id: firstRef.id,
+            url: firstRef.url,
+            fileName: firstRef.fileName,
+            mimeType: firstRef.mimeType,
           }
         : null,
     })
     onGoCanvas()
   }
 
-  const chips: {
-    label: string
-    modality: StudioModality
-    prompt: string
-  }[] = [
-    {
-      label: t('studio.chipProduct'),
-      modality: 'image',
-      prompt: t('studio.chipProductPrompt'),
-    },
-    {
-      label: t('studio.chipImg2Video'),
-      modality: 'video',
-      prompt: t('studio.chipImg2VideoPrompt'),
-    },
-    {
-      label: t('studio.chipPoster'),
-      modality: 'image',
-      prompt: t('studio.chipPosterPrompt'),
-    },
-    {
-      label: t('studio.chipVoiceover'),
-      modality: 'audio',
-      prompt: t('studio.chipVoiceoverPrompt'),
-    },
-    {
-      label: t('studio.chipVision'),
-      modality: 'text',
-      prompt: t('studio.chipVisionPrompt'),
-    },
-  ]
+  const modeMeta: Record<
+    StudioModality,
+    { label: string; icon: typeof ImageIcon; color: string }
+  > = {
+    agent: { label: t('studio.modeAgent'), icon: Wand2, color: 'text-[var(--cv-accent)]' },
+    image: { label: t('studio.modeImage'), icon: ImageIcon, color: 'text-sky-500' },
+    video: { label: t('studio.modeVideo'), icon: Film, color: 'text-violet-500' },
+    text: { label: t('studio.modeText'), icon: Type, color: 'text-emerald-500' },
+    audio: { label: t('studio.modeAudio'), icon: Mic, color: 'text-amber-500' },
+  }
 
+  const ActiveModeIcon = modeMeta[modality].icon
   const placeholderForModality =
+    modality === 'agent'
+      ? t('studio.placeholderAgent')
+      : modality === 'image'
+        ? t('studio.placeholderImage')
+        : modality === 'video'
+          ? t('studio.placeholderVideo')
+          : modality === 'text'
+            ? t('studio.placeholderText')
+            : t('studio.placeholderAudio')
+
+  const modelPillLabel =
+    routeMode === 'auto'
+      ? t('route.auto')
+      : modelId.trim() ||
+        modalityModels[0]?.providerModelId ||
+        activeProvider?.name ||
+        t('node.noModel')
+
+  const ratioPillLabel =
     modality === 'image'
-      ? t('studio.placeholderImage')
-      : modality === 'video'
-        ? t('studio.placeholderVideo')
-        : modality === 'text'
-          ? t('studio.placeholderText')
-          : t('studio.placeholderAudio')
+      ? `${aspectRatio || t('studio.ratioSmart')} · ${IMAGE_QUALITIES.find((q) => q.value === imageQuality)?.label ?? '1K'}`
+      : `${aspectRatio || t('studio.ratioSmart')} · ${videoRes} · ${videoDuration}s`
+
+  const bgPillLabel =
+    imageBg === 'transparent'
+      ? t('studio.bgTransparent')
+      : imageBg === 'opaque'
+        ? t('studio.bgOpaque')
+        : t('studio.bgAuto')
 
   const recentAssets = (assetsQuery.data ?? []).slice(0, 12)
 
-  return (
-    <div className="flex-1 overflow-y-auto bg-[var(--cv-canvas)] px-4 py-8 sm:px-8">
-      <div className="mx-auto max-w-4xl">
-        {/* Hero Greeting */}
-        <div className="mb-6 text-center">
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--cv-text)] sm:text-3xl">
-            {t('studio.greeting')}
-          </h1>
-          <p className="mt-2 text-xs text-[var(--cv-text-muted)] sm:text-sm">
-            {t('studio.subtitle')}
-          </p>
-        </div>
+  const inspirationCards = [
+    {
+      title: t('studio.chipProduct'),
+      desc: t('studio.chipProductPrompt'),
+      modality: 'image' as StudioModality,
+      gradient: 'from-amber-500/20 via-orange-500/10 to-teal-500/20',
+    },
+    {
+      title: t('studio.chipPoster'),
+      desc: t('studio.chipPosterPrompt'),
+      modality: 'image' as StudioModality,
+      gradient: 'from-sky-500/20 via-indigo-500/10 to-violet-500/20',
+    },
+    {
+      title: t('studio.modeAgent'),
+      desc: t('agent.goalPlaceholder'),
+      modality: 'agent' as StudioModality,
+      gradient: 'from-emerald-500/20 via-teal-500/10 to-cyan-500/20',
+    },
+  ]
 
-        {/* Unified Multimodal Composer Card */}
+  return (
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--cv-canvas)]">
+      {/* Scrollable Upper Stage: Hero / Inspiration / Multi-Turn Creation Feed / Gallery */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        <div className="mx-auto max-w-4xl">
+          {feed.length === 0 ? (
+            <>
+              {/* Welcoming Hero */}
+              <div className="mb-6 pt-4 text-center">
+                <h1 className="text-2xl font-semibold tracking-tight text-[var(--cv-text)] sm:text-3xl">
+                  {t('studio.greeting')}
+                </h1>
+                <p className="mt-2 text-xs text-[var(--cv-text-muted)] sm:text-sm">
+                  {t('studio.subtitle')}
+                </p>
+              </div>
+
+              {/* 3 Visual Inspiration Cards (Jimeng-style) */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {inspirationCards.map((card) => (
+                  <button
+                    key={card.title}
+                    type="button"
+                    onClick={() => {
+                      setModality(card.modality)
+                      setPrompt(card.desc)
+                    }}
+                    className={`group flex flex-col justify-between rounded-2xl border border-[var(--cv-border)] bg-gradient-to-br ${card.gradient} p-4 text-left transition hover:border-[var(--cv-accent)]`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--cv-text)]">
+                        {card.title}
+                      </span>
+                      <span className="rounded-full bg-[var(--cv-card)]/85 px-2 py-0.5 text-[10px] font-medium text-[var(--cv-text-secondary)]">
+                        {modeMeta[card.modality].label}
+                      </span>
+                    </div>
+                    <p className="mt-2.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--cv-text-secondary)]">
+                      {card.desc}
+                    </p>
+                  </button>
+                ))}
+              </div>
+
+              {/* Recent Creations & My Canvases Tabs */}
+              <div className="mt-8">
+                <div className="mb-3 flex items-center gap-4 border-b border-[var(--cv-border)] pb-2">
+                  <button
+                    type="button"
+                    onClick={() => setGalleryTab('creations')}
+                    className={`pb-1 text-xs font-semibold transition ${
+                      galleryTab === 'creations'
+                        ? 'border-b-2 border-[var(--cv-accent)] text-[var(--cv-text)]'
+                        : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                    }`}
+                  >
+                    {t('studio.tabCreations')} ({recentAssets.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGalleryTab('canvases')}
+                    className={`pb-1 text-xs font-semibold transition ${
+                      galleryTab === 'canvases'
+                        ? 'border-b-2 border-[var(--cv-accent)] text-[var(--cv-text)]'
+                        : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                    }`}
+                  >
+                    {t('studio.tabCanvases')} ({projects.length})
+                  </button>
+                </div>
+
+                {galleryTab === 'creations' ? (
+                  recentAssets.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-surface)]/50 px-6 py-10 text-center text-xs text-[var(--cv-text-muted)]">
+                      {t('studio.emptyCreations')}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+                      {recentAssets.map((asset) => {
+                        const isImg = asset.mimeType.startsWith('image/')
+                        const isVid = asset.mimeType.startsWith('video/')
+                        return (
+                          <div
+                            key={asset.id}
+                            className="group overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] transition hover:border-[var(--cv-text-muted)]"
+                          >
+                            <div className="relative h-28 bg-[var(--cv-well)]">
+                              {isImg ? (
+                                <img
+                                  src={asset.url}
+                                  alt={asset.fileName}
+                                  onClick={() =>
+                                    openLightbox({
+                                      type: 'image',
+                                      url: asset.url,
+                                      title: asset.fileName,
+                                      fileName: asset.fileName,
+                                    })
+                                  }
+                                  className="h-full w-full cursor-zoom-in object-cover"
+                                  loading="lazy"
+                                />
+                              ) : isVid ? (
+                                <video
+                                  src={asset.url}
+                                  className="h-full w-full object-cover"
+                                  muted
+                                />
+                              ) : (
+                                <div className="flex h-full items-center justify-center p-2">
+                                  <audio controls src={asset.url} className="w-full" />
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  addAssetNode(asset)
+                                  onGoCanvas()
+                                }}
+                                className="absolute bottom-1.5 right-1.5 rounded-lg bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white opacity-0 backdrop-blur-sm transition hover:bg-black/85 group-hover:opacity-100"
+                              >
+                                {t('studio.openInCanvas')}
+                              </button>
+                            </div>
+                            <div className="truncate px-2.5 py-1.5 text-[11px] text-[var(--cv-text-secondary)]">
+                              {asset.fileName}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+                    <button
+                      type="button"
+                      disabled={creatingCanvas}
+                      onClick={async () => {
+                        setCreatingCanvas(true)
+                        try {
+                          const created = await createProject(t('projects.defaultName'))
+                          void queryClient.invalidateQueries({ queryKey: ['projects'] })
+                          onSwitchProjectAndOpenCanvas(created)
+                        } finally {
+                          setCreatingCanvas(false)
+                        }
+                      }}
+                      className="flex h-24 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-surface)]/50 text-xs font-medium text-[var(--cv-text-muted)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+                    >
+                      {creatingCanvas ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Plus className="h-4 w-4" />
+                      )}
+                      <span>{t('studio.newCanvas')}</span>
+                    </button>
+
+                    {projects.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const full = await getProject(p.id)
+                            onSwitchProjectAndOpenCanvas(full)
+                          } catch {
+                            onSwitchProjectAndOpenCanvas(p)
+                          }
+                        }}
+                        className="flex h-24 flex-col justify-between rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-3.5 text-left transition hover:border-[var(--cv-accent)]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-semibold text-[var(--cv-text)]">
+                            {p.name}
+                          </span>
+                          <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                        </div>
+                        <div className="text-[10px] text-[var(--cv-text-muted)]">
+                          {(Array.isArray(p.canvas?.nodes) ? p.canvas.nodes.length : 0)}{' '}
+                          {t('projects.nodesCount')} · v{p.canvasVersion}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            /* Multi-Turn Conversational Creation Feed */
+            <div className="space-y-4 pb-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[var(--cv-text-secondary)]">
+                  {t('studio.latestResult')} ({feed.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFeed([])}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>{t('studio.clearFeed')}</span>
+                </button>
+              </div>
+
+              {feed.map((turn) => (
+                <div
+                  key={turn.id}
+                  className="rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-4 shadow-sm"
+                >
+                  <div className="mb-3 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium leading-relaxed text-[var(--cv-text)]">
+                        {turn.prompt}
+                      </p>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="rounded bg-[var(--cv-well)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cv-text-secondary)]">
+                          {modeMeta[turn.modality].label}
+                        </span>
+                        {turn.model && (
+                          <span className="rounded bg-[var(--cv-well)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-text-muted)]">
+                            {turn.model}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSendTurnToCanvas(turn)}
+                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--cv-accent-soft)] px-2.5 text-xs font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
+                    >
+                      <Layers className="h-3.5 w-3.5" />
+                      <span>{t('studio.sendToCanvas')}</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  {turn.status === 'error' ? (
+                    <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
+                      {turn.error}
+                    </p>
+                  ) : turn.modality === 'text' ? (
+                    <div className="whitespace-pre-wrap rounded-xl bg-[var(--cv-well)] p-3.5 text-xs leading-relaxed text-[var(--cv-text)]">
+                      {turn.text || t('node.streaming')}
+                    </div>
+                  ) : turn.modality === 'image' ? (
+                    turn.images && turn.images.length > 0 ? (
+                      <div
+                        className={`grid gap-2.5 ${
+                          turn.images.length === 1
+                            ? 'grid-cols-1'
+                            : 'grid-cols-2'
+                        }`}
+                      >
+                        {turn.images.map((img, i) => (
+                          <div
+                            key={`${turn.id}-img-${i}`}
+                            className="group relative overflow-hidden rounded-xl bg-[var(--cv-well)]"
+                          >
+                            <img
+                              src={img.url}
+                              alt={turn.prompt}
+                              onClick={() =>
+                                openLightbox({
+                                  type: 'image',
+                                  url: img.url,
+                                  title: turn.prompt.slice(0, 48),
+                                  fileName: `image-${i + 1}.png`,
+                                })
+                              }
+                              className="max-h-[360px] w-full cursor-zoom-in object-contain"
+                            />
+                            <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openLightbox({
+                                    type: 'image',
+                                    url: img.url,
+                                    title: turn.prompt.slice(0, 48),
+                                  })
+                                }
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
+                              >
+                                <Maximize2 className="h-3.5 w-3.5" />
+                              </button>
+                              <a
+                                href={img.url}
+                                download={`image-${i + 1}.png`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                              </a>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex h-36 items-center justify-center gap-2 rounded-xl bg-[var(--cv-well)] text-xs text-[var(--cv-text-muted)]">
+                        <Loader2 className="h-4 w-4 animate-spin text-sky-500" />
+                        <span>{t('studio.generating')}</span>
+                      </div>
+                    )
+                  ) : turn.modality === 'audio' ? (
+                    turn.assetUrl ? (
+                      <div className="rounded-xl bg-[var(--cv-well)] p-3">
+                        <audio controls src={turn.assetUrl} className="w-full" />
+                      </div>
+                    ) : (
+                      <div className="flex h-16 items-center justify-center gap-2 rounded-xl bg-[var(--cv-well)] text-xs text-[var(--cv-text-muted)]">
+                        <Loader2 className="h-4 w-4 animate-spin text-amber-500" />
+                        <span>{t('studio.generating')}</span>
+                      </div>
+                    )
+                  ) : turn.status === 'polling' ? (
+                    <div className="flex h-32 flex-col items-center justify-center gap-2 rounded-xl bg-[var(--cv-well)] px-8">
+                      <div className="flex items-center gap-2 text-xs text-violet-500">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>
+                          {t('tasks.status.polling')} {turn.progress ?? 0}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-[var(--cv-border)]">
+                        <div
+                          className="h-full rounded-full bg-violet-500 transition-all"
+                          style={{ width: `${Math.max(8, turn.progress ?? 8)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : turn.assetUrl ? (
+                    <div className="overflow-hidden rounded-xl bg-[var(--cv-well)]">
+                      {turn.assetUrl.startsWith('data:image/') ? (
+                        <img
+                          src={turn.assetUrl}
+                          alt={turn.prompt}
+                          className="max-h-[360px] w-full object-contain"
+                        />
+                      ) : (
+                        <video controls src={turn.assetUrl} className="max-h-[360px] w-full" />
+                      )}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+              <div ref={feedEndRef} />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Sticky Bottom Unified Composer (Jimeng-grade with Upward Popovers + 12-Asset Multi-Ref Tray) */}
+      <div className="shrink-0 border-t border-[var(--cv-border)]/70 bg-[var(--cv-canvas)]/95 px-4 pb-4 pt-3 backdrop-blur-md sm:px-8">
         <div
-          className="rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-4 shadow-lg"
+          ref={composerRef}
+          className="mx-auto max-w-4xl rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-3.5 shadow-xl"
           onDragOver={(e) => {
             if (modality !== 'audio' && e.dataTransfer.types.includes('Files')) {
               e.preventDefault()
@@ -652,67 +1076,89 @@ export function QuickStudio({
           }}
           onDrop={(e) => {
             if (modality === 'audio') return
-            const f = e.dataTransfer.files?.[0]
-            if (f && f.type.startsWith('image/')) {
+            const files = Array.from(e.dataTransfer.files)
+            if (files.length > 0) {
               e.preventDefault()
-              void handleUploadRef(f)
+              void handleUploadRefs(files)
             }
           }}
         >
           <input
             ref={refInputRef}
             type="file"
-            accept="image/*"
+            multiple
+            accept={modality === 'video' ? 'image/*,video/*,audio/*' : 'image/*'}
             className="hidden"
             onChange={(e) => {
-              const f = e.target.files?.[0]
+              const files = Array.from(e.target.files ?? [])
               e.target.value = ''
-              if (f) void handleUploadRef(f)
+              if (files.length > 0) void handleUploadRefs(files)
             }}
           />
 
-          {/* Top Row: Optional Reference Image + Prompt Textarea */}
+          {/* Top Input Row: Multi-Reference Tray + Prompt Textarea */}
           <div className="flex items-start gap-3">
             {modality !== 'audio' && (
-              <div className="shrink-0">
-                {refAsset ? (
-                  <div className="group relative h-20 w-20 overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)]">
-                    <img
-                      src={refAsset.url}
-                      alt={refAsset.fileName}
-                      onClick={() =>
-                        openLightbox({
-                          type: 'image',
-                          url: refAsset.url,
-                          title: refAsset.fileName,
-                          fileName: refAsset.fileName,
-                        })
-                      }
-                      className="h-full w-full cursor-zoom-in object-cover"
-                    />
+              <div className="flex max-w-[260px] shrink-0 items-center gap-1.5 overflow-x-auto pb-0.5">
+                {taggedRefs.map(({ asset, tag, kind }) => (
+                  <div
+                    key={asset.id}
+                    className="group relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)]"
+                  >
+                    {kind === 'image' ? (
+                      <img
+                        src={asset.url}
+                        alt={tag}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : kind === 'video' ? (
+                      <div className="flex h-full items-center justify-center text-violet-500">
+                        <Film className="h-5 w-5" />
+                      </div>
+                    ) : (
+                      <div className="flex h-full items-center justify-center text-amber-500">
+                        <Mic className="h-5 w-5" />
+                      </div>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setRefAsset(null)}
-                      className="absolute right-1 top-1 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-white opacity-0 transition group-hover:opacity-100"
+                      onClick={() =>
+                        setPrompt((p) => (p ? `${p} ${tag}` : tag))
+                      }
+                      title={tag}
+                      className="absolute inset-x-0 bottom-0 bg-black/70 px-1 py-0.5 text-center font-mono text-[9px] text-white hover:bg-teal-600"
                     >
-                      <X className="h-3 w-3" />
+                      {tag}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRefAssets((prev) => prev.filter((x) => x.id !== asset.id))
+                      }
+                      className="absolute right-0.5 top-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition group-hover:opacity-100"
+                    >
+                      <X className="h-2.5 w-2.5" />
                     </button>
                   </div>
-                ) : (
+                ))}
+
+                {refAssets.length < 12 && (
                   <button
                     type="button"
                     disabled={refUploading}
                     onClick={() => refInputRef.current?.click()}
                     title={t('studio.refImageTip')}
-                    className="flex h-20 w-20 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)] transition hover:border-teal-500 hover:text-[var(--cv-text)]"
+                    className="flex h-16 w-16 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)] transition hover:border-teal-500 hover:text-[var(--cv-text)]"
                   >
                     {refUploading ? (
                       <Loader2 className="h-4 w-4 animate-spin text-teal-500" />
                     ) : (
                       <>
                         <ImageUp className="h-4 w-4 opacity-70" />
-                        <span className="text-[10px] font-medium">
-                          {t('studio.refImageAdd')}
+                        <span className="text-[9px] font-medium">
+                          {refAssets.length > 0
+                            ? `${refAssets.length}/12`
+                            : t('studio.refImageAdd')}
                         </span>
                       </>
                     )}
@@ -722,7 +1168,7 @@ export function QuickStudio({
             )}
 
             <textarea
-              rows={3}
+              rows={2}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => {
@@ -732,163 +1178,446 @@ export function QuickStudio({
                 }
               }}
               placeholder={placeholderForModality}
-              className="min-h-[80px] w-full resize-none bg-transparent text-sm leading-relaxed text-[var(--cv-text)] placeholder:text-[var(--cv-text-muted)] outline-none"
+              className="min-h-[64px] w-full resize-none bg-transparent text-sm leading-relaxed text-[var(--cv-text)] placeholder:text-[var(--cv-text-muted)] outline-none"
             />
           </div>
 
-          {/* Bottom Controls Row */}
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cv-border)] pt-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Modality Switcher Pills */}
-              <div className="inline-flex items-center rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-0.5">
-                {(
-                  [
-                    { id: 'image', icon: ImageIcon, label: t('studio.modeImage'), color: 'text-sky-500' },
-                    { id: 'video', icon: Film, label: t('studio.modeVideo'), color: 'text-violet-500' },
-                    { id: 'text', icon: Type, label: t('studio.modeText'), color: 'text-emerald-500' },
-                    { id: 'audio', icon: Mic, label: t('studio.modeAudio'), color: 'text-amber-500' },
-                  ] as const
-                ).map((item) => {
-                  const Icon = item.icon
-                  const active = modality === item.id
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setModality(item.id)}
-                      className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition ${
-                        active
-                          ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
-                          : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
-                      }`}
-                    >
-                      <Icon className={`h-3.5 w-3.5 ${active ? item.color : ''}`} />
-                      <span>{item.label}</span>
-                    </button>
-                  )
-                })}
+          {modality === 'video' && refAssets.length > 1 && (
+            <p className="mt-1.5 text-[10px] text-teal-600 dark:text-teal-400">
+              {t('studio.multiRefHint')}
+            </p>
+          )}
+
+          {/* Bottom Pill Bar with Upward-Opening Popovers */}
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--cv-border)] pt-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* 1. Creation Type Popover */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOpenPopover((p) => (p === 'mode' ? null : 'mode'))
+                  }
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2.5 text-xs font-semibold text-[var(--cv-accent-text)] transition hover:opacity-90"
+                >
+                  <ActiveModeIcon className={`h-3.5 w-3.5 ${modeMeta[modality].color}`} />
+                  <span>{modeMeta[modality].label}</span>
+                  <ChevronDown className="h-3 w-3 opacity-75" />
+                </button>
+
+                {openPopover === 'mode' && (
+                  <div className="absolute bottom-full left-0 z-40 mb-2 w-48 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-1.5 shadow-2xl">
+                    <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--cv-text-muted)]">
+                      {t('studio.modeMenuTitle')}
+                    </div>
+                    {(['agent', 'image', 'video', 'audio', 'text'] as StudioModality[]).map(
+                      (m) => {
+                        const Icon = modeMeta[m].icon
+                        const active = modality === m
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              setModality(m)
+                              setOpenPopover(null)
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition ${
+                              active
+                                ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                : 'text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Icon className={`h-3.5 w-3.5 ${modeMeta[m].color}`} />
+                              <span>{modeMeta[m].label}</span>
+                            </span>
+                            {active && <Check className="h-3.5 w-3.5" />}
+                          </button>
+                        )
+                      },
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Modality-specific Quick Parameter */}
-              {modality === 'image' && (
-                <div className="w-28">
-                  <Select
-                    value={imageSize}
-                    options={IMAGE_SIZES.map((s) => ({
-                      value: s.value,
-                      label: 'labelKey' in s && s.labelKey ? t(s.labelKey) : s.label,
-                    }))}
-                    onChange={setImageSize}
-                  />
-                </div>
-              )}
+              {/* 2. Model / Route Selector Popover */}
+              {modality !== 'agent' && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenPopover((p) => (p === 'model' ? null : 'model'))
+                    }
+                    className="inline-flex h-8 max-w-[160px] items-center gap-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                  >
+                    <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--cv-text-muted)]" />
+                    <span className="truncate font-mono text-[11px]">{modelPillLabel}</span>
+                  </button>
 
-              {modality === 'video' && (
-                <>
-                  <div className="w-28">
-                    <Select
-                      value={videoRatio}
-                      options={VIDEO_RATIOS.map((r) => ({
-                        value: r.value,
-                        label: t(r.labelKey),
-                      }))}
-                      onChange={setVideoRatio}
-                    />
-                  </div>
-                  <div className="w-24">
-                    <Select
-                      value={videoDuration}
-                      options={VIDEO_DURATIONS.map((d) => ({
-                        value: d.value,
-                        label: 'labelKey' in d && d.labelKey ? t(d.labelKey) : d.label,
-                      }))}
-                      onChange={setVideoDuration}
-                    />
-                  </div>
-                </>
-              )}
+                  {openPopover === 'model' && (
+                    <div className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 shadow-2xl">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[var(--cv-text)]">
+                          {t('studio.modelMenuTitle')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenPopover(null)
+                            onOpenProviders()
+                          }}
+                          className="text-[10px] font-medium text-[var(--cv-accent-text)] hover:underline"
+                        >
+                          {t('inspector.manage')}
+                        </button>
+                      </div>
 
-              {modality === 'audio' && (
-                <div className="w-32">
-                  <Select
-                    value={audioVoice}
-                    options={AUDIO_VOICES.map((v) => ({
-                      value: v.value,
-                      label: t(v.labelKey),
-                      description: v.value,
-                    }))}
-                    onChange={setAudioVoice}
-                  />
-                </div>
-              )}
+                      <div className="mb-2 grid grid-cols-2 gap-1 rounded-lg bg-[var(--cv-well)] p-0.5">
+                        {(['manual', 'auto'] as RouteMode[]).map((rm) => (
+                          <button
+                            key={rm}
+                            type="button"
+                            onClick={() => setRouteMode(rm)}
+                            className={`rounded-md py-1 text-[11px] font-medium transition ${
+                              routeMode === rm
+                                ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
+                                : 'text-[var(--cv-text-muted)]'
+                            }`}
+                          >
+                            {rm === 'auto' ? t('route.auto') : t('route.manual')}
+                          </button>
+                        ))}
+                      </div>
 
-              {/* Provider & Model compact controls when providers exist */}
-              {enabledProviders.length > 0 && (
-                <>
-                  <div className="w-32">
-                    <Select
-                      value={routeMode === 'auto' ? '__auto__' : (activeProvider?.id ?? '')}
-                      options={[
-                        { value: '__auto__', label: t('route.auto') },
-                        ...enabledProviders.map((p) => ({
-                          value: p.id,
-                          label: p.name,
-                        })),
-                      ]}
-                      onChange={(val) => {
-                        if (val === '__auto__') {
-                          setRouteMode('auto')
-                        } else {
-                          setRouteMode('manual')
-                          setProviderId(val)
-                        }
-                      }}
-                    />
-                  </div>
-                  {routeMode === 'manual' && (
-                    <input
-                      type="text"
-                      value={modelId}
-                      onChange={(e) => setModelId(e.target.value)}
-                      placeholder={t('inspector.modelPlaceholder')}
-                      className="h-9 w-36 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-                    />
+                      {routeMode === 'manual' ? (
+                        <div className="space-y-2">
+                          {enabledProviders.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {enabledProviders.map((p) => (
+                                <button
+                                  key={p.id}
+                                  type="button"
+                                  onClick={() => setProviderId(p.id)}
+                                  className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
+                                    activeProvider?.id === p.id
+                                      ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                      : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)]'
+                                  }`}
+                                >
+                                  {p.name}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <input
+                            type="text"
+                            value={modelId}
+                            onChange={(e) => setModelId(e.target.value)}
+                            placeholder={t('inspector.modelPlaceholder')}
+                            className="h-8 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                          />
+                        </div>
+                      ) : (
+                        <div className="space-y-1">
+                          {modalityModels.length > 0 ? (
+                            modalityModels.slice(0, 5).map((m) => (
+                              <div
+                                key={m.id}
+                                className="flex items-center justify-between rounded-lg bg-[var(--cv-well)] px-2.5 py-1.5 text-[11px]"
+                              >
+                                <span className="truncate font-mono text-[var(--cv-text)]">
+                                  {m.providerModelId}
+                                </span>
+                                <span className="rounded bg-[var(--cv-accent-soft)] px-1 font-mono text-[10px] text-[var(--cv-accent-text)]">
+                                  P{m.priority}
+                                </span>
+                              </div>
+                            ))
+                          ) : (
+                            <p className="text-[11px] text-[var(--cv-text-muted)]">
+                              {t('route.autoEmpty')}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
-                </>
+                </div>
+              )}
+
+              {/* 3. Visual Aspect Ratio & Resolution Popover (Image & Video) */}
+              {(modality === 'image' || modality === 'video') && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenPopover((p) => (p === 'ratio' ? null : 'ratio'))
+                    }
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                  >
+                    <Ratio className="h-3.5 w-3.5 text-[var(--cv-text-muted)]" />
+                    <span>{ratioPillLabel}</span>
+                  </button>
+
+                  {openPopover === 'ratio' && (
+                    <div className="absolute bottom-full left-0 z-40 mb-2 w-80 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-3.5 shadow-2xl">
+                      <div className="mb-2 text-[11px] font-semibold text-[var(--cv-text-muted)]">
+                        {t('studio.ratioMenuTitle')}
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {ASPECT_RATIOS.map((r) => {
+                          const active = aspectRatio === r.value
+                          return (
+                            <button
+                              key={r.value || 'smart'}
+                              type="button"
+                              onClick={() => setAspectRatio(r.value)}
+                              className={`flex flex-col items-center justify-center gap-1 rounded-lg border py-2 text-[10px] font-medium transition ${
+                                active
+                                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                  : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:border-[var(--cv-text-muted)]'
+                              }`}
+                            >
+                              <span
+                                className={`border ${r.boxClass} ${
+                                  active
+                                    ? 'border-[var(--cv-accent)]'
+                                    : 'border-[var(--cv-text-muted)]'
+                                }`}
+                              />
+                              <span>
+                                {r.value === '' ? t('studio.ratioSmart') : r.label}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      <div className="mt-3 text-[11px] font-semibold text-[var(--cv-text-muted)]">
+                        {t('studio.resMenuTitle')}
+                      </div>
+                      {modality === 'image' ? (
+                        <div className="mt-1.5 grid grid-cols-3 gap-1.5">
+                          {IMAGE_QUALITIES.map((q) => (
+                            <button
+                              key={q.label}
+                              type="button"
+                              onClick={() => setImageQuality(q.value)}
+                              className={`h-8 rounded-lg border text-xs font-medium transition ${
+                                imageQuality === q.value
+                                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                  : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)]'
+                              }`}
+                            >
+                              {q.label}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="mt-1.5 space-y-2">
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {VIDEO_RESOLUTIONS.map((res) => (
+                              <button
+                                key={res}
+                                type="button"
+                                onClick={() => setVideoRes(res)}
+                                className={`h-8 rounded-lg border text-xs font-medium uppercase transition ${
+                                  videoRes === res
+                                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                    : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)]'
+                                }`}
+                              >
+                                {res}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {VIDEO_DURATIONS.map((d) => (
+                              <button
+                                key={d}
+                                type="button"
+                                onClick={() => setVideoDuration(d)}
+                                className={`h-8 rounded-lg border text-xs font-medium transition ${
+                                  videoDuration === d
+                                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                    : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)]'
+                                }`}
+                              >
+                                {d}s
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 4. Batch Image Count Popover (1 / 2 / 4) */}
+              {modality === 'image' && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenPopover((p) => (p === 'count' ? null : 'count'))
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                  >
+                    <Grid2x2 className="h-3.5 w-3.5 text-[var(--cv-text-muted)]" />
+                    <span>
+                      {imageCount}
+                      {t('studio.countUnit')}
+                    </span>
+                  </button>
+
+                  {openPopover === 'count' && (
+                    <div className="absolute bottom-full left-0 z-40 mb-2 w-44 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2.5 shadow-2xl">
+                      <div className="mb-1.5 text-[10px] font-semibold text-[var(--cv-text-muted)]">
+                        {t('studio.countMenuTitle')}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {[1, 2, 4].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            onClick={() => {
+                              setImageCount(n)
+                              setOpenPopover(null)
+                            }}
+                            className={`h-8 rounded-lg text-xs font-semibold transition ${
+                              imageCount === n
+                                ? 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)]'
+                                : 'bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 5. Background Popover (Auto / Opaque / Transparent) */}
+              {modality === 'image' && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenPopover((p) => (p === 'bg' ? null : 'bg'))
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                  >
+                    <span>{bgPillLabel}</span>
+                  </button>
+
+                  {openPopover === 'bg' && (
+                    <div className="absolute bottom-full left-0 z-40 mb-2 w-60 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2.5 shadow-2xl">
+                      <div className="mb-1.5 text-[10px] font-semibold text-[var(--cv-text-muted)]">
+                        {t('studio.bgMenuTitle')}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(
+                          [
+                            { id: 'auto', label: t('studio.bgAuto') },
+                            { id: 'opaque', label: t('studio.bgOpaque') },
+                            { id: 'transparent', label: t('studio.bgTransparent') },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setImageBg(opt.id)
+                              setOpenPopover(null)
+                            }}
+                            className={`h-8 rounded-lg px-1.5 text-[11px] font-medium transition ${
+                              imageBg === opt.id
+                                ? 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)]'
+                                : 'bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* 6. Voice Popover (Audio) */}
+              {modality === 'audio' && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setOpenPopover((p) => (p === 'voice' ? null : 'voice'))
+                    }
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
+                  >
+                    <Mic className="h-3.5 w-3.5 text-amber-500" />
+                    <span>
+                      {AUDIO_VOICES.find((v) => v.value === audioVoice)
+                        ? t(AUDIO_VOICES.find((v) => v.value === audioVoice)!.labelKey)
+                        : audioVoice}
+                    </span>
+                  </button>
+
+                  {openPopover === 'voice' && (
+                    <div className="absolute bottom-full left-0 z-40 mb-2 w-56 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2 shadow-2xl">
+                      <div className="space-y-0.5">
+                        {AUDIO_VOICES.map((v) => (
+                          <button
+                            key={v.value}
+                            type="button"
+                            onClick={() => {
+                              setAudioVoice(v.value)
+                              setOpenPopover(null)
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition ${
+                              audioVoice === v.value
+                                ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                : 'text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                            }`}
+                          >
+                            <span>{t(v.labelKey)}</span>
+                            <span className="font-mono text-[10px] opacity-60">
+                              {v.value}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
-            {/* Right Actions: AI Clarify + Ask-First Toggle + Demo / Submit */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* Right Actions: Ask-First Toggle + Demo Try + Submit */}
+            <div className="flex items-center gap-1.5">
               {(modality === 'image' || modality === 'video') && (
-                <>
-                  <button
-                    type="button"
-                    onClick={toggleAskFirst}
-                    title={t('studio.askFirstTitle')}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
-                      askFirst
-                        ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                        : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]'
+                <button
+                  type="button"
+                  onClick={toggleAskFirst}
+                  title={t('studio.askFirstTitle')}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
+                    askFirst
+                      ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                      : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]'
+                  }`}
+                >
+                  <MessageSquareText className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">{t('studio.askFirst')}</span>
+                  <span
+                    className={`inline-block h-2 w-2 rounded-full ${
+                      askFirst ? 'bg-[var(--cv-accent)]' : 'bg-[var(--cv-border)]'
                     }`}
-                  >
-                    <MessageSquareText className="h-3.5 w-3.5" />
-                    <span>{t('studio.askFirst')}</span>
-                    <span
-                      className={`inline-block h-2 w-2 rounded-full ${
-                        askFirst ? 'bg-[var(--cv-accent)]' : 'bg-[var(--cv-border)]'
-                      }`}
-                    />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDirectorModal({ open: true, tab: 'clarify' })}
-                    className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
-                    <span className="hidden sm:inline">{t('director.btnClarify')}</span>
-                  </button>
-                </>
+                  />
+                </button>
               )}
 
               <button
@@ -898,7 +1627,7 @@ export function QuickStudio({
                 className="inline-flex h-8 items-center gap-1 rounded-xl border border-teal-500/35 bg-teal-500/10 px-2.5 text-xs font-medium text-teal-600 transition hover:bg-teal-500/20 disabled:opacity-40 dark:text-teal-400"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{t('studio.demoTry')}</span>
+                <span className="hidden sm:inline">{t('studio.demoTry')}</span>
               </button>
 
               <button
@@ -916,331 +1645,6 @@ export function QuickStudio({
               </button>
             </div>
           </div>
-
-          {/* Gentle hint when no API Key is configured yet */}
-          {enabledProviders.length === 0 && (
-            <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--cv-text-muted)]">
-              <span>{t('studio.noProviderHint')}</span>
-              <button
-                type="button"
-                onClick={onOpenProviders}
-                className="font-medium text-[var(--cv-accent-text)] underline underline-offset-2 hover:opacity-80"
-              >
-                {t('studio.setupProvider')}
-              </button>
-              <span>{t('studio.or')}</span>
-              <button
-                type="button"
-                onClick={() => void handleDemoRun()}
-                className="font-medium text-teal-600 underline underline-offset-2 hover:opacity-80 dark:text-teal-400"
-              >
-                {t('studio.demoTry')}
-              </button>
-            </div>
-          )}
-        </div>
-
-        {/* Quick Scene Chips + Prompt-to-Canvas Agent Entry */}
-        <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-          <button
-            type="button"
-            onClick={() => onOpenAgent(prompt.trim(), refAsset)}
-            className="rounded-full border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--cv-accent-text)] transition hover:opacity-85"
-          >
-            {t('agent.studioBannerBtn')}
-          </button>
-          {chips.map((chip) => (
-            <button
-              key={chip.label}
-              type="button"
-              onClick={() => {
-                setModality(chip.modality)
-                setPrompt(chip.prompt)
-              }}
-              className="rounded-full border border-[var(--cv-border)] bg-[var(--cv-surface)] px-3 py-1 text-xs text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
-            >
-              {chip.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Live Generation Result Card */}
-        {result && (
-          <div className="mt-6 rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-4 shadow-sm">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-[var(--cv-text)]">
-                  {t('studio.latestResult')}
-                </span>
-                {result.model && (
-                  <span className="rounded bg-[var(--cv-well)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-text-muted)]">
-                    {result.model}
-                  </span>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleSendResultToCanvas}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[var(--cv-accent-soft)] px-2.5 text-xs font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
-              >
-                <Layers className="h-3.5 w-3.5" />
-                <span>{t('studio.sendToCanvas')}</span>
-                <ArrowRight className="h-3 w-3" />
-              </button>
-            </div>
-
-            {result.status === 'error' ? (
-              <p className="rounded-xl bg-rose-500/10 px-3 py-2.5 text-xs text-rose-500">
-                {result.error}
-              </p>
-            ) : result.modality === 'text' ? (
-              <div className="whitespace-pre-wrap rounded-xl bg-[var(--cv-well)] p-3.5 text-xs leading-relaxed text-[var(--cv-text)]">
-                {result.text || t('node.streaming')}
-              </div>
-            ) : result.modality === 'image' ? (
-              result.assetUrl ? (
-                <div className="group relative overflow-hidden rounded-xl bg-[var(--cv-well)]">
-                  <img
-                    src={result.assetUrl}
-                    alt={result.prompt}
-                    onClick={() =>
-                      openLightbox({
-                        type: 'image',
-                        url: result.assetUrl!,
-                        title: result.prompt.slice(0, 48),
-                        fileName: 'generated.png',
-                      })
-                    }
-                    className="max-h-[420px] w-full cursor-zoom-in object-contain"
-                  />
-                  <div className="absolute right-3 top-3 flex items-center gap-1.5 opacity-0 transition group-hover:opacity-100">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openLightbox({
-                          type: 'image',
-                          url: result.assetUrl!,
-                          title: result.prompt.slice(0, 48),
-                          fileName: 'generated.png',
-                        })
-                      }
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" />
-                    </button>
-                    <a
-                      href={result.assetUrl}
-                      download="generated.png"
-                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-sm hover:bg-black/80"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                    </a>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex h-44 items-center justify-center gap-2 rounded-xl bg-[var(--cv-well)] text-xs text-[var(--cv-text-muted)]">
-                  <Loader2 className="h-4 w-4 animate-spin text-sky-500" />
-                  <span>{t('studio.generating')}</span>
-                </div>
-              )
-            ) : result.modality === 'audio' ? (
-              result.assetUrl ? (
-                <div className="rounded-xl bg-[var(--cv-well)] p-3">
-                  <audio controls src={result.assetUrl} className="w-full" />
-                </div>
-              ) : (
-                <div className="flex h-20 items-center justify-center gap-2 rounded-xl bg-[var(--cv-well)] text-xs text-[var(--cv-text-muted)]">
-                  <Loader2 className="h-4 w-4 animate-spin text-amber-500" />
-                  <span>{t('studio.generating')}</span>
-                </div>
-              )
-            ) : result.status === 'polling' ? (
-              <div className="flex h-36 flex-col items-center justify-center gap-2.5 rounded-xl bg-[var(--cv-well)] px-8">
-                <div className="flex items-center gap-2 text-xs text-violet-500">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>
-                    {t('tasks.status.polling')} {result.progress ?? 0}%
-                  </span>
-                </div>
-                <div className="h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-[var(--cv-border)]">
-                  <div
-                    className="h-full rounded-full bg-violet-500 transition-all"
-                    style={{ width: `${Math.max(8, result.progress ?? 8)}%` }}
-                  />
-                </div>
-              </div>
-            ) : result.assetUrl ? (
-              <div className="overflow-hidden rounded-xl bg-[var(--cv-well)]">
-                {result.assetUrl.startsWith('data:image/') ? (
-                  <img
-                    src={result.assetUrl}
-                    alt={result.prompt}
-                    onClick={() =>
-                      openLightbox({
-                        type: 'image',
-                        url: result.assetUrl!,
-                        title: result.prompt.slice(0, 48),
-                      })
-                    }
-                    className="max-h-[420px] w-full cursor-zoom-in object-contain"
-                  />
-                ) : (
-                  <video
-                    controls
-                    src={result.assetUrl}
-                    className="max-h-[420px] w-full"
-                  />
-                )}
-              </div>
-            ) : null}
-          </div>
-        )}
-
-        {/* Recent Creations & My Canvases Section */}
-        <div className="mt-8">
-          <div className="mb-3 flex items-center justify-between border-b border-[var(--cv-border)] pb-2">
-            <div className="flex items-center gap-4">
-              <button
-                type="button"
-                onClick={() => setGalleryTab('creations')}
-                className={`pb-1 text-xs font-semibold transition ${
-                  galleryTab === 'creations'
-                    ? 'border-b-2 border-[var(--cv-accent)] text-[var(--cv-text)]'
-                    : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
-                }`}
-              >
-                {t('studio.tabCreations')} ({recentAssets.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setGalleryTab('canvases')}
-                className={`pb-1 text-xs font-semibold transition ${
-                  galleryTab === 'canvases'
-                    ? 'border-b-2 border-[var(--cv-accent)] text-[var(--cv-text)]'
-                    : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
-                }`}
-              >
-                {t('studio.tabCanvases')} ({projects.length})
-              </button>
-            </div>
-          </div>
-
-          {galleryTab === 'creations' ? (
-            recentAssets.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-surface)]/50 px-6 py-10 text-center text-xs text-[var(--cv-text-muted)]">
-                {t('studio.emptyCreations')}
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-                {recentAssets.map((asset) => {
-                  const isImg = asset.mimeType.startsWith('image/')
-                  const isVid = asset.mimeType.startsWith('video/')
-                  return (
-                    <div
-                      key={asset.id}
-                      className="group overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] transition hover:border-[var(--cv-text-muted)]"
-                    >
-                      <div className="relative h-32 bg-[var(--cv-well)]">
-                        {isImg ? (
-                          <img
-                            src={asset.url}
-                            alt={asset.fileName}
-                            onClick={() =>
-                              openLightbox({
-                                type: 'image',
-                                url: asset.url,
-                                title: asset.fileName,
-                                fileName: asset.fileName,
-                              })
-                            }
-                            className="h-full w-full cursor-zoom-in object-cover"
-                            loading="lazy"
-                          />
-                        ) : isVid ? (
-                          <video
-                            src={asset.url}
-                            className="h-full w-full object-cover"
-                            muted
-                          />
-                        ) : (
-                          <div className="flex h-full items-center justify-center p-2">
-                            <audio controls src={asset.url} className="w-full" />
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            addAssetNode(asset)
-                            onGoCanvas()
-                          }}
-                          title={t('studio.openInCanvas')}
-                          className="absolute bottom-2 right-2 rounded-lg bg-black/65 px-2 py-1 text-[10px] font-medium text-white opacity-0 backdrop-blur-sm transition hover:bg-black/85 group-hover:opacity-100"
-                        >
-                          {t('studio.openInCanvas')}
-                        </button>
-                      </div>
-                      <div className="truncate px-2.5 py-1.5 text-[11px] text-[var(--cv-text-secondary)]">
-                        {asset.fileName}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )
-          ) : (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-              <button
-                type="button"
-                disabled={creatingCanvas}
-                onClick={async () => {
-                  setCreatingCanvas(true)
-                  try {
-                    const created = await createProject(t('projects.defaultName'))
-                    void queryClient.invalidateQueries({ queryKey: ['projects'] })
-                    onSwitchProjectAndOpenCanvas(created)
-                  } finally {
-                    setCreatingCanvas(false)
-                  }
-                }}
-                className="flex h-24 flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-surface)]/50 text-xs font-medium text-[var(--cv-text-muted)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
-              >
-                {creatingCanvas ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Plus className="h-4 w-4" />
-                )}
-                <span>{t('studio.newCanvas')}</span>
-              </button>
-
-              {projects.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const full = await getProject(p.id)
-                      onSwitchProjectAndOpenCanvas(full)
-                    } catch {
-                      onSwitchProjectAndOpenCanvas(p)
-                    }
-                  }}
-                  className="flex h-24 flex-col justify-between rounded-xl border border-[var(--cv-border)] bg-[var(--cv-surface)] p-3.5 text-left transition hover:border-[var(--cv-accent)]"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-semibold text-[var(--cv-text)]">
-                      {p.name}
-                    </span>
-                    <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
-                  </div>
-                  <div className="text-[10px] text-[var(--cv-text-muted)]">
-                    {(Array.isArray(p.canvas?.nodes) ? p.canvas.nodes.length : 0)}{' '}
-                    {t('projects.nodesCount')} · v{p.canvasVersion}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
 

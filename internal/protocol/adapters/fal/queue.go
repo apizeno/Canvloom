@@ -87,6 +87,27 @@ func (a *QueueAdapter) SubmitVideo(
 	if strings.TrimSpace(req.CameraMotion) != "" {
 		payload["camera_control"] = strings.TrimSpace(req.CameraMotion)
 	}
+	if len(req.ReferenceImages) > 1 {
+		urls := make([]string, 0, len(req.ReferenceImages))
+		for _, img := range req.ReferenceImages {
+			urls = append(urls, img.DataURL())
+		}
+		payload["reference_images"] = urls
+	}
+	if len(req.ReferenceVideos) > 0 {
+		urls := make([]string, 0, len(req.ReferenceVideos))
+		for _, v := range req.ReferenceVideos {
+			urls = append(urls, v.DataURL())
+		}
+		payload["reference_videos"] = urls
+	}
+	if len(req.ReferenceAudios) > 0 {
+		urls := make([]string, 0, len(req.ReferenceAudios))
+		for _, au := range req.ReferenceAudios {
+			urls = append(urls, au.DataURL())
+		}
+		payload["reference_audios"] = urls
+	}
 
 	sub, err := a.submitRaw(ctx, cfg, req.Model, payload)
 	if err != nil {
@@ -194,6 +215,13 @@ func (a *QueueAdapter) GenerateImage(
 	if req.Size != "" {
 		payload["image_size"] = req.Size
 	}
+	if req.Count > 1 {
+		n := req.Count
+		if n > 4 {
+			n = 4
+		}
+		payload["num_images"] = n
+	}
 	if len(req.InputImages) > 0 {
 		payload["image_url"] = req.InputImages[0].DataURL()
 		if len(req.InputImages) > 1 {
@@ -249,7 +277,15 @@ func (a *QueueAdapter) GenerateImage(
 			if imgURL == "" {
 				return nil, errors.New("fal.ai completed without an image URL")
 			}
-			return &protocol.ImageResult{UpstreamURL: imgURL}, nil
+			out := &protocol.ImageResult{UpstreamURL: imgURL}
+			if len(resPayload.Images) > 1 {
+				for _, extra := range resPayload.Images[1:] {
+					if extra.URL != "" {
+						out.Additional = append(out.Additional, protocol.ImageResult{UpstreamURL: extra.URL})
+					}
+				}
+			}
+			return out, nil
 		}
 		if norm == "failed" {
 			return nil, fmt.Errorf("fal.ai image generation failed: %s", statusRes.Error)

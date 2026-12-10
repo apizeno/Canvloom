@@ -73,6 +73,7 @@ type EnqueueVideoInput struct {
 	CameraMotion      string
 	InputImageAssetID string
 	LastFrameAssetID  string
+	ReferenceAssetIDs []string
 }
 
 // Scheduler runs persistent SQLite-backed async tasks with crash recovery and SSE broadcasts.
@@ -275,6 +276,39 @@ func (s *Scheduler) processQueued(ctx context.Context, task Task) {
 			FileName: meta.FileName,
 		}
 	}
+	if len(req.ReferenceAssetIDs) > 0 && s.assets != nil {
+		for idx, refID := range req.ReferenceAssetIDs {
+			if idx >= 12 {
+				break
+			}
+			id := strings.TrimSpace(refID)
+			if id == "" {
+				continue
+			}
+			raw, meta, assetErr := s.assets.ReadBytes(ctx, id)
+			if assetErr != nil {
+				continue
+			}
+			item := protocol.ImageInput{
+				MimeType: meta.MimeType,
+				Base64:   base64.StdEncoding.EncodeToString(raw),
+				FileName: meta.FileName,
+			}
+			mLower := strings.ToLower(meta.MimeType)
+			switch {
+			case strings.HasPrefix(mLower, "image/"):
+				req.ReferenceImages = append(req.ReferenceImages, item)
+				if req.InputImage == nil {
+					cp := item
+					req.InputImage = &cp
+				}
+			case strings.HasPrefix(mLower, "video/"):
+				req.ReferenceVideos = append(req.ReferenceVideos, item)
+			case strings.HasPrefix(mLower, "audio/"):
+				req.ReferenceAudios = append(req.ReferenceAudios, item)
+			}
+		}
+	}
 
 	cfg, protoType, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos)
 	if err != nil {
@@ -434,6 +468,10 @@ func (s *Scheduler) EnqueueVideo(ctx context.Context, in EnqueueVideoInput) (*Ta
 		return nil, errors.New("providerId, model, and prompt are required")
 	}
 
+	refs := in.ReferenceAssetIDs
+	if len(refs) > 12 {
+		refs = refs[:12]
+	}
 	reqBytes, err := json.Marshal(protocol.VideoSubmitRequest{
 		Model:             strings.TrimSpace(in.Model),
 		Prompt:            strings.TrimSpace(in.Prompt),
@@ -444,6 +482,7 @@ func (s *Scheduler) EnqueueVideo(ctx context.Context, in EnqueueVideoInput) (*Ta
 		CameraMotion:      strings.TrimSpace(in.CameraMotion),
 		InputImageAssetID: strings.TrimSpace(in.InputImageAssetID),
 		LastFrameAssetID:  strings.TrimSpace(in.LastFrameAssetID),
+		ReferenceAssetIDs: refs,
 	})
 	if err != nil {
 		return nil, err

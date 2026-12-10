@@ -356,9 +356,18 @@ export async function runImageNodeApi(params: {
   model?: string
   prompt: string
   size?: string
+  quality?: string
+  count?: number
+  background?: string
   inputAssetIds?: string[]
   maskAssetId?: string
-}): Promise<{ runId: string; asset: AssetItem; revisedPrompt?: string; model?: string }> {
+}): Promise<{
+  runId: string
+  asset: AssetItem
+  assets?: AssetItem[]
+  revisedPrompt?: string
+  model?: string
+}> {
   return apiJson(`/api/v1/projects/${params.projectId}/nodes/${params.nodeId}/image`, {
     method: 'POST',
     body: JSON.stringify({
@@ -368,6 +377,9 @@ export async function runImageNodeApi(params: {
       model: params.model ?? '',
       prompt: params.prompt,
       size: params.size ?? '',
+      quality: params.quality ?? '',
+      count: params.count ?? 1,
+      background: params.background ?? '',
       inputAssetIds: params.inputAssetIds ?? [],
       maskAssetId: params.maskAssetId ?? '',
     }),
@@ -414,6 +426,7 @@ export async function submitVideoNodeApi(params: {
   cameraMotion?: string
   inputAssetId?: string
   lastFrameAssetId?: string
+  referenceAssetIds?: string[]
 }): Promise<TaskItem> {
   return apiJson(`/api/v1/projects/${params.projectId}/nodes/${params.nodeId}/video`, {
     method: 'POST',
@@ -430,6 +443,7 @@ export async function submitVideoNodeApi(params: {
       cameraMotion: params.cameraMotion ?? '',
       inputAssetId: params.inputAssetId ?? '',
       lastFrameAssetId: params.lastFrameAssetId ?? '',
+      referenceAssetIds: params.referenceAssetIds ?? [],
     }),
   })
 }

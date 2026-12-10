@@ -836,6 +836,8 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 		Prompt        string   `json:"prompt"`
 		Size          string   `json:"size"`
 		Quality       string   `json:"quality"`
+		Count         int      `json:"count"`
+		Background    string   `json:"background"`
 		InputAssetIDs []string `json:"inputAssetIds"`
 		MaskAssetID   string   `json:"maskAssetId"`
 	}
@@ -898,6 +900,8 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 		Prompt:      body.Prompt,
 		Size:        body.Size,
 		Quality:     body.Quality,
+		Count:       body.Count,
+		Background:  body.Background,
 		InputImages: inputImages,
 		MaskImage:   maskImage,
 	}
@@ -920,16 +924,25 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 		return
 	}
 
-	var savedAsset *asset.Asset
-	if len(imgRes.Bytes) > 0 {
-		savedAsset, err = h.assets.SaveFromBytes(c.Request.Context(), imgRes.Bytes, "image.png", imgRes.MimeType, "generated")
-	} else {
-		savedAsset, err = h.assets.SaveFromURL(c.Request.Context(), imgRes.UpstreamURL, ".png", "generated")
+	persistImage := func(r protocol.ImageResult) (*asset.Asset, error) {
+		if len(r.Bytes) > 0 {
+			return h.assets.SaveFromBytes(c.Request.Context(), r.Bytes, "image.png", r.MimeType, "generated")
+		}
+		return h.assets.SaveFromURL(c.Request.Context(), r.UpstreamURL, ".png", "generated")
 	}
+
+	savedAsset, err := persistImage(*imgRes)
 	if err != nil {
 		_, _ = h.db.Exec(`UPDATE node_runs SET status = 'failed', error_message = ?, updated_at = ? WHERE id = ?`, err.Error(), finishedAt, runID)
 		c.JSON(http.StatusInternalServerError, gin.H{"runId": runID, "error": "failed to persist generated image: " + err.Error()})
 		return
+	}
+
+	savedAssets := []*asset.Asset{savedAsset}
+	for _, extra := range imgRes.Additional {
+		if extraAsset, extraErr := persistImage(extra); extraErr == nil {
+			savedAssets = append(savedAssets, extraAsset)
+		}
 	}
 
 	_, _ = h.db.Exec(`UPDATE node_runs SET status = 'succeeded', output_text = ?, updated_at = ? WHERE id = ?`, savedAsset.ID, finishedAt, runID)
@@ -940,6 +953,7 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"runId":         runID,
 		"asset":         savedAsset,
+		"assets":        savedAssets,
 		"revisedPrompt": imgRes.RevisedPrompt,
 		"model":         decision.ProviderModelID,
 	})
@@ -1038,18 +1052,19 @@ func (h *Handlers) RunAudioNode(c *gin.Context) {
 
 func (h *Handlers) SubmitVideoNode(c *gin.Context) {
 	var body struct {
-		RouteMode        string `json:"routeMode"`
-		ProviderID       string `json:"providerId"`
-		ChannelID        string `json:"channelId"`
-		Model            string `json:"model"`
-		Prompt           string `json:"prompt"`
-		AspectRatio      string `json:"aspectRatio"`
-		DurationSec      int    `json:"durationSec"`
-		Resolution       string `json:"resolution"`
-		FPS              int    `json:"fps"`
-		CameraMotion     string `json:"cameraMotion"`
-		InputAssetID     string `json:"inputAssetId"`
-		LastFrameAssetID string `json:"lastFrameAssetId"`
+		RouteMode         string   `json:"routeMode"`
+		ProviderID        string   `json:"providerId"`
+		ChannelID         string   `json:"channelId"`
+		Model             string   `json:"model"`
+		Prompt            string   `json:"prompt"`
+		AspectRatio       string   `json:"aspectRatio"`
+		DurationSec       int      `json:"durationSec"`
+		Resolution        string   `json:"resolution"`
+		FPS               int      `json:"fps"`
+		CameraMotion      string   `json:"cameraMotion"`
+		InputAssetID      string   `json:"inputAssetId"`
+		LastFrameAssetID  string   `json:"lastFrameAssetId"`
+		ReferenceAssetIDs []string `json:"referenceAssetIds"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -1082,6 +1097,7 @@ func (h *Handlers) SubmitVideoNode(c *gin.Context) {
 		CameraMotion:      body.CameraMotion,
 		InputImageAssetID: body.InputAssetID,
 		LastFrameAssetID:  body.LastFrameAssetID,
+		ReferenceAssetIDs: body.ReferenceAssetIDs,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
