@@ -1,0 +1,321 @@
+package gemini
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/apizeno/Canvloom/internal/protocol"
+)
+
+const ProtocolGenerate = "gemini.generate"
+
+// GenerateAdapter implements Google Gemini GenerateContent / streamGenerateContent API.
+type GenerateAdapter struct {
+	client *http.Client
+}
+
+func NewGenerateAdapter(client *http.Client) *GenerateAdapter {
+	if client == nil {
+		client = &http.Client{}
+	}
+	return &GenerateAdapter{client: client}
+}
+
+type geminiPart struct {
+	Text string `json:"text"`
+}
+
+type geminiContent struct {
+	Role  string       `json:"role,omitempty"`
+	Parts []geminiPart `json:"parts"`
+}
+
+type geminiGenConfig struct {
+	Temperature     *float64 `json:"temperature,omitempty"`
+	MaxOutputTokens *int     `json:"maxOutputTokens,omitempty"`
+}
+
+type geminiRequest struct {
+	SystemInstruction *geminiContent   `json:"systemInstruction,omitempty"`
+	Contents          []geminiContent  `json:"contents"`
+	GenerationConfig  *geminiGenConfig `json:"generationConfig,omitempty"`
+}
+
+type geminiChunk struct {
+	Candidates []struct {
+		Content struct {
+			Parts []geminiPart `json:"parts"`
+		} `json:"content"`
+		FinishReason string `json:"finishReason"`
+	} `json:"candidates"`
+	UsageMetadata *struct {
+		PromptTokenCount     int `json:"promptTokenCount"`
+		CandidatesTokenCount int `json:"candidatesTokenCount"`
+		TotalTokenCount      int `json:"totalTokenCount"`
+	} `json:"usageMetadata"`
+}
+
+// StreamChat invokes Gemini streamGenerateContent?alt=sse with x-goog-api-key header auth.
+func (a *GenerateAdapter) StreamChat(
+	ctx context.Context,
+	cfg protocol.ChannelConfig,
+	req protocol.ChatRequest,
+	onDelta func(delta string) error,
+) (*protocol.ChatResult, error) {
+	if strings.TrimSpace(req.Model) == "" {
+		return nil, errors.New("model is required")
+	}
+
+	endpoint, err := protocol.BuildModelEndpointURL(cfg.BaseURL, cfg.BaseURLMode, protocol.GeminiStreamEndpoint, req.Model)
+	if err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	q := u.Query()
+	if q.Get("alt") == "" {
+		q.Set("alt", "sse")
+	}
+	u.RawQuery = q.Encode()
+
+	var systemParts []geminiPart
+	contents := make([]geminiContent, 0, len(req.Messages))
+	for _, m := range req.Messages {
+		if m.Role == "system" {
+			if strings.TrimSpace(m.Content) != "" {
+				systemParts = append(systemParts, geminiPart{Text: m.Content})
+			}
+			continue
+		}
+		role := "user"
+		if m.Role == "assistant" || m.Role == "model" {
+			role = "model"
+		}
+		contents = append(contents, geminiContent{
+			Role:  role,
+			Parts: []geminiPart{{Text: m.Content}},
+		})
+	}
+
+	payload := geminiRequest{Contents: contents}
+	if len(systemParts) > 0 {
+		payload.SystemInstruction = &geminiContent{Parts: systemParts}
+	}
+	if req.Temperature != nil || req.MaxTokens != nil {
+		payload.GenerationConfig = &geminiGenConfig{
+			Temperature:     req.Temperature,
+			MaxOutputTokens: req.MaxTokens,
+		}
+	}
+
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal gemini request: %w", err)
+	}
+
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if cfg.TimeoutMs > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, time.Duration(cfg.TimeoutMs)*time.Millisecond)
+		defer cancel()
+	}
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, u.String(), bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, fmt.Errorf("build gemini request: %w", err)
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Accept", "text/event-stream")
+	if cfg.APIKey != "" {
+		httpReq.Header.Set("x-goog-api-key", cfg.APIKey)
+	}
+	for k, v := range cfg.Headers {
+		if strings.EqualFold(k, "x-goog-api-key") && cfg.APIKey != "" {
+			continue
+		}
+		httpReq.Header.Set(k, v)
+	}
+
+	resp, err := a.client.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("upstream gemini request failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, parseGeminiError(resp)
+	}
+
+	var fullText strings.Builder
+	result := &protocol.ChatResult{Model: req.Model}
+
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" || data == "[DONE]" {
+			continue
+		}
+
+		var chunk geminiChunk
+		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			continue
+		}
+		if chunk.UsageMetadata != nil {
+			result.Usage = &protocol.Usage{
+				PromptTokens:     chunk.UsageMetadata.PromptTokenCount,
+				CompletionTokens: chunk.UsageMetadata.CandidatesTokenCount,
+				TotalTokens:      chunk.UsageMetadata.TotalTokenCount,
+			}
+		}
+		for _, cand := range chunk.Candidates {
+			for _, part := range cand.Content.Parts {
+				if part.Text != "" {
+					fullText.WriteString(part.Text)
+					if onDelta != nil {
+						if err := onDelta(part.Text); err != nil {
+							return nil, err
+						}
+					}
+				}
+			}
+			if cand.FinishReason != "" {
+				result.FinishReason = cand.FinishReason
+			}
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read gemini stream: %w", err)
+	}
+
+	result.Text = fullText.String()
+	return result, nil
+}
+
+// TestConnection performs a non-billing GET /v1beta/models check against Gemini.
+func (a *GenerateAdapter) TestConnection(ctx context.Context, cfg protocol.ChannelConfig) (*protocol.TestResult, error) {
+	mode := cfg.BaseURLMode
+	if mode == protocol.ModeCustom {
+		mode = protocol.ModeRoot
+	}
+	modelsURL, err := protocol.BuildEndpointURL(cfg.BaseURL, mode, protocol.GeminiModelsEndpoint)
+	if err != nil {
+		return nil, err
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, modelsURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.APIKey != "" {
+		httpReq.Header.Set("x-goog-api-key", cfg.APIKey)
+	}
+
+	start := time.Now()
+	resp, err := a.client.Do(httpReq)
+	latency := time.Since(start).Milliseconds()
+	if err != nil {
+		return &protocol.TestResult{
+			OK:        false,
+			FinalURL:  modelsURL,
+			LatencyMs: latency,
+			Message:   err.Error(),
+		}, nil
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		upErr := parseGeminiError(resp)
+		return &protocol.TestResult{
+			OK:        false,
+			FinalURL:  modelsURL,
+			Status:    resp.StatusCode,
+			LatencyMs: latency,
+			Message:   upErr.Message,
+		}, nil
+	}
+
+	var parsed struct {
+		Models []struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+	_ = json.Unmarshal(body, &parsed)
+
+	models := make([]string, 0, len(parsed.Models))
+	for _, m := range parsed.Models {
+		id := strings.TrimPrefix(strings.TrimSpace(m.Name), "models/")
+		if id != "" {
+			models = append(models, id)
+		}
+	}
+	sort.Strings(models)
+
+	msg := "Gemini connection verified"
+	if len(models) > 0 {
+		msg = fmt.Sprintf("Connected (%d Gemini models discovered)", len(models))
+	}
+	return &protocol.TestResult{
+		OK:        true,
+		FinalURL:  modelsURL,
+		Status:    resp.StatusCode,
+		LatencyMs: latency,
+		Models:    models,
+		Message:   msg,
+	}, nil
+}
+
+func parseGeminiError(resp *http.Response) *protocol.UpstreamError {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
+	var parsed struct {
+		Error struct {
+			Message string `json:"message"`
+			Status  string `json:"status"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(body, &parsed)
+
+	msg := strings.TrimSpace(parsed.Error.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(string(body))
+	}
+	if len(msg) > 300 {
+		msg = msg[:300] + "..."
+	}
+	if msg == "" {
+		msg = http.StatusText(resp.StatusCode)
+	}
+
+	code := parsed.Error.Status
+	if code == "" {
+		code = "upstream_error"
+	}
+	return &protocol.UpstreamError{
+		StatusCode: resp.StatusCode,
+		Code:       code,
+		Message:    msg,
+		Retryable:  resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500,
+	}
+}

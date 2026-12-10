@@ -12,6 +12,7 @@ import (
 
 	"github.com/apizeno/Canvloom/internal/asset"
 	"github.com/apizeno/Canvloom/internal/protocol"
+	"github.com/apizeno/Canvloom/internal/protocol/adapters/fal"
 	"github.com/apizeno/Canvloom/internal/protocol/adapters/openai"
 	"github.com/apizeno/Canvloom/internal/provider"
 	"github.com/google/uuid"
@@ -76,6 +77,7 @@ type Scheduler struct {
 	providers    *provider.Service
 	assets       *asset.Service
 	video        *openai.VideoAdapter
+	fal          *fal.QueueAdapter
 	hub          *Hub
 	pollInterval time.Duration
 
@@ -98,6 +100,7 @@ func New(
 		providers:    providers,
 		assets:       assets,
 		video:        video,
+		fal:          fal.NewQueueAdapter(nil),
 		hub:          NewHub(),
 		pollInterval: 2 * time.Second,
 		wakeCh:       make(chan struct{}, 1),
@@ -236,13 +239,18 @@ func (s *Scheduler) processQueued(ctx context.Context, task Task) {
 		return
 	}
 
-	cfg, _, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos)
+	cfg, protoType, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos)
 	if err != nil {
 		s.failTask(ctx, task.ID, "provider_error", err.Error())
 		return
 	}
 
-	submitRes, err := s.video.Submit(ctx, cfg, req)
+	var submitRes *protocol.VideoSubmitResult
+	if protoType == fal.ProtocolQueue {
+		submitRes, err = s.fal.SubmitVideo(ctx, cfg, req)
+	} else {
+		submitRes, err = s.video.Submit(ctx, cfg, req)
+	}
 	if err != nil {
 		var uncertain *protocol.UncertainSubmissionError
 		if errors.As(err, &uncertain) {
@@ -268,13 +276,18 @@ func (s *Scheduler) processQueued(ctx context.Context, task Task) {
 }
 
 func (s *Scheduler) processPolling(ctx context.Context, task Task) {
-	cfg, _, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos)
+	cfg, protoType, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos)
 	if err != nil {
 		s.failTask(ctx, task.ID, "provider_error", err.Error())
 		return
 	}
 
-	statusRes, err := s.video.Poll(ctx, cfg, task.UpstreamTaskID)
+	var statusRes *protocol.VideoStatusResult
+	if protoType == fal.ProtocolQueue {
+		statusRes, err = s.fal.PollVideo(ctx, cfg, task.UpstreamTaskID)
+	} else {
+		statusRes, err = s.video.Poll(ctx, cfg, task.UpstreamTaskID)
+	}
 	if err != nil {
 		// Transient poll network failure keeps task in polling or logs error without losing upstream ID.
 		return
@@ -339,8 +352,12 @@ func (s *Scheduler) processPolling(ctx context.Context, task Task) {
 
 func (s *Scheduler) processCancel(ctx context.Context, task Task) {
 	if task.UpstreamTaskID != "" {
-		if cfg, _, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos); err == nil {
-			_ = s.video.Cancel(ctx, cfg, task.UpstreamTaskID)
+		if cfg, protoType, err := s.providers.ResolveChannelByProtocol(ctx, task.ProviderID, task.ChannelID, openai.ProtocolVideos); err == nil {
+			if protoType == fal.ProtocolQueue {
+				_ = s.fal.CancelVideo(ctx, cfg, task.UpstreamTaskID)
+			} else {
+				_ = s.video.Cancel(ctx, cfg, task.UpstreamTaskID)
+			}
 		}
 	}
 	now := time.Now().UTC().Format(time.RFC3339)

@@ -14,6 +14,9 @@ import (
 	"github.com/apizeno/Canvloom/internal/model"
 	"github.com/apizeno/Canvloom/internal/project"
 	"github.com/apizeno/Canvloom/internal/protocol"
+	"github.com/apizeno/Canvloom/internal/protocol/adapters/anthropic"
+	"github.com/apizeno/Canvloom/internal/protocol/adapters/fal"
+	"github.com/apizeno/Canvloom/internal/protocol/adapters/gemini"
 	"github.com/apizeno/Canvloom/internal/protocol/adapters/openai"
 	"github.com/apizeno/Canvloom/internal/provider"
 	"github.com/apizeno/Canvloom/internal/router"
@@ -33,6 +36,10 @@ type Handlers struct {
 	assets    *asset.Service
 	scheduler *scheduler.Scheduler
 	chat      *openai.ChatAdapter
+	responses *openai.ResponsesAdapter
+	anthropic *anthropic.MessagesAdapter
+	gemini    *gemini.GenerateAdapter
+	fal       *fal.QueueAdapter
 	images    *openai.ImageAdapter
 	audio     *openai.AudioAdapter
 }
@@ -57,6 +64,10 @@ func NewHandlers(
 		assets:    assets,
 		scheduler: sched,
 		chat:      openai.NewChatAdapter(nil),
+		responses: openai.NewResponsesAdapter(nil),
+		anthropic: anthropic.NewMessagesAdapter(nil),
+		gemini:    gemini.NewGenerateAdapter(nil),
+		fal:       fal.NewQueueAdapter(nil),
 		images:    openai.NewImageAdapter(nil),
 		audio:     openai.NewAudioAdapter(nil),
 	}
@@ -269,7 +280,7 @@ func (h *Handlers) DeleteProvider(c *gin.Context) {
 }
 
 func (h *Handlers) TestProviderChannel(c *gin.Context) {
-	cfg, _, err := h.providers.ResolveChannelConfig(c.Request.Context(), c.Param("id"), c.Param("channelId"))
+	cfg, protoType, err := h.providers.ResolveChannelConfig(c.Request.Context(), c.Param("id"), c.Param("channelId"))
 	if errors.Is(err, provider.ErrNotFound) || errors.Is(err, provider.ErrChannelNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
@@ -279,7 +290,7 @@ func (h *Handlers) TestProviderChannel(c *gin.Context) {
 		return
 	}
 
-	res, err := h.chat.TestConnection(c.Request.Context(), cfg)
+	res, err := h.testByProtocol(c, cfg, protoType)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -289,7 +300,7 @@ func (h *Handlers) TestProviderChannel(c *gin.Context) {
 
 func (h *Handlers) ListProviderModels(c *gin.Context) {
 	channelID := strings.TrimSpace(c.Query("channelId"))
-	cfg, _, err := h.providers.ResolveChannelConfig(c.Request.Context(), c.Param("id"), channelID)
+	cfg, protoType, err := h.providers.ResolveChannelConfig(c.Request.Context(), c.Param("id"), channelID)
 	if errors.Is(err, provider.ErrNotFound) || errors.Is(err, provider.ErrChannelNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
@@ -299,7 +310,7 @@ func (h *Handlers) ListProviderModels(c *gin.Context) {
 		return
 	}
 
-	res, err := h.chat.TestConnection(c.Request.Context(), cfg)
+	res, err := h.testByProtocol(c, cfg, protoType)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -313,6 +324,19 @@ func (h *Handlers) ListProviderModels(c *gin.Context) {
 		"finalUrl":  res.FinalURL,
 		"latencyMs": res.LatencyMs,
 	})
+}
+
+func (h *Handlers) testByProtocol(c *gin.Context, cfg protocol.ChannelConfig, protoType string) (*protocol.TestResult, error) {
+	switch protoType {
+	case anthropic.ProtocolMessages:
+		return h.anthropic.TestConnection(c.Request.Context(), cfg)
+	case gemini.ProtocolGenerate:
+		return h.gemini.TestConnection(c.Request.Context(), cfg)
+	case fal.ProtocolQueue:
+		return h.fal.TestConnection(c.Request.Context(), cfg)
+	default:
+		return h.chat.TestConnection(c.Request.Context(), cfg)
+	}
 }
 
 // --- Node Runs & SSE Text Streaming ---
@@ -444,17 +468,30 @@ func (h *Handlers) StreamTextNode(c *gin.Context) {
 		}
 	}
 
-	writeSSE("start", gin.H{"runId": runID, "model": decision.ProviderModelID, "routeMode": decision.RouteMode})
+	writeSSE("start", gin.H{"runId": runID, "model": decision.ProviderModelID, "routeMode": decision.RouteMode, "protocol": decision.ProtocolType})
 
-	res, err := h.chat.StreamChat(c.Request.Context(), decision.ChannelConfig, protocol.ChatRequest{
+	chatReq := protocol.ChatRequest{
 		Model:       decision.ProviderModelID,
 		Messages:    messages,
 		Temperature: body.Temperature,
 		MaxTokens:   body.MaxTokens,
-	}, func(delta string) error {
+	}
+	deltaFn := func(delta string) error {
 		writeSSE("delta", gin.H{"runId": runID, "delta": delta})
 		return nil
-	})
+	}
+
+	var res *protocol.ChatResult
+	switch decision.ProtocolType {
+	case openai.ProtocolResponses:
+		res, err = h.responses.StreamChat(c.Request.Context(), decision.ChannelConfig, chatReq, deltaFn)
+	case anthropic.ProtocolMessages:
+		res, err = h.anthropic.StreamChat(c.Request.Context(), decision.ChannelConfig, chatReq, deltaFn)
+	case gemini.ProtocolGenerate:
+		res, err = h.gemini.StreamChat(c.Request.Context(), decision.ChannelConfig, chatReq, deltaFn)
+	default:
+		res, err = h.chat.StreamChat(c.Request.Context(), decision.ChannelConfig, chatReq, deltaFn)
+	}
 
 	durationMs := time.Since(start).Milliseconds()
 	finishedAt := time.Now().UTC().Format(time.RFC3339)
@@ -634,12 +671,19 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 		) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, '', '{}', '', ?, ?)
 	`, runID, projectID, nodeID, decision.ProviderID, decision.ChannelID, decision.ProviderModelID, string(inputJSON), now, now)
 
-	imgRes, err := h.images.Generate(c.Request.Context(), decision.ChannelConfig, protocol.ImageRequest{
+	imgReq := protocol.ImageRequest{
 		Model:   decision.ProviderModelID,
 		Prompt:  body.Prompt,
 		Size:    body.Size,
 		Quality: body.Quality,
-	})
+	}
+	var imgRes *protocol.ImageResult
+	switch decision.ProtocolType {
+	case fal.ProtocolQueue:
+		imgRes, err = h.fal.GenerateImage(c.Request.Context(), decision.ChannelConfig, imgReq)
+	default:
+		imgRes, err = h.images.Generate(c.Request.Context(), decision.ChannelConfig, imgReq)
+	}
 	durationMs := time.Since(start).Milliseconds()
 	finishedAt := time.Now().UTC().Format(time.RFC3339)
 	if err != nil {
