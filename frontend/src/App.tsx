@@ -334,8 +334,9 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-screen flex-col bg-[var(--cv-canvas)] text-[var(--cv-text)]">
-      <header className="no-scrollbar flex h-12 shrink-0 items-center justify-between gap-3 overflow-x-auto border-b border-[var(--cv-border)] bg-[var(--cv-surface)] px-3">
-        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface)] px-3">
+        {/* Left: Workspace, Project Switcher, Save Status */}
+        <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
           <button
             type="button"
             onClick={() => setAssetsOpen((prev) => !prev)}
@@ -347,7 +348,7 @@ export default function App() {
             }`}
           >
             <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden xl:inline">{t('nav.assets')}</span>
+            <span className="hidden lg:inline">{t('nav.assets')}</span>
           </button>
 
           <button
@@ -361,7 +362,7 @@ export default function App() {
             }`}
           >
             <Activity className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden xl:inline">{t('nav.tasks')}</span>
+            <span className="hidden lg:inline">{t('nav.tasks')}</span>
             {activeTaskCount > 0 && (
               <span className="rounded-full bg-violet-500 px-1.5 py-0.2 text-[10px] font-semibold text-white">
                 {activeTaskCount}
@@ -369,23 +370,23 @@ export default function App() {
             )}
           </button>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="ml-1 flex shrink-0 items-center gap-1.5">
             <Layers className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-            <span className="text-sm font-semibold tracking-tight text-[var(--cv-text)]">
+            <span className="hidden text-sm font-semibold tracking-tight text-[var(--cv-text)] md:inline">
               Canvloom
             </span>
           </div>
-          <span className="hidden text-[var(--cv-border)] lg:inline">/</span>
+          <span className="hidden text-[var(--cv-border)] md:inline">/</span>
           <button
             type="button"
             onClick={() => setProjectsOpen(true)}
             title={t('projects.switchTip')}
-            className="hidden h-7 max-w-[160px] shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-border)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] lg:inline-flex"
+            className="inline-flex h-7 max-w-[140px] shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-border)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
           >
             <span className="truncate">{projectName}</span>
             <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
           </button>
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[var(--cv-hover)] px-1.5 py-0.5 text-[10px] text-[var(--cv-text-muted)]">
+          <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[var(--cv-hover)] px-1.5 py-0.5 text-[10px] text-[var(--cv-text-muted)] xl:inline-flex">
             {saveStatus === 'saving' && (
               <>
                 <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -407,7 +408,7 @@ export default function App() {
             {saveStatus === 'idle' && <span>v{canvasVersion}</span>}
           </span>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="hidden shrink-0 items-center gap-1 sm:flex">
             {projectId && (
               <a
                 href={`/api/v1/projects/${projectId}/export`}
@@ -447,127 +448,76 @@ export default function App() {
           </div>
         </div>
 
+        {/* Right: Workflow Run, Templates, Demo, Models, Providers, Theme/Lang */}
         <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          <div className="mr-1 flex shrink-0 items-center gap-1 border-r border-[var(--cv-border)] pr-2">
-            <button
-              type="button"
-              disabled={past.length === 0}
-              onClick={undo}
-              title={t('nav.undo')}
-              aria-label={t('nav.undo')}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] disabled:opacity-40"
-            >
-              <Undo2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={future.length === 0}
-              onClick={redo}
-              title={t('nav.redo')}
-              aria-label={t('nav.redo')}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] disabled:opacity-40"
-            >
-              <Redo2 className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={nodes.length === 0}
-              onClick={() => {
-                autoLayout()
-                window.requestAnimationFrame(() => {
-                  void rfInstanceRef.current?.fitView({
-                    padding: 0.16,
-                    duration: 320,
-                  })
+          <button
+            type="button"
+            onClick={() => setTemplatesOpen(true)}
+            title={t('nav.templates')}
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+          >
+            <BookOpen className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden lg:inline">{t('nav.templates')}</span>
+          </button>
+          <button
+            type="button"
+            disabled={workflowRunning}
+            onClick={() => {
+              void runDemoWorkflow()
+              window.requestAnimationFrame(() => {
+                void rfInstanceRef.current?.fitView({
+                  padding: 0.16,
+                  duration: 320,
                 })
-              }}
-              title={t('nav.autoLayout')}
-              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] disabled:opacity-40"
-            >
-              <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden xl:inline">{t('nav.autoLayout')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setTemplatesOpen(true)}
-              title={t('nav.templates')}
-              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
-            >
-              <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden xl:inline">{t('nav.templates')}</span>
-            </button>
-            <button
-              type="button"
-              disabled={workflowRunning}
-              onClick={() => {
-                void runDemoWorkflow()
-                window.requestAnimationFrame(() => {
-                  void rfInstanceRef.current?.fitView({
-                    padding: 0.16,
-                    duration: 320,
-                  })
+              })
+            }}
+            title={t('nav.demoRunTitle')}
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-teal-500/35 bg-teal-500/10 px-2 text-xs font-medium text-teal-600 transition hover:bg-teal-500/20 disabled:opacity-40 dark:text-teal-400"
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden lg:inline">{t('nav.demoRun')}</span>
+          </button>
+          <button
+            type="button"
+            disabled={nodes.length === 0}
+            onClick={() => {
+              if (workflowRunning) {
+                stopWorkflow()
+              } else {
+                void runWorkflow(providers, {
+                  onAssetCreated: () =>
+                    void queryClient.invalidateQueries({ queryKey: ['assets'] }),
+                  onTaskEnqueued: () =>
+                    void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
                 })
-              }}
-              title={t('nav.demoRunTitle')}
-              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-teal-500/35 bg-teal-500/10 px-2 text-xs font-medium text-teal-600 transition hover:bg-teal-500/20 disabled:opacity-40 dark:text-teal-400"
-            >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span className="hidden xl:inline">{t('nav.demoRun')}</span>
-            </button>
-            <button
-              type="button"
-              disabled={nodes.length === 0}
-              onClick={() => {
-                if (workflowRunning) {
-                  stopWorkflow()
-                } else {
-                  void runWorkflow(providers, {
-                    onAssetCreated: () =>
-                      void queryClient.invalidateQueries({ queryKey: ['assets'] }),
-                    onTaskEnqueued: () =>
-                      void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-                  })
-                }
-              }}
-              title={workflowRunning ? t('nav.stopWorkflow') : t('nav.runWorkflow')}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
-                workflowRunning
-                  ? 'bg-rose-500/20 text-rose-500 hover:bg-rose-500/30'
-                  : 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]'
-              }`}
-            >
-              {workflowRunning ? (
-                <>
-                  <Square className="h-3 w-3 shrink-0 fill-current" />
-                  <span>
-                    {workflowProgress
-                      ? `${workflowProgress.done}/${workflowProgress.total}`
-                      : t('nav.stopWorkflow')}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Play className="h-3 w-3 shrink-0 fill-current" />
-                  <span className="hidden lg:inline">{t('nav.runWorkflow')}</span>
-                </>
-              )}
-            </button>
-          </div>
-          {NODE_ACTIONS.map(({ modality, labelKey, icon: Icon }) => (
-            <button
-              key={modality}
-              type="button"
-              onClick={() => addNode(modality)}
-              title={`+ ${t(labelKey)}`}
-              className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text)] transition hover:bg-[var(--cv-hover)]"
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--cv-text-muted)]" />
-              <span>+ {t(labelKey)}</span>
-            </button>
-          ))}
-        </div>
+              }
+            }}
+            title={workflowRunning ? t('nav.stopWorkflow') : t('nav.runWorkflow')}
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-semibold transition disabled:opacity-40 ${
+              workflowRunning
+                ? 'bg-rose-500/20 text-rose-500 hover:bg-rose-500/30'
+                : 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]'
+            }`}
+          >
+            {workflowRunning ? (
+              <>
+                <Square className="h-3 w-3 shrink-0 fill-current" />
+                <span>
+                  {workflowProgress
+                    ? `${workflowProgress.done}/${workflowProgress.total}`
+                    : t('nav.stopWorkflow')}
+                </span>
+              </>
+            ) : (
+              <>
+                <Play className="h-3 w-3 shrink-0 fill-current" />
+                <span className="hidden md:inline">{t('nav.runWorkflow')}</span>
+              </>
+            )}
+          </button>
 
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <div className="mx-0.5 h-4 w-px bg-[var(--cv-border)]" />
+
           <button
             type="button"
             onClick={toggleTheme}
@@ -589,17 +539,17 @@ export default function App() {
             type="button"
             onClick={toggleLocale}
             title={t('nav.switchLang')}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
           >
             <Languages className="h-3.5 w-3.5 shrink-0 text-[var(--cv-text-muted)]" />
-            <span>{locale === 'zh' ? '中文' : 'EN'}</span>
+            <span className="hidden sm:inline">{locale === 'zh' ? '中文' : 'EN'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setUsageOpen(true)}
             title={t('nav.usage')}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
           >
             <BarChart3 className="h-3.5 w-3.5 shrink-0 text-[var(--cv-text-muted)]" />
             <span className="hidden xl:inline">{t('nav.usage')}</span>
@@ -609,7 +559,7 @@ export default function App() {
             type="button"
             onClick={() => setModelsOpen(true)}
             title={t('nav.models')}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+            className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
           >
             <Cpu className="h-3.5 w-3.5 shrink-0 text-[var(--cv-text-muted)]" />
             <span className="hidden xl:inline">{t('nav.models')}</span>
@@ -801,6 +751,65 @@ export default function App() {
                 }
               />
             </ReactFlow>
+
+            {/* Floating Bottom-Center Canvas Creation & Layout Dock */}
+            <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-3">
+              <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)]/92 px-2 py-1.5 shadow-lg backdrop-blur-md">
+                {NODE_ACTIONS.map(({ modality, labelKey, icon: Icon }) => (
+                  <button
+                    key={modality}
+                    type="button"
+                    onClick={() => addNode(modality)}
+                    title={`+ ${t(labelKey)}`}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium text-[var(--cv-text)] transition hover:bg-[var(--cv-hover)]"
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--cv-text-muted)]" />
+                    <span className="hidden sm:inline">{t(labelKey)}</span>
+                  </button>
+                ))}
+
+                <div className="mx-1 h-5 w-px bg-[var(--cv-border)]" />
+
+                <button
+                  type="button"
+                  disabled={past.length === 0}
+                  onClick={undo}
+                  title={t('nav.undo')}
+                  aria-label={t('nav.undo')}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] disabled:opacity-35"
+                >
+                  <Undo2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={future.length === 0}
+                  onClick={redo}
+                  title={t('nav.redo')}
+                  aria-label={t('nav.redo')}
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] disabled:opacity-35"
+                >
+                  <Redo2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={nodes.length === 0}
+                  onClick={() => {
+                    autoLayout()
+                    window.requestAnimationFrame(() => {
+                      void rfInstanceRef.current?.fitView({
+                        padding: 0.16,
+                        duration: 320,
+                      })
+                    })
+                  }}
+                  title={t('nav.autoLayout')}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] disabled:opacity-35"
+                >
+                  <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden md:inline">{t('nav.autoLayout')}</span>
+                </button>
+              </div>
+            </div>
           </main>
 
           <TaskCenter
