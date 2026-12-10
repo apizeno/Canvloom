@@ -30,13 +30,15 @@ func NewVideoAdapter(client *http.Client) *VideoAdapter {
 }
 
 type openAIVideoSubmitPayload struct {
-	Model       string `json:"model"`
-	Prompt      string `json:"prompt"`
-	AspectRatio string `json:"aspect_ratio,omitempty"`
-	Seconds     int    `json:"seconds,omitempty"`
-	Resolution  string `json:"resolution,omitempty"`
-	FPS         int    `json:"fps,omitempty"`
-	ImageURL    string `json:"image_url,omitempty"`
+	Model          string `json:"model"`
+	Prompt         string `json:"prompt"`
+	AspectRatio    string `json:"aspect_ratio,omitempty"`
+	Seconds        int    `json:"seconds,omitempty"`
+	Resolution     string `json:"resolution,omitempty"`
+	FPS            int    `json:"fps,omitempty"`
+	CameraMotion   string `json:"camera_motion,omitempty"`
+	ImageURL       string `json:"image_url,omitempty"`
+	LastFrameImage string `json:"last_frame_image,omitempty"`
 }
 
 type openAIVideoResponse struct {
@@ -75,15 +77,19 @@ func (a *VideoAdapter) Submit(
 	}
 
 	payload := openAIVideoSubmitPayload{
-		Model:       req.Model,
-		Prompt:      req.Prompt,
-		AspectRatio: strings.TrimSpace(req.AspectRatio),
-		Seconds:     req.DurationSec,
-		Resolution:  strings.TrimSpace(req.Resolution),
-		FPS:         req.FPS,
+		Model:        req.Model,
+		Prompt:       req.Prompt,
+		AspectRatio:  strings.TrimSpace(req.AspectRatio),
+		Seconds:      req.DurationSec,
+		Resolution:   strings.TrimSpace(req.Resolution),
+		FPS:          req.FPS,
+		CameraMotion: strings.TrimSpace(req.CameraMotion),
 	}
 	if req.InputImage != nil && req.InputImage.Base64 != "" {
 		payload.ImageURL = req.InputImage.DataURL()
+	}
+	if req.LastFrameImage != nil && req.LastFrameImage.Base64 != "" {
+		payload.LastFrameImage = req.LastFrameImage.DataURL()
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {

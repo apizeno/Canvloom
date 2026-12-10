@@ -140,3 +140,83 @@ func TestVideoAdapter_Img2VideoPayload(t *testing.T) {
 		t.Fatalf("expected data URI in image_url, got %q", imgURL)
 	}
 }
+
+func TestImageAdapter_InpaintWithMaskPart(t *testing.T) {
+	var gotMaskName string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(10 << 20); err != nil {
+			t.Errorf("ParseMultipartForm: %v", err)
+		}
+		if _, fh, err := r.FormFile("mask"); err == nil && fh != nil {
+			gotMaskName = fh.Filename
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"b64_json":"` + base64.StdEncoding.EncodeToString([]byte("inpainted")) + `"}]}`))
+	}))
+	defer srv.Close()
+
+	adapter := NewImageAdapter(srv.Client())
+	res, err := adapter.Generate(context.Background(), protocol.ChannelConfig{
+		BaseURL:     srv.URL,
+		BaseURLMode: protocol.ModeRoot,
+	}, protocol.ImageRequest{
+		Model:  "gpt-image-1",
+		Prompt: "Replace cap with brushed gold",
+		InputImages: []protocol.ImageInput{{
+			MimeType: "image/png",
+			Base64:   base64.StdEncoding.EncodeToString([]byte("src")),
+		}},
+		MaskImage: &protocol.ImageInput{
+			MimeType: "image/png",
+			Base64:   base64.StdEncoding.EncodeToString([]byte("maskpng")),
+		},
+	})
+	if err != nil {
+		t.Fatalf("Generate inpaint error: %v", err)
+	}
+	if gotMaskName != "mask.png" {
+		t.Fatalf("expected mask.png part, got %q", gotMaskName)
+	}
+	if string(res.Bytes) != "inpainted" {
+		t.Fatalf("unexpected bytes %q", string(res.Bytes))
+	}
+}
+
+func TestVideoAdapter_LastFrameAndCameraMotion(t *testing.T) {
+	var captured map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &captured)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"vid_456","status":"queued"}`))
+	}))
+	defer srv.Close()
+
+	adapter := NewVideoAdapter(srv.Client())
+	_, err := adapter.Submit(context.Background(), protocol.ChannelConfig{
+		BaseURL:     srv.URL,
+		BaseURLMode: protocol.ModeRoot,
+	}, protocol.VideoSubmitRequest{
+		Model:        "kling-v2",
+		Prompt:       "Smooth orbit transition",
+		CameraMotion: "orbit",
+		InputImage: &protocol.ImageInput{
+			MimeType: "image/png",
+			Base64:   base64.StdEncoding.EncodeToString([]byte("first")),
+		},
+		LastFrameImage: &protocol.ImageInput{
+			MimeType: "image/png",
+			Base64:   base64.StdEncoding.EncodeToString([]byte("last")),
+		},
+	})
+	if err != nil {
+		t.Fatalf("Submit error: %v", err)
+	}
+	if captured["camera_motion"] != "orbit" {
+		t.Fatalf("expected camera_motion orbit, got %#v", captured["camera_motion"])
+	}
+	lastURL, _ := captured["last_frame_image"].(string)
+	if !strings.HasPrefix(lastURL, "data:image/png;base64,") {
+		t.Fatalf("expected data URI in last_frame_image, got %q", lastURL)
+	}
+}

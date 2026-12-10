@@ -114,6 +114,22 @@ func (a *ImageAdapter) Generate(
 				return nil, fmt.Errorf("write image form part: %w", writeErr)
 			}
 		}
+		if req.MaskImage != nil && req.MaskImage.Base64 != "" {
+			rawMask, decErr := base64.StdEncoding.DecodeString(req.MaskImage.Base64)
+			if decErr != nil {
+				return nil, fmt.Errorf("decode mask image: %w", decErr)
+			}
+			mh := make(textproto.MIMEHeader)
+			mh.Set("Content-Disposition", `form-data; name="mask"; filename="mask.png"`)
+			mh.Set("Content-Type", "image/png")
+			mpart, mErr := mw.CreatePart(mh)
+			if mErr != nil {
+				return nil, fmt.Errorf("create mask form part: %w", mErr)
+			}
+			if _, writeErr := mpart.Write(rawMask); writeErr != nil {
+				return nil, fmt.Errorf("write mask form part: %w", writeErr)
+			}
+		}
 		if closeErr := mw.Close(); closeErr != nil {
 			return nil, fmt.Errorf("finalize image multipart request: %w", closeErr)
 		}

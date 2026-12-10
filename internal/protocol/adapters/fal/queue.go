@@ -81,6 +81,12 @@ func (a *QueueAdapter) SubmitVideo(
 	if req.InputImage != nil && req.InputImage.Base64 != "" {
 		payload["image_url"] = req.InputImage.DataURL()
 	}
+	if req.LastFrameImage != nil && req.LastFrameImage.Base64 != "" {
+		payload["tail_image_url"] = req.LastFrameImage.DataURL()
+	}
+	if strings.TrimSpace(req.CameraMotion) != "" {
+		payload["camera_control"] = strings.TrimSpace(req.CameraMotion)
+	}
 
 	sub, err := a.submitRaw(ctx, cfg, req.Model, payload)
 	if err != nil {
@@ -197,6 +203,9 @@ func (a *QueueAdapter) GenerateImage(
 			}
 			payload["image_urls"] = urls
 		}
+	}
+	if req.MaskImage != nil && req.MaskImage.Base64 != "" {
+		payload["mask_url"] = req.MaskImage.DataURL()
 	}
 
 	sub, err := a.submitRaw(ctx, cfg, req.Model, payload)
