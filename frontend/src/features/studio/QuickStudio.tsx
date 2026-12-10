@@ -18,6 +18,8 @@ import {
   Mic,
   Plus,
   Ratio,
+  Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Type,
@@ -25,6 +27,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  agentPlanWorkflowApi,
   createProject,
   getProject,
   listAssets,
@@ -33,6 +36,7 @@ import {
   streamTextNode,
   submitVideoNodeApi,
   uploadAsset,
+  type AgentWorkflowPlan,
   type AssetItem,
   type Project,
   type Provider,
@@ -40,7 +44,7 @@ import {
   type RouteMode,
   type TaskItem,
 } from '../../api/client'
-import { useT } from '../../i18n'
+import { useI18nStore, useT } from '../../i18n'
 import { DirectorModal } from '../director/DirectorModal'
 import { useCanvasStore } from '../canvas/store'
 import {
@@ -48,14 +52,34 @@ import {
   buildDemoImageDataUrl,
   buildDemoTextOutput,
 } from '../canvas/demo'
+import {
+  BUILTIN_AGENT_SKILLS,
+  inferAgentAction,
+  loadCustomSkills,
+  saveCustomSkills,
+  type AgentSkill,
+} from '../agent/agentSkills'
+import { buildDemoAgentPlan } from '../agent/planUtils'
 
 type StudioModality = 'agent' | 'image' | 'video' | 'text' | 'audio'
-type PopoverKey = 'mode' | 'model' | 'ratio' | 'count' | 'bg' | 'voice' | null
+type PopoverKey =
+  | 'mode'
+  | 'model'
+  | 'ratio'
+  | 'count'
+  | 'bg'
+  | 'voice'
+  | 'agentPrefs'
+  | 'agentSkills'
+  | null
 
 interface StudioTurn {
   id: string
-  modality: 'image' | 'video' | 'text' | 'audio'
+  modality: 'image' | 'video' | 'text' | 'audio' | 'plan'
   prompt: string
+  agentNote?: string
+  skillName?: string
+  plan?: AgentWorkflowPlan
   model: string
   providerId?: string
   status: 'running' | 'streaming' | 'polling' | 'done' | 'error'
@@ -78,6 +102,11 @@ interface QuickStudioProps {
   tasks: TaskItem[]
   onOpenProviders: () => void
   onOpenAgent: (initialGoal: string, refAsset: AssetItem | null) => void
+  onBuildPlanOnCanvas: (
+    plan: AgentWorkflowPlan,
+    refAsset: AssetItem | null,
+    autoRun: boolean,
+  ) => void
   onSwitchProjectAndOpenCanvas: (project: Project) => void
   onGoCanvas: () => void
 }
@@ -124,11 +153,12 @@ export function QuickStudio({
   models,
   tasks,
   onOpenProviders,
-  onOpenAgent,
+  onBuildPlanOnCanvas,
   onSwitchProjectAndOpenCanvas,
   onGoCanvas,
 }: QuickStudioProps) {
   const t = useT()
+  const locale = useI18nStore((s) => s.locale)
   const queryClient = useQueryClient()
   const openLightbox = useCanvasStore((s) => s.openLightbox)
   const addAssetNode = useCanvasStore((s) => s.addAssetNode)
@@ -151,6 +181,32 @@ export function QuickStudio({
   const [videoRes, setVideoRes] = useState<string>('720p')
   const [videoDuration, setVideoDuration] = useState<number>(5)
   const [audioVoice, setAudioVoice] = useState('nova')
+
+  // Agent Mode Preferences & Skills state
+  const [agentPrefsAuto, setAgentPrefsAuto] = useState(true)
+  const [agentPrefsTab, setAgentPrefsTab] = useState<'image' | 'video'>('image')
+  const [agentImageModel, setAgentImageModel] = useState('')
+  const [agentVideoModel, setAgentVideoModel] = useState('')
+  const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null)
+  const [skillSearch, setSkillSearch] = useState('')
+  const [customSkills, setCustomSkills] = useState<AgentSkill[]>(() => loadCustomSkills())
+  const [creatingSkill, setCreatingSkill] = useState(false)
+  const [newSkillName, setNewSkillName] = useState('')
+  const [newSkillPrefix, setNewSkillPrefix] = useState('')
+
+  const allSkills = [...BUILTIN_AGENT_SKILLS, ...customSkills]
+  const activeSkill = allSkills.find((s) => s.id === selectedSkillId) ?? null
+  const filteredSkills = skillSearch.trim()
+    ? allSkills.filter((s) => {
+        const q = skillSearch.trim().toLowerCase()
+        return (
+          s.nameZh.toLowerCase().includes(q) ||
+          s.nameEn.toLowerCase().includes(q) ||
+          s.descZh.toLowerCase().includes(q) ||
+          s.descEn.toLowerCase().includes(q)
+        )
+      })
+    : allSkills
 
   const [openPopover, setOpenPopover] = useState<PopoverKey>(null)
   const [feed, setFeed] = useState<StudioTurn[]>([])
@@ -326,11 +382,280 @@ export function QuickStudio({
     setFeed((prev) => prev.map((x) => (x.id === id ? { ...x, ...patch } : x)))
   }
 
+  const runAgentInChat = async (trimmed: string, forceDemo = false) => {
+    const action = inferAgentAction(trimmed, activeSkill, agentPrefsTab)
+    const skillLabel = activeSkill
+      ? locale === 'zh'
+        ? activeSkill.nameZh
+        : activeSkill.nameEn
+      : undefined
+    const prefix = activeSkill
+      ? locale === 'zh'
+        ? activeSkill.promptPrefixZh
+        : activeSkill.promptPrefixEn
+      : ''
+    const enhancedPrompt = prefix ? `${prefix}${trimmed}` : trimmed
+    const snapshotRefs = [...refAssets]
+    const id = `studio-agent-${Date.now()}`
+
+    // Multi-shot workflow plan rendered inline in chat
+    if (action === 'workflow_plan') {
+      appendTurn({
+        id,
+        modality: 'plan',
+        prompt: trimmed,
+        skillName: skillLabel,
+        agentNote: t('studio.agentWorkflowNote'),
+        model: modelId.trim() || 'demo-agent',
+        status: 'running',
+        refAssets: snapshotRefs,
+      })
+      if (forceDemo || (routeMode === 'manual' && !activeProvider)) {
+        await new Promise((r) => window.setTimeout(r, 450))
+        const demoPlan = buildDemoAgentPlan({
+          goal: trimmed,
+          language: locale,
+          shotCount: activeSkill?.defaultShots ?? 3,
+          includeVideo: activeSkill?.includeVideo ?? true,
+          includeAudio: activeSkill?.includeAudio ?? true,
+          aspectRatio: aspectRatio || '16:9',
+        })
+        updateTurn(id, { status: 'done', plan: demoPlan, model: 'demo-agent' })
+        return
+      }
+      try {
+        const channel = activeProvider?.channels.find(
+          (ch) =>
+            (ch.protocolType === 'openai.chat' ||
+              ch.protocolType === 'openai.responses' ||
+              ch.protocolType === 'anthropic.messages' ||
+              ch.protocolType === 'gemini.generate') &&
+            ch.enabled,
+        )
+        const plan = await agentPlanWorkflowApi({
+          goal: trimmed,
+          language: locale,
+          shotCount: activeSkill?.defaultShots ?? 3,
+          includeVideo: activeSkill?.includeVideo ?? true,
+          includeAudio: activeSkill?.includeAudio ?? true,
+          aspectRatio: aspectRatio || '16:9',
+          routeMode,
+          providerId: activeProvider?.id,
+          channelId: channel?.id,
+          model: modelId.trim(),
+        })
+        updateTurn(id, { status: 'done', plan, model: plan.model || modelId.trim() })
+      } catch (err) {
+        updateTurn(id, { status: 'error', error: (err as Error).message })
+      }
+      return
+    }
+
+    // Direct in-chat single-shot / batch creation (NO forced jump to Canvas!)
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => window.setTimeout(resolve, ms))
+    const useDemo = forceDemo || (routeMode === 'manual' && !activeProvider)
+    const activeProjectId = projectId || projects[0]?.id
+
+    if (action === 'vision_text') {
+      if (useDemo || !activeProjectId) {
+        const full = buildDemoTextOutput(skillLabel || t('studio.modeText'), enhancedPrompt)
+        appendTurn({
+          id,
+          modality: 'text',
+          prompt: trimmed,
+          skillName: skillLabel,
+          agentNote: t('studio.agentThinkingNote'),
+          model: 'demo-llm',
+          status: 'streaming',
+          text: '',
+          refAssets: snapshotRefs,
+        })
+        let acc = ''
+        for (let i = 0; i < full.length; i += 6) {
+          acc += full.slice(i, i + 6)
+          updateTurn(id, { text: acc })
+          await sleep(20)
+        }
+        updateTurn(id, { text: full, status: 'done' })
+        return
+      }
+      const channel = activeProvider?.channels.find(
+        (ch) =>
+          (ch.protocolType === 'openai.chat' ||
+            ch.protocolType === 'openai.responses' ||
+            ch.protocolType === 'anthropic.messages' ||
+            ch.protocolType === 'gemini.generate') &&
+          ch.enabled,
+      )
+      appendTurn({
+        id,
+        modality: 'text',
+        prompt: trimmed,
+        skillName: skillLabel,
+        agentNote: t('studio.agentThinkingNote'),
+        model: modelId.trim() || modalityModels[0]?.providerModelId || '',
+        providerId: activeProvider?.id,
+        status: 'streaming',
+        text: '',
+        refAssets: snapshotRefs,
+      })
+      let acc = ''
+      try {
+        await streamTextNode({
+          projectId: activeProjectId,
+          nodeId: id,
+          routeMode,
+          providerId: activeProvider?.id,
+          channelId: channel?.id,
+          model: modelId.trim(),
+          prompt: enhancedPrompt,
+          inputAssetIds: snapshotRefs.filter((a) => a.mimeType.startsWith('image/')).map((a) => a.id),
+          onDelta: (d) => {
+            acc += d
+            updateTurn(id, { text: acc, status: 'streaming' })
+          },
+          onDone: (p) => updateTurn(id, { text: p.text || acc, status: 'done' }),
+          onError: (msg) => updateTurn(id, { status: 'error', error: msg }),
+        })
+      } catch (err) {
+        updateTurn(id, { status: 'error', error: (err as Error).message })
+      }
+      return
+    }
+
+    if (action === 'single_video') {
+      if (useDemo || !activeProjectId) {
+        appendTurn({
+          id,
+          modality: 'video',
+          prompt: trimmed,
+          skillName: skillLabel,
+          agentNote: t('studio.agentThinkingNote'),
+          model: agentVideoModel || 'demo-video',
+          status: 'polling',
+          progress: 14,
+          refAssets: snapshotRefs,
+        })
+        for (const pct of [42, 76, 100]) {
+          await sleep(280)
+          updateTurn(id, { progress: pct })
+        }
+        updateTurn(id, {
+          status: 'done',
+          assetUrl: buildDemoImageDataUrl(skillLabel || t('studio.modeVideo'), enhancedPrompt),
+        })
+        return
+      }
+      const channel = activeProvider?.channels.find(
+        (ch) => (ch.protocolType === 'openai.videos' || ch.protocolType === 'fal.queue') && ch.enabled,
+      )
+      const imgIds = snapshotRefs.filter((a) => a.mimeType.startsWith('image/')).map((a) => a.id)
+      appendTurn({
+        id,
+        modality: 'video',
+        prompt: trimmed,
+        skillName: skillLabel,
+        agentNote: t('studio.agentThinkingNote'),
+        model: agentVideoModel.trim() || modelId.trim(),
+        providerId: activeProvider?.id,
+        status: 'polling',
+        progress: 5,
+        refAssets: snapshotRefs,
+      })
+      try {
+        const task = await submitVideoNodeApi({
+          projectId: activeProjectId,
+          nodeId: id,
+          routeMode: agentPrefsAuto ? 'auto' : routeMode,
+          providerId: activeProvider?.id,
+          channelId: channel?.id,
+          model: agentVideoModel.trim() || modelId.trim(),
+          prompt: enhancedPrompt,
+          aspectRatio: aspectRatio || undefined,
+          durationSec: videoDuration,
+          resolution: videoRes,
+          inputAssetId: imgIds[0],
+          referenceAssetIds: snapshotRefs.length > 0 ? snapshotRefs.map((a) => a.id) : undefined,
+        })
+        updateTurn(id, { taskId: task.id, progress: task.progress })
+        void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+      } catch (err) {
+        updateTurn(id, { status: 'error', error: (err as Error).message })
+      }
+      return
+    }
+
+    // single_image or batch_image (e.g. 海报设计 / 电商套图) — directly in chat!
+    const count = action === 'batch_image' ? 4 : imageCount
+    if (useDemo || !activeProjectId) {
+      appendTurn({
+        id,
+        modality: 'image',
+        prompt: trimmed,
+        skillName: skillLabel,
+        agentNote: t('studio.agentThinkingNote'),
+        model: agentImageModel || 'demo-image',
+        status: 'running',
+        refAssets: snapshotRefs,
+      })
+      await sleep(650)
+      const imgs = Array.from({ length: count }, (_, idx) => ({
+        url: buildDemoImageDataUrl(
+          count > 1 ? `${skillLabel || t('studio.modeImage')} #${idx + 1}` : (skillLabel || t('studio.modeImage')),
+          enhancedPrompt,
+        ),
+      }))
+      updateTurn(id, { status: 'done', assetUrl: imgs[0].url, images: imgs })
+      return
+    }
+
+    const channel = activeProvider?.channels.find(
+      (ch) => (ch.protocolType === 'openai.images.generate' || ch.protocolType === 'fal.queue') && ch.enabled,
+    )
+    const matchedSize = ASPECT_RATIOS.find((r) => r.value === aspectRatio)?.sizeForImage ?? ''
+    appendTurn({
+      id,
+      modality: 'image',
+      prompt: trimmed,
+      skillName: skillLabel,
+      agentNote: t('studio.agentThinkingNote'),
+      model: agentImageModel.trim() || modelId.trim(),
+      providerId: activeProvider?.id,
+      status: 'running',
+      refAssets: snapshotRefs,
+    })
+    try {
+      const res = await runImageNodeApi({
+        projectId: activeProjectId,
+        nodeId: id,
+        routeMode: agentPrefsAuto ? 'auto' : routeMode,
+        providerId: activeProvider?.id,
+        channelId: channel?.id,
+        model: agentImageModel.trim() || modelId.trim(),
+        prompt: enhancedPrompt,
+        size: matchedSize || undefined,
+        count,
+        inputAssetIds: snapshotRefs.filter((a) => a.mimeType.startsWith('image/')).map((a) => a.id),
+      })
+      const allAssets = res.assets && res.assets.length > 0 ? res.assets : [res.asset]
+      updateTurn(id, {
+        status: 'done',
+        assetId: res.asset.id,
+        assetUrl: res.asset.url,
+        images: allAssets.map((a) => ({ id: a.id, url: a.url })),
+      })
+      void queryClient.invalidateQueries({ queryKey: ['assets'] })
+    } catch (err) {
+      updateTurn(id, { status: 'error', error: (err as Error).message })
+    }
+  }
+
   const handleDemoRun = async () => {
     if (isBusy) return
     setOpenPopover(null)
     if (modality === 'agent') {
-      onOpenAgent(prompt.trim() || t('studio.chipProductPrompt'), refAssets[0] ?? null)
+      void runAgentInChat(prompt.trim() || t('studio.chipProductPrompt'), true)
       return
     }
 
@@ -427,7 +752,7 @@ export function QuickStudio({
     if (!trimmed) return
 
     if (modality === 'agent') {
-      onOpenAgent(trimmed, refAssets[0] ?? null)
+      void runAgentInChat(trimmed, false)
       return
     }
 
@@ -626,9 +951,13 @@ export function QuickStudio({
   }
 
   const handleSendTurnToCanvas = (turn: StudioTurn) => {
+    if (turn.modality === 'plan' && turn.plan) {
+      onBuildPlanOnCanvas(turn.plan, turn.refAssets?.[0] ?? null, false)
+      return
+    }
     const firstRef = turn.refAssets?.find((a) => a.mimeType.startsWith('image/'))
     importStudioResultToCanvas({
-      modality: turn.modality,
+      modality: turn.modality === 'plan' ? 'text' : turn.modality,
       prompt: turn.prompt,
       model: turn.model,
       providerId: turn.providerId,
@@ -927,31 +1256,103 @@ export function QuickStudio({
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span className="rounded bg-[var(--cv-well)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cv-text-secondary)]">
-                          {modeMeta[turn.modality].label}
+                          {turn.modality === 'plan'
+                            ? t('studio.modeAgent')
+                            : modeMeta[turn.modality].label}
                         </span>
+                        {turn.skillName && (
+                          <span className="rounded bg-[var(--cv-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cv-accent-text)]">
+                            ⚡ {turn.skillName}
+                          </span>
+                        )}
                         {turn.model && (
                           <span className="rounded bg-[var(--cv-well)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-text-muted)]">
                             {turn.model}
                           </span>
                         )}
                       </div>
+                      {turn.agentNote && (
+                        <p className="mt-1.5 text-[11px] text-[var(--cv-text-muted)]">
+                          {turn.agentNote}
+                        </p>
+                      )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleSendTurnToCanvas(turn)}
-                      className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--cv-accent-soft)] px-2.5 text-xs font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
-                    >
-                      <Layers className="h-3.5 w-3.5" />
-                      <span>{t('studio.sendToCanvas')}</span>
-                      <ArrowRight className="h-3 w-3" />
-                    </button>
+                    {turn.modality !== 'plan' && (
+                      <button
+                        type="button"
+                        onClick={() => handleSendTurnToCanvas(turn)}
+                        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--cv-accent-soft)] px-2.5 text-xs font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
+                      >
+                        <Layers className="h-3.5 w-3.5" />
+                        <span>{t('studio.sendToCanvas')}</span>
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    )}
                   </div>
 
                   {turn.status === 'error' ? (
                     <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
                       {turn.error}
                     </p>
+                  ) : turn.modality === 'plan' ? (
+                    turn.plan ? (
+                      <div className="space-y-2.5 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-well)] p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[var(--cv-text)]">
+                            {turn.plan.title}
+                          </span>
+                          <span className="rounded bg-[var(--cv-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--cv-accent-text)]">
+                            {turn.plan.nodes.length} {t('projects.nodesCount')}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[var(--cv-text-secondary)]">
+                          {turn.plan.summary}
+                        </p>
+                        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                          {turn.plan.nodes.map((n, i) => (
+                            <div
+                              key={n.id}
+                              className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 py-1.5 text-[11px]"
+                            >
+                              <div className="font-medium text-[var(--cv-text)]">
+                                {i + 1}. {n.label}
+                              </div>
+                              <div className="mt-0.5 line-clamp-1 text-[10px] text-[var(--cv-text-muted)]">
+                                {n.prompt}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onBuildPlanOnCanvas(turn.plan!, turn.refAssets?.[0] ?? null, false)
+                            }
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-3 text-xs font-medium text-[var(--cv-text)] hover:bg-[var(--cv-hover)]"
+                          >
+                            <Layers className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
+                            <span>{t('agent.buildOnCanvas')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onBuildPlanOnCanvas(turn.plan!, turn.refAssets?.[0] ?? null, true)
+                            }
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--cv-accent)] px-3.5 text-xs font-semibold text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]"
+                          >
+                            <Sparkles className="h-3.5 w-3.5" />
+                            <span>{t('agent.buildAndRun')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex h-24 items-center justify-center gap-2 rounded-xl bg-[var(--cv-well)] text-xs text-[var(--cv-text-muted)]">
+                        <Loader2 className="h-4 w-4 animate-spin text-[var(--cv-accent)]" />
+                        <span>{t('agent.planning')}</span>
+                      </div>
+                    )
                   ) : turn.modality === 'text' ? (
                     <div className="whitespace-pre-wrap rounded-xl bg-[var(--cv-well)] p-3.5 text-xs leading-relaxed text-[var(--cv-text)]">
                       {turn.text || t('node.streaming')}
@@ -1238,9 +1639,269 @@ export function QuickStudio({
                 )}
               </div>
 
+              {/* Agent Mode: Custom Generation Preferences + Skills Popovers */}
+              {modality === 'agent' && (
+                <>
+                  {/* 自定义（生成偏好）Popover */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenPopover((p) => (p === 'agentPrefs' ? null : 'agentPrefs'))
+                      }
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--cv-text-muted)]" />
+                      <span>{t('studio.agentCustomBtn')}</span>
+                    </button>
+
+                    {openPopover === 'agentPrefs' && (
+                      <div className="absolute bottom-full left-0 z-40 mb-2 w-80 rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-4 shadow-2xl">
+                        <div className="mb-3 flex items-center justify-between">
+                          <span className="text-xs font-semibold text-[var(--cv-text)]">
+                            {t('studio.agentPrefsTitle')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setAgentPrefsAuto((v) => !v)}
+                            className="inline-flex items-center gap-1.5 text-[11px] text-[var(--cv-text-muted)]"
+                          >
+                            <span>{t('studio.agentPrefsAuto')}</span>
+                            <span
+                              className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                                agentPrefsAuto ? 'bg-[var(--cv-accent)]' : 'bg-[var(--cv-border)]'
+                              }`}
+                            >
+                              <span
+                                className={`inline-block h-3 w-3 transform rounded-full bg-[var(--cv-card)] shadow transition-transform ${
+                                  agentPrefsAuto ? 'translate-x-3.5' : 'translate-x-0.5'
+                                }`}
+                              />
+                            </span>
+                          </button>
+                        </div>
+
+                        {/* Image | Video Tabs */}
+                        <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-[var(--cv-well)] p-1">
+                          {(['image', 'video'] as const).map((tabKey) => (
+                            <button
+                              key={tabKey}
+                              type="button"
+                              onClick={() => setAgentPrefsTab(tabKey)}
+                              className={`h-7 rounded-lg text-xs font-medium transition ${
+                                agentPrefsTab === tabKey
+                                  ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
+                                  : 'text-[var(--cv-text-muted)]'
+                              }`}
+                            >
+                              {tabKey === 'image' ? t('nav.image') : t('nav.video')}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="mb-2 text-[11px] font-medium text-[var(--cv-text-muted)]">
+                          {t('studio.ratioMenuTitle')}
+                        </div>
+                        <div className="grid grid-cols-5 gap-1.5">
+                          {ASPECT_RATIOS.map((r) => {
+                            const active = aspectRatio === r.value
+                            return (
+                              <button
+                                key={r.value || 'smart'}
+                                type="button"
+                                onClick={() => setAspectRatio(r.value)}
+                                className={`flex flex-col items-center justify-center gap-1 rounded-lg border py-1.5 text-[10px] font-medium transition ${
+                                  active
+                                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                    : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)]'
+                                }`}
+                              >
+                                <span
+                                  className={`border ${r.boxClass} ${
+                                    active ? 'border-[var(--cv-accent)]' : 'border-[var(--cv-text-muted)]'
+                                  }`}
+                                />
+                                <span>{r.value === '' ? t('studio.ratioSmart') : r.label}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+
+                        <div className="mt-3 text-[11px] font-medium text-[var(--cv-text-muted)]">
+                          {t('studio.agentPrefsOther')}
+                        </div>
+                        <input
+                          type="text"
+                          value={agentPrefsTab === 'image' ? agentImageModel : agentVideoModel}
+                          onChange={(e) =>
+                            agentPrefsTab === 'image'
+                              ? setAgentImageModel(e.target.value)
+                              : setAgentVideoModel(e.target.value)
+                          }
+                          placeholder={t('inspector.modelPlaceholder')}
+                          className="mt-1.5 h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 技能（Skills）Popover */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenPopover((p) => (p === 'agentSkills' ? null : 'agentSkills'))
+                      }
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
+                        activeSkill
+                          ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                          : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]'
+                      }`}
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>
+                        {activeSkill
+                          ? locale === 'zh'
+                            ? activeSkill.nameZh
+                            : activeSkill.nameEn
+                          : t('studio.agentSkillsBtn')}
+                      </span>
+                      {activeSkill && (
+                        <X
+                          className="h-3 w-3 opacity-75 hover:opacity-100"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setSelectedSkillId(null)
+                          }}
+                        />
+                      )}
+                    </button>
+
+                    {openPopover === 'agentSkills' && (
+                      <div className="absolute bottom-full left-0 z-40 mb-2 flex max-h-96 w-80 flex-col overflow-hidden rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-card)] shadow-2xl">
+                        <div className="flex items-center gap-2 border-b border-[var(--cv-border)] px-3 py-2">
+                          <Search className="h-3.5 w-3.5 text-[var(--cv-text-muted)]" />
+                          <input
+                            type="text"
+                            value={skillSearch}
+                            onChange={(e) => setSkillSearch(e.target.value)}
+                            placeholder={t('studio.agentSkillsSearch')}
+                            className="w-full bg-transparent text-xs text-[var(--cv-text)] placeholder:text-[var(--cv-text-muted)] outline-none"
+                          />
+                        </div>
+
+                        <div className="flex-1 space-y-1 overflow-y-auto p-2">
+                          {filteredSkills.map((sk) => {
+                            const active = selectedSkillId === sk.id
+                            return (
+                              <button
+                                key={sk.id}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedSkillId(active ? null : sk.id)
+                                  setOpenPopover(null)
+                                }}
+                                className={`w-full rounded-xl p-2.5 text-left transition ${
+                                  active
+                                    ? 'bg-[var(--cv-accent-soft)]'
+                                    : 'hover:bg-[var(--cv-hover)]'
+                                }`}
+                              >
+                                <div className="flex items-center gap-1.5">
+                                  <Wand2 className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                                  <span className="text-xs font-semibold text-[var(--cv-text)]">
+                                    {locale === 'zh' ? sk.nameZh : sk.nameEn}
+                                  </span>
+                                  <span className="rounded bg-[var(--cv-well)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)]">
+                                    {sk.official
+                                      ? t('studio.agentSkillOfficial')
+                                      : t('studio.agentSkillCustom')}
+                                  </span>
+                                </div>
+                                <p className="mt-1 line-clamp-1 text-[11px] text-[var(--cv-text-muted)]">
+                                  {locale === 'zh' ? sk.descZh : sk.descEn}
+                                </p>
+                              </button>
+                            )
+                          })}
+                        </div>
+
+                        <div className="border-t border-[var(--cv-border)] bg-[var(--cv-well)] p-2">
+                          {creatingSkill ? (
+                            <div className="space-y-1.5 p-1">
+                              <input
+                                type="text"
+                                value={newSkillName}
+                                onChange={(e) => setNewSkillName(e.target.value)}
+                                placeholder={t('studio.agentSkillNamePlaceholder')}
+                                className="h-8 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                              />
+                              <input
+                                type="text"
+                                value={newSkillPrefix}
+                                onChange={(e) => setNewSkillPrefix(e.target.value)}
+                                placeholder={t('studio.agentSkillPromptPlaceholder')}
+                                className="h-8 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                              />
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setCreatingSkill(false)}
+                                  className="h-7 rounded-md px-2 text-[11px] text-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)]"
+                                >
+                                  {t('tasks.cancel')}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!newSkillName.trim()}
+                                  onClick={() => {
+                                    const created: AgentSkill = {
+                                      id: `custom-${Date.now()}`,
+                                      nameZh: newSkillName.trim(),
+                                      nameEn: newSkillName.trim(),
+                                      descZh: newSkillPrefix.trim() || newSkillName.trim(),
+                                      descEn: newSkillPrefix.trim() || newSkillName.trim(),
+                                      action: 'single_image',
+                                      promptPrefixZh: newSkillPrefix.trim() ? `${newSkillPrefix.trim()}，` : '',
+                                      promptPrefixEn: newSkillPrefix.trim() ? `${newSkillPrefix.trim()}, ` : '',
+                                    }
+                                    const next = [...customSkills, created]
+                                    setCustomSkills(next)
+                                    saveCustomSkills(next)
+                                    setSelectedSkillId(created.id)
+                                    setNewSkillName('')
+                                    setNewSkillPrefix('')
+                                    setCreatingSkill(false)
+                                    setOpenPopover(null)
+                                  }}
+                                  className="h-7 rounded-md bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] disabled:opacity-50"
+                                >
+                                  {t('studio.agentSkillSave')}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setCreatingSkill(true)}
+                              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--cv-text)] transition hover:bg-[var(--cv-hover)]"
+                            >
+                              <span className="flex items-center gap-1.5">
+                                <Plus className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
+                                <span>{t('studio.agentSkillNew')}</span>
+                              </span>
+                              <ArrowRight className="h-3.5 w-3.5 opacity-60" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
               {/* 2. Model / Route Selector Popover */}
-              {modality !== 'agent' && (
-                <div className="relative">
+              <div className="relative">
                   <button
                     type="button"
                     onClick={() =>
@@ -1340,8 +2001,7 @@ export function QuickStudio({
                       )}
                     </div>
                   )}
-                </div>
-              )}
+              </div>
 
               {/* 3. Visual Aspect Ratio & Resolution Popover (Image & Video) */}
               {(modality === 'image' || modality === 'video') && (

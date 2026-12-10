@@ -724,6 +724,32 @@ export default function App() {
           onOpenAgent={(initialGoal, refAsset) =>
             setAgentModal({ open: true, initialGoal, refAsset })
           }
+          onBuildPlanOnCanvas={(plan, refAsset, autoRun) => {
+            const { nodes: planNodes, edges: planEdges } = agentPlanToCanvasGraph(
+              plan,
+              refAsset,
+            )
+            loadTemplate(planNodes, planEdges)
+            switchView('canvas')
+            window.requestAnimationFrame(() => {
+              void rfInstanceRef.current?.fitView({
+                padding: 0.16,
+                duration: 320,
+              })
+              if (autoRun) {
+                if (providers.some((p) => p.enabled)) {
+                  void runWorkflow(providers, {
+                    onAssetCreated: () =>
+                      void queryClient.invalidateQueries({ queryKey: ['assets'] }),
+                    onTaskEnqueued: () =>
+                      void queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+                  })
+                } else {
+                  void runDemoWorkflow()
+                }
+              }
+            })
+          }}
           onSwitchProjectAndOpenCanvas={(proj) => {
             window.localStorage.setItem('canvloom.activeProjectId', proj.id)
             hydrateProject(proj)
