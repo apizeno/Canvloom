@@ -116,9 +116,10 @@ func NewRouter(
 		v1.DELETE("/models/:id", h.DeleteModel)
 		v1.GET("/usage", h.GetUsage)
 
-		// AI Director (Pre-generation prompt clarification & refinement)
+		// AI Director & Prompt-to-Canvas Agent
 		v1.POST("/director/clarify", h.DirectorClarify)
 		v1.POST("/director/refine", h.DirectorRefine)
+		v1.POST("/agent/plan", h.AgentPlanWorkflow)
 	}
 
 	if cfg.StaticDir != "" {

@@ -479,6 +479,50 @@ export async function fetchUsage(): Promise<{
   return apiJson('/api/v1/usage')
 }
 
+export interface AgentPlanNode {
+  id: string
+  type: 'textGen' | 'imageGen' | 'videoGen' | 'audioGen'
+  label: string
+  prompt: string
+  systemPrompt?: string
+  aspectRatio?: string
+  durationSec?: number
+  voice?: string
+}
+
+export interface AgentPlanEdge {
+  source: string
+  target: string
+}
+
+export interface AgentWorkflowPlan {
+  title: string
+  summary: string
+  styleGuide: string
+  nodes: AgentPlanNode[]
+  edges: AgentPlanEdge[]
+  model?: string
+  routeMode?: string
+}
+
+export async function agentPlanWorkflowApi(params: {
+  goal: string
+  language: 'zh' | 'en'
+  shotCount: number
+  includeVideo: boolean
+  includeAudio: boolean
+  aspectRatio?: string
+  routeMode: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+}): Promise<AgentWorkflowPlan> {
+  return apiJson<AgentWorkflowPlan>('/api/v1/agent/plan', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
 export interface DirectorQuestion {
   id: string
   question: string

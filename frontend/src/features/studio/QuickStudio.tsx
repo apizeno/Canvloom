@@ -69,6 +69,7 @@ interface QuickStudioProps {
   models: RegisteredModel[]
   tasks: TaskItem[]
   onOpenProviders: () => void
+  onOpenAgent: (initialGoal: string, refAsset: AssetItem | null) => void
   onSwitchProjectAndOpenCanvas: (project: Project) => void
   onGoCanvas: () => void
 }
@@ -109,6 +110,7 @@ export function QuickStudio({
   models,
   tasks,
   onOpenProviders,
+  onOpenAgent,
   onSwitchProjectAndOpenCanvas,
   onGoCanvas,
 }: QuickStudioProps) {
@@ -938,8 +940,15 @@ export function QuickStudio({
           )}
         </div>
 
-        {/* Quick Scene Chips */}
+        {/* Quick Scene Chips + Prompt-to-Canvas Agent Entry */}
         <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => onOpenAgent(prompt.trim(), refAsset)}
+            className="rounded-full border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-3.5 py-1 text-xs font-semibold text-[var(--cv-accent-text)] transition hover:opacity-85"
+          >
+            {t('agent.studioBannerBtn')}
+          </button>
           {chips.map((chip) => (
             <button
               key={chip.label}
