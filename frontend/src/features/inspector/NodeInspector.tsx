@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import {
   fetchProviderModels,
+  importAsset,
   listNodeRuns,
   uploadAsset,
   type Provider,
@@ -128,6 +129,8 @@ export function NodeInspector({
   const modelBoxRef = useRef<HTMLDivElement>(null)
   const refUploadInputRef = useRef<HTMLInputElement>(null)
   const [refUploading, setRefUploading] = useState(false)
+  const [refImportInput, setRefImportInput] = useState('')
+  const [refImportErr, setRefImportErr] = useState('')
 
   const node = nodes.find((n) => n.id === selectedNodeId)
   const isText = node?.type === 'textGen'
@@ -167,6 +170,56 @@ export function NodeInspector({
       document.removeEventListener('keydown', handleEsc)
     }
   }, [modelsMenuOpen])
+
+  useEffect(() => {
+    setRefImportErr('')
+    setRefImportInput('')
+  }, [selectedNodeId])
+
+  useEffect(() => {
+    if (!isMediaInput || !node) return
+    const handlePaste = async (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      const items = e.clipboardData?.items
+      if (!items) return
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+          if (!file) continue
+          e.preventDefault()
+          setRefImportErr('')
+          setRefUploading(true)
+          try {
+            const asset = await uploadAsset(file)
+            const cur = node.data as MediaInputNodeData
+            updateNodeData(node.id, {
+              assetId: asset.id,
+              assetUrl: asset.url,
+              fileName: asset.fileName,
+              mimeType: asset.mimeType,
+              label: cur.label || asset.fileName,
+            })
+            void queryClient.invalidateQueries({ queryKey: ['assets'] })
+          } catch (err) {
+            setRefImportErr((err as Error).message || 'Paste upload failed')
+          } finally {
+            setRefUploading(false)
+          }
+          break
+        }
+      }
+    }
+    window.addEventListener('paste', handlePaste)
+    return () => window.removeEventListener('paste', handlePaste)
+  }, [isMediaInput, node, queryClient, updateNodeData])
 
   if (!node) return null
 
@@ -1120,6 +1173,81 @@ export function NodeInspector({
                   : t('node.uploadRefImage')}
               </span>
             </button>
+
+            <div className="space-y-1.5">
+              <label className="block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                {t('node.importSourceLabel')}
+              </label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={refImportInput}
+                  onChange={(e) => setRefImportInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && refImportInput.trim() && !refUploading) {
+                      e.preventDefault()
+                      void (async () => {
+                        setRefImportErr('')
+                        setRefUploading(true)
+                        try {
+                          const asset = await importAsset(refImportInput.trim())
+                          updateNodeData(node.id, {
+                            assetId: asset.id,
+                            assetUrl: asset.url,
+                            fileName: asset.fileName,
+                            mimeType: asset.mimeType,
+                            label: mediaInputData.label || asset.fileName,
+                          })
+                          setRefImportInput('')
+                          void queryClient.invalidateQueries({ queryKey: ['assets'] })
+                        } catch (err) {
+                          setRefImportErr((err as Error).message || 'Import failed')
+                        } finally {
+                          setRefUploading(false)
+                        }
+                      })()
+                    }
+                  }}
+                  placeholder={t('node.importSourcePlaceholder')}
+                  className="h-9 min-w-0 flex-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-teal-500"
+                />
+                <button
+                  type="button"
+                  disabled={refUploading || !refImportInput.trim()}
+                  onClick={async () => {
+                    setRefImportErr('')
+                    setRefUploading(true)
+                    try {
+                      const asset = await importAsset(refImportInput.trim())
+                      updateNodeData(node.id, {
+                        assetId: asset.id,
+                        assetUrl: asset.url,
+                        fileName: asset.fileName,
+                        mimeType: asset.mimeType,
+                        label: mediaInputData.label || asset.fileName,
+                      })
+                      setRefImportInput('')
+                      void queryClient.invalidateQueries({ queryKey: ['assets'] })
+                    } catch (err) {
+                      setRefImportErr((err as Error).message || 'Import failed')
+                    } finally {
+                      setRefUploading(false)
+                    }
+                  }}
+                  className="inline-flex h-9 shrink-0 items-center justify-center rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-3 text-xs font-medium text-[var(--cv-text)] transition hover:bg-[var(--cv-hover)] disabled:opacity-50"
+                >
+                  {t('node.importSourceBtn')}
+                </button>
+              </div>
+              {refImportErr && (
+                <p className="text-[11px] leading-snug text-rose-500">
+                  {refImportErr}
+                </p>
+              )}
+              <p className="text-[10px] text-[var(--cv-text-muted)]">
+                {t('node.pasteTip')}
+              </p>
+            </div>
 
             <div className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 text-[11px] leading-relaxed text-[var(--cv-text-muted)]">
               {t('node.mediaInputHint')}

@@ -323,6 +323,19 @@ export async function deleteAsset(id: string): Promise<void> {
   return apiJson<void>(`/api/v1/assets/${id}`, { method: 'DELETE' })
 }
 
+export async function importAsset(
+  source: string,
+  fileName?: string,
+): Promise<AssetItem> {
+  return apiJson<AssetItem>('/api/v1/assets/import', {
+    method: 'POST',
+    body: JSON.stringify({
+      source,
+      fileName: fileName ?? '',
+    }),
+  })
+}
+
 export async function runImageNodeApi(params: {
   projectId: string
   nodeId: string

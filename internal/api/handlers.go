@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -619,6 +621,159 @@ func (h *Handlers) UploadAsset(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, a)
+}
+
+// ImportAsset imports a reference image from an HTTPS URL (SSRF-guarded) or a Base64 / data URI string.
+func (h *Handlers) ImportAsset(c *gin.Context) {
+	var body struct {
+		Source   string `json:"source"`
+		FileName string `json:"fileName"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	raw := strings.TrimSpace(body.Source)
+	if raw == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source (https URL or base64 image) is required"})
+		return
+	}
+
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
+		if err := protocol.ValidateOutboundURL(raw, false); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		client := protocol.NewSafeHTTPClient(false)
+		client.Timeout = 30 * time.Second
+
+		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, raw, nil)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid URL: " + err.Error()})
+			return
+		}
+		req.Header.Set("Accept", "image/*,*/*;q=0.8")
+		resp, err := client.Do(req)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to fetch image URL: " + err.Error()})
+			return
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("image URL returned HTTP %d", resp.StatusCode)})
+			return
+		}
+
+		data, err := io.ReadAll(io.LimitReader(resp.Body, asset.MaxAssetBytes+1))
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "failed to read image body: " + err.Error()})
+			return
+		}
+		if int64(len(data)) > asset.MaxAssetBytes {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": asset.ErrFileTooLarge.Error()})
+			return
+		}
+		if len(data) == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "remote URL returned empty body"})
+			return
+		}
+
+		mimeType := strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0])
+		detected := http.DetectContentType(data)
+		if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+			mimeType = detected
+		}
+		if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("URL did not return an image (got %s)", mimeType)})
+			return
+		}
+
+		fileName := strings.TrimSpace(body.FileName)
+		if fileName == "" {
+			if u, uErr := url.Parse(raw); uErr == nil {
+				base := path.Base(u.Path)
+				if base != "" && base != "/" && base != "." {
+					fileName = base
+				}
+			}
+		}
+		if fileName == "" {
+			fileName = "reference.png"
+		}
+
+		saved, err := h.assets.SaveFromBytes(c.Request.Context(), data, fileName, mimeType, "import_url")
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusCreated, saved)
+		return
+	}
+
+	// Base64 or Data URI import
+	var mimeType string
+	b64Payload := raw
+	if strings.HasPrefix(lower, "data:") {
+		comma := strings.IndexByte(raw, ',')
+		if comma < 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid data URI format"})
+			return
+		}
+		meta := raw[5:comma]
+		if !strings.Contains(strings.ToLower(meta), ";base64") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "data URI must be base64-encoded"})
+			return
+		}
+		mimeType = strings.TrimSpace(strings.Split(meta, ";")[0])
+		b64Payload = raw[comma+1:]
+	}
+
+	// Strip whitespace/newlines from pasted base64 strings.
+	b64Payload = strings.Map(func(r rune) rune {
+		if r == ' ' || r == '\n' || r == '\r' || r == '\t' {
+			return -1
+		}
+		return r
+	}, b64Payload)
+
+	decoded, err := base64.StdEncoding.DecodeString(b64Payload)
+	if err != nil {
+		decoded, err = base64.RawStdEncoding.DecodeString(b64Payload)
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid base64 image data"})
+		return
+	}
+	if len(decoded) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "empty base64 image"})
+		return
+	}
+	if int64(len(decoded)) > asset.MaxAssetBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": asset.ErrFileTooLarge.Error()})
+		return
+	}
+
+	detected := http.DetectContentType(decoded)
+	if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+		mimeType = detected
+	}
+	if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("decoded data is not a supported image (got %s)", mimeType)})
+		return
+	}
+
+	fileName := strings.TrimSpace(body.FileName)
+	if fileName == "" {
+		fileName = "reference.png"
+	}
+	saved, err := h.assets.SaveFromBytes(c.Request.Context(), decoded, fileName, mimeType, "import_base64")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, saved)
 }
 
 func (h *Handlers) ListAssets(c *gin.Context) {

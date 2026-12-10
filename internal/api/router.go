@@ -97,6 +97,7 @@ func NewRouter(
 		// Local Assets
 		v1.GET("/assets", h.ListAssets)
 		v1.POST("/assets", h.UploadAsset)
+		v1.POST("/assets/import", h.ImportAsset)
 		v1.GET("/assets/:id/content", h.GetAssetContent)
 		v1.DELETE("/assets/:id", h.DeleteAsset)
 
