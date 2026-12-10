@@ -59,6 +59,11 @@ import { NodeInspector } from './features/inspector/NodeInspector'
 import { ProviderModal } from './features/providers/ProviderModal'
 import { AssetLibrary } from './features/assets/AssetLibrary'
 import { NodeContextMenu } from './features/canvas/NodeContextMenu'
+import {
+  ConnectNodeMenu,
+  type ConnectMenuState,
+} from './features/canvas/ConnectNodeMenu'
+import { MediaLightbox } from './components/MediaLightbox'
 import { TaskCenter } from './features/tasks/TaskCenter'
 import { ModelRegistryModal } from './features/models/ModelRegistryModal'
 import { UsageModal } from './features/usage/UsageModal'
@@ -96,6 +101,7 @@ export default function App() {
     x: number
     y: number
   } | null>(null)
+  const [connectMenu, setConnectMenu] = useState<ConnectMenuState | null>(null)
   const hydratedRef = useRef(false)
   const importInputRef = useRef<HTMLInputElement>(null)
   const rfInstanceRef = useRef<ReactFlowInstance<CanvloomNode> | null>(null)
@@ -123,6 +129,7 @@ export default function App() {
     onEdgesChange,
     onConnect,
     addNode,
+    addNodeAtPosition,
     addAssetNode,
     duplicateNode,
     autoLayout,
@@ -639,19 +646,67 @@ export default function App() {
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
+              onConnectEnd={(event, connectionState) => {
+                if (connectionState.isValid || !connectionState.fromNode) return
+                const clientPoint =
+                  'changedTouches' in event && event.changedTouches.length > 0
+                    ? event.changedTouches[0]
+                    : (event as MouseEvent)
+                const flowPos = rfInstanceRef.current?.screenToFlowPosition({
+                  x: clientPoint.clientX,
+                  y: clientPoint.clientY,
+                })
+                if (!flowPos) return
+                const direction =
+                  connectionState.fromHandle?.type === 'target'
+                    ? 'upstream'
+                    : 'downstream'
+                const peerNode = nodes.find(
+                  (n) => n.id === connectionState.fromNode?.id,
+                )
+                setContextMenu(null)
+                setConnectMenu({
+                  screenX: clientPoint.clientX,
+                  screenY: clientPoint.clientY,
+                  flowX: direction === 'upstream' ? flowPos.x - 264 : flowPos.x,
+                  flowY: flowPos.y - 56,
+                  peerNodeId: connectionState.fromNode.id,
+                  peerModality: peerNode?.data.modality,
+                  direction,
+                })
+              }}
               onNodeDragStart={() => pushHistory()}
               onNodeClick={(_, node) => {
                 setSelectedNodeId(node.id)
                 setContextMenu(null)
+                setConnectMenu(null)
               }}
               onNodeContextMenu={(e, node) => {
                 e.preventDefault()
                 setSelectedNodeId(node.id)
+                setConnectMenu(null)
                 setContextMenu({ nodeId: node.id, x: e.clientX, y: e.clientY })
+              }}
+              onPaneContextMenu={(e) => {
+                e.preventDefault()
+                const flowPos = rfInstanceRef.current?.screenToFlowPosition({
+                  x: e.clientX,
+                  y: e.clientY,
+                })
+                if (!flowPos) return
+                setContextMenu(null)
+                setConnectMenu({
+                  screenX: e.clientX,
+                  screenY: e.clientY,
+                  flowX: flowPos.x,
+                  flowY: flowPos.y,
+                  direction: 'free',
+                })
               }}
               onPaneClick={() => {
                 setSelectedNodeId(null)
                 setContextMenu(null)
+                setConnectMenu(null)
               }}
               fitView
               minZoom={0.2}
@@ -758,6 +813,27 @@ export default function App() {
           />
         )
       })()}
+      {connectMenu && (
+        <ConnectNodeMenu
+          menu={connectMenu}
+          onSelect={(modality) => {
+            addNodeAtPosition(
+              modality,
+              { x: connectMenu.flowX, y: connectMenu.flowY },
+              connectMenu.peerNodeId && connectMenu.direction !== 'free'
+                ? {
+                    peerNodeId: connectMenu.peerNodeId,
+                    direction: connectMenu.direction,
+                  }
+                : undefined,
+            )
+            setConnectMenu(null)
+          }}
+          onClose={() => setConnectMenu(null)}
+        />
+      )}
+
+      <MediaLightbox />
     </div>
   )
 }

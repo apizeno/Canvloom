@@ -128,6 +128,13 @@ export type CanvloomNode = Node<CanvloomNodeData>
 
 export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
 
+export interface LightboxMedia {
+  type: 'image' | 'video'
+  url: string
+  title?: string
+  fileName?: string
+}
+
 interface HistorySnapshot {
   nodes: CanvloomNode[]
   edges: Edge[]
@@ -162,11 +169,14 @@ interface CanvasState {
   workflowProgress: { done: number; total: number } | null
   workflowError: string | null
   workflowAborted: boolean
+  lightbox: LightboxMedia | null
 
   hydrateProject: (project: Project) => void
   setProjectMeta: (name: string, version: number) => void
   setSaveStatus: (status: SaveStatus) => void
   setSelectedNodeId: (id: string | null) => void
+  openLightbox: (media: LightboxMedia) => void
+  closeLightbox: () => void
 
   pushHistory: () => void
   undo: () => void
@@ -176,6 +186,11 @@ interface CanvasState {
   onEdgesChange: (changes: EdgeChange[]) => void
   onConnect: (connection: Connection) => void
   addNode: (modality: ModalityKind) => void
+  addNodeAtPosition: (
+    modality: ModalityKind,
+    position: { x: number; y: number },
+    connectTo?: { peerNodeId: string; direction: 'downstream' | 'upstream' },
+  ) => void
   addAssetNode: (asset: AssetItem, position?: { x: number; y: number }) => void
   duplicateNode: (nodeId: string) => void
   autoLayout: () => void
@@ -228,6 +243,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   workflowProgress: null,
   workflowError: null,
   workflowAborted: false,
+  lightbox: null,
 
   hydrateProject: (project) => {
     const rawNodes = (project.canvas?.nodes ?? []) as CanvloomNode[]
@@ -251,6 +267,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setSaveStatus: (status) => set({ saveStatus: status }),
 
   setSelectedNodeId: (id) => set({ selectedNodeId: id }),
+
+  openLightbox: (media) => set({ lightbox: media }),
+
+  closeLightbox: () => set({ lightbox: null }),
 
   pushHistory: () =>
     set((state) => ({
@@ -324,13 +344,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   addNode: (modality) => {
-    get().pushHistory()
     const count = get().nodes.length + 1
-    const id = `node-${modality}-${Date.now()}`
     const position = {
       x: 160 + (count % 5) * 56,
       y: 120 + (count % 4) * 52,
     }
+    get().addNodeAtPosition(modality, position)
+  },
+
+  addNodeAtPosition: (modality, position, connectTo) => {
+    get().pushHistory()
+    const id = `node-${modality}-${Date.now()}`
 
     let newNode: CanvloomNode
     if (modality === 'text') {
@@ -418,11 +442,32 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       }
     }
 
-    set((state) => ({
-      nodes: [...state.nodes, newNode],
-      selectedNodeId: id,
-      saveStatus: 'dirty',
-    }))
+    set((state) => {
+      let nextEdges = state.edges
+      if (connectTo?.peerNodeId) {
+        const edge: Edge =
+          connectTo.direction === 'downstream'
+            ? {
+                id: `e-${connectTo.peerNodeId}-${id}-${Date.now()}`,
+                source: connectTo.peerNodeId,
+                target: id,
+                animated: true,
+              }
+            : {
+                id: `e-${id}-${connectTo.peerNodeId}-${Date.now()}`,
+                source: id,
+                target: connectTo.peerNodeId,
+                animated: true,
+              }
+        nextEdges = [...state.edges, edge]
+      }
+      return {
+        nodes: [...state.nodes, newNode],
+        edges: nextEdges,
+        selectedNodeId: id,
+        saveStatus: 'dirty',
+      }
+    })
   },
 
   addAssetNode: (asset, position) => {

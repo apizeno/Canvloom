@@ -1,7 +1,7 @@
 import { memo, useRef, useState } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ImageUp, Loader2, Upload } from 'lucide-react'
+import { ImageUp, Loader2, Maximize2, Upload } from 'lucide-react'
 import { uploadAsset } from '../../api/client'
 import { useT } from '../../i18n'
 import {
@@ -18,6 +18,7 @@ export const MediaInputNode = memo(function MediaInputNode({
   const t = useT()
   const nodeData = data as MediaInputNodeData
   const updateNodeData = useCanvasStore((s) => s.updateNodeData)
+  const openLightbox = useCanvasStore((s) => s.openLightbox)
   const queryClient = useQueryClient()
   const inputRef = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
@@ -127,20 +128,47 @@ export const MediaInputNode = memo(function MediaInputNode({
             <img
               src={nodeData.assetUrl}
               alt={nodeData.label || 'Reference image'}
-              className="max-h-56 w-full object-cover"
-              loading="lazy"
-            />
-            <button
-              type="button"
               onClick={(e) => {
                 e.stopPropagation()
-                inputRef.current?.click()
+                openLightbox({
+                  type: 'image',
+                  url: nodeData.assetUrl!,
+                  title: nodeData.label || t('node.mediaInputDefault'),
+                  fileName: nodeData.fileName || nodeData.label || 'reference.png',
+                })
               }}
-              title={t('node.replaceRefImage')}
-              className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition hover:bg-black/75 group-hover:opacity-100"
-            >
-              <Upload className="h-3.5 w-3.5" />
-            </button>
+              className="max-h-56 w-full cursor-zoom-in object-cover"
+              loading="lazy"
+            />
+            <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openLightbox({
+                    type: 'image',
+                    url: nodeData.assetUrl!,
+                    title: nodeData.label || t('node.mediaInputDefault'),
+                    fileName: nodeData.fileName || nodeData.label || 'reference.png',
+                  })
+                }}
+                title={t('lightbox.preview')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  inputRef.current?.click()
+                }}
+                title={t('node.replaceRefImage')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+              >
+                <Upload className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         ) : (
           <button

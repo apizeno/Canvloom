@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Download, Image as ImageIcon, Loader2, Play } from 'lucide-react'
+import { Download, Image as ImageIcon, Loader2, Maximize2, Play } from 'lucide-react'
 import type { Provider } from '../../api/client'
 import { useT } from '../../i18n'
 import {
@@ -18,6 +18,7 @@ export const ImageGenNode = memo(function ImageGenNode({
   const t = useT()
   const nodeData = data as ImageGenNodeData
   const runImageNode = useCanvasStore((s) => s.runImageNode)
+  const openLightbox = useCanvasStore((s) => s.openLightbox)
   const queryClient = useQueryClient()
 
   const isRunning = nodeData.status === 'running'
@@ -80,18 +81,45 @@ export const ImageGenNode = memo(function ImageGenNode({
             <img
               src={nodeData.assetUrl}
               alt={nodeData.label || 'Generated image'}
-              className="max-h-56 w-full object-cover"
+              onClick={(e) => {
+                e.stopPropagation()
+                openLightbox({
+                  type: 'image',
+                  url: nodeData.assetUrl!,
+                  title: nodeData.label || t('node.imageDefault'),
+                  fileName: nodeData.label || 'image.png',
+                })
+              }}
+              className="max-h-56 w-full cursor-zoom-in object-cover"
               loading="lazy"
             />
-            <a
-              href={nodeData.assetUrl}
-              download={nodeData.label || 'image.png'}
-              onClick={(e) => e.stopPropagation()}
-              title={t('node.download')}
-              className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition hover:bg-black/75 group-hover:opacity-100"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </a>
+            <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openLightbox({
+                    type: 'image',
+                    url: nodeData.assetUrl!,
+                    title: nodeData.label || t('node.imageDefault'),
+                    fileName: nodeData.label || 'image.png',
+                  })
+                }}
+                title={t('lightbox.preview')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+              <a
+                href={nodeData.assetUrl}
+                download={nodeData.label || 'image.png'}
+                onClick={(e) => e.stopPropagation()}
+                title={t('node.download')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </a>
+            </div>
           </div>
         ) : (
           <div className="flex h-32 items-center justify-center rounded-xl bg-[var(--cv-well)] text-[var(--cv-text-muted)]">

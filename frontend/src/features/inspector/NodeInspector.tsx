@@ -109,6 +109,7 @@ export function NodeInspector({
   const edges = useCanvasStore((s) => s.edges)
   const lastRunVersion = useCanvasStore((s) => s.lastRunVersion)
   const setSelectedNodeId = useCanvasStore((s) => s.setSelectedNodeId)
+  const openLightbox = useCanvasStore((s) => s.openLightbox)
   const updateNodeData = useCanvasStore((s) => s.updateNodeData)
   const deleteNode = useCanvasStore((s) => s.deleteNode)
   const runTextNode = useCanvasStore((s) => s.runTextNode)
@@ -383,7 +384,14 @@ export function NodeInspector({
                         src={img.assetUrl}
                         alt={img.label}
                         title={img.label}
-                        className="h-10 w-10 rounded-md border border-[var(--cv-border)] object-cover"
+                        onClick={() =>
+                          openLightbox({
+                            type: 'image',
+                            url: img.assetUrl!,
+                            title: img.label,
+                          })
+                        }
+                        className="h-10 w-10 cursor-zoom-in rounded-md border border-[var(--cv-border)] object-cover transition hover:opacity-85"
                       />
                     ))}
                   </div>
@@ -1146,7 +1154,15 @@ export function NodeInspector({
                 <img
                   src={mediaInputData.assetUrl}
                   alt={mediaInputData.label || 'Reference image'}
-                  className="max-h-56 w-full object-contain"
+                  onClick={() =>
+                    openLightbox({
+                      type: 'image',
+                      url: mediaInputData.assetUrl!,
+                      title: mediaInputData.label || t('node.mediaInputDefault'),
+                      fileName: mediaInputData.fileName || mediaInputData.label || 'reference.png',
+                    })
+                  }
+                  className="max-h-56 w-full cursor-zoom-in object-contain transition hover:opacity-90"
                 />
               </div>
             ) : (

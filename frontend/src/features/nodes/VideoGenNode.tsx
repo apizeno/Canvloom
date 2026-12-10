@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Download, Film, Loader2, Play } from 'lucide-react'
+import { AlertTriangle, Download, Film, Loader2, Maximize2, Play } from 'lucide-react'
 import type { Provider } from '../../api/client'
 import { useT } from '../../i18n'
 import {
@@ -18,6 +18,7 @@ export const VideoGenNode = memo(function VideoGenNode({
   const t = useT()
   const nodeData = data as VideoGenNodeData
   const runVideoNode = useCanvasStore((s) => s.runVideoNode)
+  const openLightbox = useCanvasStore((s) => s.openLightbox)
   const queryClient = useQueryClient()
 
   const isBusy =
@@ -109,15 +110,33 @@ export const VideoGenNode = memo(function VideoGenNode({
               src={nodeData.assetUrl}
               className="max-h-48 w-full object-cover"
             />
-            <a
-              href={nodeData.assetUrl}
-              download={nodeData.label || 'video.mp4'}
-              onClick={(e) => e.stopPropagation()}
-              title={t('node.download')}
-              className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 backdrop-blur-sm transition hover:bg-black/75 group-hover:opacity-100"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </a>
+            <div className="absolute right-2 top-2 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  openLightbox({
+                    type: 'video',
+                    url: nodeData.assetUrl!,
+                    title: nodeData.label || t('node.videoDefault'),
+                    fileName: nodeData.label || 'video.mp4',
+                  })
+                }}
+                title={t('lightbox.preview')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+              <a
+                href={nodeData.assetUrl}
+                download={nodeData.label || 'video.mp4'}
+                onClick={(e) => e.stopPropagation()}
+                title={t('node.download')}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition hover:bg-black/75"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </a>
+            </div>
           </div>
         ) : (
           <div className="flex h-28 items-center justify-center rounded-xl bg-[var(--cv-well)] text-[var(--cv-text-muted)]">
