@@ -524,7 +524,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const channel = provider
       ? provider.channels.find((ch) => ch.id === data.channelId && ch.enabled) ??
         provider.channels.find(
-          (ch) => ch.protocolType === 'openai.chat' && ch.enabled,
+          (ch) =>
+            (ch.protocolType === 'openai.chat' ||
+              ch.protocolType === 'anthropic.messages' ||
+              ch.protocolType === 'gemini.generate') &&
+            ch.enabled,
         ) ??
         provider.channels.find((ch) => ch.enabled)
       : undefined
@@ -654,7 +658,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     const channel = provider
       ? provider.channels.find(
-          (ch) => ch.protocolType === 'openai.images.generate' && ch.enabled,
+          (ch) =>
+            (ch.protocolType === 'openai.images.generate' ||
+              ch.protocolType === 'fal.queue') &&
+            ch.enabled,
         ) ?? provider.channels.find((ch) => ch.enabled)
       : undefined
 
@@ -810,7 +817,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     const channel = provider
       ? provider.channels.find(
-          (ch) => ch.protocolType === 'openai.videos' && ch.enabled,
+          (ch) =>
+            (ch.protocolType === 'openai.videos' ||
+              ch.protocolType === 'fal.queue') &&
+            ch.enabled,
         ) ?? provider.channels.find((ch) => ch.enabled)
       : undefined
 

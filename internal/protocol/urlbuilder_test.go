@@ -80,3 +80,23 @@ func TestBuildEndpointURL(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildModelEndpointURL(t *testing.T) {
+	got, err := BuildModelEndpointURL("https://generativelanguage.googleapis.com", ModeRoot, GeminiStreamEndpoint, "gemini-2.5-flash")
+	if err != nil {
+		t.Fatalf("gemini root: %v", err)
+	}
+	want := "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	falGot, err := BuildModelEndpointURL("https://queue.fal.run", ModeRoot, FalQueueEndpoint, "fal-ai/flux/dev")
+	if err != nil {
+		t.Fatalf("fal root: %v", err)
+	}
+	falWant := "https://queue.fal.run/fal-ai/flux/dev"
+	if falGot != falWant {
+		t.Fatalf("got %q, want %q", falGot, falWant)
+	}
+}

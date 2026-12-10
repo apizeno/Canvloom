@@ -572,12 +572,31 @@ export function previewEndpointUrl(
     const u = new URL(trimmed)
     if (mode === 'custom') return u.toString()
     const basePath = u.pathname.replace(/\/+$/, '')
+    let full = '/v1/chat/completions'
     let rel = '/chat/completions'
-    if (protocolType === 'openai.images.generate') rel = '/images/generations'
-    else if (protocolType === 'openai.audio.speech') rel = '/audio/speech'
-    else if (protocolType === 'openai.videos') rel = '/videos'
-    const suffix = mode === 'prefix' ? rel : `/v1${rel}`
-    u.pathname = basePath ? `${basePath}${suffix}` : suffix
+    if (protocolType === 'openai.images.generate') {
+      full = '/v1/images/generations'
+      rel = '/images/generations'
+    } else if (protocolType === 'openai.audio.speech') {
+      full = '/v1/audio/speech'
+      rel = '/audio/speech'
+    } else if (protocolType === 'openai.videos') {
+      full = '/v1/videos'
+      rel = '/videos'
+    } else if (protocolType === 'anthropic.messages') {
+      full = '/v1/messages'
+      rel = '/messages'
+    } else if (protocolType === 'gemini.generate') {
+      full = '/v1beta/models/{model}:streamGenerateContent?alt=sse'
+      rel = '/models/{model}:streamGenerateContent?alt=sse'
+    } else if (protocolType === 'fal.queue') {
+      full = '/{model}'
+      rel = '/{model}'
+    }
+    const suffix = mode === 'prefix' ? rel : full
+    const [pathPart, queryPart] = suffix.split('?')
+    u.pathname = basePath ? `${basePath}${pathPart}` : pathPart
+    if (queryPart) u.search = `?${queryPart}`
     return u.toString()
   } catch {
     return 'Invalid URL'

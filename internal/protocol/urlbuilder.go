@@ -28,6 +28,11 @@ var (
 	OpenAIImagesEndpoint      = EndpointSpec{FullPath: "/v1/images/generations", RelativePath: "/images/generations"}
 	OpenAIAudioSpeechEndpoint = EndpointSpec{FullPath: "/v1/audio/speech", RelativePath: "/audio/speech"}
 	OpenAIVideosEndpoint      = EndpointSpec{FullPath: "/v1/videos", RelativePath: "/videos"}
+
+	AnthropicMessagesEndpoint = EndpointSpec{FullPath: "/v1/messages", RelativePath: "/messages"}
+	GeminiStreamEndpoint      = EndpointSpec{FullPath: "/v1beta/models/{model}:streamGenerateContent", RelativePath: "/models/{model}:streamGenerateContent"}
+	GeminiModelsEndpoint      = EndpointSpec{FullPath: "/v1beta/models", RelativePath: "/models"}
+	FalQueueEndpoint          = EndpointSpec{FullPath: "/{model}", RelativePath: "/{model}"}
 )
 
 // EndpointSpecForProtocol returns the primary endpoint spec for a known protocol type.
@@ -41,9 +46,33 @@ func EndpointSpecForProtocol(protocolType string) EndpointSpec {
 		return OpenAIAudioSpeechEndpoint
 	case "openai.videos":
 		return OpenAIVideosEndpoint
+	case "anthropic.messages":
+		return AnthropicMessagesEndpoint
+	case "gemini.generate":
+		return GeminiStreamEndpoint
+	case "fal.queue":
+		return FalQueueEndpoint
 	default:
 		return OpenAIChatEndpoint
 	}
+}
+
+// BuildModelEndpointURL resolves an endpoint template containing `{model}` with safe path escaping.
+func BuildModelEndpointURL(rawBaseURL string, mode URLMode, spec EndpointSpec, model string) (string, error) {
+	escaped := url.PathEscape(strings.TrimSpace(model))
+	// Preserve slashes inside fal.ai model slugs like "fal-ai/flux/dev" while escaping unsafe chars.
+	if strings.Contains(model, "/") {
+		parts := strings.Split(strings.Trim(strings.TrimSpace(model), "/"), "/")
+		for i, p := range parts {
+			parts[i] = url.PathEscape(p)
+		}
+		escaped = strings.Join(parts, "/")
+	}
+	resolvedSpec := EndpointSpec{
+		FullPath:     strings.ReplaceAll(spec.FullPath, "{model}", escaped),
+		RelativePath: strings.ReplaceAll(spec.RelativePath, "{model}", escaped),
+	}
+	return BuildEndpointURL(rawBaseURL, mode, resolvedSpec)
 }
 
 // BuildEndpointURL resolves the final request URL using structured URL parsing.

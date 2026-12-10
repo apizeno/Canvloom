@@ -32,6 +32,7 @@ export function ProviderModal({ open, providers, onClose }: ProviderModalProps) 
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
+  const [baseUrlPlaceholder, setBaseUrlPlaceholder] = useState('https://api.openai.com')
   const [apiKey, setApiKey] = useState('')
   const [baseUrlMode, setBaseUrlMode] = useState<URLMode>('root')
   const [enabledProtos, setEnabledProtos] = useState<string[]>([
@@ -147,8 +148,50 @@ export function ProviderModal({ open, providers, onClose }: ProviderModalProps) 
             onSubmit={handleSubmit}
             className="space-y-3 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-4"
           >
-            <div className="text-xs font-semibold text-[var(--cv-text)]">
-              {t('provider.addTitle')}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-[var(--cv-text)]">
+                {t('provider.addTitle')}
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <span className="text-[var(--cv-text-muted)]">{t('provider.presets')}</span>
+                {(
+                  [
+                    {
+                      label: 'OpenAI',
+                      placeholder: 'https://api.openai.com',
+                      protos: ['openai.chat', 'openai.images.generate', 'openai.audio.speech', 'openai.videos'],
+                    },
+                    {
+                      label: 'Anthropic',
+                      placeholder: 'https://api.anthropic.com',
+                      protos: ['anthropic.messages'],
+                    },
+                    {
+                      label: 'Gemini',
+                      placeholder: 'https://generativelanguage.googleapis.com',
+                      protos: ['gemini.generate'],
+                    },
+                    {
+                      label: 'fal.ai',
+                      placeholder: 'https://queue.fal.run',
+                      protos: ['fal.queue'],
+                    },
+                  ] as const
+                ).map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setBaseUrlPlaceholder(preset.placeholder)
+                      setBaseUrlMode('root')
+                      setEnabledProtos([...preset.protos])
+                    }}
+                    className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 text-[10px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -186,7 +229,7 @@ export function ProviderModal({ open, providers, onClose }: ProviderModalProps) 
                 type="text"
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.openai.com"
+                placeholder={baseUrlPlaceholder}
                 className="h-9 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
               />
             </div>
@@ -247,13 +290,16 @@ export function ProviderModal({ open, providers, onClose }: ProviderModalProps) 
               <label className="mb-1.5 block text-[11px] text-[var(--cv-text-muted)]">
                 {t('provider.protocols')}
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {(
                   [
                     { id: 'openai.chat', label: t('provider.protoChat') },
+                    { id: 'anthropic.messages', label: t('provider.protoAnthropic') },
+                    { id: 'gemini.generate', label: t('provider.protoGemini') },
                     { id: 'openai.images.generate', label: t('provider.protoImage') },
                     { id: 'openai.audio.speech', label: t('provider.protoAudio') },
                     { id: 'openai.videos', label: t('provider.protoVideo') },
+                    { id: 'fal.queue', label: t('provider.protoFal') },
                   ] as const
                 ).map((item) => {
                   const active = enabledProtos.includes(item.id)
@@ -287,7 +333,7 @@ export function ProviderModal({ open, providers, onClose }: ProviderModalProps) 
                     }
                   >
                     {previewEndpointUrl(
-                      hasBaseUrl ? baseUrl : 'https://api.openai.com',
+                      hasBaseUrl ? baseUrl : baseUrlPlaceholder,
                       baseUrlMode,
                       proto,
                     ) || '—'}
