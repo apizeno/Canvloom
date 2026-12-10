@@ -29,6 +29,11 @@ import {
   collectUpstreamInputs,
   resolveEffectivePrompt,
 } from './workflow'
+import {
+  buildDemoAudioBlobUrl,
+  buildDemoImageDataUrl,
+  buildDemoTextOutput,
+} from './demo'
 
 export type ModalityKind = 'text' | 'image' | 'audio' | 'video' | 'mediaInput'
 
@@ -226,6 +231,7 @@ interface CanvasState {
       onTaskEnqueued?: (task: TaskItem) => void
     },
   ) => Promise<void>
+  runDemoWorkflow: () => Promise<void>
   stopWorkflow: () => void
   applyTaskUpdate: (task: TaskItem) => void
 }
@@ -1049,6 +1055,200 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             await get().runAudioNode(node.id, providers, callbacks?.onAssetCreated)
           } else if (node.type === 'videoGen') {
             await get().runVideoNode(node.id, providers, callbacks?.onTaskEnqueued)
+          }
+          completed += 1
+          set({ workflowProgress: { done: completed, total } })
+        }),
+      )
+    }
+
+    set({ workflowRunning: false })
+  },
+
+  runDemoWorkflow: async () => {
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => window.setTimeout(resolve, ms))
+
+    let state = get()
+    let validation = buildExecutionWaves(state.nodes, state.edges)
+    if (!validation.ok) {
+      set({
+        workflowError: tNow('workflow.cycleError'),
+        workflowRunning: false,
+        workflowProgress: null,
+      })
+      return
+    }
+
+    // If canvas has no runnable nodes yet, seed a crisp 3-node demo pipeline automatically
+    if (validation.waves.length === 0) {
+      const ts = Date.now()
+      const tId = `demo-text-${ts}`
+      const iId = `demo-img-${ts}`
+      const aId = `demo-aud-${ts}`
+      get().loadTemplate(
+        [
+          {
+            id: tId,
+            type: 'textGen',
+            position: { x: 60, y: 120 },
+            data: {
+              label: tNow('node.textDefault'),
+              modality: 'text',
+              model: 'demo-llm',
+              systemPrompt: '',
+              prompt: '',
+              temperatureEnabled: false,
+              temperature: 0.7,
+              output: '',
+              status: 'idle',
+            },
+          },
+          {
+            id: iId,
+            type: 'imageGen',
+            position: { x: 420, y: 60 },
+            data: {
+              label: tNow('node.imageDefault'),
+              modality: 'image',
+              model: 'demo-image',
+              prompt: '',
+              size: '1792x1024',
+              assetId: '',
+              assetUrl: '',
+              status: 'idle',
+            },
+          },
+          {
+            id: aId,
+            type: 'audioGen',
+            position: { x: 420, y: 270 },
+            data: {
+              label: tNow('node.audioDefault'),
+              modality: 'audio',
+              model: 'demo-tts',
+              input: '',
+              voice: 'nova',
+              responseFormat: 'wav',
+              assetId: '',
+              assetUrl: '',
+              status: 'idle',
+            },
+          },
+        ],
+        [
+          { id: `e-${tId}-${iId}`, source: tId, target: iId, animated: true },
+          { id: `e-${tId}-${aId}`, source: tId, target: aId, animated: true },
+        ],
+      )
+      state = get()
+      validation = buildExecutionWaves(state.nodes, state.edges)
+    }
+
+    const total = validation.waves.reduce((acc, w) => acc + w.length, 0)
+    if (total === 0) return
+
+    set({
+      workflowRunning: true,
+      workflowAborted: false,
+      workflowError: null,
+      workflowProgress: { done: 0, total },
+    })
+
+    let completed = 0
+    for (const wave of validation.waves) {
+      if (get().workflowAborted) break
+      await Promise.all(
+        wave.map(async (node) => {
+          if (get().workflowAborted) return
+          const freshState = get()
+          const upstreams = collectUpstreamInputs(
+            node.id,
+            freshState.nodes,
+            freshState.edges,
+          )
+          if (node.type === 'textGen') {
+            const td = node.data as TextGenNodeData
+            const effective = resolveEffectivePrompt(td.prompt, upstreams)
+            const fullText = buildDemoTextOutput(td.label, effective)
+            get().updateNodeData(node.id, {
+              status: 'streaming',
+              output: '',
+              error: undefined,
+            })
+            let acc = ''
+            const chunkSize = 6
+            for (let i = 0; i < fullText.length; i += chunkSize) {
+              if (get().workflowAborted) {
+                get().updateNodeData(node.id, { status: 'idle' })
+                return
+              }
+              acc += fullText.slice(i, i + chunkSize)
+              get().updateNodeData(node.id, {
+                output: acc,
+                status: 'streaming',
+              })
+              await sleep(28)
+            }
+            get().updateNodeData(node.id, {
+              output: fullText,
+              status: 'done',
+              totalTokens: Math.round(fullText.length * 1.3),
+            })
+          } else if (node.type === 'imageGen') {
+            const idata = node.data as ImageGenNodeData
+            const effective = resolveEffectivePrompt(idata.prompt, upstreams)
+            get().updateNodeData(node.id, { status: 'running', error: undefined })
+            await sleep(750)
+            if (get().workflowAborted) {
+              get().updateNodeData(node.id, { status: 'idle' })
+              return
+            }
+            const dataUrl = buildDemoImageDataUrl(
+              idata.label || tNow('node.imageDefault'),
+              effective,
+            )
+            get().updateNodeData(node.id, {
+              assetUrl: dataUrl,
+              status: 'done',
+              error: undefined,
+            })
+          } else if (node.type === 'audioGen') {
+            get().updateNodeData(node.id, { status: 'running', error: undefined })
+            await sleep(650)
+            if (get().workflowAborted) {
+              get().updateNodeData(node.id, { status: 'idle' })
+              return
+            }
+            const blobUrl = buildDemoAudioBlobUrl()
+            get().updateNodeData(node.id, {
+              assetUrl: blobUrl,
+              status: 'done',
+              error: undefined,
+            })
+          } else if (node.type === 'videoGen') {
+            get().updateNodeData(node.id, {
+              status: 'queued',
+              progress: 5,
+              error: undefined,
+            })
+            await sleep(300)
+            for (const pct of [25, 58, 86, 100]) {
+              if (get().workflowAborted) {
+                get().updateNodeData(node.id, { status: 'idle' })
+                return
+              }
+              get().updateNodeData(node.id, {
+                status: 'polling',
+                progress: pct,
+              })
+              await sleep(280)
+            }
+            get().updateNodeData(node.id, {
+              status: 'done',
+              progress: 100,
+              error: undefined,
+            })
           }
           completed += 1
           set({ workflowProgress: { done: completed, total } })

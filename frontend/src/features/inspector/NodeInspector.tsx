@@ -110,6 +110,7 @@ export function NodeInspector({
   const lastRunVersion = useCanvasStore((s) => s.lastRunVersion)
   const setSelectedNodeId = useCanvasStore((s) => s.setSelectedNodeId)
   const openLightbox = useCanvasStore((s) => s.openLightbox)
+  const pushHistory = useCanvasStore((s) => s.pushHistory)
   const updateNodeData = useCanvasStore((s) => s.updateNodeData)
   const deleteNode = useCanvasStore((s) => s.deleteNode)
   const runTextNode = useCanvasStore((s) => s.runTextNode)
@@ -831,7 +832,11 @@ export function NodeInspector({
             )}
 
             {/* Audio-specific fields */}
-            {isAudio && audioData && (
+            {isAudio && audioData && (() => {
+              const isPresetVoice = AUDIO_VOICES.some(
+                (v) => v.value === (audioData.voice || 'alloy'),
+              )
+              return (
               <>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
@@ -839,13 +844,27 @@ export function NodeInspector({
                       {t('inspector.audioVoice')}
                     </label>
                     <Select
-                      value={audioData.voice || 'alloy'}
-                      options={AUDIO_VOICES.map((v) => ({
-                        value: v.value,
-                        label: t(v.labelKey),
-                        description: v.value,
-                      }))}
-                      onChange={(voice) => updateNodeData(node.id, { voice })}
+                      value={isPresetVoice ? (audioData.voice || 'alloy') : '__custom__'}
+                      options={[
+                        ...AUDIO_VOICES.map((v) => ({
+                          value: v.value,
+                          label: t(v.labelKey),
+                          description: v.value,
+                        })),
+                        {
+                          value: '__custom__',
+                          label: t('voice.custom'),
+                        },
+                      ]}
+                      onChange={(val) => {
+                        if (val === '__custom__') {
+                          updateNodeData(node.id, {
+                            voice: isPresetVoice ? '' : audioData.voice,
+                          })
+                        } else {
+                          updateNodeData(node.id, { voice: val })
+                        }
+                      }}
                     />
                   </div>
                   <div>
@@ -861,6 +880,23 @@ export function NodeInspector({
                     />
                   </div>
                 </div>
+
+                {!isPresetVoice && (
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('voice.custom')}
+                    </label>
+                    <input
+                      type="text"
+                      value={audioData.voice}
+                      onChange={(e) =>
+                        updateNodeData(node.id, { voice: e.target.value })
+                      }
+                      placeholder={t('voice.customPlaceholder')}
+                      className="h-9 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
@@ -904,7 +940,8 @@ export function NodeInspector({
                   )}
                 </button>
               </>
-            )}
+              )
+            })()}
 
             {/* Video-specific fields */}
             {isVideo && videoData && (
@@ -1057,7 +1094,7 @@ export function NodeInspector({
               </>
             )}
 
-            {/* Shared Run History */}
+            {/* Shared Run History with Version Switch */}
             <div className="border-t border-[var(--cv-border)] pt-3">
               <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-[var(--cv-text-muted)]">
                 <Clock className="h-3.5 w-3.5" />
@@ -1066,53 +1103,92 @@ export function NodeInspector({
                 </span>
               </div>
               <div className="space-y-2">
-                {(runsQuery.data ?? []).slice(0, 6).map((run) => (
-                  <button
-                    key={run.id}
-                    type="button"
-                    onClick={() => {
-                      if (isText) {
-                        updateNodeData(node.id, {
-                          output: run.outputText,
-                          status: run.status === 'succeeded' ? 'done' : 'error',
-                          error: run.errorMessage || undefined,
-                        })
-                      } else if (
-                        (isImage || isAudio || isVideo) &&
-                        run.status === 'succeeded' &&
-                        run.outputText
-                      ) {
-                        updateNodeData(node.id, {
-                          assetId: run.outputText,
-                          assetUrl: `/api/v1/assets/${run.outputText}/content`,
-                          status: 'done',
-                          error: undefined,
-                        })
-                      }
-                    }}
-                    className="w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] p-2 text-left transition hover:border-[var(--cv-text-muted)]"
-                  >
-                    <div className="flex items-center justify-between text-[10px]">
-                      <span className="font-medium text-[var(--cv-text)]">
-                        {run.modelId}
-                      </span>
-                      <span
-                        className={
-                          run.status === 'succeeded'
-                            ? 'text-[var(--cv-accent-text)]'
-                            : run.status === 'failed'
-                              ? 'text-rose-500'
-                              : 'text-amber-500'
+                {(runsQuery.data ?? []).slice(0, 8).map((run, idx, arr) => {
+                  const versionNum = (runsQuery.data?.length ?? arr.length) - idx
+                  const isCurrentVersion =
+                    run.status === 'succeeded' &&
+                    ((isText && textData?.output === run.outputText && Boolean(run.outputText)) ||
+                      (isImage && imageData?.assetId === run.outputText && Boolean(run.outputText)) ||
+                      (isAudio && audioData?.assetId === run.outputText && Boolean(run.outputText)) ||
+                      (isVideo && videoData?.assetId === run.outputText && Boolean(run.outputText)))
+
+                  return (
+                    <button
+                      key={run.id}
+                      type="button"
+                      onClick={() => {
+                        pushHistory()
+                        if (isText) {
+                          updateNodeData(node.id, {
+                            output: run.outputText,
+                            status: run.status === 'succeeded' ? 'done' : 'error',
+                            error: run.errorMessage || undefined,
+                          })
+                        } else if (
+                          (isImage || isAudio || isVideo) &&
+                          run.status === 'succeeded' &&
+                          run.outputText
+                        ) {
+                          updateNodeData(node.id, {
+                            assetId: run.outputText,
+                            assetUrl: `/api/v1/assets/${run.outputText}/content`,
+                            status: 'done',
+                            error: undefined,
+                          })
                         }
-                      >
-                        {run.status}
-                      </span>
-                    </div>
-                    <p className="mt-1 line-clamp-2 font-mono text-[10px] text-[var(--cv-text-muted)]">
-                      {run.outputText || run.errorMessage || t('inspector.empty')}
-                    </p>
-                  </button>
-                ))}
+                      }}
+                      className={`w-full rounded-lg border p-2 text-left transition ${
+                        isCurrentVersion
+                          ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)]'
+                          : 'border-[var(--cv-border)] bg-[var(--cv-card)] hover:border-[var(--cv-text-muted)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="rounded bg-[var(--cv-well)] px-1 py-0.5 font-mono font-semibold text-[var(--cv-text-secondary)]">
+                            v{versionNum}
+                          </span>
+                          <span className="truncate font-medium text-[var(--cv-text)]">
+                            {run.modelId}
+                          </span>
+                        </div>
+                        <span
+                          className={
+                            isCurrentVersion
+                              ? 'shrink-0 rounded bg-[var(--cv-accent)] px-1.5 py-0.5 font-medium text-[var(--cv-accent-fg)]'
+                              : run.status === 'succeeded'
+                                ? 'shrink-0 text-[var(--cv-accent-text)]'
+                                : run.status === 'failed'
+                                  ? 'shrink-0 text-rose-500'
+                                  : 'shrink-0 text-amber-500'
+                          }
+                        >
+                          {isCurrentVersion
+                            ? t('inspector.versionActive')
+                            : run.status === 'succeeded'
+                              ? t('inspector.versionApply')
+                              : run.status}
+                        </span>
+                      </div>
+                      {isImage && run.status === 'succeeded' && run.outputText ? (
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <img
+                            src={`/api/v1/assets/${run.outputText}/content`}
+                            alt={`v${versionNum}`}
+                            className="h-9 w-9 shrink-0 rounded border border-[var(--cv-border)] object-cover"
+                          />
+                          <span className="truncate font-mono text-[10px] text-[var(--cv-text-muted)]">
+                            {run.outputText}
+                          </span>
+                        </div>
+                      ) : (
+                        <p className="mt-1 line-clamp-2 font-mono text-[10px] text-[var(--cv-text-muted)]">
+                          {run.outputText || run.errorMessage || t('inspector.empty')}
+                        </p>
+                      )}
+                    </button>
+                  )
+                })}
                 {runsQuery.data && runsQuery.data.length === 0 && (
                   <p className="text-[11px] text-[var(--cv-text-muted)]">
                     {t('inspector.noRuns')}

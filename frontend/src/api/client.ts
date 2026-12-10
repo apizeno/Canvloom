@@ -199,10 +199,17 @@ export async function listProjects(): Promise<Project[]> {
   return data.projects
 }
 
-export async function createProject(name: string): Promise<Project> {
+export async function getProject(id: string): Promise<Project> {
+  return apiJson<Project>(`/api/v1/projects/${id}`)
+}
+
+export async function createProject(
+  name: string,
+  canvas?: CanvasDocument,
+): Promise<Project> {
   return apiJson<Project>('/api/v1/projects', {
     method: 'POST',
-    body: JSON.stringify({ name }),
+    body: JSON.stringify(canvas ? { name, canvas } : { name }),
   })
 }
 
@@ -211,6 +218,10 @@ export async function renameProject(id: string, name: string): Promise<Project> 
     method: 'PUT',
     body: JSON.stringify({ name }),
   })
+}
+
+export async function deleteProject(id: string): Promise<void> {
+  return apiJson<void>(`/api/v1/projects/${id}`, { method: 'DELETE' })
 }
 
 export async function saveCanvas(

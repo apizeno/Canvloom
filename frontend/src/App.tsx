@@ -13,6 +13,7 @@ import {
   BarChart3,
   BookOpen,
   Check,
+  ChevronDown,
   Cpu,
   Download,
   Film,
@@ -28,6 +29,7 @@ import {
   Moon,
   Play,
   Redo2,
+  Sparkles,
   Square,
   Sun,
   Type,
@@ -69,6 +71,7 @@ import { TaskCenter } from './features/tasks/TaskCenter'
 import { ModelRegistryModal } from './features/models/ModelRegistryModal'
 import { UsageModal } from './features/usage/UsageModal'
 import { TemplateModal } from './features/templates/TemplateModal'
+import { ProjectSwitcherModal } from './features/projects/ProjectSwitcherModal'
 
 const NODE_ACTIONS: {
   modality: ModalityKind
@@ -94,6 +97,7 @@ export default function App() {
   const [modelsOpen, setModelsOpen] = useState(false)
   const [usageOpen, setUsageOpen] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
+  const [projectsOpen, setProjectsOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
   const [isDraggingFile, setIsDraggingFile] = useState(false)
@@ -145,6 +149,7 @@ export default function App() {
     runAudioNode,
     runVideoNode,
     runWorkflow,
+    runDemoWorkflow,
     stopWorkflow,
     applyTaskUpdate,
   } = useCanvasStore()
@@ -229,7 +234,11 @@ export default function App() {
   useEffect(() => {
     if (!hydratedRef.current && projectsQuery.data && projectsQuery.data.length > 0) {
       hydratedRef.current = true
-      hydrateProject(projectsQuery.data[0])
+      const savedId = window.localStorage.getItem('canvloom.activeProjectId')
+      const matched =
+        (savedId && projectsQuery.data.find((p) => p.id === savedId)) ||
+        projectsQuery.data[0]
+      hydrateProject(matched)
     }
   }, [projectsQuery.data, hydrateProject])
 
@@ -367,9 +376,15 @@ export default function App() {
             </span>
           </div>
           <span className="hidden text-[var(--cv-border)] lg:inline">/</span>
-          <span className="hidden max-w-[130px] truncate text-xs font-medium text-[var(--cv-text-secondary)] lg:inline">
-            {projectName}
-          </span>
+          <button
+            type="button"
+            onClick={() => setProjectsOpen(true)}
+            title={t('projects.switchTip')}
+            className="hidden h-7 max-w-[160px] shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-border)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] lg:inline-flex"
+          >
+            <span className="truncate">{projectName}</span>
+            <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
+          </button>
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[var(--cv-hover)] px-1.5 py-0.5 text-[10px] text-[var(--cv-text-muted)]">
             {saveStatus === 'saving' && (
               <>
@@ -480,6 +495,24 @@ export default function App() {
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden xl:inline">{t('nav.templates')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={workflowRunning}
+              onClick={() => {
+                void runDemoWorkflow()
+                window.requestAnimationFrame(() => {
+                  void rfInstanceRef.current?.fitView({
+                    padding: 0.16,
+                    duration: 320,
+                  })
+                })
+              }}
+              title={t('nav.demoRunTitle')}
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-teal-500/35 bg-teal-500/10 px-2 text-xs font-medium text-teal-600 transition hover:bg-teal-500/20 disabled:opacity-40 dark:text-teal-400"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden xl:inline">{t('nav.demoRun')}</span>
             </button>
             <button
               type="button"
@@ -814,6 +847,23 @@ export default function App() {
           })
         }}
         onClose={() => setTemplatesOpen(false)}
+      />
+
+      <ProjectSwitcherModal
+        open={projectsOpen}
+        projects={projectsQuery.data ?? []}
+        activeProjectId={projectId}
+        onSwitch={(proj) => {
+          window.localStorage.setItem('canvloom.activeProjectId', proj.id)
+          hydrateProject(proj)
+          window.requestAnimationFrame(() => {
+            void rfInstanceRef.current?.fitView({
+              padding: 0.16,
+              duration: 320,
+            })
+          })
+        }}
+        onClose={() => setProjectsOpen(false)}
       />
 
       {contextMenu && (() => {
