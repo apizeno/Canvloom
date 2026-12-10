@@ -5,8 +5,10 @@ import {
   Clock,
   Download,
   Loader2,
+  MessageSquareText,
   Play,
   Plus,
+  Sparkles,
   Square,
   Trash2,
   X,
@@ -19,6 +21,7 @@ import {
   type RouteMode,
 } from '../../api/client'
 import { Select } from '../../components/Select'
+import { DirectorModal } from '../director/DirectorModal'
 import { useT } from '../../i18n'
 import {
   useCanvasStore,
@@ -111,6 +114,11 @@ export function NodeInspector({
   const [fetchingModels, setFetchingModels] = useState(false)
   const [fetchModelsErr, setFetchModelsErr] = useState('')
   const [modelsMenuOpen, setModelsMenuOpen] = useState(false)
+  const [directorModal, setDirectorModal] = useState<{
+    open: boolean
+    tab: 'clarify' | 'refine'
+    modality: 'video' | 'image'
+  }>({ open: false, tab: 'clarify', modality: 'video' })
   const modelBoxRef = useRef<HTMLDivElement>(null)
 
   const node = nodes.find((n) => n.id === selectedNodeId)
@@ -596,9 +604,41 @@ export function NodeInspector({
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
-                    {t('inspector.prompt')}
-                  </label>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.prompt')}
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDirectorModal({
+                            open: true,
+                            tab: 'clarify',
+                            modality: 'image',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+                      >
+                        <MessageSquareText className="h-2.5 w-2.5 text-[var(--cv-accent)]" />
+                        <span>{t('director.btnClarify')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDirectorModal({
+                            open: true,
+                            tab: 'refine',
+                            modality: 'image',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
+                      >
+                        <Sparkles className="h-2.5 w-2.5" />
+                        <span>{t('director.btnRefine')}</span>
+                      </button>
+                    </div>
+                  </div>
                   <textarea
                     rows={5}
                     value={imageData.prompt}
@@ -773,9 +813,41 @@ export function NodeInspector({
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
-                    {t('inspector.prompt')}
-                  </label>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.prompt')}
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDirectorModal({
+                            open: true,
+                            tab: 'clarify',
+                            modality: 'video',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+                      >
+                        <MessageSquareText className="h-2.5 w-2.5 text-[var(--cv-accent)]" />
+                        <span>{t('director.btnClarify')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDirectorModal({
+                            open: true,
+                            tab: 'refine',
+                            modality: 'video',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
+                      >
+                        <Sparkles className="h-2.5 w-2.5" />
+                        <span>{t('director.btnRefine')}</span>
+                      </button>
+                    </div>
+                  </div>
                   <textarea
                     rows={5}
                     value={videoData.prompt}
@@ -888,6 +960,21 @@ export function NodeInspector({
           </div>
         )}
       </div>
+
+      <DirectorModal
+        open={directorModal.open}
+        initialTab={directorModal.tab}
+        modality={directorModal.modality}
+        initialPrompt={
+          directorModal.modality === 'video'
+            ? (videoData?.prompt ?? '')
+            : (imageData?.prompt ?? '')
+        }
+        providers={providers}
+        models={models}
+        onApply={(refined) => updateNodeData(node.id, { prompt: refined })}
+        onClose={() => setDirectorModal((prev) => ({ ...prev, open: false }))}
+      />
     </aside>
   )
 }
