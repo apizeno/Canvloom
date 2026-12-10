@@ -374,10 +374,10 @@ export default function App() {
     <div className="flex h-screen w-screen flex-col bg-[var(--cv-canvas)] text-[var(--cv-text)]">
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface)] px-3">
         {/* Left: Brand, Studio/Canvas View Switcher, Canvas Workspace Controls */}
-        <div className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap">
           <div className="flex shrink-0 items-center gap-1.5 pr-1">
             <Layers className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-            <span className="hidden text-sm font-semibold tracking-tight text-[var(--cv-text)] md:inline">
+            <span className="hidden text-sm font-semibold tracking-tight text-[var(--cv-text)] lg:inline">
               Canvloom
             </span>
           </div>
@@ -412,17 +412,7 @@ export default function App() {
 
           {workspaceView === 'canvas' && (
             <>
-              <button
-                type="button"
-                onClick={() => setStoryboardOpen(true)}
-                title={t('storyboard.title')}
-                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-violet-500/35 bg-violet-500/10 px-2 text-xs font-medium text-violet-600 transition hover:bg-violet-500/20 dark:text-violet-400"
-              >
-                <Clapperboard className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden xl:inline">{t('nav.storyboard')}</span>
-              </button>
-
-              <div className="mx-0.5 h-4 w-px bg-[var(--cv-border)]" />
+              <div className="mx-0.5 h-4 w-px shrink-0 bg-[var(--cv-border)]" />
 
               <button
                 type="button"
@@ -435,7 +425,7 @@ export default function App() {
                 }`}
               >
                 <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden lg:inline">{t('nav.assets')}</span>
+                <span className="hidden 2xl:inline">{t('nav.assets')}</span>
               </button>
 
               <button
@@ -445,7 +435,7 @@ export default function App() {
                 className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
               >
                 <UserRound className="h-3.5 w-3.5 shrink-0 text-teal-500" />
-                <span className="hidden xl:inline">{t('nav.subjects')}</span>
+                <span className="hidden 2xl:inline">{t('nav.subjects')}</span>
               </button>
 
               <button
@@ -459,7 +449,7 @@ export default function App() {
                 }`}
               >
                 <Activity className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden lg:inline">{t('nav.tasks')}</span>
+                <span className="hidden 2xl:inline">{t('nav.tasks')}</span>
                 {activeTaskCount > 0 && (
                   <span className="rounded-full bg-violet-500 px-1.5 py-0.2 text-[10px] font-semibold text-white">
                     {activeTaskCount}
@@ -471,12 +461,12 @@ export default function App() {
                 type="button"
                 onClick={() => setProjectsOpen(true)}
                 title={t('projects.switchTip')}
-                className="inline-flex h-7 max-w-[140px] shrink-0 items-center gap-1 rounded-md border border-transparent px-1.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-border)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                className="inline-flex h-7 min-w-0 max-w-[132px] shrink items-center gap-1 rounded-md border border-transparent px-1.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-border)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
               >
                 <span className="truncate">{projectName}</span>
                 <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
               </button>
-              <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[var(--cv-hover)] px-1.5 py-0.5 text-[10px] text-[var(--cv-text-muted)] xl:inline-flex">
+              <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded bg-[var(--cv-hover)] px-1.5 py-0.5 text-[10px] text-[var(--cv-text-muted)] 2xl:inline-flex">
                 {saveStatus === 'saving' && (
                   <>
                     <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -498,7 +488,7 @@ export default function App() {
                 {saveStatus === 'idle' && <span>v{canvasVersion}</span>}
               </span>
 
-              <div className="hidden shrink-0 items-center gap-1 sm:flex">
+              <div className="hidden shrink-0 items-center gap-1 2xl:flex">
                 {projectId && (
                   <a
                     href={`/api/v1/projects/${projectId}/export`}
@@ -551,7 +541,7 @@ export default function App() {
                 className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 text-xs font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden lg:inline">{t('agent.navBtn')}</span>
+                <span className="hidden xl:inline">{t('agent.navBtn')}</span>
               </button>
               <button
                 type="button"
@@ -560,7 +550,7 @@ export default function App() {
                 className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
               >
                 <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden lg:inline">{t('nav.templates')}</span>
+                <span className="hidden 2xl:inline">{t('nav.templates')}</span>
               </button>
               <button
                 type="button"
@@ -578,7 +568,7 @@ export default function App() {
                 className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-teal-500/35 bg-teal-500/10 px-2 text-xs font-medium text-teal-600 transition hover:bg-teal-500/20 disabled:opacity-40 dark:text-teal-400"
               >
                 <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden lg:inline">{t('nav.demoRun')}</span>
+                <span className="hidden 2xl:inline">{t('nav.demoRun')}</span>
               </button>
               <button
                 type="button"
