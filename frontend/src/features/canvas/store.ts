@@ -19,6 +19,7 @@ import {
   type Project,
   type Provider,
   type RouteMode,
+  type SubjectItem,
   type TaskItem,
 } from '../../api/client'
 import { tNow } from '../../i18n'
@@ -28,6 +29,7 @@ import {
   collectUpstreamImageAssetIds,
   collectUpstreamInputs,
   resolveEffectivePrompt,
+  resolveSubjectMentions,
 } from './workflow'
 import {
   buildDemoAudioBlobUrl,
@@ -182,8 +184,10 @@ interface CanvasState {
   workflowError: string | null
   workflowAborted: boolean
   lightbox: LightboxMedia | null
+  subjects: SubjectItem[]
 
   hydrateProject: (project: Project) => void
+  setSubjects: (subjects: SubjectItem[]) => void
   setProjectMeta: (name: string, version: number) => void
   setSaveStatus: (status: SaveStatus) => void
   setSelectedNodeId: (id: string | null) => void
@@ -270,6 +274,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   workflowError: null,
   workflowAborted: false,
   lightbox: null,
+  subjects: [],
 
   hydrateProject: (project) => {
     const rawNodes = (project.canvas?.nodes ?? []) as CanvloomNode[]
@@ -289,6 +294,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   setProjectMeta: (name, version) =>
     set({ projectName: name, canvasVersion: version }),
+
+  setSubjects: (subjects) => set({ subjects }),
 
   setSaveStatus: (status) => set({ saveStatus: status }),
 
@@ -805,7 +812,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
     const upstreamImageIds = collectUpstreamImageAssetIds(upstreams)
-    const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    const rawPrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    const subResolved = resolveSubjectMentions(rawPrompt, state.subjects)
+    const effectivePrompt = subResolved.prompt
+    const mergedImageIds = Array.from(
+      new Set([...upstreamImageIds, ...subResolved.assetIds]),
+    )
     if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
         status: 'error',
@@ -840,7 +852,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         model: data.model.trim(),
         systemPrompt: data.systemPrompt,
         prompt: effectivePrompt,
-        inputAssetIds: upstreamImageIds,
+        inputAssetIds: mergedImageIds,
         temperature: data.temperatureEnabled ? data.temperature : undefined,
         maxTokens: data.maxTokens,
         signal: controller.signal,
@@ -924,7 +936,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }
     const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
     const upstreamImageIds = collectUpstreamImageAssetIds(upstreams)
-    const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    const rawPrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    const subResolved = resolveSubjectMentions(rawPrompt, state.subjects)
+    const effectivePrompt = subResolved.prompt
     if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
         status: 'error',
@@ -950,12 +964,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     })
 
     try {
-      const effectiveImageIds =
+      const baseImageIds =
         upstreamImageIds.length > 0
           ? upstreamImageIds
           : data.inpaintSourceAssetId
             ? [data.inpaintSourceAssetId]
             : []
+      const effectiveImageIds = Array.from(
+        new Set([...baseImageIds, ...subResolved.assetIds]),
+      )
       const res = await runImageNodeApi({
         projectId,
         nodeId,
@@ -1096,7 +1113,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }
     const upstreams = collectUpstreamInputs(nodeId, state.nodes, state.edges)
     const upstreamImageIds = collectUpstreamImageAssetIds(upstreams)
-    const effectivePrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    const rawPrompt = resolveEffectivePrompt(data.prompt, upstreams)
+    const subResolved = resolveSubjectMentions(rawPrompt, state.subjects)
+    const effectivePrompt = subResolved.prompt
     if (!effectivePrompt) {
       get().updateNodeData(nodeId, {
         status: 'error',
@@ -1123,8 +1142,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     })
 
     try {
-      const firstFrameId = upstreamImageIds[0]
-      const lastFrameId = data.lastFrameAssetId || upstreamImageIds[1]
+      const allImgIds = Array.from(
+        new Set([...upstreamImageIds, ...subResolved.assetIds]),
+      )
+      const firstFrameId = allImgIds[0]
+      const lastFrameId = data.lastFrameAssetId || allImgIds[1]
       const task = await submitVideoNodeApi({
         projectId,
         nodeId,

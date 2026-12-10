@@ -14,6 +14,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Clapperboard,
   Cpu,
   Download,
   Film,
@@ -35,6 +36,7 @@ import {
   Type,
   Undo2,
   Upload,
+  UserRound,
   X,
 } from 'lucide-react'
 import { fetchHealth } from './api/health'
@@ -43,6 +45,7 @@ import {
   listModels,
   listProjects,
   listProviders,
+  listSubjects,
   listTasks,
   saveCanvas,
   uploadAsset,
@@ -75,6 +78,8 @@ import { ProjectSwitcherModal } from './features/projects/ProjectSwitcherModal'
 import { QuickStudio } from './features/studio/QuickStudio'
 import { AgentPlanModal } from './features/agent/AgentPlanModal'
 import { agentPlanToCanvasGraph } from './features/agent/planUtils'
+import { SubjectLibraryModal } from './features/subjects/SubjectLibraryModal'
+import { StoryboardModal } from './features/storyboard/StoryboardModal'
 import type { AssetItem } from './api/client'
 
 const NODE_ACTIONS: {
@@ -117,6 +122,8 @@ export default function App() {
     refAsset: AssetItem | null
   }>({ open: false, initialGoal: '', refAsset: null })
   const [projectsOpen, setProjectsOpen] = useState(false)
+  const [subjectsOpen, setSubjectsOpen] = useState(false)
+  const [storyboardOpen, setStoryboardOpen] = useState(false)
   const [assetsOpen, setAssetsOpen] = useState(false)
   const [tasksOpen, setTasksOpen] = useState(false)
   const [isDraggingFile, setIsDraggingFile] = useState(false)
@@ -144,6 +151,7 @@ export default function App() {
     workflowProgress,
     workflowError,
     hydrateProject,
+    setSubjects,
     setProjectMeta,
     setSaveStatus,
     setSelectedNodeId,
@@ -226,6 +234,17 @@ export default function App() {
     queryFn: () => listTasks(projectId ?? undefined),
     enabled: Boolean(projectId),
   })
+
+  const subjectsQuery = useQuery({
+    queryKey: ['subjects'],
+    queryFn: listSubjects,
+  })
+
+  useEffect(() => {
+    if (subjectsQuery.data) {
+      setSubjects(subjectsQuery.data)
+    }
+  }, [subjectsQuery.data, setSubjects])
 
   // Subscribe to persistent task updates over SSE (/api/v1/events).
   useEffect(() => {
@@ -393,6 +412,16 @@ export default function App() {
 
           {workspaceView === 'canvas' && (
             <>
+              <button
+                type="button"
+                onClick={() => setStoryboardOpen(true)}
+                title={t('storyboard.title')}
+                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-violet-500/35 bg-violet-500/10 px-2 text-xs font-medium text-violet-600 transition hover:bg-violet-500/20 dark:text-violet-400"
+              >
+                <Clapperboard className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden xl:inline">{t('nav.storyboard')}</span>
+              </button>
+
               <div className="mx-0.5 h-4 w-px bg-[var(--cv-border)]" />
 
               <button
@@ -407,6 +436,16 @@ export default function App() {
               >
                 <FolderOpen className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden lg:inline">{t('nav.assets')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSubjectsOpen(true)}
+                title={t('subjects.title')}
+                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+              >
+                <UserRound className="h-3.5 w-3.5 shrink-0 text-teal-500" />
+                <span className="hidden xl:inline">{t('nav.subjects')}</span>
               </button>
 
               <button
@@ -578,6 +617,16 @@ export default function App() {
                     <span className="hidden md:inline">{t('nav.runWorkflow')}</span>
                   </>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStoryboardOpen(true)}
+                title={t('storyboard.title')}
+                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-violet-500/35 bg-violet-500/10 px-2 text-xs font-medium text-violet-600 transition hover:bg-violet-500/20 dark:text-violet-400"
+              >
+                <Clapperboard className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden xl:inline">{t('nav.storyboard')}</span>
               </button>
 
               <div className="mx-0.5 h-4 w-px bg-[var(--cv-border)]" />
@@ -1065,6 +1114,31 @@ export default function App() {
           onClose={() => setConnectMenu(null)}
         />
       )}
+
+      <SubjectLibraryModal
+        open={subjectsOpen}
+        subjects={subjectsQuery.data ?? []}
+        onInsertToCanvas={(sub) => {
+          if (!sub.assetId || !sub.assetUrl) return
+          addAssetNode({
+            id: sub.assetId,
+            sha256: '',
+            mimeType: 'image/png',
+            fileName: `@${sub.name}`,
+            sizeBytes: 0,
+            source: 'subject',
+            url: sub.assetUrl,
+            createdAt: sub.createdAt,
+          })
+          switchView('canvas')
+        }}
+        onClose={() => setSubjectsOpen(false)}
+      />
+
+      <StoryboardModal
+        open={storyboardOpen}
+        onClose={() => setStoryboardOpen(false)}
+      />
 
       <MediaLightbox />
     </div>

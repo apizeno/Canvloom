@@ -120,6 +120,7 @@ export function NodeInspector({
   const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
   const nodes = useCanvasStore((s) => s.nodes)
   const edges = useCanvasStore((s) => s.edges)
+  const subjects = useCanvasStore((s) => s.subjects)
   const lastRunVersion = useCanvasStore((s) => s.lastRunVersion)
   const setSelectedNodeId = useCanvasStore((s) => s.setSelectedNodeId)
   const openLightbox = useCanvasStore((s) => s.openLightbox)
@@ -864,6 +865,26 @@ export function NodeInspector({
                     }
                     className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
                   />
+                  {subjects.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1" title={t('subjects.insertHint')}>
+                      {subjects.map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() =>
+                            updateNodeData(node.id, {
+                              prompt: imageData.prompt
+                                ? `${imageData.prompt} @${sub.name}`
+                                : `@${sub.name}`,
+                            })
+                          }
+                          className="rounded bg-teal-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-teal-600 transition hover:bg-teal-500/20 dark:text-teal-400"
+                        >
+                          @{sub.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <button
