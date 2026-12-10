@@ -32,11 +32,12 @@ func NewImageAdapter(client *http.Client) *ImageAdapter {
 }
 
 type openAIImageRequest struct {
-	Model   string `json:"model"`
-	Prompt  string `json:"prompt"`
-	N       int    `json:"n,omitempty"`
-	Size    string `json:"size,omitempty"`
-	Quality string `json:"quality,omitempty"`
+	Model      string `json:"model"`
+	Prompt     string `json:"prompt"`
+	N          int    `json:"n,omitempty"`
+	Size       string `json:"size,omitempty"`
+	Quality    string `json:"quality,omitempty"`
+	Background string `json:"background,omitempty"`
 }
 
 type openAIImageResponse struct {
@@ -75,16 +76,26 @@ func (a *ImageAdapter) Generate(
 		if cfg.BaseURLMode == protocol.ModeCustom && strings.HasSuffix(endpoint, "/generations") {
 			endpoint = strings.TrimSuffix(endpoint, "/generations") + "/edits"
 		}
+		n := req.Count
+		if n < 1 {
+			n = 1
+		}
+		if n > 4 {
+			n = 4
+		}
 		var buf bytes.Buffer
 		mw := multipart.NewWriter(&buf)
 		_ = mw.WriteField("model", req.Model)
 		_ = mw.WriteField("prompt", req.Prompt)
-		_ = mw.WriteField("n", "1")
+		_ = mw.WriteField("n", fmt.Sprintf("%d", n))
 		if s := strings.TrimSpace(req.Size); s != "" {
 			_ = mw.WriteField("size", s)
 		}
 		if q := strings.TrimSpace(req.Quality); q != "" {
 			_ = mw.WriteField("quality", q)
+		}
+		if bg := strings.TrimSpace(req.Background); bg != "" && bg != "auto" {
+			_ = mw.WriteField("background", bg)
 		}
 		fieldName := "image"
 		if len(req.InputImages) > 1 {
@@ -141,12 +152,24 @@ func (a *ImageAdapter) Generate(
 			return nil, err
 		}
 
+		n := req.Count
+		if n < 1 {
+			n = 1
+		}
+		if n > 4 {
+			n = 4
+		}
+		bg := strings.TrimSpace(req.Background)
+		if bg == "auto" {
+			bg = ""
+		}
 		payload := openAIImageRequest{
-			Model:   req.Model,
-			Prompt:  req.Prompt,
-			N:       1,
-			Size:    strings.TrimSpace(req.Size),
-			Quality: strings.TrimSpace(req.Quality),
+			Model:      req.Model,
+			Prompt:     req.Prompt,
+			N:          n,
+			Size:       strings.TrimSpace(req.Size),
+			Quality:    strings.TrimSpace(req.Quality),
+			Background: bg,
 		}
 		bodyBytes, err = json.Marshal(payload)
 		if err != nil {
@@ -200,25 +223,36 @@ func (a *ImageAdapter) Generate(
 		return nil, errors.New("upstream returned no image data")
 	}
 
-	first := parsed.Data[0]
-	result := &protocol.ImageResult{
-		RevisedPrompt: first.RevisedPrompt,
-	}
-
-	if first.B64JSON != "" {
-		decoded, err := base64.StdEncoding.DecodeString(first.B64JSON)
-		if err != nil {
-			return nil, fmt.Errorf("decode base64 image: %w", err)
+	decodeItem := func(item struct {
+		B64JSON       string `json:"b64_json"`
+		URL           string `json:"url"`
+		RevisedPrompt string `json:"revised_prompt"`
+	}) (*protocol.ImageResult, error) {
+		r := &protocol.ImageResult{RevisedPrompt: item.RevisedPrompt}
+		if item.B64JSON != "" {
+			decoded, err := base64.StdEncoding.DecodeString(item.B64JSON)
+			if err != nil {
+				return nil, fmt.Errorf("decode base64 image: %w", err)
+			}
+			r.Bytes = decoded
+			r.MimeType = http.DetectContentType(decoded)
+			return r, nil
 		}
-		result.Bytes = decoded
-		result.MimeType = http.DetectContentType(decoded)
-		return result, nil
+		if item.URL != "" {
+			r.UpstreamURL = item.URL
+			return r, nil
+		}
+		return nil, errors.New("upstream image response contained neither b64_json nor url")
 	}
 
-	if first.URL != "" {
-		result.UpstreamURL = first.URL
-		return result, nil
+	result, err := decodeItem(parsed.Data[0])
+	if err != nil {
+		return nil, err
 	}
-
-	return nil, errors.New("upstream image response contained neither b64_json nor url")
+	for _, extra := range parsed.Data[1:] {
+		if dec, decErr := decodeItem(extra); decErr == nil {
+			result.Additional = append(result.Additional, *dec)
+		}
+	}
+	return result, nil
 }

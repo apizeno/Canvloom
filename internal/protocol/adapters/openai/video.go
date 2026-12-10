@@ -30,15 +30,18 @@ func NewVideoAdapter(client *http.Client) *VideoAdapter {
 }
 
 type openAIVideoSubmitPayload struct {
-	Model          string `json:"model"`
-	Prompt         string `json:"prompt"`
-	AspectRatio    string `json:"aspect_ratio,omitempty"`
-	Seconds        int    `json:"seconds,omitempty"`
-	Resolution     string `json:"resolution,omitempty"`
-	FPS            int    `json:"fps,omitempty"`
-	CameraMotion   string `json:"camera_motion,omitempty"`
-	ImageURL       string `json:"image_url,omitempty"`
-	LastFrameImage string `json:"last_frame_image,omitempty"`
+	Model           string   `json:"model"`
+	Prompt          string   `json:"prompt"`
+	AspectRatio     string   `json:"aspect_ratio,omitempty"`
+	Seconds         int      `json:"seconds,omitempty"`
+	Resolution      string   `json:"resolution,omitempty"`
+	FPS             int      `json:"fps,omitempty"`
+	CameraMotion    string   `json:"camera_motion,omitempty"`
+	ImageURL        string   `json:"image_url,omitempty"`
+	LastFrameImage  string   `json:"last_frame_image,omitempty"`
+	ReferenceImages []string `json:"reference_images,omitempty"`
+	ReferenceVideos []string `json:"reference_videos,omitempty"`
+	ReferenceAudios []string `json:"reference_audios,omitempty"`
 }
 
 type openAIVideoResponse struct {
@@ -90,6 +93,17 @@ func (a *VideoAdapter) Submit(
 	}
 	if req.LastFrameImage != nil && req.LastFrameImage.Base64 != "" {
 		payload.LastFrameImage = req.LastFrameImage.DataURL()
+	}
+	if len(req.ReferenceImages) > 1 || (len(req.ReferenceImages) == 1 && (len(req.ReferenceVideos) > 0 || len(req.ReferenceAudios) > 0)) {
+		for _, img := range req.ReferenceImages {
+			payload.ReferenceImages = append(payload.ReferenceImages, img.DataURL())
+		}
+	}
+	for _, vid := range req.ReferenceVideos {
+		payload.ReferenceVideos = append(payload.ReferenceVideos, vid.DataURL())
+	}
+	for _, aud := range req.ReferenceAudios {
+		payload.ReferenceAudios = append(payload.ReferenceAudios, aud.DataURL())
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
