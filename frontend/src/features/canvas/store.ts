@@ -3,6 +3,7 @@ import {
   addEdge,
   applyEdgeChanges,
   applyNodeChanges,
+  reconnectEdge,
   type Connection,
   type Edge,
   type EdgeChange,
@@ -185,6 +186,8 @@ interface CanvasState {
   onNodesChange: (changes: NodeChange<CanvloomNode>[]) => void
   onEdgesChange: (changes: EdgeChange[]) => void
   onConnect: (connection: Connection) => void
+  deleteEdge: (edgeId: string) => void
+  reconnectEdgeById: (oldEdge: Edge, newConnection: Connection) => void
   addNode: (modality: ModalityKind) => void
   addNodeAtPosition: (
     modality: ModalityKind,
@@ -339,6 +342,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().pushHistory()
     set((state) => ({
       edges: addEdge({ ...connection, animated: true }, state.edges),
+      saveStatus: 'dirty',
+    }))
+  },
+
+  deleteEdge: (edgeId) => {
+    const exists = get().edges.some((e) => e.id === edgeId)
+    if (!exists) return
+    get().pushHistory()
+    set((state) => ({
+      edges: state.edges.filter((e) => e.id !== edgeId),
+      saveStatus: 'dirty',
+    }))
+  },
+
+  reconnectEdgeById: (oldEdge, newConnection) => {
+    get().pushHistory()
+    set((state) => ({
+      edges: reconnectEdge(oldEdge, newConnection, state.edges),
       saveStatus: 'dirty',
     }))
   },

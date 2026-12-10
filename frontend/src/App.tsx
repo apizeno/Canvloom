@@ -63,6 +63,7 @@ import {
   ConnectNodeMenu,
   type ConnectMenuState,
 } from './features/canvas/ConnectNodeMenu'
+import { RemovableEdge } from './features/canvas/RemovableEdge'
 import { MediaLightbox } from './components/MediaLightbox'
 import { TaskCenter } from './features/tasks/TaskCenter'
 import { ModelRegistryModal } from './features/models/ModelRegistryModal'
@@ -105,6 +106,7 @@ export default function App() {
   const hydratedRef = useRef(false)
   const importInputRef = useRef<HTMLInputElement>(null)
   const rfInstanceRef = useRef<ReactFlowInstance<CanvloomNode> | null>(null)
+  const edgeReconnectSuccessfulRef = useRef(true)
 
   const {
     projectId,
@@ -128,6 +130,8 @@ export default function App() {
     onNodesChange,
     onEdgesChange,
     onConnect,
+    deleteEdge,
+    reconnectEdgeById,
     addNode,
     addNodeAtPosition,
     addAssetNode,
@@ -153,6 +157,22 @@ export default function App() {
       videoGen: VideoGenNode,
       mediaInput: MediaInputNode,
       mediaPlaceholder: MediaPlaceholderNode,
+    }),
+    [],
+  )
+
+  const edgeTypes = useMemo(
+    () => ({
+      default: RemovableEdge,
+      removable: RemovableEdge,
+    }),
+    [],
+  )
+
+  const defaultEdgeOptions = useMemo(
+    () => ({
+      type: 'removable',
+      animated: true,
     }),
     [],
   )
@@ -640,12 +660,31 @@ export default function App() {
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
+              defaultEdgeOptions={defaultEdgeOptions}
               onInit={(inst) => {
                 rfInstanceRef.current = inst
               }}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
+              onReconnectStart={() => {
+                edgeReconnectSuccessfulRef.current = false
+              }}
+              onReconnect={(oldEdge, newConnection) => {
+                edgeReconnectSuccessfulRef.current = true
+                reconnectEdgeById(oldEdge, newConnection)
+              }}
+              onReconnectEnd={(_, edge) => {
+                if (!edgeReconnectSuccessfulRef.current) {
+                  deleteEdge(edge.id)
+                }
+                edgeReconnectSuccessfulRef.current = true
+              }}
+              onEdgeContextMenu={(e, edge) => {
+                e.preventDefault()
+                deleteEdge(edge.id)
+              }}
               onConnectEnd={(event, connectionState) => {
                 if (connectionState.isValid || !connectionState.fromNode) return
                 const clientPoint =
