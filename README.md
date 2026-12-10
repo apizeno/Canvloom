@@ -4,7 +4,7 @@
 
 **开源全模态 AI 无限创作画布 | Open-Source Multimodal AI Infinite Canvas Workbench**
 
-Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md](docs/design.md) | Releases: [v0.1.0](https://github.com/apizeno/Canvloom/releases/tag/v0.1.0)
+Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md](docs/design.md) | Releases: [v0.2.0](https://github.com/apizeno/Canvloom/releases/tag/v0.2.0)
 
 [简体中文](#简体中文) | [English](#english)
 
@@ -32,7 +32,11 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 
 ### 界面预览
 
-#### 无限画布工作台（苹果灰白天模式 + 一键整理 + 节点属性面板）
+#### 快速创作首页（一键出图/视频/文案/配音 + AI 智能追问 + 转入无限画布）
+
+![Canvloom 快速创作首页](docs/screenshots/studio-zh.png)
+
+#### 无限画布工作台（苹果灰白天模式 + 底部悬浮工具栏 + 多模态连线联动）
 
 ![Canvloom 苹果灰白天模式工作台](docs/screenshots/canvas-light.png)
 
@@ -42,16 +46,17 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 
 ### 核心能力
 
-- **供应商—协议—模型—路由四层解耦**：同一供应商可按需勾选多协议通道（`openai.chat`、`openai.images.generate`、`openai.audio.speech`、`openai.videos`），内置结构化 URL 构建器（`root` / `prefix` / `custom`）并实时预览最终请求地址。
-- **全模态端到端创作**：
-  - **文本节点**：SSE 实时流式输出，支持可选开关的 Temperature（兼容 Claude / 推理模型）与一键拉取上游模型列表。
-  - **图片节点**：兼容 `b64_json` 与临时 `url` 返回，自动拉取并持久化到本地素材库。
-  - **音频节点**：支持多音色与 `MP3` / `WAV` / `OPUS` 语音合成及画布内直接播放。
-  - **视频节点**：支持画面比例、时长、清晰度（480p–4K）与帧率（24–60fps），基于 SQLite 持久化异步调度。
+- **「快速创作」+「无限画布」双模式无缝联动**：默认进入极简一体化创作输入框（支持参考图、场景标签、**AI 智能追问**、免 Key 试玩演示），生成结果一键**「转入画布继续延展」**，随时在单步快速出图与多节点 DAG 工作流之间自由切换。
+- **6 大原生协议与四层解耦**：原生兼容 **OpenAI Chat**、**OpenAI Responses (`/v1/responses`)**、**Anthropic Messages (`/v1/messages`)**、**Google Gemini (`streamGenerateContent`)**、**fal.ai Queue** 以及 OpenAI Images / Audio / Videos 协议，内置结构化 URL 构建器（`root` / `prefix` / `custom`）并实时预览最终请求地址。
+- **真正的多模态输入闭环（Vision / Img2Img / Img2Video）**：
+  - **参考图输入节点**：支持本地拖拽上传、HTTPS 外链安全拉取（SSRF 防护）、Base64 / Data URI 导入与 `Ctrl+V` 剪贴板截图粘贴。
+  - **全链路透传**：参考图或上游图片节点连入文本节点自动触发 **视觉理解（Vision）**，连入图片节点触发 **图生图（Img2Img）**，连入视频节点作为 **首帧图生视频（Img2Video）**。
+- **全模态端到端创作与 DAG 拓扑执行**：
+  - 支持 Kahn 拓扑排序与环路检测，一键按波次并发运行整条多模态工作流，并内置多套精选创作模板与 **AI 导演助手**（需求追问 + 提示词流式润色）。
+  - **文本 / 图片 / 音频 / 视频** 四模态节点全面覆盖，支持自定义第三方 TTS 音色 ID、历史版本一键回切（`v1` / `v2` / `v3`）与高清**全屏灯箱预览（Lightbox）**。
 - **持久化任务调度与防重复扣费**：内置 Go Worker 与状态机（`queued → submitting → polling → succeeded / failed / unknown / canceled`）及 `/api/v1/events` SSE 实时任务中心；服务崩溃重启后自动恢复轮询，提交超时进入 `unknown` 态且禁止静默重提。
-- **模型注册中心、AUTO 路由与诚实用量审计**：支持为各模态注册模型优先级（AUTO 优先路由）与可选单价，自动记录每次调用的真实模型、耗时、Token 与估算费用（未配单价明确标记未知，不伪造账单）。
-- **轻量极简画布交互**：支持黑夜模式与护眼苹果灰白天模式、中英双语切换、拖拽上传本地素材、左侧素材库、节点右键菜单、撤销重做（`Ctrl+Z` / `Ctrl+Y`）与支持环路的「一键整理」自动排布。
-- **安全与可移植**：本地 AES-256-GCM 凭据加密（主密钥与数据库分离）、出站 SSRF 防护、默认仅监听 `127.0.0.1`，以及不含任何密钥的 `.canvloom.zip` 项目导出/导入（防路径穿越与压缩炸弹）。
+- **现代画布创作体验**：黑夜模式与护眼苹果灰白天模式、中英双语切换、多项目画布切换管理、底部毛玻璃悬浮工具栏、**拖线松手快捷建节点**、连线悬停「×」断开/拖端点重连、撤销重做（`Ctrl+Z` / `Ctrl+Y`）与支持环路的「一键整理」。
+- **模型注册中心、AUTO 路由与安全可移植**：优先级 AUTO 路由与诚实用量审计、本地 AES-256-GCM 凭据加密、出站 SSRF 防护、默认仅监听 `127.0.0.1`，以及不含任何密钥的 `.canvloom.zip` 项目导出/导入。
 
 ### 目录结构
 
@@ -140,9 +145,13 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 
 ### Screenshots
 
-#### Infinite Canvas Workbench (Apple Gray Light Mode + Auto Layout + Node Inspector)
+#### Quick Studio Home (One-Prompt Multimodal Creation + AI Director Clarify + Bridge to Canvas)
 
-![Canvloom Apple Gray Light Mode Workbench](docs/screenshots/canvas-light-en.png)
+![Canvloom Quick Studio Dark Mode](docs/screenshots/studio-en.png)
+
+#### Infinite Canvas Workbench (Dark Mode + Floating Creation Dock + Node Inspector)
+
+![Canvloom Infinite Canvas Dark Mode](docs/screenshots/canvas-dark-en.png)
 
 #### Multi-Protocol Provider & BYOK Credentials (Dark Mode + Live Endpoint Preview)
 
@@ -150,16 +159,17 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 
 ### Key Features
 
-- **Provider–Protocol–Model–Route Decoupling**: Enable multiple protocol channels per provider (`openai.chat`, `openai.images.generate`, `openai.audio.speech`, `openai.videos`) with a structured URL builder (`root` / `prefix` / `custom`) and live endpoint preview.
-- **Four Modalities End-to-End**:
-  - **Text**: OpenAI-compatible SSE streaming with opt-in Temperature toggle (compatible with reasoning/new models) and upstream model discovery.
-  - **Image**: Handles both `b64_json` and upstream `url` outputs, persisting images locally so links never expire.
-  - **Audio**: Speech synthesis (TTS) with voice/format options (`MP3` / `WAV` / `OPUS`) and inline canvas playback.
-  - **Video**: Aspect ratio, duration, resolution (`480p`–`4K`), and frame rate (`24`–`60fps`) backed by a persistent async task queue.
-- **Persistent Task Scheduler & Safe Retry**: SQLite-backed Go worker implementing `queued → submitting → polling → succeeded / failed / unknown / canceled`, live SSE Task Center (`/api/v1/events`), automatic crash/restart recovery, and duplicate-billing protection for uncertain submission timeouts.
-- **Model Registry, Priority AUTO Routing & Usage Audit**: Register logical models with priority and optional per-1M token pricing; transparently separates estimated costs from unknown costs without fabricating bills.
-- **Minimalist Canvas UX**: Dark mode & low-glare Apple Gray light mode, bilingual UI (中文 / EN), drag-and-drop local uploads, collapsible Asset Library, node right-click context menu, Undo/Redo (`Ctrl+Z` / `Ctrl+Y`), and cycle-safe **Auto Layout**.
-- **Security & Portability**: Local AES-256-GCM credential encryption (master key stored outside SQLite), outbound SSRF guard, localhost-only binding by default, and zero-key `.canvloom.zip` project Export/Import with path-traversal and zip-bomb checks.
+- **Dual-Mode "Quick Studio" + "Infinite Canvas"**: Start on a clean prompt-first home composer (reference image upload, scene chips, **Ask First** AI Director clarification, zero-key Demo Try), then click **"Continue in Canvas"** anytime to expand your result into a full DAG workflow.
+- **6 Native Protocols & 4-Layer Decoupling**: Native adapters for **OpenAI Chat**, **OpenAI Responses (`/v1/responses`)**, **Anthropic Messages (`/v1/messages`)**, **Google Gemini (`streamGenerateContent`)**, **fal.ai Queue**, and OpenAI Images / Audio / Videos — with structured URL building (`root` / `prefix` / `custom`) and live endpoint previews.
+- **Full Multimodal Image Input Closure (Vision / Img2Img / Img2Video)**:
+  - **Reference Image Node**: Local drag-and-drop upload, SSRF-guarded HTTPS URL import, Base64 / Data URI import, and `Ctrl+V` clipboard paste.
+  - **Automatic Downstream Routing**: Connect any Reference Image or Image node downstream to trigger **Vision** (Text), **Img2Img** (Image), or **Img2Video** first-frame generation (Video).
+- **DAG Workflow Execution, Templates & AI Director**:
+  - Kahn topological sort with cycle detection, concurrent wave execution, starter templates, and **AI Director** (3-question chip clarification + streaming prompt refinement).
+  - Supports custom third-party TTS Voice IDs, one-click **History Version Switch** (`v1` / `v2` / `v3`), and a **Fullscreen Media Lightbox** with zoom & download.
+- **Persistent Task Scheduler & Safe Retry**: SQLite-backed Go worker implementing `queued → submitting → polling → succeeded / failed / unknown / canceled`, live SSE Task Center (`/api/v1/events`), automatic restart recovery, and duplicate-billing protection for uncertain submission timeouts.
+- **Modern Canvas UX**: Dark mode & low-glare Apple Gray light mode, bilingual UI (中文 / EN), multi-project switcher, floating bottom canvas dock, **drag-connect quick node creation**, hover `×` edge disconnect / drag-to-reconnect, Undo/Redo (`Ctrl+Z` / `Ctrl+Y`), and cycle-safe **Auto Layout**.
+- **Security & Portability**: Local AES-256-GCM credential encryption, outbound SSRF guard, localhost-only binding by default, Priority AUTO Routing + Usage Audit, and zero-key `.canvloom.zip` Export/Import.
 
 ### Project Structure
 
