@@ -1,0 +1,99 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root,
+[data-theme="dark"] {
+  --cv-canvas: #0a0a0c;
+  --cv-dots: #2a2a30;
+  --cv-surface: #141417;
+  --cv-card: #1b1b1f;
+  --cv-well: #0f0f12;
+  --cv-hover: #26262c;
+  --cv-border: #2a2a30;
+  --cv-border-subtle: #222228;
+  --cv-text: #f5f5f7;
+  --cv-text-secondary: #d4d4d8;
+  --cv-text-muted: #8e8e93;
+  --cv-accent: #10b981;
+  --cv-accent-hover: #34d399;
+  --cv-accent-fg: #052e16;
+  --cv-accent-soft: rgba(16, 185, 129, 0.14);
+  --cv-accent-border: rgba(16, 185, 129, 0.35);
+  --cv-accent-text: #6ee7b7;
+  --cv-overlay: rgba(0, 0, 0, 0.7);
+}
+
+/* Apple Gray Light Mode — zero glaring #FFFFFF */
+[data-theme="light"] {
+  --cv-canvas: #e5e5ea;
+  --cv-dots: #c2c2c8;
+  --cv-surface: #efeff4;
+  --cv-card: #f5f5f7;
+  --cv-well: #e8e8ed;
+  --cv-hover: #dcdce2;
+  --cv-border: #d1d1d6;
+  --cv-border-subtle: #dcdce2;
+  --cv-text: #1d1d1f;
+  --cv-text-secondary: #424245;
+  --cv-text-muted: #6e6e73;
+  --cv-accent: #059669;
+  --cv-accent-hover: #047857;
+  --cv-accent-fg: #f5f5f7;
+  --cv-accent-soft: rgba(5, 150, 105, 0.12);
+  --cv-accent-border: rgba(5, 150, 105, 0.35);
+  --cv-accent-text: #047857;
+  --cv-overlay: rgba(29, 29, 31, 0.35);
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--cv-canvas);
+  color: var(--cv-text);
+}
+
+/* Override React Flow surfaces to match Apple Gray in light mode */
+.react-flow {
+  background-color: var(--cv-canvas) !important;
+}
+
+[data-theme="light"] .react-flow__controls {
+  border: 1px solid var(--cv-border);
+  background-color: var(--cv-card);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="light"] .react-flow__controls-button {
+  background-color: var(--cv-card);
+  border-bottom-color: var(--cv-border);
+  color: var(--cv-text);
+  fill: var(--cv-text);
+}
+
+[data-theme="light"] .react-flow__controls-button:hover {
+  background-color: var(--cv-hover);
+}
+
+[data-theme="light"] .react-flow__minimap {
+  background-color: var(--cv-surface);
+  border: 1px solid var(--cv-border);
+  border-radius: 8px;
+}
+
+[data-theme="light"] .react-flow__attribution {
+  background-color: rgba(239, 239, 244, 0.85);
+  color: var(--cv-text-muted);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

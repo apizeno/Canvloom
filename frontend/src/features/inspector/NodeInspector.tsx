@@ -1,0 +1,893 @@
+import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Check,
+  Clock,
+  Download,
+  Loader2,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+  X,
+} from 'lucide-react'
+import {
+  fetchProviderModels,
+  listNodeRuns,
+  type Provider,
+  type RegisteredModel,
+  type RouteMode,
+} from '../../api/client'
+import { Select } from '../../components/Select'
+import { useT } from '../../i18n'
+import {
+  useCanvasStore,
+  type AudioGenNodeData,
+  type ImageGenNodeData,
+  type TextGenNodeData,
+  type VideoGenNodeData,
+} from '../canvas/store'
+
+interface NodeInspectorProps {
+  providers: Provider[]
+  models: RegisteredModel[]
+  onOpenProviders: () => void
+  onOpenModels: () => void
+}
+
+const IMAGE_SIZES = [
+  { value: '', labelKey: 'inspector.imageSizeDefault' as const },
+  { value: '1024x1024', label: '1024 × 1024' },
+  { value: '1024x1792', label: '1024 × 1792 (9:16)' },
+  { value: '1792x1024', label: '1792 × 1024 (16:9)' },
+  { value: '512x512', label: '512 × 512' },
+]
+
+const AUDIO_VOICES = [
+  { value: 'alloy', label: 'alloy' },
+  { value: 'echo', label: 'echo' },
+  { value: 'fable', label: 'fable' },
+  { value: 'onyx', label: 'onyx' },
+  { value: 'nova', label: 'nova' },
+  { value: 'shimmer', label: 'shimmer' },
+]
+
+const AUDIO_FORMATS = [
+  { value: 'mp3', label: 'MP3' },
+  { value: 'wav', label: 'WAV' },
+  { value: 'opus', label: 'OPUS' },
+]
+
+const VIDEO_ASPECT_RATIOS = [
+  { value: '', labelKey: 'inspector.imageSizeDefault' as const },
+  { value: '16:9', label: '16:9 (Landscape)' },
+  { value: '9:16', label: '9:16 (Portrait)' },
+  { value: '1:1', label: '1:1 (Square)' },
+]
+
+const VIDEO_DURATIONS = [
+  { value: '0', labelKey: 'inspector.imageSizeDefault' as const },
+  { value: '5', label: '5s' },
+  { value: '10', label: '10s' },
+]
+
+const VIDEO_RESOLUTIONS = [
+  { value: '', labelKey: 'inspector.imageSizeDefault' as const },
+  { value: '480p', label: '480p' },
+  { value: '720p', label: '720p (HD)' },
+  { value: '1080p', label: '1080p (FHD)' },
+  { value: '4k', label: '4K (UHD)' },
+]
+
+const VIDEO_FPS_OPTIONS = [
+  { value: '0', labelKey: 'inspector.imageSizeDefault' as const },
+  { value: '24', label: '24 fps' },
+  { value: '30', label: '30 fps' },
+  { value: '60', label: '60 fps' },
+]
+
+export function NodeInspector({
+  providers,
+  models,
+  onOpenProviders,
+  onOpenModels,
+}: NodeInspectorProps) {
+  const t = useT()
+  const queryClient = useQueryClient()
+  const projectId = useCanvasStore((s) => s.projectId)
+  const selectedNodeId = useCanvasStore((s) => s.selectedNodeId)
+  const nodes = useCanvasStore((s) => s.nodes)
+  const lastRunVersion = useCanvasStore((s) => s.lastRunVersion)
+  const setSelectedNodeId = useCanvasStore((s) => s.setSelectedNodeId)
+  const updateNodeData = useCanvasStore((s) => s.updateNodeData)
+  const deleteNode = useCanvasStore((s) => s.deleteNode)
+  const runTextNode = useCanvasStore((s) => s.runTextNode)
+  const stopTextNode = useCanvasStore((s) => s.stopTextNode)
+  const runImageNode = useCanvasStore((s) => s.runImageNode)
+  const runAudioNode = useCanvasStore((s) => s.runAudioNode)
+  const runVideoNode = useCanvasStore((s) => s.runVideoNode)
+
+  const [fetchedModels, setFetchedModels] = useState<string[]>([])
+  const [fetchingModels, setFetchingModels] = useState(false)
+  const [fetchModelsErr, setFetchModelsErr] = useState('')
+  const [modelsMenuOpen, setModelsMenuOpen] = useState(false)
+  const modelBoxRef = useRef<HTMLDivElement>(null)
+
+  const node = nodes.find((n) => n.id === selectedNodeId)
+  const isText = node?.type === 'textGen'
+  const isImage = node?.type === 'imageGen'
+  const isAudio = node?.type === 'audioGen'
+  const isVideo = node?.type === 'videoGen'
+  const isRunnable = isText || isImage || isAudio || isVideo
+
+  const runsQuery = useQuery({
+    queryKey: ['nodeRuns', projectId, selectedNodeId, lastRunVersion],
+    queryFn: () => listNodeRuns(projectId!, selectedNodeId!),
+    enabled: Boolean(projectId && selectedNodeId && isRunnable),
+  })
+
+  useEffect(() => {
+    if (!modelsMenuOpen) return
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        modelBoxRef.current &&
+        !modelBoxRef.current.contains(e.target as Node)
+      ) {
+        setModelsMenuOpen(false)
+      }
+    }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModelsMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handleOutside)
+    document.addEventListener('keydown', handleEsc)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      document.removeEventListener('keydown', handleEsc)
+    }
+  }, [modelsMenuOpen])
+
+  if (!node) return null
+
+  const textData = isText ? (node.data as TextGenNodeData) : null
+  const imageData = isImage ? (node.data as ImageGenNodeData) : null
+  const audioData = isAudio ? (node.data as AudioGenNodeData) : null
+  const videoData = isVideo ? (node.data as VideoGenNodeData) : null
+
+  const currentProviderId =
+    textData?.providerId ??
+    imageData?.providerId ??
+    audioData?.providerId ??
+    videoData?.providerId
+  const currentChannelId =
+    textData?.channelId ??
+    imageData?.channelId ??
+    audioData?.channelId ??
+    videoData?.channelId
+  const currentModel =
+    textData?.model ??
+    imageData?.model ??
+    audioData?.model ??
+    videoData?.model ??
+    ''
+
+  const currentRouteMode: RouteMode =
+    textData?.routeMode ??
+    imageData?.routeMode ??
+    audioData?.routeMode ??
+    videoData?.routeMode ??
+    'manual'
+
+  const autoMatch = models
+    .filter((m) => m.enabled && m.modality === node.data.modality)
+    .sort((a, b) => a.priority - b.priority)[0]
+
+  const activeProvider =
+    providers.find((p) => p.id === currentProviderId) ??
+    providers.find((p) => p.enabled)
+
+  const handleFetchModels = async () => {
+    if (!activeProvider) {
+      setFetchModelsErr(t('inspector.fetchModelsNeedProvider'))
+      return
+    }
+    setFetchingModels(true)
+    setFetchModelsErr('')
+    try {
+      const channelId = currentChannelId || activeProvider.channels[0]?.id
+      const res = await fetchProviderModels(activeProvider.id, channelId)
+      const list = res.models ?? []
+      setFetchedModels(list)
+      if (list.length === 0) {
+        setFetchModelsErr(t('inspector.fetchModelsEmpty'))
+        setModelsMenuOpen(false)
+      } else {
+        setModelsMenuOpen(true)
+      }
+    } catch (err) {
+      setFetchModelsErr((err as Error).message)
+      setModelsMenuOpen(false)
+    } finally {
+      setFetchingModels(false)
+    }
+  }
+
+  const filterTerm = currentModel.trim().toLowerCase()
+  const filteredModels = filterTerm
+    ? fetchedModels.filter((m) => m.toLowerCase().includes(filterTerm))
+    : fetchedModels
+
+  return (
+    <aside className="flex h-full w-[340px] shrink-0 flex-col border-l border-[var(--cv-border)] bg-[var(--cv-surface)]">
+      <div className="flex items-center justify-between border-b border-[var(--cv-border)] px-4 py-3">
+        <div>
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--cv-text)]">
+            {t('inspector.title')}
+          </h2>
+          <p className="text-[11px] text-[var(--cv-text-muted)]">{node.id}</p>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => deleteNode(node.id)}
+            className="rounded p-1.5 text-[var(--cv-text-muted)] transition hover:bg-rose-500/10 hover:text-rose-500"
+            title={t('inspector.deleteNode')}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedNodeId(null)}
+            className="rounded p-1.5 text-[var(--cv-text-muted)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-4 overflow-y-auto p-4">
+        <div>
+          <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+            {t('inspector.label')}
+          </label>
+          <input
+            type="text"
+            value={String(node.data.label ?? '')}
+            onChange={(e) => updateNodeData(node.id, { label: e.target.value })}
+            placeholder={t('inspector.labelPlaceholder')}
+            className="h-9 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+          />
+        </div>
+
+        {isRunnable ? (
+          <>
+            {/* Route Mode Switcher (Manual vs AUTO Priority) */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[11px] font-medium text-[var(--cv-text-muted)]">
+                  {t('route.mode')}
+                </label>
+                <button
+                  type="button"
+                  onClick={onOpenModels}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--cv-accent-text)] hover:opacity-80"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>{t('nav.models')}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] p-1">
+                {(['manual', 'auto'] as RouteMode[]).map((mode) => {
+                  const active = currentRouteMode === mode
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => updateNodeData(node.id, { routeMode: mode })}
+                      className={`rounded-md py-1 text-xs font-medium transition ${
+                        active
+                          ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
+                          : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                      }`}
+                    >
+                      {mode === 'manual' ? t('route.manual') : t('route.auto')}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {currentRouteMode === 'auto' ? (
+              <div className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 text-xs">
+                {autoMatch ? (
+                  <>
+                    <div className="text-[11px] text-[var(--cv-text-muted)]">
+                      {t('route.autoHint')}
+                    </div>
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <span className="rounded bg-[var(--cv-accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
+                        P{autoMatch.priority}
+                      </span>
+                      <span className="truncate font-mono text-xs font-semibold text-[var(--cv-text)]">
+                        {autoMatch.providerModelId}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-[var(--cv-text-muted)]">
+                      {autoMatch.providerName || autoMatch.providerId}
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onOpenModels}
+                    className="w-full text-left text-[11px] leading-relaxed text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]"
+                  >
+                    {t('route.autoEmpty')}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <>
+                {/* Shared Provider Selector */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[11px] font-medium text-[var(--cv-text-muted)]">
+                  {t('inspector.provider')}
+                </label>
+                <button
+                  type="button"
+                  onClick={onOpenProviders}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--cv-accent-text)] hover:opacity-80"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>{t('inspector.manage')}</span>
+                </button>
+              </div>
+              {providers.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={onOpenProviders}
+                  className="w-full rounded-md border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-3 py-2 text-left text-xs text-[var(--cv-text-muted)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+                >
+                  {t('inspector.addFirstProvider')}
+                </button>
+              ) : (
+                <Select
+                  value={activeProvider?.id ?? ''}
+                  options={providers.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                    description: p.hasCredential
+                      ? p.credentialHint
+                      : t('inspector.noKey'),
+                  }))}
+                  onChange={(nextId) => {
+                    const nextProv = providers.find((p) => p.id === nextId)
+                    setFetchedModels([])
+                    setFetchModelsErr('')
+                    setModelsMenuOpen(false)
+                    const wantedProto = isImage
+                      ? 'openai.images.generate'
+                      : isAudio
+                        ? 'openai.audio.speech'
+                        : isVideo
+                          ? 'openai.videos'
+                          : 'openai.chat'
+                    const matchedChannel =
+                      nextProv?.channels.find(
+                        (ch) => ch.protocolType === wantedProto && ch.enabled,
+                      ) ?? nextProv?.channels[0]
+                    updateNodeData(node.id, {
+                      providerId: nextId,
+                      channelId: matchedChannel?.id ?? '',
+                    })
+                  }}
+                />
+              )}
+            </div>
+
+            {/* Shared Model ID + Fetch Upstream Models button */}
+            <div ref={modelBoxRef} className="relative">
+              <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                {t('inspector.modelId')}
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={currentModel}
+                  onFocus={() => {
+                    if (fetchedModels.length > 0) setModelsMenuOpen(true)
+                  }}
+                  onChange={(e) => {
+                    updateNodeData(node.id, { model: e.target.value })
+                    if (fetchedModels.length > 0) setModelsMenuOpen(true)
+                  }}
+                  placeholder={t('inspector.modelPlaceholder')}
+                  className="h-9 min-w-0 flex-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                />
+                <button
+                  type="button"
+                  disabled={fetchingModels}
+                  onClick={() => void handleFetchModels()}
+                  title={t('inspector.fetchModels')}
+                  aria-label={t('inspector.fetchModels')}
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)] disabled:opacity-60"
+                >
+                  {fetchingModels ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--cv-accent)]" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                </button>
+              </div>
+
+              {fetchModelsErr && (
+                <p className="mt-1 text-[11px] text-rose-500">
+                  {fetchModelsErr}
+                </p>
+              )}
+
+              {modelsMenuOpen && fetchedModels.length > 0 && (
+                <div className="absolute left-0 right-0 z-40 mt-1.5 max-h-56 overflow-y-auto rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-1 shadow-xl">
+                  {filteredModels.length === 0 ? (
+                    <div className="px-2.5 py-2 text-xs text-[var(--cv-text-muted)]">
+                      {t('inspector.noMatchingModels')}
+                    </div>
+                  ) : (
+                    filteredModels.map((modelId) => {
+                      const isSelected = currentModel === modelId
+                      return (
+                        <button
+                          key={modelId}
+                          type="button"
+                          onClick={() => {
+                            updateNodeData(node.id, { model: modelId })
+                            setModelsMenuOpen(false)
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left font-mono text-[11px] transition ${
+                            isSelected
+                              ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                              : 'text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                          }`}
+                        >
+                          <span className="truncate">{modelId}</span>
+                          {isSelected && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                          )}
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+              </>
+            )}
+
+            {/* Text-specific fields */}
+            {isText && textData && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                    {t('inspector.systemPrompt')}
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={textData.systemPrompt}
+                    onChange={(e) =>
+                      updateNodeData(node.id, { systemPrompt: e.target.value })
+                    }
+                    placeholder={t('inspector.systemPromptPlaceholder')}
+                    className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                    {t('inspector.prompt')}
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={textData.prompt}
+                    onChange={(e) =>
+                      updateNodeData(node.id, { prompt: e.target.value })
+                    }
+                    placeholder={t('inspector.promptInputPlaceholder')}
+                    className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  />
+                </div>
+
+                <div className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.temperature')}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {textData.temperatureEnabled && (
+                        <span className="font-mono text-[10px] text-[var(--cv-text-secondary)]">
+                          {textData.temperature.toFixed(1)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(textData.temperatureEnabled)}
+                        onClick={() =>
+                          updateNodeData(node.id, {
+                            temperatureEnabled: !textData.temperatureEnabled,
+                          })
+                        }
+                        className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                          textData.temperatureEnabled
+                            ? 'bg-[var(--cv-accent)]'
+                            : 'bg-[var(--cv-border)]'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3 w-3 transform rounded-full bg-[var(--cv-card)] shadow transition-transform ${
+                            textData.temperatureEnabled
+                              ? 'translate-x-3.5'
+                              : 'translate-x-0.5'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                  {textData.temperatureEnabled && (
+                    <input
+                      type="range"
+                      min={0}
+                      max={2}
+                      step={0.1}
+                      value={textData.temperature}
+                      onChange={(e) =>
+                        updateNodeData(node.id, {
+                          temperature: Number(e.target.value),
+                        })
+                      }
+                      className="mt-2 w-full accent-[var(--cv-accent)]"
+                    />
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    textData.status === 'streaming'
+                      ? stopTextNode(node.id)
+                      : void runTextNode(node.id, providers)
+                  }
+                  className={`flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                    textData.status === 'streaming'
+                      ? 'bg-rose-500/20 text-rose-500 hover:bg-rose-500/30'
+                      : 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]'
+                  }`}
+                >
+                  {textData.status === 'streaming' ? (
+                    <>
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                      <span>{t('inspector.stopStream')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>{t('inspector.runStream')}</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+
+            {/* Image-specific fields */}
+            {isImage && imageData && (
+              <>
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                    {t('inspector.imageSize')}
+                  </label>
+                  <Select
+                    value={imageData.size ?? ''}
+                    options={IMAGE_SIZES.map((s) => ({
+                      value: s.value,
+                      label: s.labelKey ? t(s.labelKey) : s.label,
+                    }))}
+                    onChange={(size) => updateNodeData(node.id, { size })}
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                    {t('inspector.prompt')}
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={imageData.prompt}
+                    onChange={(e) =>
+                      updateNodeData(node.id, { prompt: e.target.value })
+                    }
+                    placeholder={t('inspector.promptInputPlaceholder')}
+                    className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={imageData.status === 'running'}
+                  onClick={() =>
+                    void runImageNode(node.id, providers, () => {
+                      void queryClient.invalidateQueries({ queryKey: ['assets'] })
+                    })
+                  }
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-sky-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-sky-400 disabled:opacity-60"
+                >
+                  {imageData.status === 'running' ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>{t('node.generating')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>{t('inspector.runImage')}</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+
+            {/* Audio-specific fields */}
+            {isAudio && audioData && (
+              <>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.audioVoice')}
+                    </label>
+                    <Select
+                      value={audioData.voice || 'alloy'}
+                      options={AUDIO_VOICES}
+                      onChange={(voice) => updateNodeData(node.id, { voice })}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.audioFormat')}
+                    </label>
+                    <Select
+                      value={audioData.responseFormat || 'mp3'}
+                      options={AUDIO_FORMATS}
+                      onChange={(responseFormat) =>
+                        updateNodeData(node.id, { responseFormat })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                    {t('inspector.audioInput')}
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={audioData.input}
+                    onChange={(e) =>
+                      updateNodeData(node.id, { input: e.target.value })
+                    }
+                    placeholder={t('inspector.audioInputPlaceholder')}
+                    className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={audioData.status === 'running'}
+                  onClick={() =>
+                    void runAudioNode(node.id, providers, () => {
+                      void queryClient.invalidateQueries({ queryKey: ['assets'] })
+                    })
+                  }
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-400 disabled:opacity-60"
+                >
+                  {audioData.status === 'running' ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>{t('node.generating')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>{t('inspector.runAudio')}</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+
+            {/* Video-specific fields */}
+            {isVideo && videoData && (
+              <>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.aspectRatio')}
+                    </label>
+                    <Select
+                      value={videoData.aspectRatio ?? ''}
+                      options={VIDEO_ASPECT_RATIOS.map((r) => ({
+                        value: r.value,
+                        label: r.labelKey ? t(r.labelKey) : r.label,
+                      }))}
+                      onChange={(aspectRatio) =>
+                        updateNodeData(node.id, { aspectRatio })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.duration')}
+                    </label>
+                    <Select
+                      value={String(videoData.durationSec ?? 0)}
+                      options={VIDEO_DURATIONS.map((d) => ({
+                        value: d.value,
+                        label: d.labelKey ? t(d.labelKey) : d.label,
+                      }))}
+                      onChange={(val) =>
+                        updateNodeData(node.id, { durationSec: Number(val) })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.videoResolution')}
+                    </label>
+                    <Select
+                      value={videoData.resolution ?? ''}
+                      options={VIDEO_RESOLUTIONS.map((r) => ({
+                        value: r.value,
+                        label: r.labelKey ? t(r.labelKey) : r.label,
+                      }))}
+                      onChange={(resolution) =>
+                        updateNodeData(node.id, { resolution })
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                      {t('inspector.videoFps')}
+                    </label>
+                    <Select
+                      value={String(videoData.fps ?? 0)}
+                      options={VIDEO_FPS_OPTIONS.map((f) => ({
+                        value: f.value,
+                        label: f.labelKey ? t(f.labelKey) : f.label,
+                      }))}
+                      onChange={(val) =>
+                        updateNodeData(node.id, { fps: Number(val) })
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-[var(--cv-text-muted)]">
+                    {t('inspector.prompt')}
+                  </label>
+                  <textarea
+                    rows={5}
+                    value={videoData.prompt}
+                    onChange={(e) =>
+                      updateNodeData(node.id, { prompt: e.target.value })
+                    }
+                    placeholder={t('inspector.promptInputPlaceholder')}
+                    className="w-full resize-y rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={
+                    videoData.status === 'queued' ||
+                    videoData.status === 'submitting' ||
+                    videoData.status === 'polling'
+                  }
+                  onClick={() =>
+                    void runVideoNode(node.id, providers, () => {
+                      void queryClient.invalidateQueries({ queryKey: ['tasks'] })
+                    })
+                  }
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-violet-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-violet-400 disabled:opacity-60"
+                >
+                  {videoData.status === 'queued' ||
+                  videoData.status === 'submitting' ||
+                  videoData.status === 'polling' ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>{t('node.generating')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      <span>{t('inspector.runVideo')}</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+
+            {/* Shared Run History */}
+            <div className="border-t border-[var(--cv-border)] pt-3">
+              <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium text-[var(--cv-text-muted)]">
+                <Clock className="h-3.5 w-3.5" />
+                <span>
+                  {t('inspector.runHistory')} ({runsQuery.data?.length ?? 0})
+                </span>
+              </div>
+              <div className="space-y-2">
+                {(runsQuery.data ?? []).slice(0, 6).map((run) => (
+                  <button
+                    key={run.id}
+                    type="button"
+                    onClick={() => {
+                      if (isText) {
+                        updateNodeData(node.id, {
+                          output: run.outputText,
+                          status: run.status === 'succeeded' ? 'done' : 'error',
+                          error: run.errorMessage || undefined,
+                        })
+                      } else if (
+                        (isImage || isAudio || isVideo) &&
+                        run.status === 'succeeded' &&
+                        run.outputText
+                      ) {
+                        updateNodeData(node.id, {
+                          assetId: run.outputText,
+                          assetUrl: `/api/v1/assets/${run.outputText}/content`,
+                          status: 'done',
+                          error: undefined,
+                        })
+                      }
+                    }}
+                    className="w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] p-2 text-left transition hover:border-[var(--cv-text-muted)]"
+                  >
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="font-medium text-[var(--cv-text)]">
+                        {run.modelId}
+                      </span>
+                      <span
+                        className={
+                          run.status === 'succeeded'
+                            ? 'text-[var(--cv-accent-text)]'
+                            : run.status === 'failed'
+                              ? 'text-rose-500'
+                              : 'text-amber-500'
+                        }
+                      >
+                        {run.status}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 font-mono text-[10px] text-[var(--cv-text-muted)]">
+                      {run.outputText || run.errorMessage || t('inspector.empty')}
+                    </p>
+                  </button>
+                ))}
+                {runsQuery.data && runsQuery.data.length === 0 && (
+                  <p className="text-[11px] text-[var(--cv-text-muted)]">
+                    {t('inspector.noRuns')}
+                  </p>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 text-xs leading-relaxed text-[var(--cv-text-muted)]">
+            {t('node.mediaComingSoon')}
+          </div>
+        )}
+      </div>
+    </aside>
+  )
+}

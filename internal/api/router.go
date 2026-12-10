@@ -1,0 +1,159 @@
+package api
+
+import (
+	"database/sql"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/apizeno/Canvloom/internal/asset"
+	"github.com/apizeno/Canvloom/internal/config"
+	"github.com/apizeno/Canvloom/internal/credential"
+	"github.com/apizeno/Canvloom/internal/model"
+	"github.com/apizeno/Canvloom/internal/project"
+	"github.com/apizeno/Canvloom/internal/provider"
+	"github.com/apizeno/Canvloom/internal/router"
+	"github.com/apizeno/Canvloom/internal/scheduler"
+	"github.com/apizeno/Canvloom/internal/usage"
+	"github.com/gin-gonic/gin"
+)
+
+const Version = "0.1.0"
+
+// NewRouter constructs the HTTP router for Canvloom API and optional static frontend.
+func NewRouter(
+	cfg config.Config,
+	db *sql.DB,
+	creds *credential.Store,
+	sched *scheduler.Scheduler,
+) *gin.Engine {
+	if cfg.Env == "production" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery())
+	r.Use(corsMiddleware(cfg))
+
+	projectSvc := project.NewService(db)
+	providerSvc := provider.NewService(db, creds)
+	modelSvc := model.NewService(db)
+	routingEng := router.NewEngine(modelSvc, providerSvc)
+	usageSvc := usage.NewService(db, modelSvc)
+	assetSvc := asset.NewService(db, cfg.AssetsDir)
+	if sched == nil {
+		sched = scheduler.New(db, providerSvc, assetSvc, nil)
+	}
+	h := NewHandlers(db, projectSvc, providerSvc, modelSvc, routingEng, usageSvc, assetSvc, sched)
+
+	v1 := r.Group("/api/v1")
+	{
+		v1.GET("/health", func(c *gin.Context) {
+			if err := db.PingContext(c.Request.Context()); err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{
+					"status":  "degraded",
+					"db":      "error",
+					"version": Version,
+					"time":    time.Now().UTC().Format(time.RFC3339),
+				})
+				return
+			}
+
+			c.JSON(http.StatusOK, gin.H{
+				"status":  "ok",
+				"service": "canvloom",
+				"db":      "ok",
+				"version": Version,
+				"time":    time.Now().UTC().Format(time.RFC3339),
+			})
+		})
+
+		// Projects & Canvas
+		v1.GET("/projects", h.ListProjects)
+		v1.POST("/projects", h.CreateProject)
+		v1.POST("/projects/import", h.ImportProject)
+		v1.GET("/projects/:id", h.GetProject)
+		v1.GET("/projects/:id/export", h.ExportProject)
+		v1.PUT("/projects/:id", h.UpdateProject)
+		v1.PUT("/projects/:id/canvas", h.SaveCanvas)
+		v1.DELETE("/projects/:id", h.DeleteProject)
+
+		// Node Runs & Multimodal Execution
+		v1.POST("/projects/:id/nodes/:nodeId/stream", h.StreamTextNode)
+		v1.POST("/projects/:id/nodes/:nodeId/image", h.RunImageNode)
+		v1.POST("/projects/:id/nodes/:nodeId/audio", h.RunAudioNode)
+		v1.POST("/projects/:id/nodes/:nodeId/video", h.SubmitVideoNode)
+		v1.GET("/projects/:id/nodes/:nodeId/runs", h.ListNodeRuns)
+
+		// Persistent Tasks & SSE Event Stream
+		v1.GET("/tasks", h.ListTasks)
+		v1.GET("/tasks/:id", h.GetTask)
+		v1.POST("/tasks/:id/cancel", h.CancelTask)
+		v1.POST("/tasks/:id/retry", h.RetryTask)
+		v1.GET("/events", h.StreamEvents)
+
+		// Local Assets
+		v1.GET("/assets", h.ListAssets)
+		v1.POST("/assets", h.UploadAsset)
+		v1.GET("/assets/:id/content", h.GetAssetContent)
+		v1.DELETE("/assets/:id", h.DeleteAsset)
+
+		// Providers & Channels
+		v1.GET("/providers", h.ListProviders)
+		v1.POST("/providers", h.CreateProvider)
+		v1.PUT("/providers/:id", h.UpdateProvider)
+		v1.DELETE("/providers/:id", h.DeleteProvider)
+		v1.GET("/providers/:id/models", h.ListProviderModels)
+		v1.POST("/providers/:id/channels/:channelId/test", h.TestProviderChannel)
+
+		// Model Registry & Usage
+		v1.GET("/models", h.ListModels)
+		v1.POST("/models", h.CreateModel)
+		v1.PUT("/models/:id", h.UpdateModel)
+		v1.DELETE("/models/:id", h.DeleteModel)
+		v1.GET("/usage", h.GetUsage)
+	}
+
+	if cfg.StaticDir != "" {
+		mountSPA(r, cfg.StaticDir)
+	}
+
+	return r
+}
+
+func corsMiddleware(cfg config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		origin := c.GetHeader("Origin")
+		if origin != "" && (cfg.Env != "production" || origin == cfg.AllowedOrigin) {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Access-Control-Allow-Credentials", "true")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		}
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}
+
+func mountSPA(r *gin.Engine, staticDir string) {
+	indexPath := filepath.Join(staticDir, "index.html")
+	r.NoRoute(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
+			c.JSON(http.StatusNotFound, gin.H{"error": "endpoint not found"})
+			return
+		}
+
+		cleanPath := filepath.Clean(strings.TrimPrefix(c.Request.URL.Path, "/"))
+		candidate := filepath.Join(staticDir, cleanPath)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			c.File(candidate)
+			return
+		}
+		c.File(indexPath)
+	})
+}

@@ -1,0 +1,878 @@
+import { create } from 'zustand'
+import {
+  addEdge,
+  applyEdgeChanges,
+  applyNodeChanges,
+  type Connection,
+  type Edge,
+  type EdgeChange,
+  type Node,
+  type NodeChange,
+} from '@xyflow/react'
+import {
+  runAudioNodeApi,
+  runImageNodeApi,
+  streamTextNode,
+  submitVideoNodeApi,
+  type AssetItem,
+  type Project,
+  type Provider,
+  type RouteMode,
+  type TaskItem,
+} from '../../api/client'
+import { tNow } from '../../i18n'
+import { computeAutoLayout } from './layout'
+
+export type ModalityKind = 'text' | 'image' | 'audio' | 'video'
+
+export interface TextGenNodeData extends Record<string, unknown> {
+  label: string
+  modality: 'text'
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model: string
+  systemPrompt: string
+  prompt: string
+  temperatureEnabled?: boolean
+  temperature: number
+  maxTokens?: number
+  output: string
+  status?: 'idle' | 'streaming' | 'done' | 'error'
+  error?: string
+  totalTokens?: number
+}
+
+export interface ImageGenNodeData extends Record<string, unknown> {
+  label: string
+  modality: 'image'
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model: string
+  prompt: string
+  size: string
+  assetId?: string
+  assetUrl?: string
+  revisedPrompt?: string
+  status?: 'idle' | 'running' | 'done' | 'error'
+  error?: string
+}
+
+export interface AudioGenNodeData extends Record<string, unknown> {
+  label: string
+  modality: 'audio'
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model: string
+  input: string
+  voice: string
+  responseFormat: string
+  assetId?: string
+  assetUrl?: string
+  status?: 'idle' | 'running' | 'done' | 'error'
+  error?: string
+}
+
+export interface VideoGenNodeData extends Record<string, unknown> {
+  label: string
+  modality: 'video'
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model: string
+  prompt: string
+  aspectRatio: string
+  durationSec: number
+  resolution?: string
+  fps?: number
+  taskId?: string
+  progress?: number
+  assetId?: string
+  assetUrl?: string
+  status?: 'idle' | 'queued' | 'submitting' | 'polling' | 'done' | 'error' | 'unknown' | 'canceled'
+  error?: string
+}
+
+export interface MediaPlaceholderData extends Record<string, unknown> {
+  label: string
+  modality: 'image' | 'audio' | 'video'
+  summary: string
+}
+
+export type CanvloomNodeData =
+  | TextGenNodeData
+  | ImageGenNodeData
+  | AudioGenNodeData
+  | VideoGenNodeData
+  | MediaPlaceholderData
+
+export type CanvloomNode = Node<CanvloomNodeData>
+
+export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error'
+
+interface HistorySnapshot {
+  nodes: CanvloomNode[]
+  edges: Edge[]
+}
+
+const MAX_HISTORY = 50
+
+function cloneSnapshot(nodes: CanvloomNode[], edges: Edge[]): HistorySnapshot {
+  return {
+    nodes: nodes.map((n) => ({
+      ...n,
+      position: { ...n.position },
+      data: { ...n.data },
+    })),
+    edges: edges.map((e) => ({ ...e })),
+  }
+}
+
+interface CanvasState {
+  projectId: string | null
+  projectName: string
+  canvasVersion: number
+  saveStatus: SaveStatus
+  nodes: CanvloomNode[]
+  edges: Edge[]
+  past: HistorySnapshot[]
+  future: HistorySnapshot[]
+  selectedNodeId: string | null
+  abortControllers: Record<string, AbortController>
+  lastRunVersion: number
+
+  hydrateProject: (project: Project) => void
+  setProjectMeta: (name: string, version: number) => void
+  setSaveStatus: (status: SaveStatus) => void
+  setSelectedNodeId: (id: string | null) => void
+
+  pushHistory: () => void
+  undo: () => void
+  redo: () => void
+
+  onNodesChange: (changes: NodeChange<CanvloomNode>[]) => void
+  onEdgesChange: (changes: EdgeChange[]) => void
+  onConnect: (connection: Connection) => void
+  addNode: (modality: ModalityKind) => void
+  addAssetNode: (asset: AssetItem, position?: { x: number; y: number }) => void
+  duplicateNode: (nodeId: string) => void
+  autoLayout: () => void
+  updateNodeData: (nodeId: string, patch: Record<string, unknown>) => void
+  deleteNode: (nodeId: string) => void
+
+  runTextNode: (nodeId: string, providers: Provider[]) => Promise<void>
+  stopTextNode: (nodeId: string) => void
+  runImageNode: (
+    nodeId: string,
+    providers: Provider[],
+    onAssetCreated?: () => void,
+  ) => Promise<void>
+  runAudioNode: (
+    nodeId: string,
+    providers: Provider[],
+    onAssetCreated?: () => void,
+  ) => Promise<void>
+  runVideoNode: (
+    nodeId: string,
+    providers: Provider[],
+    onTaskEnqueued?: (task: TaskItem) => void,
+  ) => Promise<void>
+  applyTaskUpdate: (task: TaskItem) => void
+}
+
+export const useCanvasStore = create<CanvasState>((set, get) => ({
+  projectId: null,
+  projectName: 'Untitled Canvas',
+  canvasVersion: 1,
+  saveStatus: 'idle',
+  nodes: [],
+  edges: [],
+  past: [],
+  future: [],
+  selectedNodeId: null,
+  abortControllers: {},
+  lastRunVersion: 0,
+
+  hydrateProject: (project) => {
+    const rawNodes = (project.canvas?.nodes ?? []) as CanvloomNode[]
+    const rawEdges = (project.canvas?.edges ?? []) as Edge[]
+    set({
+      projectId: project.id,
+      projectName: project.name,
+      canvasVersion: project.canvasVersion,
+      saveStatus: 'saved',
+      nodes: rawNodes,
+      edges: rawEdges,
+      past: [],
+      future: [],
+      selectedNodeId: rawNodes[0]?.id ?? null,
+    })
+  },
+
+  setProjectMeta: (name, version) =>
+    set({ projectName: name, canvasVersion: version }),
+
+  setSaveStatus: (status) => set({ saveStatus: status }),
+
+  setSelectedNodeId: (id) => set({ selectedNodeId: id }),
+
+  pushHistory: () =>
+    set((state) => ({
+      past: [
+        ...state.past.slice(-(MAX_HISTORY - 1)),
+        cloneSnapshot(state.nodes, state.edges),
+      ],
+      future: [],
+    })),
+
+  undo: () =>
+    set((state) => {
+      if (state.past.length === 0) return state
+      const previous = state.past[state.past.length - 1]
+      const current = cloneSnapshot(state.nodes, state.edges)
+      return {
+        nodes: previous.nodes,
+        edges: previous.edges,
+        past: state.past.slice(0, -1),
+        future: [current, ...state.future.slice(0, MAX_HISTORY - 1)],
+        saveStatus: 'dirty',
+      }
+    }),
+
+  redo: () =>
+    set((state) => {
+      if (state.future.length === 0) return state
+      const next = state.future[0]
+      const current = cloneSnapshot(state.nodes, state.edges)
+      return {
+        nodes: next.nodes,
+        edges: next.edges,
+        past: [...state.past.slice(-(MAX_HISTORY - 1)), current],
+        future: state.future.slice(1),
+        saveStatus: 'dirty',
+      }
+    }),
+
+  onNodesChange: (changes) => {
+    const hasRemove = changes.some((c) => c.type === 'remove')
+    if (hasRemove) {
+      get().pushHistory()
+    }
+    const hasMeaningfulChange = changes.some(
+      (c) => c.type !== 'select' && c.type !== 'dimensions',
+    )
+    set((state) => ({
+      nodes: applyNodeChanges(changes, state.nodes),
+      saveStatus: hasMeaningfulChange ? 'dirty' : state.saveStatus,
+    }))
+  },
+
+  onEdgesChange: (changes) => {
+    const hasRemove = changes.some((c) => c.type === 'remove')
+    if (hasRemove) {
+      get().pushHistory()
+    }
+    const hasMeaningfulChange = changes.some((c) => c.type !== 'select')
+    set((state) => ({
+      edges: applyEdgeChanges(changes, state.edges),
+      saveStatus: hasMeaningfulChange ? 'dirty' : state.saveStatus,
+    }))
+  },
+
+  onConnect: (connection) => {
+    get().pushHistory()
+    set((state) => ({
+      edges: addEdge({ ...connection, animated: true }, state.edges),
+      saveStatus: 'dirty',
+    }))
+  },
+
+  addNode: (modality) => {
+    get().pushHistory()
+    const count = get().nodes.length + 1
+    const id = `node-${modality}-${Date.now()}`
+    const position = {
+      x: 160 + (count % 5) * 56,
+      y: 120 + (count % 4) * 52,
+    }
+
+    let newNode: CanvloomNode
+    if (modality === 'text') {
+      newNode = {
+        id,
+        type: 'textGen',
+        position,
+        data: {
+          label: '',
+          modality: 'text',
+          model: '',
+          systemPrompt: '',
+          prompt: '',
+          temperatureEnabled: false,
+          temperature: 0.7,
+          output: '',
+          status: 'idle',
+        },
+      }
+    } else if (modality === 'image') {
+      newNode = {
+        id,
+        type: 'imageGen',
+        position,
+        data: {
+          label: '',
+          modality: 'image',
+          model: '',
+          prompt: '',
+          size: '',
+          assetId: '',
+          assetUrl: '',
+          status: 'idle',
+        },
+      }
+    } else if (modality === 'audio') {
+      newNode = {
+        id,
+        type: 'audioGen',
+        position,
+        data: {
+          label: '',
+          modality: 'audio',
+          model: '',
+          input: '',
+          voice: 'alloy',
+          responseFormat: 'mp3',
+          assetId: '',
+          assetUrl: '',
+          status: 'idle',
+        },
+      }
+    } else {
+      newNode = {
+        id,
+        type: 'videoGen',
+        position,
+        data: {
+          label: '',
+          modality: 'video',
+          model: '',
+          prompt: '',
+          aspectRatio: '',
+          durationSec: 0,
+          resolution: '',
+          fps: 0,
+          assetId: '',
+          assetUrl: '',
+          status: 'idle',
+        },
+      }
+    }
+
+    set((state) => ({
+      nodes: [...state.nodes, newNode],
+      selectedNodeId: id,
+      saveStatus: 'dirty',
+    }))
+  },
+
+  addAssetNode: (asset, position) => {
+    get().pushHistory()
+    const count = get().nodes.length + 1
+    const isAudio = asset.mimeType.startsWith('audio/')
+    const pos = position ?? {
+      x: 200 + (count % 5) * 48,
+      y: 140 + (count % 4) * 48,
+    }
+    const id = `node-${isAudio ? 'audio' : 'image'}-${Date.now()}`
+    const newNode: CanvloomNode = isAudio
+      ? {
+          id,
+          type: 'audioGen',
+          position: pos,
+          data: {
+            label: asset.fileName,
+            modality: 'audio',
+            model: '',
+            input: '',
+            voice: 'alloy',
+            responseFormat: 'mp3',
+            assetId: asset.id,
+            assetUrl: asset.url,
+            status: 'done',
+          },
+        }
+      : {
+          id,
+          type: 'imageGen',
+          position: pos,
+          data: {
+            label: asset.fileName,
+            modality: 'image',
+            model: '',
+            prompt: '',
+            size: '',
+            assetId: asset.id,
+            assetUrl: asset.url,
+            status: 'done',
+          },
+        }
+
+    set((state) => ({
+      nodes: [...state.nodes, newNode],
+      selectedNodeId: id,
+      saveStatus: 'dirty',
+    }))
+  },
+
+  duplicateNode: (nodeId) => {
+    const src = get().nodes.find((n) => n.id === nodeId)
+    if (!src) return
+    get().pushHistory()
+    const newId = `node-${src.data.modality}-${Date.now()}`
+    const cloned: CanvloomNode = {
+      ...src,
+      id: newId,
+      selected: false,
+      position: {
+        x: src.position.x + 44,
+        y: src.position.y + 44,
+      },
+      data: { ...src.data } as CanvloomNodeData,
+    }
+    set((state) => ({
+      nodes: [...state.nodes, cloned],
+      selectedNodeId: newId,
+      saveStatus: 'dirty',
+    }))
+  },
+
+  autoLayout: () => {
+    const state = get()
+    if (state.nodes.length === 0) return
+    get().pushHistory()
+    const laidOut = computeAutoLayout(state.nodes, state.edges)
+    set({
+      nodes: laidOut,
+      saveStatus: 'dirty',
+    })
+  },
+
+  updateNodeData: (nodeId, patch) => {
+    set((state) => ({
+      nodes: state.nodes.map((n) =>
+        n.id === nodeId
+          ? { ...n, data: { ...n.data, ...patch } as CanvloomNodeData }
+          : n,
+      ),
+      saveStatus: 'dirty',
+    }))
+  },
+
+  deleteNode: (nodeId) => {
+    get().pushHistory()
+    get().stopTextNode(nodeId)
+    set((state) => ({
+      nodes: state.nodes.filter((n) => n.id !== nodeId),
+      edges: state.edges.filter((e) => e.source !== nodeId && e.target !== nodeId),
+      selectedNodeId: state.selectedNodeId === nodeId ? null : state.selectedNodeId,
+      saveStatus: 'dirty',
+    }))
+  },
+
+  stopTextNode: (nodeId) => {
+    const ctrl = get().abortControllers[nodeId]
+    if (ctrl) {
+      ctrl.abort()
+      const next = { ...get().abortControllers }
+      delete next[nodeId]
+      set({ abortControllers: next })
+      get().updateNodeData(nodeId, { status: 'idle' })
+    }
+  },
+
+  runTextNode: async (nodeId, providers) => {
+    const state = get()
+    const projectId = state.projectId
+    const node = state.nodes.find((n) => n.id === nodeId)
+    if (!projectId || !node || node.data.modality !== 'text') return
+
+    const data = node.data as TextGenNodeData
+    const routeMode: RouteMode = data.routeMode ?? 'manual'
+    const enabledProviders = providers.filter((p) => p.enabled)
+    const provider =
+      enabledProviders.find((p) => p.id === data.providerId) ?? enabledProviders[0]
+
+    if (routeMode === 'manual') {
+      if (!provider) {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: tNow('node.errNoProvider'),
+        })
+        return
+      }
+      if (!data.model.trim()) {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: tNow('node.errEmptyModel'),
+        })
+        return
+      }
+    }
+
+    const channel = provider
+      ? provider.channels.find((ch) => ch.id === data.channelId && ch.enabled) ??
+        provider.channels.find(
+          (ch) => ch.protocolType === 'openai.chat' && ch.enabled,
+        ) ??
+        provider.channels.find((ch) => ch.enabled)
+      : undefined
+
+    if (!data.prompt.trim()) {
+      get().updateNodeData(nodeId, {
+        status: 'error',
+        error: tNow('node.errEmptyPrompt'),
+      })
+      return
+    }
+
+    get().stopTextNode(nodeId)
+    const controller = new AbortController()
+    set((s) => ({
+      abortControllers: { ...s.abortControllers, [nodeId]: controller },
+    }))
+
+    get().updateNodeData(nodeId, {
+      providerId: provider?.id ?? data.providerId,
+      channelId: channel?.id ?? '',
+      status: 'streaming',
+      output: '',
+      error: undefined,
+      totalTokens: undefined,
+    })
+
+    let accumulated = ''
+    try {
+      await streamTextNode({
+        projectId,
+        nodeId,
+        routeMode,
+        providerId: provider?.id,
+        channelId: channel?.id,
+        model: data.model.trim(),
+        systemPrompt: data.systemPrompt,
+        prompt: data.prompt,
+        temperature: data.temperatureEnabled ? data.temperature : undefined,
+        maxTokens: data.maxTokens,
+        signal: controller.signal,
+        onDelta: (delta) => {
+          accumulated += delta
+          set((s) => ({
+            nodes: s.nodes.map((n) =>
+              n.id === nodeId
+                ? {
+                    ...n,
+                    data: {
+                      ...n.data,
+                      output: accumulated,
+                      status: 'streaming',
+                    } as CanvloomNodeData,
+                  }
+                : n,
+            ),
+          }))
+        },
+        onDone: (payload) => {
+          get().updateNodeData(nodeId, {
+            output: payload.text || accumulated,
+            status: 'done',
+            error: undefined,
+            totalTokens: payload.usage?.totalTokens,
+          })
+          set((s) => ({ lastRunVersion: s.lastRunVersion + 1 }))
+        },
+        onError: (message) => {
+          get().updateNodeData(nodeId, {
+            status: 'error',
+            error: message,
+          })
+          set((s) => ({ lastRunVersion: s.lastRunVersion + 1 }))
+        },
+      })
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: (err as Error).message || 'Stream failed',
+        })
+      }
+    } finally {
+      set((s) => {
+        const next = { ...s.abortControllers }
+        delete next[nodeId]
+        return { abortControllers: next }
+      })
+    }
+  },
+
+  runImageNode: async (nodeId, providers, onAssetCreated) => {
+    const state = get()
+    const projectId = state.projectId
+    const node = state.nodes.find((n) => n.id === nodeId)
+    if (!projectId || !node || node.type !== 'imageGen') return
+
+    const data = node.data as ImageGenNodeData
+    const routeMode: RouteMode = data.routeMode ?? 'manual'
+    const enabledProviders = providers.filter((p) => p.enabled)
+    const provider =
+      enabledProviders.find((p) => p.id === data.providerId) ?? enabledProviders[0]
+
+    if (routeMode === 'manual') {
+      if (!provider) {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: tNow('node.errNoProvider'),
+        })
+        return
+      }
+      if (!data.model.trim()) {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: tNow('node.errEmptyModel'),
+        })
+        return
+      }
+    }
+    if (!data.prompt.trim()) {
+      get().updateNodeData(nodeId, {
+        status: 'error',
+        error: tNow('node.errEmptyPrompt'),
+      })
+      return
+    }
+
+    const channel = provider
+      ? provider.channels.find(
+          (ch) => ch.protocolType === 'openai.images.generate' && ch.enabled,
+        ) ?? provider.channels.find((ch) => ch.enabled)
+      : undefined
+
+    get().updateNodeData(nodeId, {
+      providerId: provider?.id ?? data.providerId,
+      channelId: channel?.id ?? '',
+      status: 'running',
+      error: undefined,
+    })
+
+    try {
+      const res = await runImageNodeApi({
+        projectId,
+        nodeId,
+        routeMode,
+        providerId: provider?.id,
+        channelId: channel?.id,
+        model: data.model.trim(),
+        prompt: data.prompt.trim(),
+        size: data.size || undefined,
+      })
+      get().updateNodeData(nodeId, {
+        assetId: res.asset.id,
+        assetUrl: res.asset.url,
+        revisedPrompt: res.revisedPrompt,
+        status: 'done',
+        error: undefined,
+      })
+      set((s) => ({ lastRunVersion: s.lastRunVersion + 1 }))
+      onAssetCreated?.()
+    } catch (err) {
+      get().updateNodeData(nodeId, {
+        status: 'error',
+        error: (err as Error).message || 'Image generation failed',
+      })
+      set((s) => ({ lastRunVersion: s.lastRunVersion + 1 }))
+    }
+  },
+
+  runAudioNode: async (nodeId, providers, onAssetCreated) => {
+    const state = get()
+    const projectId = state.projectId
+    const node = state.nodes.find((n) => n.id === nodeId)
+    if (!projectId || !node || node.type !== 'audioGen') return
+
+    const data = node.data as AudioGenNodeData
+    const routeMode: RouteMode = data.routeMode ?? 'manual'
+    const enabledProviders = providers.filter((p) => p.enabled)
+    const provider =
+      enabledProviders.find((p) => p.id === data.providerId) ?? enabledProviders[0]
+
+    if (routeMode === 'manual') {
+      if (!provider) {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: tNow('node.errNoProvider'),
+        })
+        return
+      }
+      if (!data.model.trim()) {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: tNow('node.errEmptyModel'),
+        })
+        return
+      }
+    }
+    if (!data.input.trim()) {
+      get().updateNodeData(nodeId, {
+        status: 'error',
+        error: tNow('node.errEmptyPrompt'),
+      })
+      return
+    }
+
+    const channel = provider
+      ? provider.channels.find(
+          (ch) => ch.protocolType === 'openai.audio.speech' && ch.enabled,
+        ) ?? provider.channels.find((ch) => ch.enabled)
+      : undefined
+
+    get().updateNodeData(nodeId, {
+      providerId: provider?.id ?? data.providerId,
+      channelId: channel?.id ?? '',
+      status: 'running',
+      error: undefined,
+    })
+
+    try {
+      const res = await runAudioNodeApi({
+        projectId,
+        nodeId,
+        routeMode,
+        providerId: provider?.id,
+        channelId: channel?.id,
+        model: data.model.trim(),
+        input: data.input.trim(),
+        voice: data.voice || 'alloy',
+        responseFormat: data.responseFormat || 'mp3',
+      })
+      get().updateNodeData(nodeId, {
+        assetId: res.asset.id,
+        assetUrl: res.asset.url,
+        status: 'done',
+        error: undefined,
+      })
+      set((s) => ({ lastRunVersion: s.lastRunVersion + 1 }))
+      onAssetCreated?.()
+    } catch (err) {
+      get().updateNodeData(nodeId, {
+        status: 'error',
+        error: (err as Error).message || 'Audio generation failed',
+      })
+      set((s) => ({ lastRunVersion: s.lastRunVersion + 1 }))
+    }
+  },
+
+  runVideoNode: async (nodeId, providers, onTaskEnqueued) => {
+    const state = get()
+    const projectId = state.projectId
+    const node = state.nodes.find((n) => n.id === nodeId)
+    if (!projectId || !node || node.type !== 'videoGen') return
+
+    const data = node.data as VideoGenNodeData
+    const routeMode: RouteMode = data.routeMode ?? 'manual'
+    const enabledProviders = providers.filter((p) => p.enabled)
+    const provider =
+      enabledProviders.find((p) => p.id === data.providerId) ?? enabledProviders[0]
+
+    if (routeMode === 'manual') {
+      if (!provider) {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: tNow('node.errNoProvider'),
+        })
+        return
+      }
+      if (!data.model.trim()) {
+        get().updateNodeData(nodeId, {
+          status: 'error',
+          error: tNow('node.errEmptyModel'),
+        })
+        return
+      }
+    }
+    if (!data.prompt.trim()) {
+      get().updateNodeData(nodeId, {
+        status: 'error',
+        error: tNow('node.errEmptyPrompt'),
+      })
+      return
+    }
+
+    const channel = provider
+      ? provider.channels.find(
+          (ch) => ch.protocolType === 'openai.videos' && ch.enabled,
+        ) ?? provider.channels.find((ch) => ch.enabled)
+      : undefined
+
+    get().updateNodeData(nodeId, {
+      providerId: provider?.id ?? data.providerId,
+      channelId: channel?.id ?? '',
+      status: 'queued',
+      progress: 0,
+      error: undefined,
+    })
+
+    try {
+      const task = await submitVideoNodeApi({
+        projectId,
+        nodeId,
+        routeMode,
+        providerId: provider?.id,
+        channelId: channel?.id,
+        model: data.model.trim(),
+        prompt: data.prompt.trim(),
+        aspectRatio: data.aspectRatio || undefined,
+        durationSec: data.durationSec || undefined,
+        resolution: data.resolution || undefined,
+        fps: data.fps || undefined,
+      })
+      get().updateNodeData(nodeId, {
+        taskId: task.id,
+        status: 'queued',
+        progress: task.progress,
+      })
+      onTaskEnqueued?.(task)
+    } catch (err) {
+      get().updateNodeData(nodeId, {
+        status: 'error',
+        error: (err as Error).message || 'Video submission failed',
+      })
+    }
+  },
+
+  applyTaskUpdate: (task) => {
+    const target = get().nodes.find((n) => n.id === task.nodeId && n.type === 'videoGen')
+    if (!target) return
+
+    let mappedStatus: VideoGenNodeData['status'] = 'idle'
+    if (task.status === 'queued') mappedStatus = 'queued'
+    else if (task.status === 'submitting') mappedStatus = 'submitting'
+    else if (task.status === 'polling' || task.status === 'cancel_requested') mappedStatus = 'polling'
+    else if (task.status === 'succeeded') mappedStatus = 'done'
+    else if (task.status === 'failed') mappedStatus = 'error'
+    else if (task.status === 'unknown') mappedStatus = 'unknown'
+    else if (task.status === 'canceled') mappedStatus = 'canceled'
+
+    get().updateNodeData(target.id, {
+      taskId: task.id,
+      status: mappedStatus,
+      progress: task.progress,
+      assetId: task.outputAssetId || (target.data as VideoGenNodeData).assetId,
+      assetUrl: task.outputAssetUrl || (target.data as VideoGenNodeData).assetUrl,
+      error: task.errorMessage || undefined,
+    })
+    if (task.status === 'succeeded' || task.status === 'failed') {
+      set((s) => ({ lastRunVersion: s.lastRunVersion + 1 }))
+    }
+  },
+}))

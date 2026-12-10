@@ -1,0 +1,585 @@
+export type URLMode = 'root' | 'prefix' | 'custom'
+
+export interface ProviderChannel {
+  id: string
+  providerId: string
+  protocolType: string
+  baseUrlOverride: string
+  baseUrlMode: URLMode
+  hasCredential: boolean
+  credentialHint: string
+  headers: Record<string, string>
+  timeoutMs: number
+  maxConcurrency: number
+  enabled: boolean
+  finalUrl: string
+}
+
+export interface Provider {
+  id: string
+  name: string
+  baseUrl: string
+  hasCredential: boolean
+  credentialHint: string
+  enabled: boolean
+  channels: ProviderChannel[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ProviderInput {
+  name: string
+  baseUrl: string
+  apiKey?: string
+  enabled?: boolean
+  channels?: {
+    id?: string
+    protocolType: string
+    baseUrlOverride?: string
+    baseUrlMode: URLMode
+    apiKey?: string
+    enabled?: boolean
+  }[]
+}
+
+export interface TestConnectionResult {
+  ok: boolean
+  finalUrl: string
+  status: number
+  latencyMs: number
+  models?: string[]
+  message: string
+}
+
+export interface CanvasDocument {
+  schemaVersion: string
+  nodes: unknown[]
+  edges: unknown[]
+  viewport: { x: number; y: number; zoom: number }
+}
+
+export interface Project {
+  id: string
+  name: string
+  description: string
+  canvasVersion: number
+  canvas: CanvasDocument
+  createdAt: string
+  updatedAt: string
+}
+
+export interface NodeRun {
+  id: string
+  projectId: string
+  nodeId: string
+  providerId: string
+  channelId: string
+  modelId: string
+  status: string
+  outputText: string
+  usage?: {
+    promptTokens?: number
+    completionTokens?: number
+    totalTokens?: number
+  }
+  errorMessage: string
+  createdAt: string
+}
+
+export interface AssetItem {
+  id: string
+  sha256: string
+  mimeType: string
+  fileName: string
+  sizeBytes: number
+  source: string
+  url: string
+  createdAt: string
+}
+
+export type TaskStatus =
+  | 'queued'
+  | 'submitting'
+  | 'polling'
+  | 'succeeded'
+  | 'failed'
+  | 'unknown'
+  | 'cancel_requested'
+  | 'canceled'
+
+export type RouteMode = 'manual' | 'auto'
+
+export interface RegisteredModel {
+  id: string
+  displayName: string
+  providerId: string
+  providerName?: string
+  channelId: string
+  providerModelId: string
+  modality: 'text' | 'image' | 'audio' | 'video'
+  priority: number
+  priceInputPer1M: number
+  priceOutputPer1M: number
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface UsageSummary {
+  totalRequests: number
+  succeededCount: number
+  failedCount: number
+  totalTokens: number
+  estimatedCostUsd: number
+  unknownCostCount: number
+}
+
+export interface UsageRecord {
+  id: string
+  projectId: string
+  nodeId: string
+  providerId: string
+  providerName?: string
+  channelId: string
+  modelId: string
+  modality: string
+  routeMode: string
+  status: string
+  durationMs: number
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  billingMode: 'actual' | 'estimated' | 'unknown'
+  estimatedCostUsd: number
+  currency: string
+  createdAt: string
+}
+
+export interface TaskItem {
+  id: string
+  projectId: string
+  nodeId: string
+  providerId: string
+  channelId: string
+  modelId: string
+  kind: string
+  status: TaskStatus
+  progress: number
+  upstreamTaskId: string
+  outputAssetId?: string
+  outputAssetUrl?: string
+  errorCode?: string
+  errorMessage?: string
+  attempt: number
+  createdAt: string
+  updatedAt: string
+}
+
+async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    ...init,
+  })
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) msg = body.error
+    } catch {
+      // ignore non-json error
+    }
+    throw new Error(msg)
+  }
+  if (res.status === 204) return undefined as T
+  return res.json() as Promise<T>
+}
+
+export async function listProjects(): Promise<Project[]> {
+  const data = await apiJson<{ projects: Project[] }>('/api/v1/projects')
+  return data.projects
+}
+
+export async function createProject(name: string): Promise<Project> {
+  return apiJson<Project>('/api/v1/projects', {
+    method: 'POST',
+    body: JSON.stringify({ name }),
+  })
+}
+
+export async function renameProject(id: string, name: string): Promise<Project> {
+  return apiJson<Project>(`/api/v1/projects/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  })
+}
+
+export async function saveCanvas(
+  id: string,
+  canvasVersion: number,
+  canvas: CanvasDocument,
+): Promise<Project> {
+  return apiJson<Project>(`/api/v1/projects/${id}/canvas`, {
+    method: 'PUT',
+    body: JSON.stringify({ canvasVersion, canvas }),
+  })
+}
+
+export async function importProjectZip(file: File): Promise<Project> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await fetch('/api/v1/projects/import', {
+    method: 'POST',
+    body: form,
+  })
+  if (!res.ok) {
+    let msg = `Import failed (${res.status})`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) msg = body.error
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+  return res.json() as Promise<Project>
+}
+
+export async function listProviders(): Promise<Provider[]> {
+  const data = await apiJson<{ providers: Provider[] }>('/api/v1/providers')
+  return data.providers
+}
+
+export async function createProvider(input: ProviderInput): Promise<Provider> {
+  return apiJson<Provider>('/api/v1/providers', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export async function updateProvider(id: string, input: ProviderInput): Promise<Provider> {
+  return apiJson<Provider>(`/api/v1/providers/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteProvider(id: string): Promise<void> {
+  return apiJson<void>(`/api/v1/providers/${id}`, { method: 'DELETE' })
+}
+
+export async function testProviderChannel(
+  providerId: string,
+  channelId: string,
+): Promise<TestConnectionResult> {
+  return apiJson<TestConnectionResult>(
+    `/api/v1/providers/${providerId}/channels/${channelId}/test`,
+    { method: 'POST' },
+  )
+}
+
+export async function fetchProviderModels(
+  providerId: string,
+  channelId?: string,
+): Promise<{ models: string[]; finalUrl: string; latencyMs: number }> {
+  const qs = channelId ? `?channelId=${encodeURIComponent(channelId)}` : ''
+  return apiJson<{ models: string[]; finalUrl: string; latencyMs: number }>(
+    `/api/v1/providers/${providerId}/models${qs}`,
+  )
+}
+
+export async function listNodeRuns(projectId: string, nodeId: string): Promise<NodeRun[]> {
+  const data = await apiJson<{ runs: NodeRun[] }>(
+    `/api/v1/projects/${projectId}/nodes/${nodeId}/runs`,
+  )
+  return data.runs
+}
+
+export async function listAssets(): Promise<AssetItem[]> {
+  const data = await apiJson<{ assets: AssetItem[] }>('/api/v1/assets')
+  return data.assets
+}
+
+export async function uploadAsset(file: File): Promise<AssetItem> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await fetch('/api/v1/assets', {
+    method: 'POST',
+    body: form,
+  })
+  if (!res.ok) {
+    let msg = `Upload failed (${res.status})`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) msg = body.error
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+  return res.json() as Promise<AssetItem>
+}
+
+export async function deleteAsset(id: string): Promise<void> {
+  return apiJson<void>(`/api/v1/assets/${id}`, { method: 'DELETE' })
+}
+
+export async function runImageNodeApi(params: {
+  projectId: string
+  nodeId: string
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+  prompt: string
+  size?: string
+}): Promise<{ runId: string; asset: AssetItem; revisedPrompt?: string; model?: string }> {
+  return apiJson(`/api/v1/projects/${params.projectId}/nodes/${params.nodeId}/image`, {
+    method: 'POST',
+    body: JSON.stringify({
+      routeMode: params.routeMode ?? 'manual',
+      providerId: params.providerId ?? '',
+      channelId: params.channelId ?? '',
+      model: params.model ?? '',
+      prompt: params.prompt,
+      size: params.size ?? '',
+    }),
+  })
+}
+
+export async function runAudioNodeApi(params: {
+  projectId: string
+  nodeId: string
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+  input: string
+  voice?: string
+  responseFormat?: string
+}): Promise<{ runId: string; asset: AssetItem; model?: string }> {
+  return apiJson(`/api/v1/projects/${params.projectId}/nodes/${params.nodeId}/audio`, {
+    method: 'POST',
+    body: JSON.stringify({
+      routeMode: params.routeMode ?? 'manual',
+      providerId: params.providerId ?? '',
+      channelId: params.channelId ?? '',
+      model: params.model ?? '',
+      input: params.input,
+      voice: params.voice ?? 'alloy',
+      responseFormat: params.responseFormat ?? 'mp3',
+    }),
+  })
+}
+
+export async function submitVideoNodeApi(params: {
+  projectId: string
+  nodeId: string
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+  prompt: string
+  aspectRatio?: string
+  durationSec?: number
+  resolution?: string
+  fps?: number
+}): Promise<TaskItem> {
+  return apiJson(`/api/v1/projects/${params.projectId}/nodes/${params.nodeId}/video`, {
+    method: 'POST',
+    body: JSON.stringify({
+      routeMode: params.routeMode ?? 'manual',
+      providerId: params.providerId ?? '',
+      channelId: params.channelId ?? '',
+      model: params.model ?? '',
+      prompt: params.prompt,
+      aspectRatio: params.aspectRatio ?? '',
+      durationSec: params.durationSec ?? 0,
+      resolution: params.resolution ?? '',
+      fps: params.fps ?? 0,
+    }),
+  })
+}
+
+export async function listTasks(projectId?: string): Promise<TaskItem[]> {
+  const qs = projectId ? `?projectId=${encodeURIComponent(projectId)}` : ''
+  const data = await apiJson<{ tasks: TaskItem[] }>(`/api/v1/tasks${qs}`)
+  return data.tasks
+}
+
+export async function cancelTask(id: string): Promise<TaskItem> {
+  return apiJson<TaskItem>(`/api/v1/tasks/${id}/cancel`, { method: 'POST' })
+}
+
+export async function retryTask(id: string, force = false): Promise<TaskItem> {
+  return apiJson<TaskItem>(`/api/v1/tasks/${id}/retry`, {
+    method: 'POST',
+    body: JSON.stringify({ force }),
+  })
+}
+
+export async function listModels(modality?: string): Promise<RegisteredModel[]> {
+  const qs = modality ? `?modality=${encodeURIComponent(modality)}` : ''
+  const data = await apiJson<{ models: RegisteredModel[] }>(`/api/v1/models${qs}`)
+  return data.models
+}
+
+export async function createModel(input: {
+  displayName?: string
+  providerId: string
+  channelId?: string
+  providerModelId: string
+  modality: 'text' | 'image' | 'audio' | 'video'
+  priority?: number
+  priceInputPer1M?: number
+  priceOutputPer1M?: number
+  enabled?: boolean
+}): Promise<RegisteredModel> {
+  return apiJson<RegisteredModel>('/api/v1/models', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export async function deleteModel(id: string): Promise<void> {
+  return apiJson<void>(`/api/v1/models/${id}`, { method: 'DELETE' })
+}
+
+export async function fetchUsage(): Promise<{
+  summary: UsageSummary
+  records: UsageRecord[]
+}> {
+  return apiJson('/api/v1/usage')
+}
+
+export interface StreamTextParams {
+  projectId: string
+  nodeId: string
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+  systemPrompt?: string
+  prompt: string
+  temperature?: number
+  maxTokens?: number
+  signal?: AbortSignal
+  onStart?: (runId: string) => void
+  onDelta?: (delta: string) => void
+  onDone?: (payload: {
+    runId: string
+    text: string
+    usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number }
+  }) => void
+  onError?: (message: string) => void
+}
+
+export async function streamTextNode(params: StreamTextParams): Promise<void> {
+  const res = await fetch(
+    `/api/v1/projects/${params.projectId}/nodes/${params.nodeId}/stream`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: params.signal,
+      body: JSON.stringify({
+        routeMode: params.routeMode ?? 'manual',
+        providerId: params.providerId ?? '',
+        channelId: params.channelId ?? '',
+        model: params.model ?? '',
+        systemPrompt: params.systemPrompt ?? '',
+        prompt: params.prompt,
+        temperature: params.temperature,
+        maxTokens: params.maxTokens,
+      }),
+    },
+  )
+
+  if (!res.ok) {
+    let msg = `Stream request failed (${res.status})`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) msg = body.error
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+
+  const reader = res.body?.getReader()
+  if (!reader) {
+    throw new Error('Response stream is not readable')
+  }
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let currentEvent = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+
+    for (const rawLine of lines) {
+      const line = rawLine.trimEnd()
+      if (line === '') {
+        currentEvent = ''
+        continue
+      }
+      if (line.startsWith('event:')) {
+        currentEvent = line.slice(6).trim()
+        continue
+      }
+      if (line.startsWith('data:')) {
+        const jsonStr = line.slice(5).trim()
+        if (!jsonStr) continue
+        try {
+          const payload = JSON.parse(jsonStr) as Record<string, unknown>
+          if (currentEvent === 'start') {
+            params.onStart?.(String(payload.runId ?? ''))
+          } else if (currentEvent === 'delta') {
+            params.onDelta?.(String(payload.delta ?? ''))
+          } else if (currentEvent === 'done') {
+            params.onDone?.({
+              runId: String(payload.runId ?? ''),
+              text: String(payload.text ?? ''),
+              usage: payload.usage as {
+                promptTokens?: number
+                completionTokens?: number
+                totalTokens?: number
+              },
+            })
+          } else if (currentEvent === 'error') {
+            params.onError?.(String(payload.error ?? 'Unknown stream error'))
+          }
+        } catch {
+          // ignore malformed SSE JSON frame
+        }
+      }
+    }
+  }
+}
+
+export function previewEndpointUrl(
+  baseUrl: string,
+  mode: URLMode,
+  protocolType: string = 'openai.chat',
+): string {
+  const trimmed = baseUrl.trim()
+  if (!trimmed) return ''
+  try {
+    const u = new URL(trimmed)
+    if (mode === 'custom') return u.toString()
+    const basePath = u.pathname.replace(/\/+$/, '')
+    let rel = '/chat/completions'
+    if (protocolType === 'openai.images.generate') rel = '/images/generations'
+    else if (protocolType === 'openai.audio.speech') rel = '/audio/speech'
+    else if (protocolType === 'openai.videos') rel = '/videos'
+    const suffix = mode === 'prefix' ? rel : `/v1${rel}`
+    u.pathname = basePath ? `${basePath}${suffix}` : suffix
+    return u.toString()
+  } catch {
+    return 'Invalid URL'
+  }
+}

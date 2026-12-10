@@ -1,0 +1,134 @@
+package protocol
+
+import "fmt"
+
+// ChannelConfig holds resolved connection details for an adapter invocation.
+type ChannelConfig struct {
+	BaseURL      string
+	BaseURLMode  URLMode
+	APIKey       string
+	Headers      map[string]string
+	TimeoutMs    int
+}
+
+// ChatMessage represents a single role/content message.
+type ChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ChatRequest is the normalized text generation request.
+type ChatRequest struct {
+	Model       string        `json:"model"`
+	Messages    []ChatMessage `json:"messages"`
+	Temperature *float64      `json:"temperature,omitempty"`
+	MaxTokens   *int          `json:"maxTokens,omitempty"`
+}
+
+// Usage captures normalized token counts when provided by upstream.
+type Usage struct {
+	PromptTokens     int `json:"promptTokens,omitempty"`
+	CompletionTokens int `json:"completionTokens,omitempty"`
+	TotalTokens      int `json:"totalTokens,omitempty"`
+}
+
+// ChatResult is returned after a streaming or non-streaming chat completion finishes.
+type ChatResult struct {
+	Text         string `json:"text"`
+	FinishReason string `json:"finishReason,omitempty"`
+	Usage        *Usage `json:"usage,omitempty"`
+	Model        string `json:"model,omitempty"`
+}
+
+// TestResult reports the outcome of a non-billing provider connection test.
+type TestResult struct {
+	OK        bool     `json:"ok"`
+	FinalURL  string   `json:"finalUrl"`
+	Status    int      `json:"status"`
+	LatencyMs int64    `json:"latencyMs"`
+	Models    []string `json:"models,omitempty"`
+	Message   string   `json:"message"`
+}
+
+// UpstreamError represents a normalized, redacted upstream failure.
+type UpstreamError struct {
+	StatusCode int
+	Code       string
+	Message    string
+	Retryable  bool
+}
+
+func (e *UpstreamError) Error() string {
+	return fmt.Sprintf("upstream error (%d %s): %s", e.StatusCode, e.Code, e.Message)
+}
+
+// ImageRequest is the normalized text-to-image generation request.
+type ImageRequest struct {
+	Model   string `json:"model"`
+	Prompt  string `json:"prompt"`
+	Size    string `json:"size,omitempty"`
+	Quality string `json:"quality,omitempty"`
+}
+
+// ImageResult holds either raw decoded image bytes or an upstream URL to persist locally.
+type ImageResult struct {
+	Bytes         []byte
+	MimeType      string
+	UpstreamURL   string
+	RevisedPrompt string
+}
+
+// AudioSpeechRequest is the normalized TTS generation request.
+type AudioSpeechRequest struct {
+	Model          string   `json:"model"`
+	Input          string   `json:"input"`
+	Voice          string   `json:"voice"`
+	ResponseFormat string   `json:"responseFormat,omitempty"`
+	Speed          *float64 `json:"speed,omitempty"`
+}
+
+// AudioSpeechResult holds the generated audio binary and MIME type.
+type AudioSpeechResult struct {
+	Bytes    []byte
+	MimeType string
+	Ext      string
+}
+
+// VideoSubmitRequest is the normalized async video generation submission request.
+type VideoSubmitRequest struct {
+	Model       string `json:"model"`
+	Prompt      string `json:"prompt"`
+	AspectRatio string `json:"aspectRatio,omitempty"`
+	DurationSec int    `json:"durationSec,omitempty"`
+	Resolution  string `json:"resolution,omitempty"`
+	FPS         int    `json:"fps,omitempty"`
+}
+
+// VideoSubmitResult holds the upstream task ID returned upon submission.
+type VideoSubmitResult struct {
+	UpstreamTaskID string `json:"upstreamTaskId"`
+	Status         string `json:"status"`
+}
+
+// VideoStatusResult captures normalized polling status for an async video job.
+type VideoStatusResult struct {
+	UpstreamTaskID string `json:"upstreamTaskId"`
+	Status         string `json:"status"` // queued | running | succeeded | failed | canceled
+	Progress       int    `json:"progress"`
+	OutputURL      string `json:"outputUrl,omitempty"`
+	ErrorMessage   string `json:"errorMessage,omitempty"`
+}
+
+// ErrUncertainSubmission indicates the HTTP submission timed out or dropped before a response
+// was received, so the upstream may have already accepted and billed the task.
+type UncertainSubmissionError struct {
+	Cause error
+}
+
+func (e *UncertainSubmissionError) Error() string {
+	return fmt.Sprintf("submission outcome uncertain (upstream may have accepted task): %v", e.Cause)
+}
+
+func (e *UncertainSubmissionError) Unwrap() error {
+	return e.Cause
+}

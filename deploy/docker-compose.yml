@@ -1,0 +1,19 @@
+services:
+  canvloom:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: canvloom
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - canvloom_data:/data
+    environment:
+      CANVLOOM_ENV: production
+      CANVLOOM_ADDR: 0.0.0.0:8080
+      CANVLOOM_DATA_DIR: /data
+      CANVLOOM_STATIC_DIR: /app/web
+    restart: unless-stopped
+
+volumes:
+  canvloom_data:
