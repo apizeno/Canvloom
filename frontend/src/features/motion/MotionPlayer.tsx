@@ -32,13 +32,25 @@ interface MotionPlayerProps {
   onSelectAudioId?: (id: string) => void
   exporting?: boolean
   exportProgress?: number
-  exportedResult?: { format: 'mp4' | 'webm'; downloadUrl: string; fileName: string } | null
+  exportedResult?: {
+    format: 'mp4' | 'webm'
+    downloadUrl: string
+    fileName: string
+    width?: number
+    height?: number
+    fps?: number
+    durationSec?: number
+  } | null
   exportError?: string | null
   onExportMp4?: () => void
   onSendToCanvas?: () => void
   critiquing?: boolean
-  critiqueBanner?: { passed: boolean; message: string } | null
+  critiqueBanner?: {
+    status: 'passed' | 'repaired' | 'needs_review'
+    message: string
+  } | null
   onRunCritique?: () => void
+  sourceKind?: 'preset' | 'ai'
 }
 
 export function MotionPlayer({
@@ -59,6 +71,7 @@ export function MotionPlayer({
   critiquing = false,
   critiqueBanner = null,
   onRunCritique,
+  sourceKind = 'preset',
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -169,6 +182,15 @@ export function MotionPlayer({
       {/* Top Stage Telemetry Bar */}
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--cv-border)] bg-[var(--cv-card)] px-4">
         <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+              sourceKind === 'ai'
+                ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                : 'border border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
+            }`}
+          >
+            {sourceKind === 'ai' ? t('motion.sourceAI') : t('motion.sourcePreset')}
+          </span>
           <span className="truncate text-xs font-semibold text-[var(--cv-text)]">
             {presetLabel}
           </span>
@@ -336,14 +358,20 @@ export function MotionPlayer({
           className={`flex items-center justify-between gap-2 border-b border-[var(--cv-border)] px-4 py-1.5 text-[11px] ${
             exportError
               ? 'bg-rose-500/10 text-rose-500'
-              : 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+              : !exportedResult && critiqueBanner?.status === 'needs_review'
+                ? 'bg-amber-500/10 text-amber-500'
+                : 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
           }`}
         >
           <span>
             {exportError
               ? exportError
               : exportedResult
-                ? `${t('motion.exportSuccess')} (${exportedResult.format.toUpperCase()})`
+                ? `${t('motion.exportSuccess')} (${exportedResult.format.toUpperCase()}${
+                    exportedResult.width && exportedResult.fps
+                      ? ` · ${exportedResult.width}×${exportedResult.height} · ${exportedResult.fps}fps · ${exportedResult.durationSec}s`
+                      : ''
+                  })`
                 : critiqueBanner?.message}
           </span>
           {exportedResult && (

@@ -1,0 +1,217 @@
+/* Canvloom Motion Trusted Runtime v5.0 (M1)
+ * Runs inside an isolated sandbox="allow-scripts" (null-origin) iframe.
+ * Provides:
+ *  - Deterministic seeded PRNG (mulberry32)
+ *  - Unified timeline registration & seek(t)
+ *  - Font & image readiness barrier
+ *  - Isolated frame capture via postMessage (zero allow-same-origin required)
+ */
+(function () {
+  'use strict';
+
+  function mulberry32(seed) {
+    let a = (seed >>> 0) || 2026;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function waitReady() {
+    const fontsReady =
+      document.fonts && document.fonts.ready
+        ? document.fonts.ready.catch(function () {})
+        : Promise.resolve();
+    const imgs = Array.from(document.images || []);
+    const imgPromises = imgs.map(function (img) {
+      if (img.complete) return Promise.resolve();
+      return new Promise(function (resolve) {
+        const done = function () {
+          resolve();
+        };
+        img.addEventListener('load', done, { once: true });
+        img.addEventListener('error', done, { once: true });
+        setTimeout(done, 3000);
+      });
+    });
+    return Promise.all([fontsReady].concat(imgPromises)).then(function () {});
+  }
+
+  function twoFrames() {
+    return new Promise(function (resolve) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(resolve);
+      });
+    });
+  }
+
+  function captureSnapshot(width, height, quality) {
+    return new Promise(function (resolve, reject) {
+      try {
+        const w = Math.max(64, Math.min(1920, width || window.innerWidth || 960));
+        const h = Math.max(64, Math.min(1920, height || window.innerHeight || 540));
+        const clone = document.documentElement.cloneNode(true);
+        // Strip scripts from SVG foreignObject snapshot
+        const scripts = clone.querySelectorAll('script');
+        scripts.forEach(function (s) {
+          s.remove();
+        });
+        clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+        const serialized = new XMLSerializer().serializeToString(clone);
+        const svg =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="' +
+          w +
+          '" height="' +
+          h +
+          '"><foreignObject width="100%" height="100%">' +
+          serialized +
+          '</foreignObject></svg>';
+        const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        const img = new Image();
+        img.onload = function () {
+          try {
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) {
+              reject(new Error('Canvas 2D unavailable'));
+              return;
+            }
+            ctx.fillStyle = getComputedStyle(document.body).backgroundColor || '#000000';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', quality || 0.88));
+          } catch (err) {
+            reject(err);
+          }
+        };
+        img.onerror = function () {
+          reject(new Error('SVG snapshot render failed'));
+        };
+        img.src = svgUrl;
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
+  function registerTimeline(tl, durationSec) {
+    const DURATION = Math.max(1, Number(durationSec) || tl.duration() || 8);
+    if (tl.duration() < DURATION) {
+      tl.to({}, { duration: DURATION - tl.duration() });
+    }
+    let playing = true;
+    let lastTs = performance.now();
+    let currentTime = 0;
+
+    function renderAt(t) {
+      currentTime = Math.max(0, Math.min(DURATION, Number(t) || 0));
+      tl.time(currentTime, false);
+    }
+
+    function tick(now) {
+      const dt = Math.min(0.1, (now - lastTs) / 1000);
+      lastTs = now;
+      if (playing) {
+        currentTime += dt;
+        if (currentTime >= DURATION) currentTime = 0;
+        tl.time(currentTime, false);
+        try {
+          window.parent.postMessage(
+            { type: 'canvloom-time', timeSec: currentTime, durationSec: DURATION, playing: true },
+            '*',
+          );
+        } catch (e) {}
+      }
+      requestAnimationFrame(tick);
+    }
+
+    window.__canvloomMotion = {
+      fps: 60,
+      durationSec: DURATION,
+      ready: waitReady,
+      seek: function (t) {
+        playing = false;
+        renderAt(t);
+      },
+      play: function () {
+        playing = true;
+        lastTs = performance.now();
+      },
+      pause: function () {
+        playing = false;
+      },
+      dispose: function () {
+        playing = false;
+        if (tl && typeof tl.kill === 'function') tl.kill();
+      },
+    };
+
+    renderAt(0);
+    requestAnimationFrame(tick);
+    return window.__canvloomMotion;
+  }
+
+  window.CanvloomMotion = {
+    version: '5.0-m1',
+    createRng: mulberry32,
+    ready: waitReady,
+    registerTimeline: registerTimeline,
+  };
+
+  window.addEventListener('message', function (e) {
+    const d = e.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'canvloom-ping') {
+      waitReady().then(function () {
+        window.parent.postMessage(
+          {
+            type: 'canvloom-ready',
+            requestId: d.requestId || '',
+            hasBridge: Boolean(window.__canvloomMotion),
+            durationSec: (window.__canvloomMotion && window.__canvloomMotion.durationSec) || 8,
+          },
+          '*',
+        );
+      });
+      return;
+    }
+    if (d.type === 'canvloom-capture-frame') {
+      const reqId = String(d.requestId || '');
+      const t = Number(d.timeSec) || 0;
+      const w = Number(d.width) || 960;
+      const h = Number(d.height) || 540;
+      const q = Number(d.quality) || 0.88;
+      waitReady()
+        .then(function () {
+          if (window.__canvloomMotion && typeof window.__canvloomMotion.seek === 'function') {
+            window.__canvloomMotion.seek(t);
+          }
+          return twoFrames();
+        })
+        .then(function () {
+          return captureSnapshot(w, h, q);
+        })
+        .then(function (dataUrl) {
+          window.parent.postMessage(
+            { type: 'canvloom-frame-data', requestId: reqId, dataUrl: dataUrl },
+            '*',
+          );
+        })
+        .catch(function (err) {
+          window.parent.postMessage(
+            {
+              type: 'canvloom-frame-error',
+              requestId: reqId,
+              error: err && err.message ? err.message : 'Capture failed',
+            },
+            '*',
+          );
+        });
+    }
+  });
+})();

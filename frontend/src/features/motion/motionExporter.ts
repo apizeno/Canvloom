@@ -1,4 +1,3 @@
-import { toJpeg } from 'html-to-image'
 import {
   exportMotionMp4Api,
   getMotionCapabilitiesApi,
@@ -28,30 +27,177 @@ function resolveExportSize(ratio: MotionAspectRatio): {
   }
 }
 
-interface MotionBridge {
-  fps?: number
-  durationSec?: number
-  seek: (timeSec: number) => void
-  pause?: () => void
-}
-
-function nextFrame(): Promise<void> {
-  return new Promise((resolve) =>
-    window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())),
-  )
-}
-
 export interface MotionExportOutcome {
   format: 'mp4' | 'webm'
   asset?: AssetItem
   downloadUrl: string
   fileName: string
+  width: number
+  height: number
+  fps: number
+  durationSec: number
 }
 
 /**
- * Deterministically steps `window.__canvloomMotion.seek(t)` frame-by-frame in an offscreen iframe.
- * If local FFmpeg is installed on the backend, encodes a broadcast H.264 MP4 (+ optional TTS audio mux)
- * and saves it to the Canvloom Asset Library. Otherwise, gracefully falls back to an in-browser WebM download.
+ * Ensures any motion HTML document includes our trusted runtime script using an absolute URL
+ * so it can execute inside a null-origin `sandbox="allow-scripts"` iframe (NO allow-same-origin).
+ */
+function prepareIsolatedHtml(html: string): string {
+  const origin = window.location.origin
+  let out = html
+    .replace(/(["'])\/motion\/gsap\.min\.js\1/g, `$1${origin}/motion/gsap.min.js$1`)
+    .replace(
+      /(["'])\/motion\/canvloom-runtime\.js\1/g,
+      `$1${origin}/motion/canvloom-runtime.js$1`,
+    )
+    .replace(/(["'])\/api\/v1\/assets\//g, `$1${origin}/api/v1/assets/`)
+    .replace(/(["'])\/showcase\//g, `$1${origin}/showcase/`)
+  if (!out.includes('canvloom-runtime.js')) {
+    const tag = `<script src="${origin}/motion/canvloom-runtime.js"></script>`
+    out = out.includes('</head>') ? out.replace('</head>', `${tag}\n</head>`) : `${tag}\n${out}`
+  }
+  return out
+}
+
+interface IsolatedSession {
+  captureAt: (timeSec: number, quality?: number) => Promise<string>
+  dispose: () => void
+}
+
+async function openIsolatedSandbox(
+  html: string,
+  width: number,
+  height: number,
+): Promise<IsolatedSession> {
+  const iframe = document.createElement('iframe')
+  // STRICT ISOLATION (M1-01): allow-scripts ONLY — NO allow-same-origin!
+  iframe.setAttribute('sandbox', 'allow-scripts')
+  iframe.style.position = 'fixed'
+  iframe.style.left = '-10000px'
+  iframe.style.top = '0'
+  iframe.style.width = `${width}px`
+  iframe.style.height = `${height}px`
+  iframe.style.border = '0'
+  iframe.style.pointerEvents = 'none'
+  document.body.appendChild(iframe)
+
+  const pending = new Map<
+    string,
+    { resolve: (val: string) => void; reject: (err: Error) => void }
+  >()
+
+  const onMessage = (e: MessageEvent) => {
+    if (e.source !== iframe.contentWindow) return
+    const d = e.data as {
+      type?: string
+      requestId?: string
+      dataUrl?: string
+      error?: string
+    } | null
+    if (!d || typeof d !== 'object') return
+    const reqId = String(d.requestId || '')
+    const entry = pending.get(reqId)
+    if (!entry) return
+    if (d.type === 'canvloom-ready') {
+      pending.delete(reqId)
+      entry.resolve('ready')
+    } else if (d.type === 'canvloom-frame-data' && d.dataUrl) {
+      pending.delete(reqId)
+      entry.resolve(d.dataUrl)
+    } else if (d.type === 'canvloom-frame-error') {
+      pending.delete(reqId)
+      entry.reject(new Error(d.error || 'Isolated frame capture failed'))
+    }
+  }
+  window.addEventListener('message', onMessage)
+
+  const dispose = () => {
+    window.removeEventListener('message', onMessage)
+    pending.forEach((p) => p.reject(new Error('Sandbox closed')))
+    pending.clear()
+    iframe.remove()
+  }
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(
+        () => reject(new Error('Isolated motion iframe load timeout')),
+        12000,
+      )
+      iframe.onload = () => {
+        window.clearTimeout(timer)
+        resolve()
+      }
+      iframe.srcdoc = prepareIsolatedHtml(html)
+    })
+
+    // Ping the trusted runtime bridge inside the null-origin iframe
+    await new Promise<string>((resolve, reject) => {
+      const reqId = `ping-${Date.now()}`
+      const timer = window.setTimeout(
+        () => {
+          pending.delete(reqId)
+          reject(new Error('Motion runtime bridge not responding'))
+        },
+        6000,
+      )
+      pending.set(reqId, {
+        resolve: (v) => {
+          window.clearTimeout(timer)
+          resolve(v)
+        },
+        reject: (err) => {
+          window.clearTimeout(timer)
+          reject(err)
+        },
+      })
+      iframe.contentWindow?.postMessage(
+        { type: 'canvloom-ping', requestId: reqId },
+        '*',
+      )
+    })
+  } catch (err) {
+    dispose()
+    throw err
+  }
+
+  let seq = 0
+  const captureAt = (timeSec: number, quality = 0.88): Promise<string> =>
+    new Promise<string>((resolve, reject) => {
+      const reqId = `cap-${++seq}-${Date.now()}`
+      const timer = window.setTimeout(() => {
+        pending.delete(reqId)
+        reject(new Error(`Frame capture timed out at ${timeSec.toFixed(2)}s`))
+      }, 10000)
+      pending.set(reqId, {
+        resolve: (v) => {
+          window.clearTimeout(timer)
+          resolve(v)
+        },
+        reject: (err) => {
+          window.clearTimeout(timer)
+          reject(err)
+        },
+      })
+      iframe.contentWindow?.postMessage(
+        {
+          type: 'canvloom-capture-frame',
+          requestId: reqId,
+          timeSec,
+          width,
+          height,
+          quality,
+        },
+        '*',
+      )
+    })
+
+  return { captureAt, dispose }
+}
+
+/**
+ * Deterministically captures frames inside an isolated null-origin sandbox (`allow-scripts` only).
+ * Encodes H.264 MP4 via local FFmpeg (+ optional TTS audio mux) when available, or WebM in-browser.
  */
 export async function exportMotionVideo(opts: {
   html: string
@@ -66,65 +212,17 @@ export async function exportMotionVideo(opts: {
   const fps = capDuration <= 10 ? 24 : 15
   const totalFrames = Math.max(2, Math.round(capDuration * fps))
 
-  const iframe = document.createElement('iframe')
-  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin')
-  iframe.style.position = 'fixed'
-  iframe.style.left = '-10000px'
-  iframe.style.top = '0'
-  iframe.style.width = `${width}px`
-  iframe.style.height = `${height}px`
-  iframe.style.border = '0'
-  iframe.style.pointerEvents = 'none'
-  document.body.appendChild(iframe)
-
+  const session = await openIsolatedSandbox(opts.html, width, height)
   const frames: string[] = []
   try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(
-        () => reject(new Error('Motion render frame timeout')),
-        12000,
-      )
-      iframe.onload = () => {
-        window.clearTimeout(timer)
-        resolve()
-      }
-      iframe.srcdoc = opts.html
-    })
-
-    const win = iframe.contentWindow as (Window & {
-      __canvloomMotion?: MotionBridge
-    }) | null
-    const doc = iframe.contentDocument
-    if (!win || !doc?.body) {
-      throw new Error('Unable to access motion sandbox document')
-    }
-
-    // Wait briefly for GSAP script initialization
-    let waited = 0
-    while (!win.__canvloomMotion && waited < 4000) {
-      await new Promise((r) => window.setTimeout(r, 80))
-      waited += 80
-    }
-    const bridge = win.__canvloomMotion
-    bridge?.pause?.()
-
     for (let i = 0; i < totalFrames; i++) {
       const t = (i / totalFrames) * capDuration
-      bridge?.seek(t)
-      await nextFrame()
-      const dataUrl = await toJpeg(doc.body, {
-        quality: 0.9,
-        width,
-        height,
-        canvasWidth: width,
-        canvasHeight: height,
-        pixelRatio: 1,
-      })
+      const dataUrl = await session.captureAt(t, 0.9)
       frames.push(dataUrl)
       opts.onProgress?.(Math.round(((i + 1) / totalFrames) * 85), 'capture')
     }
   } finally {
-    iframe.remove()
+    session.dispose()
   }
 
   opts.onProgress?.(90, 'encode')
@@ -145,10 +243,13 @@ export async function exportMotionVideo(opts: {
       asset,
       downloadUrl: asset.url,
       fileName: asset.fileName || 'canvloom_motion.mp4',
+      width,
+      height,
+      fps,
+      durationSec: capDuration,
     }
   }
 
-  // Zero-FFmpeg fallback: encode captured frames into a local WebM blob via Canvas + MediaRecorder
   const webmBlob = await framesToWebmBlob(frames, width, height, fps)
   const blobUrl = URL.createObjectURL(webmBlob)
   const safeName =
@@ -159,7 +260,41 @@ export async function exportMotionVideo(opts: {
     format: 'webm',
     downloadUrl: blobUrl,
     fileName: safeName,
+    width,
+    height,
+    fps,
+    durationSec: capDuration,
   }
+}
+
+/**
+ * Samples 4 representative keyframe screenshots (15%, 40%, 65%, 90%) deterministically
+ * inside an isolated null-origin sandbox (`allow-scripts` only) for VLM Visual Critic.
+ */
+export async function captureMotionKeyframes(opts: {
+  html: string
+  durationSec: number
+  aspectRatio: MotionAspectRatio
+}): Promise<string[]> {
+  const { width, height } = resolveExportSize(opts.aspectRatio)
+  const sampleW = Math.round(width * 0.75)
+  const sampleH = Math.round(height * 0.75)
+  const ratios = [0.15, 0.4, 0.65, 0.9]
+
+  const session = await openIsolatedSandbox(opts.html, sampleW, sampleH)
+  const frames: string[] = []
+  try {
+    for (const r of ratios) {
+      const dataUrl = await session.captureAt(
+        Math.max(0, opts.durationSec * r),
+        0.82,
+      )
+      frames.push(dataUrl)
+    }
+  } finally {
+    session.dispose()
+  }
+  return frames
 }
 
 async function framesToWebmBlob(
@@ -209,76 +344,4 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.onerror = reject
     img.src = src
   })
-}
-
-/**
- * Samples 4 representative keyframe screenshots (15%, 40%, 65%, 90%) deterministically
- * for the VLM Visual Critic self-check loop.
- */
-export async function captureMotionKeyframes(opts: {
-  html: string
-  durationSec: number
-  aspectRatio: MotionAspectRatio
-}): Promise<string[]> {
-  const { width, height } = resolveExportSize(opts.aspectRatio)
-  const sampleW = Math.round(width * 0.75)
-  const sampleH = Math.round(height * 0.75)
-  const ratios = [0.15, 0.4, 0.65, 0.9]
-
-  const iframe = document.createElement('iframe')
-  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin')
-  iframe.style.position = 'fixed'
-  iframe.style.left = '-10000px'
-  iframe.style.top = '0'
-  iframe.style.width = `${sampleW}px`
-  iframe.style.height = `${sampleH}px`
-  iframe.style.border = '0'
-  iframe.style.pointerEvents = 'none'
-  document.body.appendChild(iframe)
-
-  const frames: string[] = []
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(
-        () => reject(new Error('Keyframe sampler timeout')),
-        10000,
-      )
-      iframe.onload = () => {
-        window.clearTimeout(timer)
-        resolve()
-      }
-      iframe.srcdoc = opts.html
-    })
-
-    const win = iframe.contentWindow as (Window & {
-      __canvloomMotion?: MotionBridge
-    }) | null
-    const doc = iframe.contentDocument
-    if (!win || !doc?.body) throw new Error('Unable to access motion sandbox')
-
-    let waited = 0
-    while (!win.__canvloomMotion && waited < 4000) {
-      await new Promise((r) => window.setTimeout(r, 80))
-      waited += 80
-    }
-    const bridge = win.__canvloomMotion
-    bridge?.pause?.()
-
-    for (const r of ratios) {
-      bridge?.seek(Math.max(0, opts.durationSec * r))
-      await nextFrame()
-      const dataUrl = await toJpeg(doc.body, {
-        quality: 0.82,
-        width: sampleW,
-        height: sampleH,
-        canvasWidth: sampleW,
-        canvasHeight: sampleH,
-        pixelRatio: 1,
-      })
-      frames.push(dataUrl)
-    }
-  } finally {
-    iframe.remove()
-  }
-  return frames
 }

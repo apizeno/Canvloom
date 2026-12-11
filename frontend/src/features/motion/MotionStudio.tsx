@@ -100,7 +100,7 @@ export function MotionStudio({
   const [exportErr, setExportErr] = useState<string | null>(null)
   const [critiquing, setCritiquing] = useState(false)
   const [critiqueBanner, setCritiqueBanner] = useState<{
-    passed: boolean
+    status: 'passed' | 'repaired' | 'needs_review'
     message: string
   } | null>(null)
 
@@ -1192,6 +1192,7 @@ export function MotionStudio({
         durationSec={scene.durationSec}
         aspectRatio={scene.aspectRatio}
         title={scene.title}
+        sourceKind={aiHtml ? 'ai' : 'preset'}
         presetLabel={
           aiVersion > 0
             ? `${t('motion.aiBadge')} v${aiVersion}${aiModelUsed ? ` · ${aiModelUsed}` : ''}`
@@ -1245,12 +1246,21 @@ export function MotionStudio({
                 setAiVersion((v) => v + 1)
                 setAiModelUsed(res.model || aiModelUsed)
                 setCritiqueBanner({
-                  passed: false,
+                  status: 'repaired',
                   message: `${t('motion.vlmFixed')}: ${res.summary}`,
+                })
+              } else if (!res.passed) {
+                const detail =
+                  res.issues && res.issues.length > 0
+                    ? ` (${res.issues.slice(0, 2).join('; ')})`
+                    : ''
+                setCritiqueBanner({
+                  status: 'needs_review',
+                  message: `${t('motion.vlmNeedsReview')}: ${res.summary}${detail}`,
                 })
               } else {
                 setCritiqueBanner({
-                  passed: true,
+                  status: 'passed',
                   message: res.summary || t('motion.vlmPassed'),
                 })
               }
