@@ -16,6 +16,8 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Wand2,
   X,
@@ -29,6 +31,7 @@ import {
   refineMotionApi,
   uploadAsset,
   type AssetItem,
+  type MotionCritiqueResult,
   type MotionMode,
   type MotionSpec,
   type MotionStageTrace,
@@ -105,6 +108,8 @@ export function MotionStudio({
     useState<MotionExportOutcome | null>(null)
   const [exportErr, setExportErr] = useState<string | null>(null)
   const [critiquing, setCritiquing] = useState(false)
+  const [lastAudit, setLastAudit] = useState<MotionCritiqueResult | null>(null)
+  const [auditExpanded, setAuditExpanded] = useState(true)
   const [critiqueBanner, setCritiqueBanner] = useState<{
     status: 'passed' | 'repaired' | 'needs_review'
     message: string
@@ -307,6 +312,8 @@ export function MotionStudio({
     setAiSkillRefs([])
     setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
     setAiStages([])
+    setLastAudit(null)
+    setCritiqueBanner(null)
     setAiVersion(0)
     setAiModelUsed(null)
     setMotionErr(null)
@@ -484,6 +491,8 @@ export function MotionStudio({
                   setAiSkillRefs([])
                   setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
                   setAiStages([])
+                  setLastAudit(null)
+                  setCritiqueBanner(null)
                   setAiVersion(0)
                   setAiModelUsed(null)
                 }}
@@ -1210,6 +1219,145 @@ export function MotionStudio({
             </div>
           )}
 
+          {/* 2.7 Collapsible M5 Structured VLM Audit Scorecard */}
+          {lastAudit && (
+            <div className="overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)]">
+              <button
+                type="button"
+                onClick={() => setAuditExpanded((v) => !v)}
+                className="flex w-full items-center justify-between px-2.5 py-2 text-left transition hover:bg-[var(--cv-hover)]"
+              >
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--cv-text)]">
+                  {lastAudit.passed ? (
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
+                  )}
+                  <span>{t('motion.auditScoreCard')}</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-[10px]">
+                  {typeof lastAudit.score === 'number' && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono font-semibold ${
+                        lastAudit.passed
+                          ? 'bg-emerald-500/15 text-emerald-600'
+                          : 'bg-amber-500/15 text-amber-600'
+                      }`}
+                    >
+                      {lastAudit.score.toFixed(1)}
+                    </span>
+                  )}
+                  {auditExpanded ? (
+                    <ChevronUp className="h-3.5 w-3.5 text-[var(--cv-text-muted)]" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 text-[var(--cv-text-muted)]" />
+                  )}
+                </span>
+              </button>
+
+              {auditExpanded && (
+                <div className="space-y-2 border-t border-[var(--cv-border)] px-2.5 py-2 text-[10px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--cv-text-secondary)]">
+                      {lastAudit.summary}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-medium ${
+                        lastAudit.technicalPass !== false
+                          ? 'bg-emerald-500/10 text-emerald-600'
+                          : 'bg-rose-500/15 text-rose-500'
+                      }`}
+                    >
+                      {lastAudit.technicalPass !== false
+                        ? t('motion.auditTechPass')
+                        : t('motion.auditTechFail')}
+                    </span>
+                  </div>
+
+                  {lastAudit.dimensions && (
+                    <div className="grid grid-cols-2 gap-x-2.5 gap-y-1">
+                      {(
+                        [
+                          ['visual', t('motion.dimVisual'), lastAudit.dimensions.visual],
+                          ['motion', t('motion.dimMotion'), lastAudit.dimensions.motion],
+                          ['rhythm', t('motion.dimRhythm'), lastAudit.dimensions.rhythm],
+                          ['creativity', t('motion.dimCreativity'), lastAudit.dimensions.creativity],
+                          ['intent', t('motion.dimIntent'), lastAudit.dimensions.intent],
+                          ['layout', t('motion.dimLayout'), lastAudit.dimensions.layout],
+                          ['technical', t('motion.dimTechnical'), lastAudit.dimensions.technical],
+                        ] as const
+                      ).map(([key, label, val]) => (
+                        <div key={key} className="space-y-0.5">
+                          <div className="flex items-center justify-between text-[9px]">
+                            <span className="text-[var(--cv-text-muted)]">
+                              {label}
+                            </span>
+                            <span className="font-mono text-[var(--cv-text)]">
+                              {Math.round(val)}
+                            </span>
+                          </div>
+                          <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--cv-card)]">
+                            <div
+                              style={{ width: `${Math.max(0, Math.min(100, val))}%` }}
+                              className={`h-full rounded-full ${
+                                val >= 85
+                                  ? 'bg-emerald-500'
+                                  : val >= 65
+                                    ? 'bg-amber-500'
+                                    : 'bg-rose-500'
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {lastAudit.structuredIssues &&
+                    lastAudit.structuredIssues.length > 0 && (
+                      <div className="space-y-1">
+                        {lastAudit.structuredIssues.slice(0, 4).map((iss) => (
+                          <div
+                            key={iss.id}
+                            className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1"
+                          >
+                            <div className="flex items-center justify-between gap-1 font-mono text-[9px]">
+                              <span
+                                className={
+                                  iss.severity === 'critical'
+                                    ? 'font-semibold text-rose-500'
+                                    : iss.severity === 'major'
+                                      ? 'font-semibold text-amber-600'
+                                      : 'text-[var(--cv-text-muted)]'
+                                }
+                              >
+                                {iss.severity.toUpperCase()} · {iss.sceneId || 'global'}
+                              </span>
+                              {iss.timeRange && iss.timeRange[1] > 0 && (
+                                <span className="text-[var(--cv-text-muted)]">
+                                  {iss.timeRange[0].toFixed(1)}s–{iss.timeRange[1].toFixed(1)}s
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[10px] text-[var(--cv-text)]">
+                              {iss.evidence}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                  {lastAudit.reviewLimitations &&
+                    lastAudit.reviewLimitations.length > 0 && (
+                      <p className="border-t border-[var(--cv-border)] pt-1 text-[9px] text-[var(--cv-text-muted)]">
+                        {lastAudit.reviewLimitations[0]}
+                      </p>
+                    )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 3. Conversational Iterative Refine */}
           <div className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5">
             <div className="flex items-center justify-between">
@@ -1438,15 +1586,29 @@ export function MotionStudio({
             return
           }
           setCritiquing(true)
-          void captureMotionKeyframes({
-            html: activeHtml,
-            durationSec: scene.durationSec,
-            aspectRatio: scene.aspectRatio,
-          })
-            .then((keyframes) =>
-              critiqueMotionApi({
-                currentHtml: activeHtml,
-                keyframes,
+          const runBoundedAuditLoop = async () => {
+            const maxRepairs =
+              motionMode === 'pro' ? 2 : motionMode === 'standard' ? 1 : 0
+            let workingHtml = activeHtml
+            let bestHtml = activeHtml
+            let bestScore = -1
+            let bestAudit: MotionCritiqueResult | null = null
+            let appliedRepair = false
+            let rolledBack = false
+
+            for (let round = 0; round <= maxRepairs; round++) {
+              const captured = await captureMotionKeyframes({
+                html: workingHtml,
+                durationSec: scene.durationSec,
+                aspectRatio: scene.aspectRatio,
+                spec: aiSpec,
+              })
+              const res = await critiqueMotionApi({
+                currentHtml: workingHtml,
+                keyframes: captured.map((f) => f.dataUrl),
+                timestamps: captured.map((f) => f.timeSec),
+                prompt: prompt.trim() || undefined,
+                spec: aiSpec,
                 aspectRatio: scene.aspectRatio,
                 durationSec: scene.durationSec,
                 language: locale,
@@ -1454,33 +1616,78 @@ export function MotionStudio({
                 providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
                 channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
                 model: routeMode === 'manual' ? modelId.trim() : undefined,
-              }),
-            )
-            .then((res) => {
-              if (!res.passed && res.fixedHtml) {
-                setAiHtml(res.fixedHtml)
-                setAiVersion((v) => v + 1)
-                setAiModelUsed(res.model || aiModelUsed)
-                setCritiqueBanner({
-                  status: 'repaired',
-                  message: `${t('motion.vlmFixed')}: ${res.summary}`,
-                })
-              } else if (!res.passed) {
-                const detail =
-                  res.issues && res.issues.length > 0
-                    ? ` (${res.issues.slice(0, 2).join('; ')})`
-                    : ''
-                setCritiqueBanner({
-                  status: 'needs_review',
-                  message: `${t('motion.vlmNeedsReview')}: ${res.summary}${detail}`,
-                })
+              })
+
+              const curScore = typeof res.score === 'number' ? res.score : res.passed ? 88 : 65
+              const curTechOK = res.technicalPass !== false
+
+              if (round === 0) {
+                bestScore = curScore
+                bestAudit = res
+                bestHtml = workingHtml
               } else {
-                setCritiqueBanner({
-                  status: 'passed',
-                  message: res.summary || t('motion.vlmPassed'),
-                })
+                // Compare against best safe candidate; roll back if quality regressed
+                const improved =
+                  curTechOK && (res.passed || curScore >= bestScore)
+                if (improved) {
+                  bestScore = curScore
+                  bestAudit = res
+                  bestHtml = workingHtml
+                } else {
+                  rolledBack = true
+                  break
+                }
               }
-            })
+
+              if (res.passed) {
+                break
+              }
+              if (round < maxRepairs && res.fixedHtml) {
+                workingHtml = res.fixedHtml
+                appliedRepair = true
+                continue
+              }
+              break
+            }
+
+            if (!bestAudit) return
+            setLastAudit(bestAudit)
+            const scoreBadge =
+              typeof bestAudit.score === 'number'
+                ? ` (${bestAudit.score.toFixed(1)})`
+                : ''
+
+            if (appliedRepair && !rolledBack && bestHtml !== activeHtml) {
+              setAiHtml(bestHtml)
+              setAiVersion((v) => v + 1)
+              setAiModelUsed(bestAudit.model || aiModelUsed)
+              setCritiqueBanner({
+                status: bestAudit.passed ? 'repaired' : 'needs_review',
+                message: `${bestAudit.passed ? t('motion.vlmFixed') : t('motion.vlmNeedsReview')}${scoreBadge}: ${bestAudit.summary}`,
+              })
+            } else if (rolledBack) {
+              setCritiqueBanner({
+                status: 'needs_review',
+                message: `${t('motion.auditRolledBack')}${scoreBadge}`,
+              })
+            } else if (bestAudit.passed) {
+              setCritiqueBanner({
+                status: 'passed',
+                message: `${bestAudit.summary || t('motion.vlmPassed')}${scoreBadge}`,
+              })
+            } else {
+              const detail =
+                bestAudit.issues && bestAudit.issues.length > 0
+                  ? ` (${bestAudit.issues.slice(0, 2).join('; ')})`
+                  : ''
+              setCritiqueBanner({
+                status: 'needs_review',
+                message: `${t('motion.vlmNeedsReview')}${scoreBadge}: ${bestAudit.summary}${detail}`,
+              })
+            }
+          }
+
+          void runBoundedAuditLoop()
             .catch((err) => {
               setExportErr((err as Error).message)
             })

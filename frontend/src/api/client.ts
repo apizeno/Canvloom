@@ -881,6 +881,40 @@ export interface MotionSkillInfo {
   priority: number
 }
 
+export interface MotionTechCheckItem {
+  id: string
+  passed: boolean
+  blocking: boolean
+  detail: string
+}
+
+export interface MotionTechReport {
+  passed: boolean
+  score: number
+  checks: MotionTechCheckItem[]
+}
+
+export interface MotionCritiqueDimensions {
+  visual: number
+  motion: number
+  rhythm: number
+  creativity: number
+  intent: number
+  layout: number
+  technical: number
+}
+
+export interface MotionCritiqueIssue {
+  id: string
+  sceneId?: string
+  timeRange: [number, number]
+  severity: 'critical' | 'major' | 'minor'
+  type: string
+  evidence: string
+  suggestion: string
+  repairScope: 'param' | 'scene' | 'global'
+}
+
 export interface MotionResult {
   html: string
   spec?: MotionSpec | null
@@ -889,6 +923,7 @@ export interface MotionResult {
   knowledgeRefs?: string[]
   caseRefs?: string[]
   primitiveRefs?: string[]
+  technicalReport?: MotionTechReport
   stages?: MotionStageTrace[]
   mode?: MotionMode
   sourceKind?: 'ai' | 'preset'
@@ -963,9 +998,16 @@ export async function exportMotionMp4Api(params: {
 }
 
 export interface MotionCritiqueResult {
+  status?: 'passed' | 'needs_repair' | 'repaired' | 'needs_review' | 'not_reviewed'
   passed: boolean
+  technicalPass?: boolean
+  score?: number
+  dimensions?: MotionCritiqueDimensions
   summary: string
   issues: string[]
+  structuredIssues?: MotionCritiqueIssue[]
+  reviewLimitations?: string[]
+  technicalReport?: MotionTechReport
   fixedHtml?: string
   model?: string
   routeMode?: string
@@ -974,6 +1016,9 @@ export interface MotionCritiqueResult {
 export async function critiqueMotionApi(params: {
   currentHtml: string
   keyframes: string[]
+  timestamps?: number[]
+  prompt?: string
+  spec?: MotionSpec | null
   aspectRatio?: string
   durationSec?: number
   language?: 'zh' | 'en'

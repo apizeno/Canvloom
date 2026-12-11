@@ -8,6 +8,7 @@ import (
 	"time"
 
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
+	"github.com/apizeno/Canvloom/internal/motion/critic"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/protocol"
 	"github.com/apizeno/Canvloom/internal/router"
@@ -125,23 +126,26 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		PromptTokens: orchOut.PromptTokens, CompletionTokens: orchOut.CompTokens, TotalTokens: orchOut.TotalTokens,
 	})
 
+	techReport := critic.RunTechnicalCheck(orchOut.HTML, orchOut.Spec)
+
 	c.JSON(http.StatusOK, gin.H{
-		"html":           orchOut.HTML,
-		"spec":           orchOut.Spec,
-		"skillRefs":      orchOut.SkillRefs,
-		"styleProfileId": orchOut.StyleProfileID,
-		"knowledgeRefs":  orchOut.KnowledgeRefs,
-		"caseRefs":       orchOut.CaseRefs,
-		"primitiveRefs":  orchOut.PrimitiveRefs,
-		"stages":         orchOut.Stages,
-		"mode":           orchOut.Mode,
-		"durationSec":    orchOut.DurationSec,
-		"aspectRatio":    orchOut.AspectRatio,
-		"model":          decision.ProviderModelID,
-		"routeMode":      decision.RouteMode,
-		"sourceKind":     "ai",
-		"durationMs":     durationMs,
-		"finishReason":   orchOut.FinishReason,
+		"html":            orchOut.HTML,
+		"spec":            orchOut.Spec,
+		"skillRefs":       orchOut.SkillRefs,
+		"styleProfileId":  orchOut.StyleProfileID,
+		"knowledgeRefs":   orchOut.KnowledgeRefs,
+		"caseRefs":        orchOut.CaseRefs,
+		"primitiveRefs":   orchOut.PrimitiveRefs,
+		"technicalReport": techReport,
+		"stages":          orchOut.Stages,
+		"mode":            orchOut.Mode,
+		"durationSec":     orchOut.DurationSec,
+		"aspectRatio":     orchOut.AspectRatio,
+		"model":           decision.ProviderModelID,
+		"routeMode":       decision.RouteMode,
+		"sourceKind":      "ai",
+		"durationMs":      durationMs,
+		"finishReason":    orchOut.FinishReason,
 	})
 }
 
