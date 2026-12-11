@@ -210,3 +210,75 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.src = src
   })
 }
+
+/**
+ * Samples 4 representative keyframe screenshots (15%, 40%, 65%, 90%) deterministically
+ * for the VLM Visual Critic self-check loop.
+ */
+export async function captureMotionKeyframes(opts: {
+  html: string
+  durationSec: number
+  aspectRatio: MotionAspectRatio
+}): Promise<string[]> {
+  const { width, height } = resolveExportSize(opts.aspectRatio)
+  const sampleW = Math.round(width * 0.75)
+  const sampleH = Math.round(height * 0.75)
+  const ratios = [0.15, 0.4, 0.65, 0.9]
+
+  const iframe = document.createElement('iframe')
+  iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin')
+  iframe.style.position = 'fixed'
+  iframe.style.left = '-10000px'
+  iframe.style.top = '0'
+  iframe.style.width = `${sampleW}px`
+  iframe.style.height = `${sampleH}px`
+  iframe.style.border = '0'
+  iframe.style.pointerEvents = 'none'
+  document.body.appendChild(iframe)
+
+  const frames: string[] = []
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(
+        () => reject(new Error('Keyframe sampler timeout')),
+        10000,
+      )
+      iframe.onload = () => {
+        window.clearTimeout(timer)
+        resolve()
+      }
+      iframe.srcdoc = opts.html
+    })
+
+    const win = iframe.contentWindow as (Window & {
+      __canvloomMotion?: MotionBridge
+    }) | null
+    const doc = iframe.contentDocument
+    if (!win || !doc?.body) throw new Error('Unable to access motion sandbox')
+
+    let waited = 0
+    while (!win.__canvloomMotion && waited < 4000) {
+      await new Promise((r) => window.setTimeout(r, 80))
+      waited += 80
+    }
+    const bridge = win.__canvloomMotion
+    bridge?.pause?.()
+
+    for (const r of ratios) {
+      bridge?.seek(Math.max(0, opts.durationSec * r))
+      await nextFrame()
+      const dataUrl = await toJpeg(doc.body, {
+        quality: 0.82,
+        width: sampleW,
+        height: sampleH,
+        canvasWidth: sampleW,
+        canvasHeight: sampleH,
+        pixelRatio: 1,
+      })
+      frames.push(dataUrl)
+    }
+  } finally {
+    iframe.remove()
+  }
+  return frames
+}

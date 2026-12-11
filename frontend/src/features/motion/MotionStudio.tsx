@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import {
+  critiqueMotionApi,
   fetchProviderModels,
   generateMotionApi,
   importAsset,
@@ -31,7 +32,11 @@ import {
 } from '../../api/client'
 import { useI18nStore, useT } from '../../i18n'
 import { filterModelsByModality } from '../models/modalityFilter'
-import { exportMotionVideo, type MotionExportOutcome } from './motionExporter'
+import {
+  captureMotionKeyframes,
+  exportMotionVideo,
+  type MotionExportOutcome,
+} from './motionExporter'
 import { MotionPlayer } from './MotionPlayer'
 import {
   buildDemoMotionHtml,
@@ -93,6 +98,11 @@ export function MotionStudio({
   const [exportedResult, setExportedResult] =
     useState<MotionExportOutcome | null>(null)
   const [exportErr, setExportErr] = useState<string | null>(null)
+  const [critiquing, setCritiquing] = useState(false)
+  const [critiqueBanner, setCritiqueBanner] = useState<{
+    passed: boolean
+    message: string
+  } | null>(null)
 
   const initialPreset =
     MOTION_PRESETS.find((p) => p.id === '3d-product-explainer') ??
@@ -1196,6 +1206,62 @@ export function MotionStudio({
         exportProgress={exportProgress}
         exportedResult={exportedResult}
         exportError={exportErr}
+        critiquing={critiquing}
+        critiqueBanner={critiqueBanner}
+        onRunCritique={() => {
+          if (critiquing) return
+          setExportErr(null)
+          setCritiqueBanner(null)
+          if (!canUseRealAI) {
+            setExportErr(
+              locale === 'zh'
+                ? '请先配置并选择支持视觉的模型（如 GPT-4o / Claude / Gemini）后再运行 VLM 审片。'
+                : 'Configure and select a vision-capable model (GPT-4o / Claude / Gemini) before running VLM Audit.',
+            )
+            return
+          }
+          setCritiquing(true)
+          void captureMotionKeyframes({
+            html: activeHtml,
+            durationSec: scene.durationSec,
+            aspectRatio: scene.aspectRatio,
+          })
+            .then((keyframes) =>
+              critiqueMotionApi({
+                currentHtml: activeHtml,
+                keyframes,
+                aspectRatio: scene.aspectRatio,
+                durationSec: scene.durationSec,
+                language: locale,
+                routeMode,
+                providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+                channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+                model: routeMode === 'manual' ? modelId.trim() : undefined,
+              }),
+            )
+            .then((res) => {
+              if (!res.passed && res.fixedHtml) {
+                setAiHtml(res.fixedHtml)
+                setAiVersion((v) => v + 1)
+                setAiModelUsed(res.model || aiModelUsed)
+                setCritiqueBanner({
+                  passed: false,
+                  message: `${t('motion.vlmFixed')}: ${res.summary}`,
+                })
+              } else {
+                setCritiqueBanner({
+                  passed: true,
+                  message: res.summary || t('motion.vlmPassed'),
+                })
+              }
+            })
+            .catch((err) => {
+              setExportErr((err as Error).message)
+            })
+            .finally(() => {
+              setCritiquing(false)
+            })
+        }}
         onExportMp4={() => {
           if (exporting) return
           setExporting(true)

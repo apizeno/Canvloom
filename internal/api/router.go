@@ -21,7 +21,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // NewRouter constructs the HTTP router for Canvloom API and optional static frontend.
 func NewRouter(
@@ -137,6 +137,7 @@ func NewRouter(
 		v1.GET("/motion/capabilities", h.MotionCapabilities)
 		v1.POST("/motion/generate", h.GenerateMotion)
 		v1.POST("/motion/refine", h.RefineMotion)
+		v1.POST("/motion/critique", h.CritiqueMotion)
 		v1.POST("/motion/export-mp4", h.ExportMotionMP4)
 	}
 

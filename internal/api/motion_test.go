@@ -63,3 +63,14 @@ func TestDecodeDataURLFrame(t *testing.T) {
 		t.Fatalf("unexpected decode result: ext=%q data=%q", ext, string(b))
 	}
 }
+
+func TestParseCritiqueJSON(t *testing.T) {
+	raw := "```json\n{\"passed\":false,\"summary\":\"Title clipped\",\"issues\":[\"Headline overlaps badge\"],\"fixedHtml\":\"<!doctype html><html><body>Fixed</body></html>\"}\n```"
+	res, err := parseCritiqueJSON(raw)
+	if err != nil {
+		t.Fatalf("parseCritiqueJSON error: %v", err)
+	}
+	if res.Passed || len(res.Issues) != 1 || !strings.Contains(res.FixedHTML, "Fixed") {
+		t.Fatalf("unexpected critique result: %+v", res)
+	}
+}
