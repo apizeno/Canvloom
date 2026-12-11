@@ -3,10 +3,10 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
+	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/protocol"
 	"github.com/apizeno/Canvloom/internal/router"
 	"github.com/apizeno/Canvloom/internal/usage"
@@ -112,11 +112,14 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"html":        html,
-		"durationSec": dur,
-		"aspectRatio": ratio,
-		"model":       decision.ProviderModelID,
-		"routeMode":   decision.RouteMode,
+		"html":         html,
+		"durationSec":  dur,
+		"aspectRatio":  ratio,
+		"model":        decision.ProviderModelID,
+		"routeMode":    decision.RouteMode,
+		"sourceKind":   "ai",
+		"durationMs":   durationMs,
+		"finishReason": res.FinishReason,
 	})
 }
 
@@ -195,11 +198,14 @@ func (h *Handlers) RefineMotion(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"html":        html,
-		"durationSec": dur,
-		"aspectRatio": ratio,
-		"model":       decision.ProviderModelID,
-		"routeMode":   decision.RouteMode,
+		"html":         html,
+		"durationSec":  dur,
+		"aspectRatio":  ratio,
+		"model":        decision.ProviderModelID,
+		"routeMode":    decision.RouteMode,
+		"sourceKind":   "ai",
+		"durationMs":   durationMs,
+		"finishReason": res.FinishReason,
 	})
 }
 
@@ -249,27 +255,6 @@ Mandatory Deterministic Timeline Protocol (MUST include verbatim logic in <scrip
 		langRule, aspectRatio, durationSec, styleRule, logoRule, durationSec, durationSec)
 }
 
-var (
-	motionFenceRe  = regexp.MustCompile("(?s)```(?:html)?\\s*(.*?)\\s*```")
-	gsapCDNRe      = regexp.MustCompile(`https?://[^"'\s>]+gsap(?:\.min)?\.js`)
-)
-
 func normalizeMotionHTML(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	if m := motionFenceRe.FindStringSubmatch(s); len(m) > 1 {
-		s = strings.TrimSpace(m[1])
-	}
-	// If the model prepended prose before <!doctype html> or <html, slice from there.
-	lower := strings.ToLower(s)
-	if idx := strings.Index(lower, "<!doctype html"); idx >= 0 {
-		s = s[idx:]
-	} else if idx := strings.Index(lower, "<html"); idx >= 0 {
-		s = s[idx:]
-	}
-	// Always rewrite external GSAP CDN links to the locally bundled runtime.
-	s = gsapCDNRe.ReplaceAllString(s, "/motion/gsap.min.js")
-	return strings.TrimSpace(s)
+	return motionruntime.SanitizeAndWrapHTML(raw)
 }

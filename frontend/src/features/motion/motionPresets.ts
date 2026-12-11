@@ -524,6 +524,7 @@ export function buildDemoMotionHtml(opts: MotionBuildOptions): string {
   ${sceneStyles}
 </style>
 <script src="${gsapSrc}"></script>
+<script src="${typeof window !== 'undefined' ? window.location.origin : ''}/motion/canvloom-runtime.js"></script>
 </head>
 <body>
 ${sceneMarkup}
