@@ -45,6 +45,7 @@ import {
   captureMotionKeyframes,
   exportMotionVideo,
   type MotionExportOutcome,
+  type MotionExportProfile,
 } from './motionExporter'
 import { MotionPlayer } from './MotionPlayer'
 import {
@@ -104,8 +105,11 @@ export function MotionStudio({
   const [selectedAudioId, setSelectedAudioId] = useState('')
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
+  const [exportProfile, setExportProfile] =
+    useState<MotionExportProfile>('540p24')
   const [exportedResult, setExportedResult] =
     useState<MotionExportOutcome | null>(null)
+  const genAbortRef = useRef<AbortController | null>(null)
   const [exportErr, setExportErr] = useState<string | null>(null)
   const [critiquing, setCritiquing] = useState(false)
   const [lastAudit, setLastAudit] = useState<MotionCritiqueResult | null>(null)
@@ -170,6 +174,20 @@ export function MotionStudio({
   const [specExpanded, setSpecExpanded] = useState(true)
   const [aiVersion, setAiVersion] = useState(0)
   const [aiModelUsed, setAiModelUsed] = useState<string | null>(null)
+  const [versionHistory, setVersionHistory] = useState<
+    {
+      version: number
+      label: string
+      html: string
+      spec: MotionSpec | null
+      model: string | null
+    }[]
+  >([])
+  const [targetScene, setTargetScene] = useState<{
+    id: string
+    start: number
+    end: number
+  } | null>(null)
   const [generating, setGenerating] = useState(false)
   const [refining, setRefining] = useState(false)
   const [refineInput, setRefineInput] = useState('')
@@ -314,6 +332,8 @@ export function MotionStudio({
     setAiStages([])
     setLastAudit(null)
     setCritiqueBanner(null)
+    setVersionHistory([])
+    setTargetScene(null)
     setAiVersion(0)
     setAiModelUsed(null)
     setMotionErr(null)
@@ -375,21 +395,27 @@ export function MotionStudio({
     const effectivePrompt =
       trimmed ||
       (locale === 'zh' ? activePreset.promptZh : activePreset.promptEn)
+    genAbortRef.current?.abort()
+    const controller = new AbortController()
+    genAbortRef.current = controller
     setGenerating(true)
     try {
-      const res = await generateMotionApi({
-        prompt: effectivePrompt,
-        stylePreset: activePreset.id,
-        aspectRatio: scene.aspectRatio,
-        durationSec: scene.durationSec,
-        logoUrl: logoAsset?.url,
-        language: locale,
-        mode: motionMode,
-        routeMode,
-        providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
-        channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
-        model: routeMode === 'manual' ? modelId.trim() : undefined,
-      })
+      const res = await generateMotionApi(
+        {
+          prompt: effectivePrompt,
+          stylePreset: activePreset.id,
+          aspectRatio: scene.aspectRatio,
+          durationSec: scene.durationSec,
+          logoUrl: logoAsset?.url,
+          language: locale,
+          mode: motionMode,
+          routeMode,
+          providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+          channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+          model: routeMode === 'manual' ? modelId.trim() : undefined,
+        },
+        controller.signal,
+      )
       setAiHtml(res.html)
       setAiSpec(res.spec ?? null)
       setAiSkillRefs(res.skillRefs ?? [])
@@ -402,6 +428,16 @@ export function MotionStudio({
       setAiStages(res.stages ?? [])
       setAiVersion(1)
       setAiModelUsed(res.model || null)
+      setTargetScene(null)
+      setVersionHistory([
+        {
+          version: 1,
+          label: `v1 · ${motionMode}`,
+          html: res.html,
+          spec: res.spec ?? null,
+          model: res.model || null,
+        },
+      ])
       if (
         (res.technicalReport && !res.technicalReport.passed) ||
         res.finishReason === 'length'
@@ -417,8 +453,13 @@ export function MotionStudio({
         setCritiqueBanner(null)
       }
     } catch (err) {
-      setMotionErr((err as Error).message)
+      if ((err as Error).name !== 'AbortError') {
+        setMotionErr((err as Error).message)
+      }
     } finally {
+      if (genAbortRef.current === controller) {
+        genAbortRef.current = null
+      }
       setGenerating(false)
     }
   }
@@ -442,6 +483,9 @@ export function MotionStudio({
       const res = await refineMotionApi({
         currentHtml: activeHtml,
         instruction,
+        sceneId: targetScene?.id,
+        timeRange: targetScene ? [targetScene.start, targetScene.end] : undefined,
+        spec: aiSpec,
         aspectRatio: scene.aspectRatio,
         durationSec: scene.durationSec,
         logoUrl: logoAsset?.url,
@@ -451,9 +495,20 @@ export function MotionStudio({
         channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
         model: routeMode === 'manual' ? modelId.trim() : undefined,
       })
+      const nextVer = aiVersion + 1
       setAiHtml(res.html)
-      setAiVersion((v) => v + 1)
+      setAiVersion(nextVer)
       setAiModelUsed(res.model || null)
+      setVersionHistory((prev) => [
+        ...prev,
+        {
+          version: nextVer,
+          label: targetScene ? `v${nextVer} · ${targetScene.id}` : `v${nextVer} · refine`,
+          html: res.html,
+          spec: aiSpec,
+          model: res.model || aiModelUsed,
+        },
+      ])
       setRefineInput('')
     } catch (err) {
       setMotionErr((err as Error).message)
@@ -507,6 +562,8 @@ export function MotionStudio({
                   setAiStages([])
                   setLastAudit(null)
                   setCritiqueBanner(null)
+                  setVersionHistory([])
+                  setTargetScene(null)
                   setAiVersion(0)
                   setAiModelUsed(null)
                 }}
@@ -1136,25 +1193,43 @@ export function MotionStudio({
 
                   {aiSpec && aiSpec.scenes.length > 0 && (
                     <div className="space-y-1">
-                      {aiSpec.scenes.map((sc) => (
-                        <div
-                          key={sc.id}
-                          className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1"
-                        >
-                          <div className="flex items-center justify-between gap-1 font-mono text-[9px] text-[var(--cv-text-muted)]">
-                            <span className="font-semibold text-[var(--cv-accent-text)]">
-                              {sc.id}
-                            </span>
-                            <span>
-                              {sc.start.toFixed(1)}s–{sc.end.toFixed(1)}s
-                              {sc.engine ? ` · ${sc.engine}` : ''}
-                            </span>
-                          </div>
-                          <div className="mt-0.5 line-clamp-2 text-[10px] text-[var(--cv-text)]">
-                            {sc.purpose || sc.visual}
-                          </div>
-                        </div>
-                      ))}
+                      <div className="text-[9px] text-[var(--cv-text-muted)]">
+                        {t('motion.clickSceneToRefine')}
+                      </div>
+                      {aiSpec.scenes.map((sc) => {
+                        const isTargeted = targetScene?.id === sc.id
+                        return (
+                          <button
+                            key={sc.id}
+                            type="button"
+                            onClick={() =>
+                              setTargetScene(
+                                isTargeted
+                                  ? null
+                                  : { id: sc.id, start: sc.start, end: sc.end },
+                              )
+                            }
+                            className={`block w-full rounded-lg border px-2 py-1 text-left transition ${
+                              isTargeted
+                                ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)]'
+                                : 'border-[var(--cv-border)] bg-[var(--cv-card)] hover:border-[var(--cv-accent)]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                              <span className="font-semibold text-[var(--cv-accent-text)]">
+                                {sc.id}
+                              </span>
+                              <span>
+                                {sc.start.toFixed(1)}s–{sc.end.toFixed(1)}s
+                                {sc.engine ? ` · ${sc.engine}` : ''}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 line-clamp-2 text-[10px] text-[var(--cv-text)]">
+                              {sc.purpose || sc.visual}
+                            </div>
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
 
@@ -1372,7 +1447,7 @@ export function MotionStudio({
             </div>
           )}
 
-          {/* 3. Conversational Iterative Refine */}
+          {/* 3. Conversational Iterative Refine + Version History Rollback */}
           <div className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold text-[var(--cv-text)]">
@@ -1384,6 +1459,50 @@ export function MotionStudio({
                 </span>
               )}
             </div>
+            {versionHistory.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="text-[9px] text-[var(--cv-text-muted)]">
+                  {t('motion.versionHistory')}:
+                </span>
+                {versionHistory.map((item) => {
+                  const isCurrent = aiVersion === item.version
+                  return (
+                    <button
+                      key={item.version}
+                      type="button"
+                      onClick={() => {
+                        setAiHtml(item.html)
+                        setAiSpec(item.spec)
+                        setAiVersion(item.version)
+                        setAiModelUsed(item.model)
+                      }}
+                      className={`rounded-md border px-1.5 py-0.5 font-mono text-[9px] transition ${
+                        isCurrent
+                          ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] font-semibold text-[var(--cv-accent-text)]'
+                          : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            {targetScene && (
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] text-[var(--cv-accent-text)]">
+                <span>
+                  {t('motion.targetScenePrefix')} {targetScene.id} (
+                  {targetScene.start.toFixed(1)}s–{targetScene.end.toFixed(1)}s)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTargetScene(null)}
+                  className="hover:opacity-75"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
             <div className="flex items-center gap-1.5">
               <input
                 type="text"
@@ -1539,13 +1658,13 @@ export function MotionStudio({
           )}
         </div>
 
-        {/* Sticky Bottom CTA */}
-        <div className="shrink-0 border-t border-[var(--cv-border)] p-3">
+        {/* Sticky Bottom CTA + Cancel */}
+        <div className="flex shrink-0 items-center gap-1.5 border-t border-[var(--cv-border)] p-3">
           <button
             type="button"
             disabled={generating}
             onClick={() => void handleGenerate()}
-            className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--cv-accent)] text-xs font-semibold text-[var(--cv-accent-fg)] shadow-sm transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
+            className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--cv-accent)] text-xs font-semibold text-[var(--cv-accent-fg)] shadow-sm transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
           >
             {generating ? (
               <>
@@ -1561,6 +1680,15 @@ export function MotionStudio({
               </>
             )}
           </button>
+          {generating && (
+            <button
+              type="button"
+              onClick={() => genAbortRef.current?.abort()}
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-3 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-rose-500/50 hover:text-rose-500"
+            >
+              {t('motion.cancelGenerate')}
+            </button>
+          )}
         </div>
       </aside>
 
@@ -1583,6 +1711,8 @@ export function MotionStudio({
         onSelectAudioId={setSelectedAudioId}
         exporting={exporting}
         exportProgress={exportProgress}
+        exportProfile={exportProfile}
+        onChangeExportProfile={setExportProfile}
         exportedResult={exportedResult}
         exportError={exportErr}
         critiquing={critiquing}
@@ -1672,9 +1802,20 @@ export function MotionStudio({
                 : ''
 
             if (appliedRepair && !rolledBack && bestHtml !== activeHtml) {
+              const nextVer = aiVersion + 1
               setAiHtml(bestHtml)
-              setAiVersion((v) => v + 1)
+              setAiVersion(nextVer)
               setAiModelUsed(bestAudit.model || aiModelUsed)
+              setVersionHistory((prev) => [
+                ...prev,
+                {
+                  version: nextVer,
+                  label: `v${nextVer} · audit`,
+                  html: bestHtml,
+                  spec: aiSpec,
+                  model: bestAudit.model || aiModelUsed,
+                },
+              ])
               setCritiqueBanner({
                 status: bestAudit.passed ? 'repaired' : 'needs_review',
                 message: `${bestAudit.passed ? t('motion.vlmFixed') : t('motion.vlmNeedsReview')}${scoreBadge}: ${bestAudit.summary}`,
@@ -1721,6 +1862,7 @@ export function MotionStudio({
             aspectRatio: scene.aspectRatio,
             title: scene.title,
             audioAssetId: selectedAudioId || undefined,
+            profile: exportProfile,
             onProgress: (pct) => setExportProgress(pct),
           })
             .then((res) => {

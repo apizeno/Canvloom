@@ -6,10 +6,33 @@ import {
 } from '../../api/client'
 import type { MotionAspectRatio } from './motionPresets'
 
-function resolveExportSize(ratio: MotionAspectRatio): {
+export type MotionExportProfile = '540p24' | '1080p30'
+
+function resolveExportSize(
+  ratio: MotionAspectRatio,
+  profile: MotionExportProfile = '540p24',
+): {
   width: number
   height: number
 } {
+  if (profile === '1080p30') {
+    switch (ratio) {
+      case '9:16':
+        return { width: 1080, height: 1920 }
+      case '1:1':
+        return { width: 1080, height: 1080 }
+      case '4:3':
+        return { width: 1440, height: 1080 }
+      case '3:4':
+        return { width: 1080, height: 1440 }
+      case '21:9':
+        return { width: 2560, height: 1080 }
+      case '2:3':
+        return { width: 1080, height: 1620 }
+      default:
+        return { width: 1920, height: 1080 }
+    }
+  }
   switch (ratio) {
     case '9:16':
       return { width: 540, height: 960 }
@@ -210,11 +233,13 @@ export async function exportMotionVideo(opts: {
   aspectRatio: MotionAspectRatio
   title: string
   audioAssetId?: string
+  profile?: MotionExportProfile
   onProgress?: (pct: number, stage: 'capture' | 'encode') => void
 }): Promise<MotionExportOutcome> {
-  const { width, height } = resolveExportSize(opts.aspectRatio)
+  const profile: MotionExportProfile = opts.profile ?? '540p24'
+  const { width, height } = resolveExportSize(opts.aspectRatio, profile)
   const capDuration = Math.min(opts.durationSec, 30)
-  const fps = capDuration <= 10 ? 24 : 15
+  const fps = profile === '1080p30' ? 30 : capDuration <= 10 ? 24 : 15
   const totalFrames = Math.max(2, Math.round(capDuration * fps))
 
   const session = await openIsolatedSandbox(opts.html, width, height)
