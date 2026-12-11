@@ -1,0 +1,302 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
+	"github.com/apizeno/Canvloom/internal/motion/skills"
+	"github.com/apizeno/Canvloom/internal/motion/spec"
+	"github.com/apizeno/Canvloom/internal/protocol"
+)
+
+// TextInvoker abstracts the multi-protocol LLM call so the orchestrator stays provider-agnostic and testable.
+type TextInvoker func(ctx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error)
+
+// GenerateInput captures a user's motion creation request.
+type GenerateInput struct {
+	Prompt      string
+	StylePreset string
+	AspectRatio string
+	DurationSec int
+	LogoURL     string
+	Language    string
+	Mode        string // fast | standard | pro
+	ModelID     string
+}
+
+// StageTrace records latency and status of each orchestration stage for observability.
+type StageTrace struct {
+	Stage      string   `json:"stage"`
+	DurationMs int64    `json:"durationMs"`
+	SkillRefs  []string `json:"skillRefs,omitempty"`
+	Status     string   `json:"status"`
+}
+
+// GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
+type GenerateOutput struct {
+	HTML         string           `json:"html"`
+	Spec         *spec.MotionSpec `json:"spec,omitempty"`
+	SkillRefs    []string         `json:"skillRefs"`
+	Stages       []StageTrace     `json:"stages"`
+	Mode         string           `json:"mode"`
+	DurationSec  int              `json:"durationSec"`
+	AspectRatio  string           `json:"aspectRatio"`
+	PromptTokens int              `json:"-"`
+	CompTokens   int              `json:"-"`
+	TotalTokens  int              `json:"-"`
+	FinishReason string           `json:"finishReason,omitempty"`
+}
+
+// Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, and deterministic compilation.
+type Orchestrator struct {
+	skills *skills.Registry
+}
+
+func NewOrchestrator(skillReg *skills.Registry) *Orchestrator {
+	if skillReg == nil {
+		skillReg = skills.NewBuiltinRegistry()
+	}
+	return &Orchestrator{skills: skillReg}
+}
+
+func (o *Orchestrator) Skills() *skills.Registry {
+	return o.skills
+}
+
+// Generate runs the requested execution tier (`fast` = 1 pass, `standard`/`pro` = Planning MotionSpec -> Implementing HTML).
+func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke TextInvoker) (*GenerateOutput, error) {
+	mode := normalizeMode(in.Mode)
+	lang := "zh"
+	if strings.EqualFold(strings.TrimSpace(in.Language), "en") {
+		lang = "en"
+	}
+	ratio := strings.TrimSpace(in.AspectRatio)
+	if ratio == "" {
+		ratio = "16:9"
+	}
+	dur := in.DurationSec
+	if dur < 3 {
+		dur = 8
+	}
+	if dur > 360 {
+		dur = 360
+	}
+
+	out := &GenerateOutput{
+		Mode:        mode,
+		DurationSec: dur,
+		AspectRatio: ratio,
+		SkillRefs:   make([]string, 0),
+		Stages:      make([]StageTrace, 0, 2),
+	}
+
+	var motionSpec *spec.MotionSpec
+
+	// Stage 1: Planning (standard & pro tiers produce a validated MotionSpec storyboard first)
+	if mode != "fast" {
+		planStart := time.Now()
+		planSkills := o.skills.SelectForStage("planning")
+		planSkillCtx, planIDs := skills.RenderContext(planSkills)
+		out.SkillRefs = appendUnique(out.SkillRefs, planIDs...)
+
+		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx)
+		planUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
+
+		planRes, err := invoke(ctx, protocol.ChatRequest{
+			Model: in.ModelID,
+			Messages: []protocol.ChatMessage{
+				{Role: "system", Content: planSys},
+				{Role: "user", Content: planUser},
+			},
+		})
+		if err != nil {
+			out.Stages = append(out.Stages, StageTrace{
+				Stage: "planning", DurationMs: time.Since(planStart).Milliseconds(),
+				SkillRefs: planIDs, Status: "failed",
+			})
+			return nil, fmt.Errorf("motion planning stage failed: %w", err)
+		}
+		accumulateUsage(out, planRes.Usage)
+
+		parsed, parseErr := spec.ParseSpecJSON(planRes.Text, dur, ratio)
+		if parseErr != nil {
+			// Graceful fallback: record planning warning and continue directly to implementation
+			out.Stages = append(out.Stages, StageTrace{
+				Stage: "planning", DurationMs: time.Since(planStart).Milliseconds(),
+				SkillRefs: planIDs, Status: "fallback",
+			})
+		} else {
+			parsed.SkillRefs = planIDs
+			motionSpec = parsed
+			out.Spec = parsed
+			out.Stages = append(out.Stages, StageTrace{
+				Stage: "planning", DurationMs: time.Since(planStart).Milliseconds(),
+				SkillRefs: planIDs, Status: "succeeded",
+			})
+		}
+	}
+
+	// Stage 2: Implementing (compile MotionSpec + skills + CanvloomPrimitives into deterministic GSAP 3 HTML)
+	implStart := time.Now()
+	implSkills := o.skills.SelectForStage("implementing")
+	if mode == "fast" {
+		implSkills = o.skills.List()
+	}
+	implSkillCtx, implIDs := skills.RenderContext(implSkills)
+	out.SkillRefs = appendUnique(out.SkillRefs, implIDs...)
+
+	implSys := buildImplementingSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx)
+	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
+
+	implRes, err := invoke(ctx, protocol.ChatRequest{
+		Model: in.ModelID,
+		Messages: []protocol.ChatMessage{
+			{Role: "system", Content: implSys},
+			{Role: "user", Content: implUser},
+		},
+	})
+	if err != nil {
+		out.Stages = append(out.Stages, StageTrace{
+			Stage: "implementing", DurationMs: time.Since(implStart).Milliseconds(),
+			SkillRefs: implIDs, Status: "failed",
+		})
+		return nil, fmt.Errorf("motion implementation stage failed: %w", err)
+	}
+	accumulateUsage(out, implRes.Usage)
+	out.FinishReason = implRes.FinishReason
+
+	html := motionruntime.SanitizeAndWrapHTML(implRes.Text)
+	if html == "" {
+		return nil, fmt.Errorf("model returned empty motion HTML")
+	}
+	out.HTML = html
+	out.Stages = append(out.Stages, StageTrace{
+		Stage: "implementing", DurationMs: time.Since(implStart).Milliseconds(),
+		SkillRefs: implIDs, Status: "succeeded",
+	})
+	return out, nil
+}
+
+func normalizeMode(m string) string {
+	switch strings.ToLower(strings.TrimSpace(m)) {
+	case "fast":
+		return "fast"
+	case "pro":
+		return "pro"
+	default:
+		return "standard"
+	}
+}
+
+func accumulateUsage(out *GenerateOutput, u *protocol.Usage) {
+	if u == nil {
+		return
+	}
+	out.PromptTokens += u.PromptTokens
+	out.CompTokens += u.CompletionTokens
+	out.TotalTokens += u.TotalTokens
+}
+
+func appendUnique(dst []string, items ...string) []string {
+	seen := make(map[string]bool, len(dst))
+	for _, s := range dst {
+		seen[s] = true
+	}
+	for _, item := range items {
+		if !seen[item] {
+			seen[item] = true
+			dst = append(dst, item)
+		}
+	}
+	return dst
+}
+
+func buildPlanningSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext string) string {
+	w, h := spec.DimensionsForRatio(aspectRatio)
+	langRule := "Write title, intent, artDirection, and scene descriptions in Simplified Chinese."
+	if lang == "en" {
+		langRule = "Write title, intent, artDirection, and scene descriptions in concise English."
+	}
+	styleNote := ""
+	if strings.TrimSpace(stylePreset) != "" {
+		styleNote = fmt.Sprintf("\n- Optional style direction hint: %s (adapt thoughtfully; user intent takes precedence).", stylePreset)
+	}
+	logoNote := ""
+	if strings.TrimSpace(logoURL) != "" {
+		logoNote = fmt.Sprintf("\n- User provided a brand Logo asset at %q; plan a clean reveal moment for it.", logoURL)
+	}
+
+	return fmt.Sprintf(`You are the Canvloom Motion Creative Director (Stage 1: Planning).
+%s
+Canvas: %dx%d (%s), 60fps, total duration: %d seconds.%s%s
+%s
+
+Output ONLY valid JSON matching MotionSpec v1.0 (no markdown prose outside JSON):
+{
+  "schemaVersion": "1.0",
+  "title": "concise project title",
+  "intent": {"type": "brand-intro|product-explainer|kinetic-type|data-story|narrative", "objective": "core communication goal", "audience": "target viewer"},
+  "canvas": {"width": %d, "height": %d, "fps": 60, "duration": %d},
+  "seed": 2026,
+  "artDirection": {
+    "concept": "distinctive visual metaphor (avoid generic web-app card clichés)",
+    "palette": ["#hexBg", "#hexPrimary", "#hexAccent"],
+    "typography": "font scale & hierarchy plan",
+    "composition": "spatial framing & safe-margin plan",
+    "motionLanguage": "easing, stagger, and transition rhythm"
+  },
+  "scenes": [
+    {"id": "s01", "start": 0, "end": 2.5, "purpose": "hook", "visual": "concrete visual state & motion", "camera": "dolly-in", "engine": "gsap-svg", "primitives": ["maskReveal"], "transition": "continuous"}
+  ],
+  "qualityRequirements": ["readable copy", "zero clipping", "clear focal hierarchy"]
+}`, langRule, w, h, aspectRatio, durationSec, styleNote, logoNote, skillContext, w, h, durationSec)
+}
+
+func buildImplementingSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext string) string {
+	langRule := "Write all on-screen copy, labels, and typography in crisp Simplified Chinese."
+	if lang == "en" {
+		langRule = "Write all on-screen copy, labels, and typography in crisp English."
+	}
+	styleNote := ""
+	if strings.TrimSpace(stylePreset) != "" {
+		styleNote = fmt.Sprintf("\n- Style reference: %s (tailor visuals to the MotionSpec rather than generic templates).", stylePreset)
+	}
+	logoNote := ""
+	if strings.TrimSpace(logoURL) != "" {
+		logoNote = fmt.Sprintf("\n- Embed the user's Logo via <img src=%q style=\"object-fit:contain\" />.", logoURL)
+	}
+
+	return fmt.Sprintf(`You are the Canvloom Motion Engineer (Stage 2: Deterministic GSAP 3 Implementation).
+Output ONLY a single complete, self-contained HTML5 document starting with <!doctype html> and ending with </html>.
+%s
+Canvas aspect ratio: %s | Total duration: %d seconds.%s%s
+%s
+
+Verified Local Runtime & Primitives Available (already loaded via local scripts):
+- GSAP 3 global: gsap
+- Trusted Runtime: window.CanvloomMotion.registerTimeline(tl, %d) and window.CanvloomMotion.createRng(seed)
+- Verified Primitives: window.CanvloomPrimitives.{splitTextReveal, maskReveal, drawSvgPath, countUp, cameraPush, explodeLayers, lightSweep, staggerCards}
+
+Mandatory Script Structure:
+<script>
+  (function () {
+    const DURATION = %d;
+    const tl = gsap.timeline({ paused: true });
+    // Build all scenes at exact timestamps on tl using GSAP + SVG/Canvas + CanvloomPrimitives
+    window.CanvloomMotion.registerTimeline(tl, DURATION);
+  })();
+</script>`, langRule, aspectRatio, durationSec, styleNote, logoNote, skillContext, durationSec, durationSec)
+}
+
+func buildImplementingUserPrompt(brief string, sp *spec.MotionSpec) string {
+	if sp == nil {
+		return fmt.Sprintf("Motion Brief: %s", strings.TrimSpace(brief))
+	}
+	specBytes, _ := json.MarshalIndent(sp, "", "  ")
+	return fmt.Sprintf("Original Brief: %s\n\nApproved MotionSpec Storyboard (follow scenes, palette, typography, and timestamps closely):\n```json\n%s\n```",
+		strings.TrimSpace(brief), string(specBytes))
+}

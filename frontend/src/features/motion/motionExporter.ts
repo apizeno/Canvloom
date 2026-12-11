@@ -50,6 +50,10 @@ function prepareIsolatedHtml(html: string): string {
       /(["'])\/motion\/canvloom-runtime\.js\1/g,
       `$1${origin}/motion/canvloom-runtime.js$1`,
     )
+    .replace(
+      /(["'])\/motion\/canvloom-primitives\.js\1/g,
+      `$1${origin}/motion/canvloom-primitives.js$1`,
+    )
     .replace(/(["'])\/api\/v1\/assets\//g, `$1${origin}/api/v1/assets/`)
     .replace(/(["'])\/showcase\//g, `$1${origin}/showcase/`)
   if (!out.includes('canvloom-runtime.js')) {

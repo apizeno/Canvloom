@@ -10,8 +10,9 @@ import (
 const StrictCSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'"
 
 const (
-	LocalGSAPPath    = "/motion/gsap.min.js"
-	LocalRuntimePath = "/motion/canvloom-runtime.js"
+	LocalGSAPPath       = "/motion/gsap.min.js"
+	LocalRuntimePath    = "/motion/canvloom-runtime.js"
+	LocalPrimitivesPath = "/motion/canvloom-primitives.js"
 )
 
 var (
@@ -50,13 +51,16 @@ func SanitizeAndWrapHTML(raw string) string {
 	// 3. Remove any model-supplied CSP meta tag so our strict policy is authoritative.
 	s = existingCSPRe.ReplaceAllString(s, "")
 
-	// 4. Inject strict CSP + trusted runtime bridge right after <head>.
+	// 4. Inject strict CSP + trusted runtime & primitives bridge right after <head>.
 	inject := "\n<meta http-equiv=\"Content-Security-Policy\" content=\"" + StrictCSP + "\" />"
+	if !strings.Contains(s, LocalGSAPPath) {
+		inject += "\n<script src=\"" + LocalGSAPPath + "\"></script>"
+	}
 	if !strings.Contains(s, LocalRuntimePath) {
 		inject += "\n<script src=\"" + LocalRuntimePath + "\"></script>"
 	}
-	if !strings.Contains(s, LocalGSAPPath) {
-		inject += "\n<script src=\"" + LocalGSAPPath + "\"></script>"
+	if !strings.Contains(s, LocalPrimitivesPath) {
+		inject += "\n<script src=\"" + LocalPrimitivesPath + "\"></script>"
 	}
 
 	if loc := headOpenRe.FindStringIndex(s); loc != nil {
