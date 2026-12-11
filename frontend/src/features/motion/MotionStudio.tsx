@@ -160,7 +160,7 @@ export function MotionStudio() {
         <div className="mb-6 text-center">
           <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-3 py-0.5 text-[11px] font-semibold text-[var(--cv-accent-text)]">
             <Sparkles className="h-3 w-3" />
-            <span>Motion Studio · Beta · GSAP 60fps</span>
+            <span>Canvloom Motion · Beta · GSAP 60fps</span>
           </div>
           <h1 className="cv-hero-title text-2xl font-bold tracking-tight sm:text-4xl">
             {t('motion.heroTitle')}
