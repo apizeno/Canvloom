@@ -90,6 +90,7 @@ interface StudioTurn {
   images?: { id?: string; url: string }[]
   taskId?: string
   error?: string
+  missingModelModality?: 'image' | 'video'
   voice?: string
   refAssets?: AssetItem[]
 }
@@ -101,6 +102,7 @@ interface QuickStudioProps {
   models: RegisteredModel[]
   tasks: TaskItem[]
   onOpenProviders: () => void
+  onOpenModels: () => void
   onOpenAgent: (initialGoal: string, refAsset: AssetItem | null) => void
   onBuildPlanOnCanvas: (
     plan: AgentWorkflowPlan,
@@ -153,6 +155,7 @@ export function QuickStudio({
   models,
   tasks,
   onOpenProviders,
+  onOpenModels,
   onBuildPlanOnCanvas,
   onSwitchProjectAndOpenCanvas,
   onGoCanvas,
@@ -185,8 +188,12 @@ export function QuickStudio({
   // Agent Mode Preferences & Skills state
   const [agentPrefsAuto, setAgentPrefsAuto] = useState(true)
   const [agentPrefsTab, setAgentPrefsTab] = useState<'image' | 'video'>('image')
+  const [agentImageRegId, setAgentImageRegId] = useState('')
+  const [agentVideoRegId, setAgentVideoRegId] = useState('')
   const [agentImageModel, setAgentImageModel] = useState('')
   const [agentVideoModel, setAgentVideoModel] = useState('')
+  const [agentImageProviderId, setAgentImageProviderId] = useState('')
+  const [agentVideoProviderId, setAgentVideoProviderId] = useState('')
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null)
   const [skillSearch, setSkillSearch] = useState('')
   const [customSkills, setCustomSkills] = useState<AgentSkill[]>(() => loadCustomSkills())
@@ -237,6 +244,85 @@ export function QuickStudio({
   const modalityModels = models
     .filter((m) => m.enabled && m.modality === (modality === 'agent' ? 'text' : modality))
     .sort((a, b) => a.priority - b.priority)
+
+  const imageRegisteredModels = models
+    .filter((m) => m.enabled && m.modality === 'image')
+    .sort((a, b) => a.priority - b.priority)
+
+  const videoRegisteredModels = models
+    .filter((m) => m.enabled && m.modality === 'video')
+    .sort((a, b) => a.priority - b.priority)
+
+  const resolveAgentExecTarget = (targetModality: 'image' | 'video') => {
+    const regList =
+      targetModality === 'image' ? imageRegisteredModels : videoRegisteredModels
+    const selectedRegId =
+      targetModality === 'image' ? agentImageRegId : agentVideoRegId
+    const customModel = (
+      targetModality === 'image' ? agentImageModel : agentVideoModel
+    ).trim()
+    const customProvId =
+      targetModality === 'image' ? agentImageProviderId : agentVideoProviderId
+
+    if (!agentPrefsAuto) {
+      if (selectedRegId) {
+        const reg = regList.find((m) => m.id === selectedRegId)
+        if (reg) {
+          return {
+            routeMode: 'manual' as RouteMode,
+            providerId: reg.providerId,
+            channelId: reg.channelId,
+            model: reg.providerModelId,
+            displayLabel: reg.displayName || reg.providerModelId,
+            isConfigured: true,
+          }
+        }
+      }
+      if (customModel) {
+        const protoSet =
+          targetModality === 'image'
+            ? ['openai.images.generate', 'fal.queue']
+            : ['openai.videos', 'fal.queue']
+        const chosenProvider =
+          enabledProviders.find((p) => p.id === customProvId) ??
+          enabledProviders.find((p) =>
+            p.channels.some((ch) => protoSet.includes(ch.protocolType) && ch.enabled),
+          ) ??
+          activeProvider
+        const chosenChannel = chosenProvider?.channels.find(
+          (ch) => protoSet.includes(ch.protocolType) && ch.enabled,
+        )
+        return {
+          routeMode: 'manual' as RouteMode,
+          providerId: chosenProvider?.id,
+          channelId: chosenChannel?.id,
+          model: customModel,
+          displayLabel: customModel,
+          isConfigured: Boolean(chosenProvider),
+        }
+      }
+    }
+
+    if (regList.length > 0) {
+      return {
+        routeMode: 'auto' as RouteMode,
+        providerId: undefined,
+        channelId: undefined,
+        model: '',
+        displayLabel: `AUTO · ${regList[0].displayName || regList[0].providerModelId}`,
+        isConfigured: true,
+      }
+    }
+
+    return {
+      routeMode: 'auto' as RouteMode,
+      providerId: undefined,
+      channelId: undefined,
+      model: '',
+      displayLabel: '',
+      isConfigured: false,
+    }
+  }
 
   const toggleAskFirst = () => {
     setAskFirst((prev) => {
@@ -547,9 +633,21 @@ export function QuickStudio({
         })
         return
       }
-      const channel = activeProvider?.channels.find(
-        (ch) => (ch.protocolType === 'openai.videos' || ch.protocolType === 'fal.queue') && ch.enabled,
-      )
+      const execTarget = resolveAgentExecTarget('video')
+      if (!execTarget.isConfigured) {
+        appendTurn({
+          id,
+          modality: 'video',
+          prompt: trimmed,
+          skillName: skillLabel,
+          model: '',
+          status: 'error',
+          error: t('studio.agentMissingVideoModel'),
+          missingModelModality: 'video',
+          refAssets: snapshotRefs,
+        })
+        return
+      }
       const imgIds = snapshotRefs.filter((a) => a.mimeType.startsWith('image/')).map((a) => a.id)
       appendTurn({
         id,
@@ -557,8 +655,8 @@ export function QuickStudio({
         prompt: trimmed,
         skillName: skillLabel,
         agentNote: t('studio.agentThinkingNote'),
-        model: agentVideoModel.trim() || modelId.trim(),
-        providerId: activeProvider?.id,
+        model: execTarget.displayLabel,
+        providerId: execTarget.providerId,
         status: 'polling',
         progress: 5,
         refAssets: snapshotRefs,
@@ -567,10 +665,10 @@ export function QuickStudio({
         const task = await submitVideoNodeApi({
           projectId: activeProjectId,
           nodeId: id,
-          routeMode: agentPrefsAuto ? 'auto' : routeMode,
-          providerId: activeProvider?.id,
-          channelId: channel?.id,
-          model: agentVideoModel.trim() || modelId.trim(),
+          routeMode: execTarget.routeMode,
+          providerId: execTarget.providerId,
+          channelId: execTarget.channelId,
+          model: execTarget.model,
           prompt: enhancedPrompt,
           aspectRatio: aspectRatio || undefined,
           durationSec: videoDuration,
@@ -610,9 +708,21 @@ export function QuickStudio({
       return
     }
 
-    const channel = activeProvider?.channels.find(
-      (ch) => (ch.protocolType === 'openai.images.generate' || ch.protocolType === 'fal.queue') && ch.enabled,
-    )
+    const execTarget = resolveAgentExecTarget('image')
+    if (!execTarget.isConfigured) {
+      appendTurn({
+        id,
+        modality: 'image',
+        prompt: trimmed,
+        skillName: skillLabel,
+        model: '',
+        status: 'error',
+        error: t('studio.agentMissingImageModel'),
+        missingModelModality: 'image',
+        refAssets: snapshotRefs,
+      })
+      return
+    }
     const matchedSize = ASPECT_RATIOS.find((r) => r.value === aspectRatio)?.sizeForImage ?? ''
     appendTurn({
       id,
@@ -620,8 +730,8 @@ export function QuickStudio({
       prompt: trimmed,
       skillName: skillLabel,
       agentNote: t('studio.agentThinkingNote'),
-      model: agentImageModel.trim() || modelId.trim(),
-      providerId: activeProvider?.id,
+      model: execTarget.displayLabel,
+      providerId: execTarget.providerId,
       status: 'running',
       refAssets: snapshotRefs,
     })
@@ -629,10 +739,10 @@ export function QuickStudio({
       const res = await runImageNodeApi({
         projectId: activeProjectId,
         nodeId: id,
-        routeMode: agentPrefsAuto ? 'auto' : routeMode,
-        providerId: activeProvider?.id,
-        channelId: channel?.id,
-        model: agentImageModel.trim() || modelId.trim(),
+        routeMode: execTarget.routeMode,
+        providerId: execTarget.providerId,
+        channelId: execTarget.channelId,
+        model: execTarget.model,
         prompt: enhancedPrompt,
         size: matchedSize || undefined,
         count,
@@ -1292,9 +1402,33 @@ export function QuickStudio({
                   </div>
 
                   {turn.status === 'error' ? (
-                    <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
-                      {turn.error}
-                    </p>
+                    <div className="space-y-2 rounded-xl bg-rose-500/10 px-3 py-2.5 text-xs text-rose-500">
+                      <p>{turn.error}</p>
+                      {turn.missingModelModality && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAgentPrefsTab(turn.missingModelModality!)
+                              setAgentPrefsAuto(false)
+                              setOpenPopover('agentPrefs')
+                            }}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/30 bg-[var(--cv-card)] px-2.5 text-[11px] font-medium text-[var(--cv-text)] hover:bg-[var(--cv-hover)]"
+                          >
+                            <SlidersHorizontal className="h-3 w-3 text-[var(--cv-accent)]" />
+                            <span>{t('studio.agentOpenPrefs')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={onOpenModels}
+                            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]"
+                          >
+                            <Cpu className="h-3 w-3" />
+                            <span>{t('studio.agentOpenRouting')}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   ) : turn.modality === 'plan' ? (
                     turn.plan ? (
                       <div className="space-y-2.5 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-well)] p-3.5">
@@ -1727,20 +1861,161 @@ export function QuickStudio({
                           })}
                         </div>
 
-                        <div className="mt-3 text-[11px] font-medium text-[var(--cv-text-muted)]">
-                          {t('studio.agentPrefsOther')}
+                        <div className="mt-3 flex items-center justify-between">
+                          <span className="text-[11px] font-medium text-[var(--cv-text-muted)]">
+                            {agentPrefsTab === 'image'
+                              ? t('studio.agentImageExecModel')
+                              : t('studio.agentVideoExecModel')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenPopover(null)
+                              onOpenModels()
+                            }}
+                            className="text-[10px] font-medium text-[var(--cv-accent-text)] hover:underline"
+                          >
+                            {t('nav.models')}
+                          </button>
                         </div>
-                        <input
-                          type="text"
-                          value={agentPrefsTab === 'image' ? agentImageModel : agentVideoModel}
-                          onChange={(e) =>
+
+                        {(() => {
+                          const regList =
                             agentPrefsTab === 'image'
-                              ? setAgentImageModel(e.target.value)
-                              : setAgentVideoModel(e.target.value)
-                          }
-                          placeholder={t('inspector.modelPlaceholder')}
-                          className="mt-1.5 h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-                        />
+                              ? imageRegisteredModels
+                              : videoRegisteredModels
+                          const selectedRegId =
+                            agentPrefsTab === 'image' ? agentImageRegId : agentVideoRegId
+                          const customModelVal =
+                            agentPrefsTab === 'image' ? agentImageModel : agentVideoModel
+                          const customProvVal =
+                            agentPrefsTab === 'image'
+                              ? agentImageProviderId
+                              : agentVideoProviderId
+                          const isAutoActive =
+                            agentPrefsAuto || (!selectedRegId && !customModelVal.trim())
+
+                          return (
+                            <div className="mt-1.5 space-y-1.5">
+                              <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setAgentPrefsAuto(true)
+                                    if (agentPrefsTab === 'image') {
+                                      setAgentImageRegId('')
+                                      setAgentImageModel('')
+                                    } else {
+                                      setAgentVideoRegId('')
+                                      setAgentVideoModel('')
+                                    }
+                                  }}
+                                  className={`flex w-full items-center justify-between rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                    isAutoActive
+                                      ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                      : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-medium">
+                                      {t('studio.agentAutoRoute')}
+                                    </div>
+                                    <div className="truncate font-mono text-[10px] opacity-75">
+                                      {regList.length > 0
+                                        ? `${regList[0].displayName || regList[0].providerModelId} (P${regList[0].priority})`
+                                        : t('studio.agentAutoRouteEmpty')}
+                                    </div>
+                                  </div>
+                                  {isAutoActive && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                </button>
+
+                                {regList.map((m) => {
+                                  const selected = !agentPrefsAuto && selectedRegId === m.id
+                                  return (
+                                    <button
+                                      key={m.id}
+                                      type="button"
+                                      onClick={() => {
+                                        setAgentPrefsAuto(false)
+                                        if (agentPrefsTab === 'image') {
+                                          setAgentImageRegId(m.id)
+                                          setAgentImageModel('')
+                                        } else {
+                                          setAgentVideoRegId(m.id)
+                                          setAgentVideoModel('')
+                                        }
+                                      }}
+                                      className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                        selected
+                                          ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                          : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                                      }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="truncate font-mono text-[11px]">
+                                          {m.displayName || m.providerModelId}
+                                        </div>
+                                        <div className="truncate text-[10px] text-[var(--cv-text-muted)]">
+                                          {m.providerName || m.providerModelId} · P{m.priority}
+                                        </div>
+                                      </div>
+                                      {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+
+                              <input
+                                type="text"
+                                value={customModelVal}
+                                onChange={(e) => {
+                                  const val = e.target.value
+                                  if (val.trim()) setAgentPrefsAuto(false)
+                                  if (agentPrefsTab === 'image') {
+                                    setAgentImageModel(val)
+                                    if (val.trim()) setAgentImageRegId('')
+                                  } else {
+                                    setAgentVideoModel(val)
+                                    if (val.trim()) setAgentVideoRegId('')
+                                  }
+                                }}
+                                placeholder={
+                                  agentPrefsTab === 'image'
+                                    ? t('studio.agentCustomModelPlaceholderImage')
+                                    : t('studio.agentCustomModelPlaceholderVideo')
+                                }
+                                className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-[11px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                              />
+
+                              {customModelVal.trim() && enabledProviders.length > 0 && (
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                  {enabledProviders.map((p) => {
+                                    const active =
+                                      (customProvVal || activeProvider?.id) === p.id
+                                    return (
+                                      <button
+                                        key={p.id}
+                                        type="button"
+                                        onClick={() =>
+                                          agentPrefsTab === 'image'
+                                            ? setAgentImageProviderId(p.id)
+                                            : setAgentVideoProviderId(p.id)
+                                        }
+                                        className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
+                                          active
+                                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)]'
+                                        }`}
+                                      >
+                                        {p.name}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })()}
                       </div>
                     )}
                   </div>
@@ -1917,7 +2192,9 @@ export function QuickStudio({
                     <div className="absolute bottom-full left-0 z-40 mb-2 w-72 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 shadow-2xl">
                       <div className="mb-2 flex items-center justify-between">
                         <span className="text-[11px] font-semibold text-[var(--cv-text)]">
-                          {t('studio.modelMenuTitle')}
+                          {modality === 'agent'
+                            ? t('studio.agentBrainMenuTitle')
+                            : t('studio.modelMenuTitle')}
                         </span>
                         <button
                           type="button"

@@ -721,6 +721,7 @@ export default function App() {
           models={models}
           tasks={tasks}
           onOpenProviders={() => setProvidersOpen(true)}
+          onOpenModels={() => setModelsOpen(true)}
           onOpenAgent={(initialGoal, refAsset) =>
             setAgentModal({ open: true, initialGoal, refAsset })
           }
