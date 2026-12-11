@@ -230,7 +230,7 @@ export function QuickStudio({
 
   const [openPopover, setOpenPopover] = useState<PopoverKey>(null)
   const [feed, setFeed] = useState<StudioTurn[]>([])
-  const [galleryTab, setGalleryTab] = useState<'creations' | 'canvases'>('creations')
+  const [galleryTab, setGalleryTab] = useState<'examples' | 'creations' | 'canvases'>('examples')
   const [directorModal, setDirectorModal] = useState<{
     open: boolean
     tab: 'clarify' | 'refine'
@@ -1224,6 +1224,66 @@ export function QuickStudio({
           : 'Playful contemporary graphic design poster featuring translucent pastel glass spheres, floating botanical citrus slices, and bold modernist geometric color blocks on warm cream studio backdrop, crisp studio shadows, Behance featured art direction',
       modality: 'image' as StudioModality,
     },
+    {
+      id: 'cyber-mech',
+      image: '/showcase/cyber-mech.jpg',
+      badge: 'gpt-image-2',
+      title: locale === 'zh' ? '赛博机甲科幻光影' : 'Cyberpunk Ceramic Mecha',
+      summary:
+        locale === 'zh'
+          ? '白色陶瓷与哑光钛金机甲矗立雨夜霓虹东京巷弄，宽银幕电影质感'
+          : 'White ceramic & matte titanium mecha in a rain-slicked neon Tokyo alley',
+      prompt:
+        locale === 'zh'
+          ? '科幻电影概念艺术，流线型白色陶瓷与哑光钛金属机甲矗立在雨夜霓虹闪烁的东京小巷，青蓝与琥珀色体积光倒映在湿润地面，变形宽银幕电影帧超清细节'
+          : 'Cinematic sci-fi concept art of a sleek white ceramic and matte titanium mecha standing in a rain-slicked neon Tokyo alley at night, volumetric cyan and amber reflections, anamorphic film still, ultra detailed',
+      modality: 'image' as StudioModality,
+    },
+    {
+      id: 'ceramic-tea',
+      image: '/showcase/ceramic-tea.jpg',
+      badge: 'gpt-image-2',
+      title: locale === 'zh' ? '东方侘寂手工茶器' : 'Wabi-Sabi Tea Ceremony',
+      summary:
+        locale === 'zh'
+          ? '粗陶茶壶与手捏茶碗沐浴在障子纸晨光中，袅袅茶烟治愈静谧'
+          : 'Handmade stoneware teapot & matcha bowl in soft morning shoji sunlight',
+      prompt:
+        locale === 'zh'
+          ? '东方侘寂美学摄影，日本手工粗陶茶壶与抹茶碗摆放在陈年深胡桃木茶席上，清晨柔和阳光透过障子纸洒下，缕缕温热茶烟升起，Kinfolk 杂志级静物大片'
+          : 'Wabi-sabi Japanese handmade stoneware ceramic teapot and matcha bowl on an aged dark walnut table, gentle morning sunlight filtering through shoji screen, delicate steam rising, Kinfolk magazine editorial photography',
+      modality: 'image' as StudioModality,
+    },
+    {
+      id: 'aurora-cabin',
+      image: '/showcase/aurora-cabin.jpg',
+      badge: 'gpt-image-2',
+      title: locale === 'zh' ? '极光雪原玻璃木屋' : 'Aurora Glass Cabin',
+      summary:
+        locale === 'zh'
+          ? '北欧玻璃屋顶木屋深藏纯净雪夜，翠绿与紫罗兰极光漫天舞动'
+          : 'Scandinavian glass-roofed cabin in deep snow beneath emerald northern lights',
+      prompt:
+        locale === 'zh'
+          ? '国家地理级夜景摄影，温馨北欧全景玻璃屋顶木屋坐落在纯净厚雪林间，夜空中翠绿与紫罗兰色极光绚烂舞动，室内温暖金色壁炉火光透出，治愈震撼氛围'
+          : 'Cozy Scandinavian glass-roofed wooden cabin nestled in pristine deep snow under vivid emerald and violet aurora borealis northern lights, warm golden fireplace glow inside, National Geographic night photography',
+      modality: 'image' as StudioModality,
+    },
+    {
+      id: '3d-sneaker',
+      image: '/showcase/3d-sneaker.jpg',
+      badge: 'gpt-image-2',
+      title: locale === 'zh' ? '悬浮潮品 3D 渲染' : '3D Iridescent Sneaker Ad',
+      summary:
+        locale === 'zh'
+          ? '未来感虹彩半透明球鞋凌空悬浮，液态铬金属与玻璃水花环绕'
+          : 'Futuristic iridescent sneaker floating with liquid chrome & glass splashes',
+      prompt:
+        locale === 'zh'
+          ? '超精细 3D 商业广告级渲染，未来感半透明虹彩运动球鞋悬浮在半空中，周围环绕动感液态铬金属与糖果色玻璃水花，干净柔光棚拍渐变背景，Octane Render 质感'
+          : 'Hyper-detailed 3D studio commercial render of a futuristic translucent iridescent sneaker floating mid-air surrounded by dynamic liquid chrome and pastel glass splashes, clean studio lighting, Octane Render',
+      modality: 'image' as StudioModality,
+    },
   ]
 
   return (
@@ -1234,69 +1294,26 @@ export function QuickStudio({
           {feed.length === 0 ? (
             <>
               {/* Welcoming Hero */}
-              <div className="mb-7 pt-4 text-center">
+              <div className="mb-6 pt-3 text-center">
                 <h1 className="cv-hero-title text-3xl font-normal sm:text-4xl">
                   {t('studio.greeting')}
                 </h1>
               </div>
 
-              {/* 4 Real-Artwork Inspiration Showcase Cards */}
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                {inspirationCards.map((card) => (
-                  <div
-                    key={card.id}
-                    className="group flex flex-col overflow-hidden rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)] transition hover:-translate-y-0.5 hover:border-[var(--cv-accent)] hover:shadow-lg"
+              {/* Examples (Default) | Recent Creations | My Canvases Tabs */}
+              <div>
+                <div className="mb-4 flex items-center gap-5 border-b border-[var(--cv-border)] pb-2">
+                  <button
+                    type="button"
+                    onClick={() => setGalleryTab('examples')}
+                    className={`pb-1 text-xs font-semibold transition ${
+                      galleryTab === 'examples'
+                        ? 'border-b-2 border-[var(--cv-accent)] text-[var(--cv-text)]'
+                        : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                    }`}
                   >
-                    <div className="relative aspect-[4/3] overflow-hidden bg-[var(--cv-well)]">
-                      <img
-                        src={card.image}
-                        alt={card.title}
-                        onClick={() =>
-                          openLightbox({
-                            type: 'image',
-                            url: card.image,
-                            title: card.title,
-                            fileName: `${card.id}.jpg`,
-                          })
-                        }
-                        className="h-full w-full cursor-zoom-in object-cover transition duration-500 group-hover:scale-105"
-                      />
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
-                      <span className="absolute left-2.5 top-2.5 rounded-md bg-black/55 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white/90 backdrop-blur-sm">
-                        {card.badge}
-                      </span>
-                      <div className="absolute inset-x-2.5 bottom-2 flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-semibold text-white drop-shadow">
-                          {card.title}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModality(card.modality)
-                            setPrompt(card.prompt)
-                          }}
-                          className="shrink-0 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md transition hover:bg-[var(--cv-accent)] hover:text-[var(--cv-accent-fg)]"
-                        >
-                          {t('motion.tryPreset')}
-                        </button>
-                      </div>
-                    </div>
-                    <p
-                      onClick={() => {
-                        setModality(card.modality)
-                        setPrompt(card.prompt)
-                      }}
-                      className="cursor-pointer px-3 py-2.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--cv-text-secondary)] hover:text-[var(--cv-text)]"
-                    >
-                      {card.summary}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              {/* Recent Creations & My Canvases Tabs */}
-              <div className="mt-8">
-                <div className="mb-3 flex items-center gap-4 border-b border-[var(--cv-border)] pb-2">
+                    {t('studio.tabExamples')} ({inspirationCards.length})
+                  </button>
                   <button
                     type="button"
                     onClick={() => setGalleryTab('creations')}
@@ -1321,7 +1338,60 @@ export function QuickStudio({
                   </button>
                 </div>
 
-                {galleryTab === 'creations' ? (
+                {galleryTab === 'examples' ? (
+                  <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                    {inspirationCards.map((card) => (
+                      <div
+                        key={card.id}
+                        className="group flex flex-col overflow-hidden rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)] transition hover:-translate-y-0.5 hover:border-[var(--cv-accent)] hover:shadow-lg"
+                      >
+                        <div className="relative aspect-[4/3] overflow-hidden bg-[var(--cv-well)]">
+                          <img
+                            src={card.image}
+                            alt={card.title}
+                            onClick={() =>
+                              openLightbox({
+                                type: 'image',
+                                url: card.image,
+                                title: card.title,
+                                fileName: `${card.id}.jpg`,
+                              })
+                            }
+                            className="h-full w-full cursor-zoom-in object-cover transition duration-500 group-hover:scale-105"
+                          />
+                          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
+                          <span className="absolute left-2.5 top-2.5 rounded-md bg-black/55 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white/90 backdrop-blur-sm">
+                            {card.badge}
+                          </span>
+                          <div className="absolute inset-x-2.5 bottom-2 flex items-center justify-between gap-2">
+                            <span className="truncate text-xs font-semibold text-white drop-shadow">
+                              {card.title}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModality(card.modality)
+                                setPrompt(card.prompt)
+                              }}
+                              className="shrink-0 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md transition hover:bg-[var(--cv-accent)] hover:text-[var(--cv-accent-fg)]"
+                            >
+                              {t('motion.tryPreset')}
+                            </button>
+                          </div>
+                        </div>
+                        <p
+                          onClick={() => {
+                            setModality(card.modality)
+                            setPrompt(card.prompt)
+                          }}
+                          className="cursor-pointer px-3 py-2.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--cv-text-secondary)] hover:text-[var(--cv-text)]"
+                        >
+                          {card.summary}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : galleryTab === 'creations' ? (
                   recentAssets.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-surface)]/50 px-6 py-10 text-center text-xs text-[var(--cv-text-muted)]">
                       {t('studio.emptyCreations')}
