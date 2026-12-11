@@ -822,12 +822,85 @@ export async function streamTextNode(params: StreamTextParams): Promise<void> {
   }
 }
 
+export type MotionMode = 'fast' | 'standard' | 'pro'
+
+export interface MotionSpecScene {
+  id: string
+  start: number
+  end: number
+  purpose: string
+  visual: string
+  camera?: string
+  engine?: string
+  primitives?: string[]
+  transition?: string
+}
+
+export interface MotionSpec {
+  schemaVersion: string
+  title: string
+  intent?: {
+    type: string
+    objective: string
+    audience?: string
+    constraints?: string[]
+  }
+  canvas?: {
+    width: number
+    height: number
+    fps: number
+    duration: number
+  }
+  seed?: number
+  artDirection?: {
+    concept: string
+    palette: string[]
+    typography: string
+    composition: string
+    motionLanguage: string
+  }
+  scenes: MotionSpecScene[]
+  qualityRequirements?: string[]
+  skillRefs?: string[]
+  primitiveRefs?: string[]
+}
+
+export interface MotionStageTrace {
+  stage: string
+  durationMs: number
+  skillRefs?: string[]
+  status: string
+}
+
+export interface MotionSkillInfo {
+  id: string
+  name: string
+  stage: string
+  description: string
+  tags?: string[]
+  priority: number
+}
+
 export interface MotionResult {
   html: string
+  spec?: MotionSpec | null
+  skillRefs?: string[]
+  stages?: MotionStageTrace[]
+  mode?: MotionMode
+  sourceKind?: 'ai' | 'preset'
+  durationMs?: number
+  finishReason?: string
   durationSec: number
   aspectRatio: string
   model?: string
   routeMode?: string
+}
+
+export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
+  const data = await apiJson<{ skills: MotionSkillInfo[] }>(
+    '/api/v1/motion/skills',
+  )
+  return data.skills ?? []
 }
 
 export async function generateMotionApi(params: {
@@ -837,6 +910,7 @@ export async function generateMotionApi(params: {
   durationSec?: number
   logoUrl?: string
   language?: 'zh' | 'en'
+  mode?: MotionMode
   routeMode?: RouteMode
   providerId?: string
   channelId?: string

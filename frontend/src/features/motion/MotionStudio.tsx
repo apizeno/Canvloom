@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
+  Clapperboard,
   Clock,
   Cpu,
   ImageUp,
@@ -26,6 +29,9 @@ import {
   refineMotionApi,
   uploadAsset,
   type AssetItem,
+  type MotionMode,
+  type MotionSpec,
+  type MotionStageTrace,
   type Provider,
   type RegisteredModel,
   type RouteMode,
@@ -145,7 +151,12 @@ export function MotionStudio({
     enabledProviders.find((p) => p.id === providerId) ?? enabledProviders[0]
 
   // AI generated / refined HTML state
+  const [motionMode, setMotionMode] = useState<MotionMode>('standard')
   const [aiHtml, setAiHtml] = useState<string | null>(null)
+  const [aiSpec, setAiSpec] = useState<MotionSpec | null>(null)
+  const [aiSkillRefs, setAiSkillRefs] = useState<string[]>([])
+  const [aiStages, setAiStages] = useState<MotionStageTrace[]>([])
+  const [specExpanded, setSpecExpanded] = useState(true)
   const [aiVersion, setAiVersion] = useState(0)
   const [aiModelUsed, setAiModelUsed] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
@@ -286,6 +297,9 @@ export function MotionStudio({
   const selectPreset = (preset: MotionPreset) => {
     setSelectedPresetId(preset.id)
     setAiHtml(null)
+    setAiSpec(null)
+    setAiSkillRefs([])
+    setAiStages([])
     setAiVersion(0)
     setAiModelUsed(null)
     setMotionErr(null)
@@ -356,12 +370,16 @@ export function MotionStudio({
         durationSec: scene.durationSec,
         logoUrl: logoAsset?.url,
         language: locale,
+        mode: motionMode,
         routeMode,
         providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
         channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
         model: routeMode === 'manual' ? modelId.trim() : undefined,
       })
       setAiHtml(res.html)
+      setAiSpec(res.spec ?? null)
+      setAiSkillRefs(res.skillRefs ?? [])
+      setAiStages(res.stages ?? [])
       setAiVersion(1)
       setAiModelUsed(res.model || null)
     } catch (err) {
@@ -449,6 +467,9 @@ export function MotionStudio({
                 type="button"
                 onClick={() => {
                   setAiHtml(null)
+                  setAiSpec(null)
+                  setAiSkillRefs([])
+                  setAiStages([])
                   setAiVersion(0)
                   setAiModelUsed(null)
                 }}
@@ -991,6 +1012,145 @@ export function MotionStudio({
           {motionErr && (
             <div className="rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-500">
               {motionErr}
+            </div>
+          )}
+
+          {/* 2.5 Execution Tier Toggle (Fast / Standard / Pro) */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5">
+            <span className="text-[10px] font-semibold text-[var(--cv-text-secondary)]">
+              {t('motion.tierLabel')}
+            </span>
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--cv-card)] p-0.5">
+              {(
+                [
+                  { id: 'fast', label: t('motion.tierFast') },
+                  { id: 'standard', label: t('motion.tierStandard') },
+                  { id: 'pro', label: t('motion.tierPro') },
+                ] as { id: MotionMode; label: string }[]
+              ).map((tier) => (
+                <button
+                  key={tier.id}
+                  type="button"
+                  onClick={() => setMotionMode(tier.id)}
+                  className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
+                    motionMode === tier.id
+                      ? 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] shadow-xs'
+                      : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                  }`}
+                >
+                  {tier.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* 2.6 Collapsible MotionSpec & Injected Skills Inspector */}
+          {(aiSpec || aiSkillRefs.length > 0) && (
+            <div className="overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)]">
+              <button
+                type="button"
+                onClick={() => setSpecExpanded((v) => !v)}
+                className="flex w-full items-center justify-between px-2.5 py-2 text-left transition hover:bg-[var(--cv-hover)]"
+              >
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--cv-text)]">
+                  <Clapperboard className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
+                  <span>{t('motion.specTitle')}</span>
+                </span>
+                <span className="flex items-center gap-1.5 text-[10px] text-[var(--cv-text-muted)]">
+                  {aiSpec && (
+                    <span className="font-mono">
+                      {aiSpec.scenes.length} {t('motion.scenesCount')}
+                    </span>
+                  )}
+                  {specExpanded ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  )}
+                </span>
+              </button>
+
+              {specExpanded && (
+                <div className="space-y-2 border-t border-[var(--cv-border)] px-2.5 py-2 text-[10px]">
+                  {aiSpec?.artDirection?.concept && (
+                    <p className="leading-relaxed text-[var(--cv-text-secondary)]">
+                      {aiSpec.artDirection.concept}
+                    </p>
+                  )}
+
+                  {aiSpec?.artDirection?.palette &&
+                    aiSpec.artDirection.palette.length > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[var(--cv-text-muted)]">
+                          {t('motion.paletteLabel')}:
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {aiSpec.artDirection.palette.slice(0, 5).map((hex) => (
+                            <span
+                              key={hex}
+                              title={hex}
+                              style={{ backgroundColor: hex }}
+                              className="h-3.5 w-3.5 rounded-full border border-black/15"
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                  {aiSpec && aiSpec.scenes.length > 0 && (
+                    <div className="space-y-1">
+                      {aiSpec.scenes.map((sc) => (
+                        <div
+                          key={sc.id}
+                          className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1"
+                        >
+                          <div className="flex items-center justify-between gap-1 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                            <span className="font-semibold text-[var(--cv-accent-text)]">
+                              {sc.id}
+                            </span>
+                            <span>
+                              {sc.start.toFixed(1)}s–{sc.end.toFixed(1)}s
+                              {sc.engine ? ` · ${sc.engine}` : ''}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 line-clamp-2 text-[10px] text-[var(--cv-text)]">
+                            {sc.purpose || sc.visual}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {aiSkillRefs.length > 0 && (
+                    <div className="space-y-1">
+                      <span className="text-[var(--cv-text-muted)]">
+                        {t('motion.skillsUsed')}
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {aiSkillRefs.map((ref) => (
+                          <span
+                            key={ref}
+                            className="rounded-md bg-[var(--cv-accent-soft)] px-1.5 py-0.5 font-mono text-[9px] font-medium text-[var(--cv-accent-text)]"
+                          >
+                            {ref}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {aiStages.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--cv-border)] pt-1.5 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                      {aiStages.map((st, idx) => (
+                        <span key={`${st.stage}-${idx}`}>
+                          {st.stage} {(st.durationMs / 1000).toFixed(1)}s
+                          {idx < aiStages.length - 1 ? ' →' : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

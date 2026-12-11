@@ -1,17 +1,28 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/protocol"
 	"github.com/apizeno/Canvloom/internal/router"
 	"github.com/apizeno/Canvloom/internal/usage"
 	"github.com/gin-gonic/gin"
 )
+
+var defaultMotionOrchestrator = motionagent.NewOrchestrator(nil)
+
+// ListMotionSkills returns the built-in Motion Agent skills and their metadata.
+func (h *Handlers) ListMotionSkills(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"skills": defaultMotionOrchestrator.Skills().List(),
+	})
+}
 
 type motionGenerateReq struct {
 	Prompt      string `json:"prompt"`
@@ -20,6 +31,7 @@ type motionGenerateReq struct {
 	DurationSec int    `json:"durationSec"`
 	LogoURL     string `json:"logoUrl"`
 	Language    string `json:"language"`
+	Mode        string `json:"mode"` // fast | standard | pro
 	RouteMode   string `json:"routeMode"`
 	ProviderID  string `json:"providerId"`
 	ChannelID   string `json:"channelId"`
@@ -73,17 +85,23 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		return
 	}
 
-	sysPrompt := buildMotionSystemPrompt(lang, dur, ratio, strings.TrimSpace(body.StylePreset), strings.TrimSpace(body.LogoURL))
-	userPrompt := fmt.Sprintf("Motion Brief: %s", prompt)
-
 	start := time.Now()
-	res, err := h.invokeTextProtocol(c.Request.Context(), decision, protocol.ChatRequest{
-		Model: decision.ProviderModelID,
-		Messages: []protocol.ChatMessage{
-			{Role: "system", Content: sysPrompt},
-			{Role: "user", Content: userPrompt},
+	orchOut, err := defaultMotionOrchestrator.Generate(
+		c.Request.Context(),
+		motionagent.GenerateInput{
+			Prompt:      prompt,
+			StylePreset: strings.TrimSpace(body.StylePreset),
+			AspectRatio: ratio,
+			DurationSec: dur,
+			LogoURL:     strings.TrimSpace(body.LogoURL),
+			Language:    lang,
+			Mode:        body.Mode,
+			ModelID:     decision.ProviderModelID,
 		},
-	}, nil)
+		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
+			return h.invokeTextProtocol(callCtx, decision, req, nil)
+		},
+	)
 	durationMs := time.Since(start).Milliseconds()
 	if err != nil {
 		h.usage.Log(c.Request.Context(), usage.Input{
@@ -95,31 +113,26 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		return
 	}
 
-	var pt, ct, tt int
-	if res.Usage != nil {
-		pt, ct, tt = res.Usage.PromptTokens, res.Usage.CompletionTokens, res.Usage.TotalTokens
-	}
 	h.usage.Log(c.Request.Context(), usage.Input{
 		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
 		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
 		Status: "succeeded", DurationMs: durationMs,
-		PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+		PromptTokens: orchOut.PromptTokens, CompletionTokens: orchOut.CompTokens, TotalTokens: orchOut.TotalTokens,
 	})
 
-	html := normalizeMotionHTML(res.Text)
-	if html == "" {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "model returned empty motion HTML"})
-		return
-	}
 	c.JSON(http.StatusOK, gin.H{
-		"html":         html,
-		"durationSec":  dur,
-		"aspectRatio":  ratio,
+		"html":         orchOut.HTML,
+		"spec":         orchOut.Spec,
+		"skillRefs":    orchOut.SkillRefs,
+		"stages":       orchOut.Stages,
+		"mode":         orchOut.Mode,
+		"durationSec":  orchOut.DurationSec,
+		"aspectRatio":  orchOut.AspectRatio,
 		"model":        decision.ProviderModelID,
 		"routeMode":    decision.RouteMode,
 		"sourceKind":   "ai",
 		"durationMs":   durationMs,
-		"finishReason": res.FinishReason,
+		"finishReason": orchOut.FinishReason,
 	})
 }
 
