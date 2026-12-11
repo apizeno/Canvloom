@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/apizeno/Canvloom/internal/motion/critic"
 )
 
 func TestNormalizeMotionHTML(t *testing.T) {
@@ -66,9 +68,10 @@ func TestDecodeDataURLFrame(t *testing.T) {
 
 func TestParseCritiqueJSON(t *testing.T) {
 	raw := "```json\n{\"passed\":false,\"summary\":\"Title clipped\",\"issues\":[\"Headline overlaps badge\"],\"fixedHtml\":\"<!doctype html><html><body>Fixed</body></html>\"}\n```"
-	res, err := parseCritiqueJSON(raw)
+	tech := critic.TechnicalReport{Passed: true, Score: 100}
+	res, err := critic.ParseAndValidateCritique(raw, tech, "en", critic.DefaultPassThreshold)
 	if err != nil {
-		t.Fatalf("parseCritiqueJSON error: %v", err)
+		t.Fatalf("ParseAndValidateCritique error: %v", err)
 	}
 	if res.Passed || len(res.Issues) != 1 || !strings.Contains(res.FixedHTML, "Fixed") {
 		t.Fatalf("unexpected critique result: %+v", res)

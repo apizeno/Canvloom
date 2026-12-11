@@ -2,6 +2,7 @@ import {
   exportMotionMp4Api,
   getMotionCapabilitiesApi,
   type AssetItem,
+  type MotionSpec,
 } from '../../api/client'
 import type { MotionAspectRatio } from './motionPresets'
 
@@ -275,25 +276,74 @@ export async function exportMotionVideo(opts: {
  * Samples 4 representative keyframe screenshots (15%, 40%, 65%, 90%) deterministically
  * inside an isolated null-origin sandbox (`allow-scripts` only) for VLM Visual Critic.
  */
+export interface CapturedKeyframe {
+  dataUrl: string
+  timeSec: number
+}
+
+/**
+ * Computes adaptive keyframe timestamps from MotionSpec scene boundaries and midpoints
+ * (up to 6 frames), falling back to 4 evenly distributed timestamps when no spec is present.
+ */
+export function planAdaptiveKeyframeTimestamps(
+  durationSec: number,
+  spec?: MotionSpec | null,
+): number[] {
+  const dur = Math.max(1, durationSec)
+  if (!spec || !spec.scenes || spec.scenes.length === 0) {
+    return [0.15, 0.4, 0.65, 0.9].map((r) => Number((dur * r).toFixed(2)))
+  }
+
+  const candidates: number[] = []
+  for (let i = 0; i < spec.scenes.length; i++) {
+    const sc = spec.scenes[i]
+    const mid = (sc.start + sc.end) / 2
+    candidates.push(mid)
+    if (i < spec.scenes.length - 1) {
+      candidates.push(Math.max(sc.start, sc.end - 0.15))
+    }
+  }
+  candidates.push(Math.max(0.2, dur - 0.35))
+
+  // Sort, clamp, and deduplicate timestamps closer than 0.35s
+  const sorted = candidates
+    .map((t) => Math.max(0.1, Math.min(dur - 0.05, t)))
+    .sort((a, b) => a - b)
+
+  const unique: number[] = []
+  for (const t of sorted) {
+    if (unique.length === 0 || t - unique[unique.length - 1] >= 0.35) {
+      unique.push(Number(t.toFixed(2)))
+    }
+  }
+  if (unique.length <= 6) return unique
+
+  // Evenly pick 6 representative timestamps preserving first & last
+  const picked: number[] = []
+  for (let i = 0; i < 6; i++) {
+    const idx = Math.round((i * (unique.length - 1)) / 5)
+    picked.push(unique[idx])
+  }
+  return picked
+}
+
 export async function captureMotionKeyframes(opts: {
   html: string
   durationSec: number
   aspectRatio: MotionAspectRatio
-}): Promise<string[]> {
+  spec?: MotionSpec | null
+}): Promise<CapturedKeyframe[]> {
   const { width, height } = resolveExportSize(opts.aspectRatio)
   const sampleW = Math.round(width * 0.75)
   const sampleH = Math.round(height * 0.75)
-  const ratios = [0.15, 0.4, 0.65, 0.9]
+  const timestamps = planAdaptiveKeyframeTimestamps(opts.durationSec, opts.spec)
 
   const session = await openIsolatedSandbox(opts.html, sampleW, sampleH)
-  const frames: string[] = []
+  const frames: CapturedKeyframe[] = []
   try {
-    for (const r of ratios) {
-      const dataUrl = await session.captureAt(
-        Math.max(0, opts.durationSec * r),
-        0.82,
-      )
-      frames.push(dataUrl)
+    for (const timeSec of timestamps) {
+      const dataUrl = await session.captureAt(Math.max(0, timeSec), 0.82)
+      frames.push({ dataUrl, timeSec })
     }
   } finally {
     session.dispose()
