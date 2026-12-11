@@ -90,6 +90,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	ensureMotionTimeout(decision)
 
 	start := time.Now()
 	orchOut, err := defaultMotionOrchestrator.Generate(
@@ -183,6 +184,7 @@ func (h *Handlers) RefineMotion(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	ensureMotionTimeout(decision)
 
 	sysPrompt := buildMotionSystemPrompt(lang, dur, ratio, "", strings.TrimSpace(body.LogoURL)) +
 		"\n\nYou are refining an EXISTING motion HTML document. Preserve the deterministic GSAP timeline sync protocol (`window.__canvloomMotion` and `postMessage`) while applying the user's requested visual, copy, timing, or style edits. Return ONLY the complete updated HTML document."
@@ -279,6 +281,12 @@ Mandatory Deterministic Timeline Protocol (MUST include verbatim logic in <scrip
 4. Expose window.__canvloomMotion = { fps: 60, durationSec: DURATION, seek(t) { playing = false; renderAt(t); }, play() { playing = true; lastTs = performance.now(); }, pause() { playing = false; } };
 5. Listen to window 'message' events for { type: 'canvloom-seek', timeSec } and { type: 'canvloom-play', playing }.`,
 		langRule, aspectRatio, durationSec, styleRule, logoRule, durationSec, durationSec)
+}
+
+func ensureMotionTimeout(d *router.Decision) {
+	if d != nil && d.ChannelConfig.TimeoutMs < 180000 {
+		d.ChannelConfig.TimeoutMs = 180000
+	}
 }
 
 func normalizeMotionHTML(raw string) string {
