@@ -80,6 +80,7 @@ import { AgentPlanModal } from './features/agent/AgentPlanModal'
 import { agentPlanToCanvasGraph } from './features/agent/planUtils'
 import { SubjectLibraryModal } from './features/subjects/SubjectLibraryModal'
 import { StoryboardModal } from './features/storyboard/StoryboardModal'
+import { MotionStudio } from './features/motion/MotionStudio'
 import type { AssetItem } from './api/client'
 
 const NODE_ACTIONS: {
@@ -102,12 +103,13 @@ export default function App() {
   const toggleTheme = useThemeStore((s) => s.toggleTheme)
   const queryClient = useQueryClient()
 
-  const [workspaceView, setWorkspaceView] = useState<'studio' | 'canvas'>(() => {
+  const [workspaceView, setWorkspaceView] = useState<'studio' | 'motion' | 'canvas'>(() => {
     if (typeof window === 'undefined') return 'studio'
     const saved = window.localStorage.getItem('canvloom.view')
-    return saved === 'canvas' ? 'canvas' : 'studio'
+    if (saved === 'canvas' || saved === 'motion') return saved
+    return 'studio'
   })
-  const switchView = (next: 'studio' | 'canvas') => {
+  const switchView = (next: 'studio' | 'motion' | 'canvas') => {
     setWorkspaceView(next)
     window.localStorage.setItem('canvloom.view', next)
   }
@@ -395,6 +397,18 @@ export default function App() {
             >
               <Sparkles className="h-3 w-3 text-[var(--cv-accent)]" />
               <span>{t('nav.viewStudio')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => switchView('motion')}
+              className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium transition ${
+                workspaceView === 'motion'
+                  ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
+                  : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+              }`}
+            >
+              <Sparkles className="h-3 w-3 text-amber-500" />
+              <span>{t('nav.viewMotion')}</span>
             </button>
             <button
               type="button"
@@ -713,7 +727,9 @@ export default function App() {
         </div>
       </header>
 
-      {workspaceView === 'studio' ? (
+      {workspaceView === 'motion' ? (
+        <MotionStudio />
+      ) : workspaceView === 'studio' ? (
         <QuickStudio
           projectId={projectId}
           projects={projectsQuery.data ?? []}
