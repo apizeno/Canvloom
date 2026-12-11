@@ -822,6 +822,50 @@ export async function streamTextNode(params: StreamTextParams): Promise<void> {
   }
 }
 
+export interface MotionResult {
+  html: string
+  durationSec: number
+  aspectRatio: string
+  model?: string
+  routeMode?: string
+}
+
+export async function generateMotionApi(params: {
+  prompt: string
+  stylePreset?: string
+  aspectRatio?: string
+  durationSec?: number
+  logoUrl?: string
+  language?: 'zh' | 'en'
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+}): Promise<MotionResult> {
+  return apiJson<MotionResult>('/api/v1/motion/generate', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
+export async function refineMotionApi(params: {
+  currentHtml: string
+  instruction: string
+  aspectRatio?: string
+  durationSec?: number
+  logoUrl?: string
+  language?: 'zh' | 'en'
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+}): Promise<MotionResult> {
+  return apiJson<MotionResult>('/api/v1/motion/refine', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
 export function previewEndpointUrl(
   baseUrl: string,
   mode: URLMode,

@@ -728,7 +728,12 @@ export default function App() {
       </header>
 
       {workspaceView === 'motion' ? (
-        <MotionStudio />
+        <MotionStudio
+          providers={providers}
+          models={models}
+          onOpenProviders={() => setProvidersOpen(true)}
+          onOpenModels={() => setModelsOpen(true)}
+        />
       ) : workspaceView === 'studio' ? (
         <QuickStudio
           projectId={projectId}

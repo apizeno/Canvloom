@@ -132,6 +132,10 @@ func NewRouter(
 		// Storyboard Timeline Video Composer
 		v1.GET("/compose/capabilities", h.ComposeCapabilities)
 		v1.POST("/compose/video", h.ComposeStoryboardVideo)
+
+		// Canvloom Motion (AI Programmatic Motion Graphics)
+		v1.POST("/motion/generate", h.GenerateMotion)
+		v1.POST("/motion/refine", h.RefineMotion)
 	}
 
 	if cfg.StaticDir != "" {

@@ -1,0 +1,275 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/apizeno/Canvloom/internal/protocol"
+	"github.com/apizeno/Canvloom/internal/router"
+	"github.com/apizeno/Canvloom/internal/usage"
+	"github.com/gin-gonic/gin"
+)
+
+type motionGenerateReq struct {
+	Prompt      string `json:"prompt"`
+	StylePreset string `json:"stylePreset"`
+	AspectRatio string `json:"aspectRatio"`
+	DurationSec int    `json:"durationSec"`
+	LogoURL     string `json:"logoUrl"`
+	Language    string `json:"language"`
+	RouteMode   string `json:"routeMode"`
+	ProviderID  string `json:"providerId"`
+	ChannelID   string `json:"channelId"`
+	Model       string `json:"model"`
+}
+
+type motionRefineReq struct {
+	CurrentHTML string `json:"currentHtml"`
+	Instruction string `json:"instruction"`
+	AspectRatio string `json:"aspectRatio"`
+	DurationSec int    `json:"durationSec"`
+	LogoURL     string `json:"logoUrl"`
+	Language    string `json:"language"`
+	RouteMode   string `json:"routeMode"`
+	ProviderID  string `json:"providerId"`
+	ChannelID   string `json:"channelId"`
+	Model       string `json:"model"`
+}
+
+// GenerateMotion asks the configured LLM to synthesize a deterministic 60fps GSAP 3 HTML5 motion scene.
+func (h *Handlers) GenerateMotion(c *gin.Context) {
+	var body motionGenerateReq
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	prompt := strings.TrimSpace(body.Prompt)
+	if prompt == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt is required"})
+		return
+	}
+	dur := clampMotionDuration(body.DurationSec)
+	ratio := strings.TrimSpace(body.AspectRatio)
+	if ratio == "" {
+		ratio = "16:9"
+	}
+	lang := strings.ToLower(strings.TrimSpace(body.Language))
+	if lang != "en" {
+		lang = "zh"
+	}
+
+	decision, err := h.routing.Resolve(c.Request.Context(), router.Request{
+		Modality:   "text",
+		RouteMode:  body.RouteMode,
+		ProviderID: body.ProviderID,
+		ChannelID:  body.ChannelID,
+		ModelID:    body.Model,
+	})
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	sysPrompt := buildMotionSystemPrompt(lang, dur, ratio, strings.TrimSpace(body.StylePreset), strings.TrimSpace(body.LogoURL))
+	userPrompt := fmt.Sprintf("Motion Brief: %s", prompt)
+
+	start := time.Now()
+	res, err := h.invokeTextProtocol(c.Request.Context(), decision, protocol.ChatRequest{
+		Model: decision.ProviderModelID,
+		Messages: []protocol.ChatMessage{
+			{Role: "system", Content: sysPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+	}, nil)
+	durationMs := time.Since(start).Milliseconds()
+	if err != nil {
+		h.usage.Log(c.Request.Context(), usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: "failed", DurationMs: durationMs,
+		})
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+
+	var pt, ct, tt int
+	if res.Usage != nil {
+		pt, ct, tt = res.Usage.PromptTokens, res.Usage.CompletionTokens, res.Usage.TotalTokens
+	}
+	h.usage.Log(c.Request.Context(), usage.Input{
+		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+		Status: "succeeded", DurationMs: durationMs,
+		PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+	})
+
+	html := normalizeMotionHTML(res.Text)
+	if html == "" {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "model returned empty motion HTML"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"html":        html,
+		"durationSec": dur,
+		"aspectRatio": ratio,
+		"model":       decision.ProviderModelID,
+		"routeMode":   decision.RouteMode,
+	})
+}
+
+// RefineMotion iteratively edits an existing GSAP 3 motion HTML document based on natural-language instructions.
+func (h *Handlers) RefineMotion(c *gin.Context) {
+	var body motionRefineReq
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	currentHTML := strings.TrimSpace(body.CurrentHTML)
+	instruction := strings.TrimSpace(body.Instruction)
+	if currentHTML == "" || instruction == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "currentHtml and instruction are required"})
+		return
+	}
+	dur := clampMotionDuration(body.DurationSec)
+	ratio := strings.TrimSpace(body.AspectRatio)
+	if ratio == "" {
+		ratio = "16:9"
+	}
+	lang := strings.ToLower(strings.TrimSpace(body.Language))
+	if lang != "en" {
+		lang = "zh"
+	}
+
+	decision, err := h.routing.Resolve(c.Request.Context(), router.Request{
+		Modality:   "text",
+		RouteMode:  body.RouteMode,
+		ProviderID: body.ProviderID,
+		ChannelID:  body.ChannelID,
+		ModelID:    body.Model,
+	})
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	sysPrompt := buildMotionSystemPrompt(lang, dur, ratio, "", strings.TrimSpace(body.LogoURL)) +
+		"\n\nYou are refining an EXISTING motion HTML document. Preserve the deterministic GSAP timeline sync protocol (`window.__canvloomMotion` and `postMessage`) while applying the user's requested visual, copy, timing, or style edits. Return ONLY the complete updated HTML document."
+	userPrompt := fmt.Sprintf("Current HTML:\n```html\n%s\n```\n\nRefinement Instruction: %s", currentHTML, instruction)
+
+	start := time.Now()
+	res, err := h.invokeTextProtocol(c.Request.Context(), decision, protocol.ChatRequest{
+		Model: decision.ProviderModelID,
+		Messages: []protocol.ChatMessage{
+			{Role: "system", Content: sysPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+	}, nil)
+	durationMs := time.Since(start).Milliseconds()
+	if err != nil {
+		h.usage.Log(c.Request.Context(), usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: "failed", DurationMs: durationMs,
+		})
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+
+	var pt, ct, tt int
+	if res.Usage != nil {
+		pt, ct, tt = res.Usage.PromptTokens, res.Usage.CompletionTokens, res.Usage.TotalTokens
+	}
+	h.usage.Log(c.Request.Context(), usage.Input{
+		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+		Status: "succeeded", DurationMs: durationMs,
+		PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+	})
+
+	html := normalizeMotionHTML(res.Text)
+	if html == "" {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "model returned empty refined HTML"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"html":        html,
+		"durationSec": dur,
+		"aspectRatio": ratio,
+		"model":       decision.ProviderModelID,
+		"routeMode":   decision.RouteMode,
+	})
+}
+
+func clampMotionDuration(d int) int {
+	if d <= 0 {
+		return 8
+	}
+	if d < 3 {
+		return 3
+	}
+	if d > 360 {
+		return 360
+	}
+	return d
+}
+
+func buildMotionSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL string) string {
+	langRule := "Write all on-screen typography, headlines, callouts, and subtitles in crisp Simplified Chinese."
+	if lang == "en" {
+		langRule = "Write all on-screen typography, headlines, callouts, and subtitles in crisp English."
+	}
+	styleRule := ""
+	if stylePreset != "" {
+		styleRule = fmt.Sprintf("\n- Target visual style preset: %s.", stylePreset)
+	}
+	logoRule := ""
+	if logoURL != "" {
+		logoRule = fmt.Sprintf("\n- The user provided a brand Logo image URL: %s — embed it prominently using <img src=%q style=\"object-fit:contain\" /> with polished entrance lighting.", logoURL, logoURL)
+	}
+
+	return fmt.Sprintf(`You are Canvloom Motion, an elite After Effects / Apple Keynote motion graphics director and creative technologist.
+Output ONLY a single complete, self-contained HTML5 document (starting with <!doctype html> and ending with </html>), with NO markdown explanation outside the code.
+
+Design & Motion Quality Standards:
+- %s
+- Canvas aspect ratio: %s. Total animation duration: %d seconds.%s%s
+- Load GSAP 3 strictly from the local runtime script: <script src="/motion/gsap.min.js"></script> (NEVER use external CDNs).
+- Design for broadcast/keynote polish: bold typographic hierarchy, generous safe margins (at least 6%% padding), layered depth (radial light glow, subtle grid/grain, glassmorphism or editorial contrast), physical easing ('back.out(1.6)', 'expo.out', 'power4.out'), staggered choreography, and multi-beat scene transitions across the %d seconds. Never use stiff linear movement or overlapping text.
+- Responsive viewport: html,body { width:100%%; height:100%%; margin:0; overflow:hidden; font-family: "Plus Jakarta Sans","PingFang SC","Microsoft YaHei UI",sans-serif; }.
+
+Mandatory Deterministic Timeline Protocol (MUST include verbatim logic in <script>):
+1. Build ONE paused master timeline: const DURATION = %d; const tl = gsap.timeline({ paused: true });
+2. Pad tl so tl.duration() reaches DURATION.
+3. Drive playback via requestAnimationFrame advancing currentTime from 0 to DURATION (looping), calling tl.time(currentTime, false), and posting { type: 'canvloom-time', timeSec: currentTime, durationSec: DURATION, playing } to window.parent.
+4. Expose window.__canvloomMotion = { fps: 60, durationSec: DURATION, seek(t) { playing = false; renderAt(t); }, play() { playing = true; lastTs = performance.now(); }, pause() { playing = false; } };
+5. Listen to window 'message' events for { type: 'canvloom-seek', timeSec } and { type: 'canvloom-play', playing }.`,
+		langRule, aspectRatio, durationSec, styleRule, logoRule, durationSec, durationSec)
+}
+
+var (
+	motionFenceRe  = regexp.MustCompile("(?s)```(?:html)?\\s*(.*?)\\s*```")
+	gsapCDNRe      = regexp.MustCompile(`https?://[^"'\s>]+gsap(?:\.min)?\.js`)
+)
+
+func normalizeMotionHTML(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if m := motionFenceRe.FindStringSubmatch(s); len(m) > 1 {
+		s = strings.TrimSpace(m[1])
+	}
+	// If the model prepended prose before <!doctype html> or <html, slice from there.
+	lower := strings.ToLower(s)
+	if idx := strings.Index(lower, "<!doctype html"); idx >= 0 {
+		s = s[idx:]
+	} else if idx := strings.Index(lower, "<html"); idx >= 0 {
+		s = s[idx:]
+	}
+	// Always rewrite external GSAP CDN links to the locally bundled runtime.
+	s = gsapCDNRe.ReplaceAllString(s, "/motion/gsap.min.js")
+	return strings.TrimSpace(s)
+}

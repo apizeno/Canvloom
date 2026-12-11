@@ -1,17 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Check,
   Clock,
+  Cpu,
   ImageUp,
   Layers,
+  Link2,
   Loader2,
   Palette,
   Ratio,
+  RefreshCw,
+  RotateCcw,
+  Send,
   Sparkles,
   Wand2,
   X,
 } from 'lucide-react'
-import { uploadAsset, type AssetItem } from '../../api/client'
+import {
+  fetchProviderModels,
+  generateMotionApi,
+  importAsset,
+  refineMotionApi,
+  uploadAsset,
+  type AssetItem,
+  type Provider,
+  type RegisteredModel,
+  type RouteMode,
+} from '../../api/client'
 import { useI18nStore, useT } from '../../i18n'
+import { filterModelsByModality } from '../models/modalityFilter'
 import { MotionPlayer } from './MotionPlayer'
 import {
   buildDemoMotionHtml,
@@ -32,10 +49,23 @@ const ACCENT_SWATCHES = [
   '#06b6d4',
 ]
 
-export function MotionStudio() {
+interface MotionStudioProps {
+  providers: Provider[]
+  models: RegisteredModel[]
+  onOpenProviders: () => void
+  onOpenModels: () => void
+}
+
+export function MotionStudio({
+  providers,
+  models,
+  onOpenProviders,
+  onOpenModels,
+}: MotionStudioProps) {
   const t = useT()
   const locale = useI18nStore((s) => s.locale)
   const logoInputRef = useRef<HTMLInputElement>(null)
+  const railRef = useRef<HTMLElement>(null)
 
   const initialPreset =
     MOTION_PRESETS.find((p) => p.id === '3d-product-explainer') ??
@@ -48,31 +78,43 @@ export function MotionStudio() {
   const [prompt, setPrompt] = useState('')
   const [logoAsset, setLogoAsset] = useState<AssetItem | null>(null)
   const [uploadingLogo, setUploadingLogo] = useState(false)
+  const [logoSourceInput, setLogoSourceInput] = useState('')
+  const [logoErr, setLogoErr] = useState<string | null>(null)
+
   const [smartRatio, setSmartRatio] = useState(true)
   const [smartDuration, setSmartDuration] = useState(true)
-  const [openPopover, setOpenPopover] = useState<'ratio' | 'duration' | null>(null)
-  const popoverGroupRef = useRef<HTMLDivElement>(null)
+  const [openPopover, setOpenPopover] = useState<
+    'ratio' | 'duration' | 'logo' | 'model' | null
+  >(null)
 
-  useEffect(() => {
-    if (!openPopover) return
-    const onDown = (e: MouseEvent) => {
-      if (
-        popoverGroupRef.current &&
-        !popoverGroupRef.current.contains(e.target as Node)
-      ) {
-        setOpenPopover(null)
-      }
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenPopover(null)
-    }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [openPopover])
+  // AI Code LLM selection state
+  const enabledProviders = providers.filter((p) => p.enabled)
+  const textRegisteredModels = models
+    .filter((m) => m.enabled && m.modality === 'text')
+    .sort((a, b) => a.priority - b.priority)
+
+  const [routeMode, setRouteMode] = useState<RouteMode>(() =>
+    textRegisteredModels.length > 0 ? 'auto' : 'manual',
+  )
+  const [providerId, setProviderId] = useState('')
+  const [modelId, setModelId] = useState('')
+  const [fetchedByProv, setFetchedByProv] = useState<Record<string, string[]>>(
+    {},
+  )
+  const [fetchingProv, setFetchingProv] = useState<string | null>(null)
+  const [showAllUpstream, setShowAllUpstream] = useState(false)
+
+  const activeProvider =
+    enabledProviders.find((p) => p.id === providerId) ?? enabledProviders[0]
+
+  // AI generated / refined HTML state
+  const [aiHtml, setAiHtml] = useState<string | null>(null)
+  const [aiVersion, setAiVersion] = useState(0)
+  const [aiModelUsed, setAiModelUsed] = useState<string | null>(null)
+  const [generating, setGenerating] = useState(false)
+  const [refining, setRefining] = useState(false)
+  const [refineInput, setRefineInput] = useState('')
+  const [motionErr, setMotionErr] = useState<string | null>(null)
 
   // Always-live stage scene — opens directly into a running 60fps workbench
   const [scene, setScene] = useState<{
@@ -91,6 +133,44 @@ export function MotionStudio() {
     aspectRatio: initialPreset.defaultRatio,
   })
 
+  // Close popovers on outside click / Escape
+  useEffect(() => {
+    if (!openPopover) return
+    const onDown = (e: MouseEvent) => {
+      if (railRef.current && !railRef.current.contains(e.target as Node)) {
+        setOpenPopover(null)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenPopover(null)
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [openPopover])
+
+  // Global Ctrl+V clipboard image paste for Logo
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items
+      if (!items) return
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+          if (!file) continue
+          e.preventDefault()
+          void handleUploadLogo(file)
+          break
+        }
+      }
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
+
   const activePreset =
     MOTION_PRESETS.find((p) => p.id === selectedPresetId) ?? MOTION_PRESETS[0]
 
@@ -99,7 +179,7 @@ export function MotionStudio() {
       ? MOTION_PRESETS
       : MOTION_PRESETS.filter((p) => p.category === category)
 
-  const activeHtml = useMemo(
+  const presetHtml = useMemo(
     () =>
       buildDemoMotionHtml({
         presetId: scene.presetId,
@@ -112,21 +192,66 @@ export function MotionStudio() {
     [scene, logoAsset],
   )
 
+  const activeHtml = aiHtml ?? presetHtml
+
+  const canUseRealAI =
+    (routeMode === 'auto' && textRegisteredModels.length > 0) ||
+    (routeMode === 'manual' &&
+      Boolean(activeProvider) &&
+      Boolean(modelId.trim()))
+
   const handleUploadLogo = async (file: File | undefined) => {
     if (!file) return
     setUploadingLogo(true)
+    setLogoErr(null)
     try {
       const uploaded = await uploadAsset(file)
       setLogoAsset(uploaded)
-    } catch {
-      // ignore upload error in demo mode
+      setOpenPopover(null)
+    } catch (err) {
+      setLogoErr((err as Error).message)
     } finally {
       setUploadingLogo(false)
     }
   }
 
+  const handleImportLogoSource = async () => {
+    const src = logoSourceInput.trim()
+    if (!src) return
+    setUploadingLogo(true)
+    setLogoErr(null)
+    try {
+      const imported = await importAsset(src, 'motion-logo')
+      setLogoAsset(imported)
+      setLogoSourceInput('')
+      setOpenPopover(null)
+    } catch (err) {
+      setLogoErr((err as Error).message)
+    } finally {
+      setUploadingLogo(false)
+    }
+  }
+
+  const handleFetchModels = async (pid?: string) => {
+    const targetId = pid || activeProvider?.id
+    if (!targetId) return
+    setFetchingProv(targetId)
+    try {
+      const res = await fetchProviderModels(targetId)
+      setFetchedByProv((prev) => ({ ...prev, [targetId]: res.models ?? [] }))
+    } catch {
+      // ignore fetch error silently
+    } finally {
+      setFetchingProv(null)
+    }
+  }
+
   const selectPreset = (preset: MotionPreset) => {
     setSelectedPresetId(preset.id)
+    setAiHtml(null)
+    setAiVersion(0)
+    setAiModelUsed(null)
+    setMotionErr(null)
     setScene({
       presetId: preset.id,
       title: prompt.trim()
@@ -141,27 +266,111 @@ export function MotionStudio() {
             ? preset.descZh
             : preset.descEn,
       accent: preset.accent,
-      durationSec: preset.defaultDuration,
-      aspectRatio: preset.defaultRatio,
+      durationSec: smartDuration ? preset.defaultDuration : scene.durationSec,
+      aspectRatio: smartRatio ? preset.defaultRatio : scene.aspectRatio,
     })
   }
 
-  const handleApplyPrompt = () => {
+  const resolveTextChannelId = () =>
+    activeProvider?.channels.find(
+      (ch) =>
+        (ch.protocolType === 'openai.chat' ||
+          ch.protocolType === 'openai.responses' ||
+          ch.protocolType === 'anthropic.messages' ||
+          ch.protocolType === 'gemini.generate') &&
+        ch.enabled,
+    )?.id
+
+  const handleGenerate = async () => {
     const trimmed = prompt.trim()
-    setScene((prev) => ({
-      ...prev,
-      presetId: activePreset.id,
-      title: trimmed
-        ? trimmed.slice(0, 26)
-        : locale === 'zh'
-          ? activePreset.nameZh
-          : activePreset.nameEn,
-      subtitle:
-        trimmed.length > 26
-          ? trimmed
-          : prev.subtitle ||
-            (locale === 'zh' ? activePreset.descZh : activePreset.descEn),
-    }))
+    setMotionErr(null)
+
+    if (!canUseRealAI) {
+      // Zero-key / instant local GSAP preset application
+      setAiHtml(null)
+      setAiVersion(0)
+      setAiModelUsed(null)
+      setScene((prev) => ({
+        ...prev,
+        presetId: activePreset.id,
+        title: trimmed
+          ? trimmed.slice(0, 26)
+          : locale === 'zh'
+            ? activePreset.nameZh
+            : activePreset.nameEn,
+        subtitle:
+          trimmed.length > 26
+            ? trimmed
+            : prev.subtitle ||
+              (locale === 'zh' ? activePreset.descZh : activePreset.descEn),
+      }))
+      return
+    }
+
+    const effectivePrompt =
+      trimmed ||
+      (locale === 'zh' ? activePreset.promptZh : activePreset.promptEn)
+    setGenerating(true)
+    try {
+      const res = await generateMotionApi({
+        prompt: effectivePrompt,
+        stylePreset: `${activePreset.nameEn} (${activePreset.nameZh})`,
+        aspectRatio: scene.aspectRatio,
+        durationSec: scene.durationSec,
+        logoUrl: logoAsset?.url,
+        language: locale,
+        routeMode,
+        providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+        channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+        model: routeMode === 'manual' ? modelId.trim() : undefined,
+      })
+      setAiHtml(res.html)
+      setAiVersion(1)
+      setAiModelUsed(res.model || null)
+    } catch (err) {
+      setMotionErr((err as Error).message)
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  const handleRefine = async () => {
+    const instruction = refineInput.trim()
+    if (!instruction || refining) return
+    setMotionErr(null)
+
+    if (!canUseRealAI) {
+      setMotionErr(
+        locale === 'zh'
+          ? '请先配置并选择代码模型（文本 LLM），即可使用对话式二次微调。'
+          : 'Configure & select a Code LLM first to use conversational refinement.',
+      )
+      return
+    }
+
+    setRefining(true)
+    try {
+      const res = await refineMotionApi({
+        currentHtml: activeHtml,
+        instruction,
+        aspectRatio: scene.aspectRatio,
+        durationSec: scene.durationSec,
+        logoUrl: logoAsset?.url,
+        language: locale,
+        routeMode,
+        providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+        channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+        model: routeMode === 'manual' ? modelId.trim() : undefined,
+      })
+      setAiHtml(res.html)
+      setAiVersion((v) => v + 1)
+      setAiModelUsed(res.model || null)
+      setRefineInput('')
+    } catch (err) {
+      setMotionErr((err as Error).message)
+    } finally {
+      setRefining(false)
+    }
   }
 
   const categories: { key: MotionCategory; label: string }[] = [
@@ -172,10 +381,20 @@ export function MotionStudio() {
     { key: 'story', label: t('motion.catStory') },
   ]
 
+  const modelButtonLabel =
+    routeMode === 'auto'
+      ? textRegisteredModels.length > 0
+        ? `AUTO · ${textRegisteredModels[0].providerModelId}`
+        : 'AUTO'
+      : modelId.trim() || t('motion.modelBtn')
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--cv-bg)] lg:flex-row">
       {/* Left: Canvloom Motion Director & Inspector Rail */}
-      <aside className="flex w-full shrink-0 flex-col border-b border-[var(--cv-border)] bg-[var(--cv-card)] lg:w-[348px] lg:border-b-0 lg:border-r">
+      <aside
+        ref={railRef}
+        className="flex w-full shrink-0 flex-col border-b border-[var(--cv-border)] bg-[var(--cv-card)] lg:w-[348px] lg:border-b-0 lg:border-r"
+      >
         {/* Rail Brand Header */}
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--cv-border)] px-4">
           <div className="flex items-center gap-2">
@@ -184,15 +403,35 @@ export function MotionStudio() {
               Canvloom Motion
             </span>
           </div>
-          <span className="rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
-            Beta
-          </span>
+          {aiVersion > 0 ? (
+            <div className="flex items-center gap-1.5">
+              <span className="rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
+                {t('motion.aiBadge')} v{aiVersion}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiHtml(null)
+                  setAiVersion(0)
+                  setAiModelUsed(null)
+                }}
+                title={t('motion.resetPreset')}
+                className="rounded p-0.5 text-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+              >
+                <RotateCcw className="h-3 w-3" />
+              </button>
+            </div>
+          ) : (
+            <span className="rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
+              Beta
+            </span>
+          )}
         </div>
 
         {/* Scrollable Inspector Controls */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-          {/* 1. Director Prompt + Logo Slot */}
-          <div className="space-y-2">
+          {/* 1. Director Prompt + Logo Slot (Local / HTTPS / Base64 / Ctrl+V) */}
+          <div className="relative space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-semibold text-[var(--cv-text)]">
                 {t('motion.directorPrompt')}
@@ -226,8 +465,15 @@ export function MotionStudio() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => logoInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 text-[10px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+                  onClick={() => {
+                    setLogoErr(null)
+                    setOpenPopover((p) => (p === 'logo' ? null : 'logo'))
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
+                    openPopover === 'logo'
+                      ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                      : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]'
+                  }`}
                 >
                   {uploadingLogo ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -239,6 +485,57 @@ export function MotionStudio() {
               )}
             </div>
 
+            {/* Logo Popover: Local Upload + HTTPS / Base64 Import */}
+            {openPopover === 'logo' && (
+              <div className="absolute left-0 right-0 top-7 z-30 space-y-2.5 rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => logoInputRef.current?.click()}
+                  className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] text-xs font-medium text-[var(--cv-text)] transition hover:border-[var(--cv-accent)]"
+                >
+                  <ImageUp className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
+                  <span>{t('motion.logoLocalBtn')}</span>
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  <div className="relative flex-1">
+                    <Link2 className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--cv-text-muted)]" />
+                    <input
+                      type="text"
+                      value={logoSourceInput}
+                      onChange={(e) => setLogoSourceInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void handleImportLogoSource()
+                        }
+                      }}
+                      placeholder={t('motion.logoImportPlaceholder')}
+                      className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] pl-7 pr-2 font-mono text-[11px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={uploadingLogo || !logoSourceInput.trim()}
+                    onClick={() => void handleImportLogoSource()}
+                    className="h-8 shrink-0 rounded-lg bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] disabled:opacity-50"
+                  >
+                    {t('motion.logoImportBtn')}
+                  </button>
+                </div>
+
+                {logoErr && (
+                  <p className="rounded-md bg-rose-500/10 px-2 py-1 text-[10px] text-rose-500">
+                    {logoErr}
+                  </p>
+                )}
+
+                <p className="text-[10px] text-[var(--cv-text-muted)]">
+                  {t('motion.logoPasteHint')}
+                </p>
+              </div>
+            )}
+
             <textarea
               rows={3}
               value={prompt}
@@ -246,7 +543,7 @@ export function MotionStudio() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                   e.preventDefault()
-                  handleApplyPrompt()
+                  void handleGenerate()
                 }
               }}
               placeholder={
@@ -256,15 +553,15 @@ export function MotionStudio() {
             />
           </div>
 
-          {/* 2. Compact Popover Triggers: Aspect Ratio + Duration */}
-          <div ref={popoverGroupRef} className="relative grid grid-cols-2 gap-2">
+          {/* 2. Compact Popover Triggers: Aspect Ratio + Duration + Code LLM */}
+          <div className="relative grid grid-cols-3 gap-1.5">
             {/* Ratio Trigger Button */}
             <button
               type="button"
               onClick={() =>
                 setOpenPopover((p) => (p === 'ratio' ? null : 'ratio'))
               }
-              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
+              className={`inline-flex h-8 items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-medium transition ${
                 openPopover === 'ratio'
                   ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
                   : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:border-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
@@ -282,7 +579,7 @@ export function MotionStudio() {
               onClick={() =>
                 setOpenPopover((p) => (p === 'duration' ? null : 'duration'))
               }
-              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
+              className={`inline-flex h-8 items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-medium transition ${
                 openPopover === 'duration'
                   ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
                   : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:border-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
@@ -293,6 +590,24 @@ export function MotionStudio() {
                 {smartDuration
                   ? t('motion.smartDuration')
                   : `${scene.durationSec}s`}
+              </span>
+            </button>
+
+            {/* Code LLM Model Trigger Button */}
+            <button
+              type="button"
+              onClick={() =>
+                setOpenPopover((p) => (p === 'model' ? null : 'model'))
+              }
+              className={`inline-flex h-8 items-center justify-center gap-1 rounded-xl border px-2 text-[11px] font-medium transition ${
+                openPopover === 'model' || canUseRealAI
+                  ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                  : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:border-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+              }`}
+            >
+              <Cpu className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate font-mono text-[10px]">
+                {modelButtonLabel}
               </span>
             </button>
 
@@ -449,9 +764,244 @@ export function MotionStudio() {
                 </div>
               </div>
             )}
+
+            {/* Code LLM Selector Popover */}
+            {openPopover === 'model' && (
+              <div className="absolute left-0 right-0 top-full z-30 mt-1.5 space-y-2 rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 shadow-2xl">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-[var(--cv-text)]">
+                    {t('motion.modelBtn')}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenPopover(null)
+                        onOpenModels()
+                      }}
+                      className="text-[10px] font-medium text-[var(--cv-text-muted)] hover:text-[var(--cv-accent-text)]"
+                    >
+                      {t('nav.models')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenPopover(null)
+                        onOpenProviders()
+                      }}
+                      className="text-[10px] font-medium text-[var(--cv-accent-text)] hover:underline"
+                    >
+                      {t('inspector.manage')}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--cv-well)] p-0.5">
+                  {(['manual', 'auto'] as RouteMode[]).map((rm) => (
+                    <button
+                      key={rm}
+                      type="button"
+                      onClick={() => setRouteMode(rm)}
+                      className={`rounded-md py-1 text-[11px] font-medium transition ${
+                        routeMode === rm
+                          ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
+                          : 'text-[var(--cv-text-muted)]'
+                      }`}
+                    >
+                      {rm === 'auto' ? t('route.auto') : t('route.manual')}
+                    </button>
+                  ))}
+                </div>
+
+                {routeMode === 'auto' ? (
+                  <div className="space-y-1">
+                    {textRegisteredModels.length > 0 ? (
+                      textRegisteredModels.slice(0, 5).map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-center justify-between rounded-lg bg-[var(--cv-well)] px-2.5 py-1.5 text-[11px]"
+                        >
+                          <span className="truncate font-mono text-[var(--cv-text)]">
+                            {m.displayName || m.providerModelId}
+                          </span>
+                          <span className="rounded bg-[var(--cv-accent-soft)] px-1 font-mono text-[10px] text-[var(--cv-accent-text)]">
+                            P{m.priority}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <p className="text-[10px] text-[var(--cv-text-muted)]">
+                        {t('route.autoEmpty')}
+                      </p>
+                    )}
+                  </div>
+                ) : enabledProviders.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-center">
+                    <p className="text-[10px] text-[var(--cv-text-muted)]">
+                      {t('studio.modelEmptyNoProvider')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpenPopover(null)
+                        onOpenProviders()
+                      }}
+                      className="mt-2 inline-flex h-7 items-center rounded-md bg-[var(--cv-accent)] px-2.5 text-[10px] font-semibold text-[var(--cv-accent-fg)]"
+                    >
+                      {t('studio.setupProvider')}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-1">
+                      {enabledProviders.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => setProviderId(p.id)}
+                          className={`rounded-md border px-2 py-0.5 text-[10px] transition ${
+                            activeProvider?.id === p.id
+                              ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                              : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)]'
+                          }`}
+                        >
+                          {p.name}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={fetchingProv !== null}
+                        onClick={() => void handleFetchModels(activeProvider?.id)}
+                        className="ml-auto inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 text-[10px] font-medium text-[var(--cv-accent-text)]"
+                      >
+                        <RefreshCw
+                          className={`h-2.5 w-2.5 ${fetchingProv ? 'animate-spin' : ''}`}
+                        />
+                        <span>{t('studio.modelFetchBtn')}</span>
+                      </button>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={modelId}
+                      onChange={(e) => setModelId(e.target.value)}
+                      placeholder={t('studio.modelSearchPlaceholder')}
+                      className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-[11px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                    />
+
+                    {(() => {
+                      const raw = activeProvider
+                        ? fetchedByProv[activeProvider.id] ?? []
+                        : []
+                      const { matched, total } = filterModelsByModality(
+                        raw,
+                        'text',
+                      )
+                      const pool = showAllUpstream ? raw : matched
+                      const q = modelId.trim().toLowerCase()
+                      const list = q
+                        ? pool.filter((m) => m.toLowerCase().includes(q))
+                        : pool
+                      if (total === 0) return null
+                      return (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[10px]">
+                            <span className="text-[var(--cv-text-muted)]">
+                              {t('studio.modelUpstreamTitle')} ({list.length}/
+                              {total})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowAllUpstream((v) => !v)}
+                              className="text-[var(--cv-accent-text)] hover:underline"
+                            >
+                              {showAllUpstream
+                                ? t('studio.modelOnlyCurrent')
+                                : `${t('studio.modelShowAll')} (${total})`}
+                            </button>
+                          </div>
+                          <div className="max-h-36 space-y-1 overflow-y-auto">
+                            {list.slice(0, 25).map((mid) => (
+                              <button
+                                key={mid}
+                                type="button"
+                                onClick={() => {
+                                  setModelId(mid)
+                                  setOpenPopover(null)
+                                }}
+                                className={`flex w-full items-center justify-between rounded-lg border px-2 py-1 text-left font-mono text-[10px] ${
+                                  modelId.trim() === mid
+                                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                    : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                                }`}
+                              >
+                                <span className="truncate">{mid}</span>
+                                {modelId.trim() === mid && (
+                                  <Check className="h-3 w-3 shrink-0" />
+                                )}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    })()}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* 3. Style Presets (Compact 2-Col Studio Swatches) */}
+          {motionErr && (
+            <div className="rounded-xl bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-500">
+              {motionErr}
+            </div>
+          )}
+
+          {/* 3. Conversational Iterative Refine */}
+          <div className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-[var(--cv-text)]">
+                {t('motion.refineTitle')}
+              </span>
+              {aiModelUsed && (
+                <span className="max-w-[140px] truncate font-mono text-[9px] text-[var(--cv-text-muted)]">
+                  {aiModelUsed}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                value={refineInput}
+                onChange={(e) => setRefineInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    void handleRefine()
+                  }
+                }}
+                placeholder={t('motion.refinePlaceholder')}
+                className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-[11px] text-[var(--cv-text)] placeholder:text-[var(--cv-text-muted)] outline-none focus:border-[var(--cv-accent)]"
+              />
+              <button
+                type="button"
+                disabled={refining || !refineInput.trim()}
+                onClick={() => void handleRefine()}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-50"
+              >
+                {refining ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Send className="h-3 w-3" />
+                )}
+                <span>
+                  {refining ? t('motion.refining') : t('motion.refineBtn')}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* 4. Style Presets (Compact 2-Col Studio Swatches) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1 text-[11px] font-semibold text-[var(--cv-text)]">
@@ -512,75 +1062,89 @@ export function MotionStudio() {
             </div>
           </div>
 
-          {/* 4. Live Stage Properties (Instant Edit without Regenerating) */}
-          <div className="space-y-2.5 border-t border-[var(--cv-border)] pt-3">
-            <span className="text-[11px] font-semibold text-[var(--cv-text)]">
-              {t('motion.liveProps')}
-            </span>
+          {/* 5. Live Stage Properties (Instant Edit when using Preset) */}
+          {!aiHtml && (
+            <div className="space-y-2.5 border-t border-[var(--cv-border)] pt-3">
+              <span className="text-[11px] font-semibold text-[var(--cv-text)]">
+                {t('motion.liveProps')}
+              </span>
 
-            <div>
-              <label className="mb-1 block text-[10px] font-medium text-[var(--cv-text-muted)]">
-                {t('motion.editHeadline')}
-              </label>
-              <input
-                type="text"
-                value={scene.title}
-                onChange={(e) =>
-                  setScene((prev) => ({ ...prev, title: e.target.value }))
-                }
-                className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-              />
-            </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-[var(--cv-text-muted)]">
+                  {t('motion.editHeadline')}
+                </label>
+                <input
+                  type="text"
+                  value={scene.title}
+                  onChange={(e) =>
+                    setScene((prev) => ({ ...prev, title: e.target.value }))
+                  }
+                  className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                />
+              </div>
 
-            <div>
-              <label className="mb-1 block text-[10px] font-medium text-[var(--cv-text-muted)]">
-                {t('motion.editSubtitle')}
-              </label>
-              <input
-                type="text"
-                value={scene.subtitle}
-                onChange={(e) =>
-                  setScene((prev) => ({ ...prev, subtitle: e.target.value }))
-                }
-                className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-              />
-            </div>
+              <div>
+                <label className="mb-1 block text-[10px] font-medium text-[var(--cv-text-muted)]">
+                  {t('motion.editSubtitle')}
+                </label>
+                <input
+                  type="text"
+                  value={scene.subtitle}
+                  onChange={(e) =>
+                    setScene((prev) => ({ ...prev, subtitle: e.target.value }))
+                  }
+                  className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                />
+              </div>
 
-            <div>
-              <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                <Palette className="h-3 w-3" />
-                <span>{t('motion.editAccent')}</span>
-              </label>
-              <div className="flex items-center gap-2">
-                {ACCENT_SWATCHES.map((hex) => (
-                  <button
-                    key={hex}
-                    type="button"
-                    onClick={() =>
-                      setScene((prev) => ({ ...prev, accent: hex }))
-                    }
-                    style={{ backgroundColor: hex }}
-                    className={`h-5 w-5 rounded-full transition ${
-                      scene.accent === hex
-                        ? 'scale-110 ring-2 ring-[var(--cv-text)] ring-offset-2 ring-offset-[var(--cv-card)]'
-                        : 'opacity-80 hover:opacity-100'
-                    }`}
-                  />
-                ))}
+              <div>
+                <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
+                  <Palette className="h-3 w-3" />
+                  <span>{t('motion.editAccent')}</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  {ACCENT_SWATCHES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() =>
+                        setScene((prev) => ({ ...prev, accent: hex }))
+                      }
+                      style={{ backgroundColor: hex }}
+                      className={`h-5 w-5 rounded-full transition ${
+                        scene.accent === hex
+                          ? 'scale-110 ring-2 ring-[var(--cv-text)] ring-offset-2 ring-offset-[var(--cv-card)]'
+                          : 'opacity-80 hover:opacity-100'
+                      }`}
+                    />
+                  ))}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Sticky Bottom CTA */}
         <div className="shrink-0 border-t border-[var(--cv-border)] p-3">
           <button
             type="button"
-            onClick={handleApplyPrompt}
-            className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--cv-accent)] text-xs font-semibold text-[var(--cv-accent-fg)] shadow-sm transition hover:bg-[var(--cv-accent-hover)]"
+            disabled={generating}
+            onClick={() => void handleGenerate()}
+            className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--cv-accent)] text-xs font-semibold text-[var(--cv-accent-fg)] shadow-sm transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
           >
-            <Wand2 className="h-3.5 w-3.5" />
-            <span>{t('motion.generate')}</span>
+            {generating ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{t('motion.generating')}</span>
+              </>
+            ) : (
+              <>
+                <Wand2 className="h-3.5 w-3.5" />
+                <span>
+                  {canUseRealAI ? t('motion.aiGenerate') : t('motion.generate')}
+                </span>
+              </>
+            )}
           </button>
         </div>
       </aside>
@@ -591,7 +1155,13 @@ export function MotionStudio() {
         durationSec={scene.durationSec}
         aspectRatio={scene.aspectRatio}
         title={scene.title}
-        presetLabel={locale === 'zh' ? activePreset.nameZh : activePreset.nameEn}
+        presetLabel={
+          aiVersion > 0
+            ? `${t('motion.aiBadge')} v${aiVersion}${aiModelUsed ? ` · ${aiModelUsed}` : ''}`
+            : locale === 'zh'
+              ? activePreset.nameZh
+              : activePreset.nameEn
+        }
       />
     </div>
   )
