@@ -169,8 +169,110 @@
     );
   }
 
+  function heroParallax(tl, layers, startAt, opts) {
+    const cfg = opts || {};
+    const list = Array.isArray(layers) ? layers : [];
+    const sub = gsap.timeline();
+    list.forEach(function (layer) {
+      if (!layer || !layer.el) return;
+      sub.to(
+        layer.el,
+        {
+          x: layer.x != null ? layer.x : 0,
+          y: layer.y != null ? layer.y : 0,
+          scale: layer.scale != null ? layer.scale : 1,
+          duration: cfg.duration || 4,
+          ease: cfg.ease || 'sine.inOut',
+        },
+        0,
+      );
+    });
+    return tl.add(sub, startAt || 0);
+  }
+
+  function glowPulse(tl, selector, startAt, opts) {
+    const cfg = opts || {};
+    const dur = cfg.duration || 2.4;
+    const sub = gsap.timeline();
+    sub
+      .fromTo(
+        selector,
+        { opacity: cfg.minOpacity != null ? cfg.minOpacity : 0.35, scale: 1 },
+        {
+          opacity: cfg.maxOpacity != null ? cfg.maxOpacity : 0.88,
+          scale: cfg.scale != null ? cfg.scale : 1.08,
+          duration: dur * 0.5,
+          ease: 'sine.inOut',
+        },
+      )
+      .to(selector, {
+        opacity: cfg.minOpacity != null ? cfg.minOpacity : 0.45,
+        scale: 1,
+        duration: dur * 0.5,
+        ease: 'sine.inOut',
+      });
+    return tl.add(sub, startAt || 0);
+  }
+
+  function barChartGrow(tl, selector, startAt, opts) {
+    const cfg = opts || {};
+    const horizontal = cfg.axis === 'x';
+    return tl.fromTo(
+      selector,
+      horizontal
+        ? { scaleX: 0, transformOrigin: 'left center', opacity: 0.4 }
+        : { scaleY: 0, transformOrigin: 'center bottom', opacity: 0.4 },
+      horizontal
+        ? {
+            scaleX: 1,
+            opacity: 1,
+            duration: cfg.duration || 0.85,
+            stagger: cfg.stagger != null ? cfg.stagger : 0.08,
+            ease: cfg.ease || 'power3.out',
+          }
+        : {
+            scaleY: 1,
+            opacity: 1,
+            duration: cfg.duration || 0.85,
+            stagger: cfg.stagger != null ? cfg.stagger : 0.08,
+            ease: cfg.ease || 'power3.out',
+          },
+      startAt || 0,
+    );
+  }
+
+  function wipeTransition(tl, outSelector, inSelector, startAt, opts) {
+    const cfg = opts || {};
+    const dir = cfg.direction || 'left';
+    const dur = cfg.duration || 0.65;
+    const ease = cfg.ease || 'power3.inOut';
+    const inFrom =
+      dir === 'up'
+        ? 'inset(100% 0% 0% 0%)'
+        : dir === 'right'
+          ? 'inset(0% 100% 0% 0%)'
+          : 'inset(0% 0% 0% 100%)';
+    const sub = gsap.timeline();
+    if (outSelector) {
+      sub.to(
+        outSelector,
+        { opacity: 0, scale: 0.97, duration: dur * 0.75, ease: ease },
+        0,
+      );
+    }
+    if (inSelector) {
+      sub.fromTo(
+        inSelector,
+        { clipPath: inFrom, opacity: 1 },
+        { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, duration: dur, ease: ease },
+        0,
+      );
+    }
+    return tl.add(sub, startAt || 0);
+  }
+
   window.CanvloomPrimitives = {
-    version: '5.0-m3',
+    version: '5.0-m4',
     splitTextReveal: splitTextReveal,
     maskReveal: maskReveal,
     drawSvgPath: drawSvgPath,
@@ -179,5 +281,9 @@
     explodeLayers: explodeLayers,
     lightSweep: lightSweep,
     staggerCards: staggerCards,
+    heroParallax: heroParallax,
+    glowPulse: glowPulse,
+    barChartGrow: barChartGrow,
+    wipeTransition: wipeTransition,
   };
 })();
