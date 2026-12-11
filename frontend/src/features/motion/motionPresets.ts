@@ -1,5 +1,30 @@
 export type MotionCategory = 'all' | 'brand' | 'knowledge' | 'vfx' | 'story'
 
+export type MotionAspectRatio =
+  | '16:9'
+  | '9:16'
+  | '1:1'
+  | '4:3'
+  | '3:4'
+  | '21:9'
+  | '2:3'
+
+export const MOTION_ASPECT_RATIOS: {
+  value: MotionAspectRatio
+  resolution: string
+  stageClass: string
+}[] = [
+  { value: '16:9', resolution: '1920×1080', stageClass: 'w-full max-w-[880px] aspect-video' },
+  { value: '9:16', resolution: '1080×1920', stageClass: 'h-full max-h-[540px] aspect-[9/16]' },
+  { value: '1:1', resolution: '1080×1080', stageClass: 'h-full max-h-[500px] aspect-square' },
+  { value: '4:3', resolution: '1440×1080', stageClass: 'h-full max-h-[520px] aspect-[4/3]' },
+  { value: '3:4', resolution: '1080×1440', stageClass: 'h-full max-h-[540px] aspect-[3/4]' },
+  { value: '21:9', resolution: '2560×1080', stageClass: 'w-full max-w-[920px] aspect-[21/9]' },
+  { value: '2:3', resolution: '1080×1620', stageClass: 'h-full max-h-[540px] aspect-[2/3]' },
+]
+
+export const MOTION_DURATION_PRESETS = [3, 5, 8, 10, 15, 30, 60] as const
+
 export interface MotionPreset {
   id: string
   category: Exclude<MotionCategory, 'all'>
@@ -14,7 +39,7 @@ export interface MotionPreset {
   badgeZh?: string
   badgeEn?: string
   defaultDuration: number
-  defaultRatio: '16:9' | '9:16' | '1:1'
+  defaultRatio: MotionAspectRatio
 }
 
 export const MOTION_PRESETS: MotionPreset[] = [
@@ -168,7 +193,7 @@ export function buildDemoMotionHtml(opts: MotionBuildOptions): string {
     opts.subtitle.trim() || 'Programmatic Motion Graphics · 60fps Deterministic Engine',
   )
   const accent = /^#[0-9a-fA-F]{3,8}$/.test(opts.accent) ? opts.accent : '#10b981'
-  const dur = Math.max(4, Math.min(20, opts.durationSec || 8))
+  const dur = Math.max(3, Math.min(60, opts.durationSec || 8))
   const gsapSrc = opts.gsapUrl || `${window.location.origin}/motion/gsap.min.js`
   const logoHtml = opts.logoUrl
     ? `<img src="${escapeHtml(opts.logoUrl)}" alt="Logo" class="user-logo" />`

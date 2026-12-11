@@ -10,11 +10,15 @@ import {
   X,
 } from 'lucide-react'
 import { useT } from '../../i18n'
+import {
+  MOTION_ASPECT_RATIOS,
+  type MotionAspectRatio,
+} from './motionPresets'
 
 interface MotionPlayerProps {
   html: string
   durationSec: number
-  aspectRatio: '16:9' | '9:16' | '1:1'
+  aspectRatio: MotionAspectRatio
   title: string
   presetLabel: string
 }
@@ -106,21 +110,23 @@ export function MotionPlayer({
     URL.revokeObjectURL(url)
   }
 
-  const resolutionLabel =
-    aspectRatio === '9:16'
-      ? '1080×1920'
-      : aspectRatio === '1:1'
-        ? '1080×1080'
-        : '1920×1080'
+  const ratioMeta =
+    MOTION_ASPECT_RATIOS.find((r) => r.value === aspectRatio) ??
+    MOTION_ASPECT_RATIOS[0]
+  const resolutionLabel = ratioMeta.resolution
+  const stageSizeClass = ratioMeta.stageClass
 
-  const stageSizeClass =
-    aspectRatio === '9:16'
-      ? 'h-full max-h-[540px] aspect-[9/16]'
-      : aspectRatio === '1:1'
-        ? 'h-full max-h-[500px] aspect-square'
-        : 'w-full max-w-[880px] aspect-video'
-
-  const ticks = Array.from({ length: durationSec + 1 }, (_, i) => i)
+  const tickStep =
+    durationSec <= 10
+      ? 2
+      : durationSec <= 20
+        ? 4
+        : durationSec <= 35
+          ? 5
+          : 10
+  const ticks: number[] = []
+  for (let s = 0; s <= durationSec; s += tickStep) ticks.push(s)
+  if (ticks[ticks.length - 1] !== durationSec) ticks.push(durationSec)
   const progressPct = Math.min(100, Math.max(0, (timeSec / durationSec) * 100))
 
   return (
@@ -253,14 +259,9 @@ export function MotionPlayer({
           {/* Ruler + Phase Track */}
           <div className="relative min-w-0 flex-1">
             <div className="mb-1 flex justify-between px-0.5 font-mono text-[9px] text-[var(--cv-text-muted)]">
-              {ticks
-                .filter(
-                  (sec) =>
-                    durationSec <= 8 || sec % 2 === 0 || sec === durationSec,
-                )
-                .map((sec) => (
-                  <span key={sec}>{sec}s</span>
-                ))}
+              {ticks.map((sec) => (
+                <span key={sec}>{sec}s</span>
+              ))}
             </div>
 
             <div className="relative h-6 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)]">

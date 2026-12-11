@@ -15,7 +15,10 @@ import { useI18nStore, useT } from '../../i18n'
 import { MotionPlayer } from './MotionPlayer'
 import {
   buildDemoMotionHtml,
+  MOTION_ASPECT_RATIOS,
+  MOTION_DURATION_PRESETS,
   MOTION_PRESETS,
+  type MotionAspectRatio,
   type MotionCategory,
   type MotionPreset,
 } from './motionPresets'
@@ -54,7 +57,7 @@ export function MotionStudio() {
     subtitle: string
     accent: string
     durationSec: number
-    aspectRatio: '16:9' | '9:16' | '1:1'
+    aspectRatio: MotionAspectRatio
   }>({
     presetId: initialPreset.id,
     title: locale === 'zh' ? initialPreset.nameZh : initialPreset.nameEn,
@@ -229,52 +232,84 @@ export function MotionStudio() {
             />
           </div>
 
-          {/* 2. Stage Specs (Aspect Ratio + Duration) */}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <span className="flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                <Ratio className="h-3 w-3" />
-                <span>{t('studio.ratioMenuTitle')}</span>
-              </span>
-              <div className="grid grid-cols-3 gap-0.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] p-0.5">
-                {(['16:9', '9:16', '1:1'] as const).map((r) => (
+          {/* 2. Stage Specs (7 Aspect Ratios + 3s~60s Flexible Duration) */}
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
+                  <Ratio className="h-3 w-3" />
+                  <span>{t('studio.ratioMenuTitle')}</span>
+                </span>
+                <span className="font-mono text-[10px] text-[var(--cv-text-muted)]">
+                  {
+                    MOTION_ASPECT_RATIOS.find((r) => r.value === scene.aspectRatio)
+                      ?.resolution
+                  }
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {MOTION_ASPECT_RATIOS.map((r) => (
                   <button
-                    key={r}
+                    key={r.value}
                     type="button"
-                    onClick={() => setScene((prev) => ({ ...prev, aspectRatio: r }))}
-                    className={`rounded-md py-1 text-[10px] font-medium transition ${
-                      scene.aspectRatio === r
-                        ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
-                        : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                    onClick={() =>
+                      setScene((prev) => ({ ...prev, aspectRatio: r.value }))
+                    }
+                    className={`rounded-lg border py-1 font-mono text-[10px] font-medium transition ${
+                      scene.aspectRatio === r.value
+                        ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                        : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:text-[var(--cv-text)]'
                     }`}
                   >
-                    {r}
+                    {r.value}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="space-y-1">
-              <span className="flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                <Clock className="h-3 w-3" />
-                <span>{t('inspector.duration')}</span>
-              </span>
-              <div className="grid grid-cols-3 gap-0.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] p-0.5">
-                {[5, 8, 12].map((d) => (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
+                  <Clock className="h-3 w-3" />
+                  <span>{t('inspector.duration')}</span>
+                </span>
+                <span className="rounded bg-[var(--cv-accent-soft)] px-1.5 py-0.2 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
+                  {scene.durationSec}s
+                </span>
+              </div>
+              <div className="grid grid-cols-7 gap-1">
+                {MOTION_DURATION_PRESETS.map((d) => (
                   <button
                     key={d}
                     type="button"
-                    onClick={() => setScene((prev) => ({ ...prev, durationSec: d }))}
-                    className={`rounded-md py-1 text-[10px] font-medium transition ${
+                    onClick={() =>
+                      setScene((prev) => ({ ...prev, durationSec: d }))
+                    }
+                    className={`rounded-md border py-1 font-mono text-[10px] font-medium transition ${
                       scene.durationSec === d
-                        ? 'bg-[var(--cv-card)] text-[var(--cv-text)] shadow-xs'
-                        : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                        ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                        : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:text-[var(--cv-text)]'
                     }`}
                   >
                     {d}s
                   </button>
                 ))}
               </div>
+              <input
+                type="range"
+                min={3}
+                max={60}
+                step={1}
+                value={scene.durationSec}
+                onChange={(e) =>
+                  setScene((prev) => ({
+                    ...prev,
+                    durationSec: Number(e.target.value),
+                  }))
+                }
+                aria-label="Motion duration seconds"
+                className="h-1.5 w-full cursor-pointer accent-[var(--cv-accent)]"
+              />
             </div>
           </div>
 
