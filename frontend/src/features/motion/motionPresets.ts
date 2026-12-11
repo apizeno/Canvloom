@@ -239,7 +239,7 @@ export function buildDemoMotionHtml(opts: MotionBuildOptions): string {
         <div class="stage">
           <div class="bar-top"></div><div class="bar-bot"></div>
           <div class="sweep"></div>
-          <div class="eyebrow">ANNUAL KEYNOTE · MOTION STUDIO</div>
+          <div class="eyebrow">ANNUAL KEYNOTE · CANVLOOM MOTION</div>
           <div class="hero">${title}</div>
           <div class="sub">${subtitle}</div>
           <div class="kpi-row">
