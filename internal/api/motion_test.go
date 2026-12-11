@@ -44,4 +44,22 @@ func TestMotionEndpointsValidation(t *testing.T) {
 	if w2.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for empty instruction, got %d: %s", w2.Code, w2.Body.String())
 	}
+
+	// Capabilities endpoint should return 200 with ffmpegAvailable boolean
+	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/motion/capabilities", nil)
+	w3 := httptest.NewRecorder()
+	r.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusOK {
+		t.Fatalf("expected 200 for motion capabilities, got %d: %s", w3.Code, w3.Body.String())
+	}
+}
+
+func TestDecodeDataURLFrame(t *testing.T) {
+	ext, b, err := decodeDataURLFrame("data:image/png;base64,aGVsbG8=")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ext != "png" || string(b) != "hello" {
+		t.Fatalf("unexpected decode result: ext=%q data=%q", ext, string(b))
+	}
 }

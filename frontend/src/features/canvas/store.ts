@@ -124,6 +124,16 @@ export interface MediaInputNodeData extends Record<string, unknown> {
   mimeType?: string
 }
 
+export interface MotionGenNodeData extends Record<string, unknown> {
+  label: string
+  modality: 'motion'
+  html: string
+  aspectRatio: string
+  durationSec: number
+  exportedAssetId?: string
+  exportedUrl?: string
+}
+
 export interface MediaPlaceholderData extends Record<string, unknown> {
   label: string
   modality: 'image' | 'audio' | 'video'
@@ -136,6 +146,7 @@ export type CanvloomNodeData =
   | AudioGenNodeData
   | VideoGenNodeData
   | MediaInputNodeData
+  | MotionGenNodeData
   | MediaPlaceholderData
 
 export type CanvloomNode = Node<CanvloomNodeData>
@@ -221,6 +232,14 @@ interface CanvasState {
     refAsset?: { id: string; url: string; fileName: string; mimeType: string } | null
   }) => void
   addAssetNode: (asset: AssetItem, position?: { x: number; y: number }) => void
+  addMotionNode: (params: {
+    label: string
+    html: string
+    aspectRatio: string
+    durationSec: number
+    exportedAssetId?: string
+    exportedUrl?: string
+  }) => void
   duplicateNode: (nodeId: string) => void
   autoLayout: () => void
   loadTemplate: (nodes: CanvloomNode[], edges: Edge[]) => void
@@ -561,6 +580,34 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           },
         }
 
+    set((state) => ({
+      nodes: [...state.nodes, newNode],
+      selectedNodeId: id,
+      saveStatus: 'dirty',
+    }))
+  },
+
+  addMotionNode: (params) => {
+    get().pushHistory()
+    const count = get().nodes.length + 1
+    const id = `node-motion-${Date.now()}`
+    const newNode: CanvloomNode = {
+      id,
+      type: 'motionGen',
+      position: {
+        x: 200 + (count % 5) * 48,
+        y: 140 + (count % 4) * 48,
+      },
+      data: {
+        label: params.label,
+        modality: 'motion',
+        html: params.html,
+        aspectRatio: params.aspectRatio,
+        durationSec: params.durationSec,
+        exportedAssetId: params.exportedAssetId,
+        exportedUrl: params.exportedUrl,
+      },
+    }
     set((state) => ({
       nodes: [...state.nodes, newNode],
       selectedNodeId: id,

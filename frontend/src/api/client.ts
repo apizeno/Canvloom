@@ -866,6 +866,24 @@ export async function refineMotionApi(params: {
   })
 }
 
+export async function getMotionCapabilitiesApi(): Promise<{
+  ffmpegAvailable: boolean
+}> {
+  return apiJson<{ ffmpegAvailable: boolean }>('/api/v1/motion/capabilities')
+}
+
+export async function exportMotionMp4Api(params: {
+  frames: string[]
+  fps: number
+  audioAssetId?: string
+  title?: string
+}): Promise<AssetItem> {
+  return apiJson<AssetItem>('/api/v1/motion/export-mp4', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
 export function previewEndpointUrl(
   baseUrl: string,
   mode: URLMode,

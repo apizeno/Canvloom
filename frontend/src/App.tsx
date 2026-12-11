@@ -59,6 +59,7 @@ import { ImageGenNode } from './features/nodes/ImageGenNode'
 import { AudioGenNode } from './features/nodes/AudioGenNode'
 import { VideoGenNode } from './features/nodes/VideoGenNode'
 import { MediaInputNode } from './features/nodes/MediaInputNode'
+import { MotionNode } from './features/nodes/MotionNode'
 import { MediaPlaceholderNode } from './features/nodes/MediaPlaceholderNode'
 import { NodeInspector } from './features/inspector/NodeInspector'
 import { ProviderModal } from './features/providers/ProviderModal'
@@ -168,6 +169,7 @@ export default function App() {
     addNode,
     addNodeAtPosition,
     addAssetNode,
+    addMotionNode,
     duplicateNode,
     autoLayout,
     loadTemplate,
@@ -190,6 +192,7 @@ export default function App() {
       audioGen: AudioGenNode,
       videoGen: VideoGenNode,
       mediaInput: MediaInputNode,
+      motionGen: MotionNode,
       mediaPlaceholder: MediaPlaceholderNode,
     }),
     [],
@@ -733,6 +736,16 @@ export default function App() {
           models={models}
           onOpenProviders={() => setProvidersOpen(true)}
           onOpenModels={() => setModelsOpen(true)}
+          onSendToCanvas={(payload) => {
+            addMotionNode(payload)
+            switchView('canvas')
+            window.requestAnimationFrame(() => {
+              void rfInstanceRef.current?.fitView({
+                padding: 0.16,
+                duration: 320,
+              })
+            })
+          }}
         />
       ) : workspaceView === 'studio' ? (
         <QuickStudio
