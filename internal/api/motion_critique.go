@@ -86,6 +86,7 @@ func (h *Handlers) CritiqueMotion(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	ensureMotionTimeout(decision)
 
 	lang := strings.ToLower(strings.TrimSpace(body.Language))
 	if lang != "en" {
