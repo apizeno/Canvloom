@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Clock,
   ImageUp,
@@ -16,7 +16,6 @@ import { MotionPlayer } from './MotionPlayer'
 import {
   buildDemoMotionHtml,
   MOTION_ASPECT_RATIOS,
-  MOTION_DURATION_PRESETS,
   MOTION_PRESETS,
   type MotionAspectRatio,
   type MotionCategory,
@@ -49,6 +48,31 @@ export function MotionStudio() {
   const [prompt, setPrompt] = useState('')
   const [logoAsset, setLogoAsset] = useState<AssetItem | null>(null)
   const [uploadingLogo, setUploadingLogo] = useState(false)
+  const [smartRatio, setSmartRatio] = useState(true)
+  const [smartDuration, setSmartDuration] = useState(true)
+  const [openPopover, setOpenPopover] = useState<'ratio' | 'duration' | null>(null)
+  const popoverGroupRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!openPopover) return
+    const onDown = (e: MouseEvent) => {
+      if (
+        popoverGroupRef.current &&
+        !popoverGroupRef.current.contains(e.target as Node)
+      ) {
+        setOpenPopover(null)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenPopover(null)
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [openPopover])
 
   // Always-live stage scene — opens directly into a running 60fps workbench
   const [scene, setScene] = useState<{
@@ -232,85 +256,199 @@ export function MotionStudio() {
             />
           </div>
 
-          {/* 2. Stage Specs (7 Aspect Ratios + 3s~60s Flexible Duration) */}
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                  <Ratio className="h-3 w-3" />
-                  <span>{t('studio.ratioMenuTitle')}</span>
-                </span>
-                <span className="font-mono text-[10px] text-[var(--cv-text-muted)]">
-                  {
-                    MOTION_ASPECT_RATIOS.find((r) => r.value === scene.aspectRatio)
-                      ?.resolution
-                  }
-                </span>
-              </div>
-              <div className="grid grid-cols-4 gap-1">
-                {MOTION_ASPECT_RATIOS.map((r) => (
-                  <button
-                    key={r.value}
-                    type="button"
-                    onClick={() =>
-                      setScene((prev) => ({ ...prev, aspectRatio: r.value }))
-                    }
-                    className={`rounded-lg border py-1 font-mono text-[10px] font-medium transition ${
-                      scene.aspectRatio === r.value
-                        ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                        : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:text-[var(--cv-text)]'
-                    }`}
-                  >
-                    {r.value}
-                  </button>
-                ))}
-              </div>
-            </div>
+          {/* 2. Compact Popover Triggers: Aspect Ratio + Duration */}
+          <div ref={popoverGroupRef} className="relative grid grid-cols-2 gap-2">
+            {/* Ratio Trigger Button */}
+            <button
+              type="button"
+              onClick={() =>
+                setOpenPopover((p) => (p === 'ratio' ? null : 'ratio'))
+              }
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
+                openPopover === 'ratio'
+                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                  : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:border-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+              }`}
+            >
+              <Ratio className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {smartRatio ? t('motion.smartRatio') : scene.aspectRatio}
+              </span>
+            </button>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                  <Clock className="h-3 w-3" />
-                  <span>{t('inspector.duration')}</span>
-                </span>
-                <span className="rounded bg-[var(--cv-accent-soft)] px-1.5 py-0.2 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
-                  {scene.durationSec}s
-                </span>
-              </div>
-              <div className="grid grid-cols-7 gap-1">
-                {MOTION_DURATION_PRESETS.map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() =>
-                      setScene((prev) => ({ ...prev, durationSec: d }))
+            {/* Duration Trigger Button */}
+            <button
+              type="button"
+              onClick={() =>
+                setOpenPopover((p) => (p === 'duration' ? null : 'duration'))
+              }
+              className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition ${
+                openPopover === 'duration'
+                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                  : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:border-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                {smartDuration
+                  ? t('motion.smartDuration')
+                  : `${scene.durationSec}s`}
+              </span>
+            </button>
+
+            {/* Ratio Popover */}
+            {openPopover === 'ratio' && (
+              <div className="absolute left-0 right-0 top-full z-30 mt-1.5 rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-3 shadow-2xl">
+                <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-[var(--cv-text-muted)]">
+                  <span>{t('studio.ratioMenuTitle')}</span>
+                  <span className="font-mono text-[10px]">
+                    {
+                      MOTION_ASPECT_RATIOS.find((r) => r.value === scene.aspectRatio)
+                        ?.resolution
                     }
-                    className={`rounded-md border py-1 font-mono text-[10px] font-medium transition ${
-                      scene.durationSec === d
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSmartRatio(true)
+                      setScene((prev) => ({
+                        ...prev,
+                        aspectRatio: activePreset.defaultRatio,
+                      }))
+                      setOpenPopover(null)
+                    }}
+                    className={`flex flex-col items-center justify-center gap-1 rounded-xl border py-2 text-[10px] font-medium transition ${
+                      smartRatio
                         ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                        : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:text-[var(--cv-text)]'
+                        : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
                     }`}
                   >
-                    {d}s
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{t('studio.ratioSmart')}</span>
                   </button>
-                ))}
+
+                  {MOTION_ASPECT_RATIOS.map((r) => {
+                    const active = !smartRatio && scene.aspectRatio === r.value
+                    return (
+                      <button
+                        key={r.value}
+                        type="button"
+                        onClick={() => {
+                          setSmartRatio(false)
+                          setScene((prev) => ({ ...prev, aspectRatio: r.value }))
+                          setOpenPopover(null)
+                        }}
+                        className={`flex flex-col items-center justify-center gap-1 rounded-xl border py-2 text-[10px] font-medium transition ${
+                          active
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                        }`}
+                      >
+                        <span
+                          className={`border ${r.boxClass} ${
+                            active
+                              ? 'border-[var(--cv-accent)]'
+                              : 'border-[var(--cv-text-muted)]'
+                          }`}
+                        />
+                        <span className="font-mono">{r.value}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
-              <input
-                type="range"
-                min={3}
-                max={60}
-                step={1}
-                value={scene.durationSec}
-                onChange={(e) =>
-                  setScene((prev) => ({
-                    ...prev,
-                    durationSec: Number(e.target.value),
-                  }))
-                }
-                aria-label="Motion duration seconds"
-                className="h-1.5 w-full cursor-pointer accent-[var(--cv-accent)]"
-              />
-            </div>
+            )}
+
+            {/* Duration Popover */}
+            {openPopover === 'duration' && (
+              <div className="absolute left-0 right-0 top-full z-30 mt-1.5 rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-3.5 shadow-2xl">
+                <div className="mb-3 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[var(--cv-text)]">
+                    {t('inspector.duration')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSmartDuration((prev) => {
+                        const next = !prev
+                        if (next) {
+                          setScene((s) => ({
+                            ...s,
+                            durationSec: activePreset.defaultDuration,
+                          }))
+                        }
+                        return next
+                      })
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[11px] text-[var(--cv-text-muted)]"
+                  >
+                    <span>{t('motion.smartDuration')}</span>
+                    <span
+                      className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                        smartDuration
+                          ? 'bg-[var(--cv-accent)]'
+                          : 'bg-[var(--cv-border)]'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3 w-3 transform rounded-full bg-[var(--cv-card)] shadow transition-transform ${
+                          smartDuration ? 'translate-x-3.5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <input
+                      type="range"
+                      min={3}
+                      max={360}
+                      step={1}
+                      value={scene.durationSec}
+                      onChange={(e) => {
+                        setSmartDuration(false)
+                        setScene((prev) => ({
+                          ...prev,
+                          durationSec: Number(e.target.value),
+                        }))
+                      }}
+                      aria-label="Motion duration seconds"
+                      className="h-1.5 w-full cursor-pointer accent-[var(--cv-accent)]"
+                    />
+                    <div className="mt-1 flex justify-between font-mono text-[9px] text-[var(--cv-text-muted)]">
+                      {[0, 60, 120, 180, 240, 300, 360].map((tick) => (
+                        <span key={tick}>{tick}</span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex h-8 w-16 shrink-0 items-center justify-between rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2">
+                    <input
+                      type="number"
+                      min={3}
+                      max={360}
+                      value={scene.durationSec}
+                      onChange={(e) => {
+                        const v = Math.max(
+                          3,
+                          Math.min(360, Number(e.target.value) || 3),
+                        )
+                        setSmartDuration(false)
+                        setScene((prev) => ({ ...prev, durationSec: v }))
+                      }}
+                      className="w-9 bg-transparent font-mono text-xs text-[var(--cv-text)] outline-none"
+                    />
+                    <span className="font-mono text-[10px] text-[var(--cv-text-muted)]">
+                      s
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 3. Style Presets (Compact 2-Col Studio Swatches) */}
