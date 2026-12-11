@@ -7,6 +7,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  X,
 } from 'lucide-react'
 import { useT } from '../../i18n'
 
@@ -15,6 +16,7 @@ interface MotionPlayerProps {
   durationSec: number
   aspectRatio: '16:9' | '9:16' | '1:1'
   title: string
+  presetLabel: string
 }
 
 export function MotionPlayer({
@@ -22,6 +24,7 @@ export function MotionPlayer({
   durationSec,
   aspectRatio,
   title,
+  presetLabel,
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -103,68 +106,41 @@ export function MotionPlayer({
     URL.revokeObjectURL(url)
   }
 
-  const stageAspectClass =
+  const resolutionLabel =
     aspectRatio === '9:16'
-      ? 'aspect-[9/16] max-h-[520px] mx-auto'
+      ? '1080×1920'
       : aspectRatio === '1:1'
-        ? 'aspect-square max-h-[480px] mx-auto'
-        : 'aspect-video w-full'
+        ? '1080×1080'
+        : '1920×1080'
+
+  const stageSizeClass =
+    aspectRatio === '9:16'
+      ? 'h-full max-h-[540px] aspect-[9/16]'
+      : aspectRatio === '1:1'
+        ? 'h-full max-h-[500px] aspect-square'
+        : 'w-full max-w-[880px] aspect-video'
+
+  const ticks = Array.from({ length: durationSec + 1 }, (_, i) => i)
+  const progressPct = Math.min(100, Math.max(0, (timeSec / durationSec) * 100))
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-card)] shadow-lg">
-      <div className="bg-[var(--cv-well)] p-3">
-        <div
-          className={`relative overflow-hidden rounded-xl border border-[var(--cv-border)] bg-black shadow-inner ${stageAspectClass}`}
-        >
-          <iframe
-            ref={iframeRef}
-            title={title}
-            srcDoc={html}
-            sandbox="allow-scripts"
-            className="h-full w-full border-0"
-          />
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--cv-bg)]">
+      {/* Top Stage Telemetry Bar */}
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--cv-border)] bg-[var(--cv-card)] px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-xs font-semibold text-[var(--cv-text)]">
+            {presetLabel}
+          </span>
+          <span className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 font-mono text-[10px] text-[var(--cv-text-muted)]">
+            {resolutionLabel} · 60fps · GSAP 3
+          </span>
         </div>
-      </div>
 
-      {/* Deterministic Timeline Scrubber & Controls */}
-      <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--cv-border)] px-3.5 py-2.5">
-        <button
-          type="button"
-          onClick={togglePlay}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)]"
-          title={playing ? t('motion.pause') : t('motion.play')}
-        >
-          {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-        </button>
-
-        <button
-          type="button"
-          onClick={handleReplay}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
-          title={t('motion.replay')}
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-        </button>
-
-        <input
-          type="range"
-          min={0}
-          max={durationSec}
-          step={0.02}
-          value={Math.min(durationSec, timeSec)}
-          onChange={(e) => handleSeek(Number(e.target.value))}
-          className="h-1.5 min-w-[120px] flex-1 cursor-pointer accent-[var(--cv-accent)]"
-        />
-
-        <span className="font-mono text-[11px] tabular-nums text-[var(--cv-text-muted)]">
-          {timeSec.toFixed(2)}s / {durationSec.toFixed(1)}s · 60fps
-        </span>
-
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setShowCode((v) => !v)}
-            className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition ${
+            className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition ${
               showCode
                 ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
                 : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
@@ -177,7 +153,7 @@ export function MotionPlayer({
           <button
             type="button"
             onClick={() => void handleCopyCode()}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 text-emerald-500" />
@@ -190,7 +166,7 @@ export function MotionPlayer({
           <button
             type="button"
             onClick={handleDownloadHtml}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
+            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>HTML</span>
@@ -198,13 +174,130 @@ export function MotionPlayer({
         </div>
       </div>
 
-      {showCode && (
-        <div className="max-h-64 overflow-auto border-t border-[var(--cv-border)] bg-[var(--cv-well)] p-3">
-          <pre className="font-mono text-[11px] leading-relaxed text-[var(--cv-text-secondary)]">
-            {html}
-          </pre>
+      {/* Dot-Grid Engineering Stage */}
+      <div
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-5 sm:p-8"
+        style={{
+          backgroundImage:
+            'radial-gradient(var(--cv-border) 1px, transparent 1px)',
+          backgroundSize: '20px 20px',
+        }}
+      >
+        <div
+          className={`relative overflow-hidden rounded-2xl border border-[var(--cv-border)] bg-black shadow-2xl ring-1 ring-black/10 ${stageSizeClass}`}
+        >
+          <iframe
+            ref={iframeRef}
+            title={title}
+            srcDoc={html}
+            sandbox="allow-scripts"
+            className="h-full w-full border-0"
+          />
         </div>
-      )}
+
+        {/* Slide-over Source Code Drawer */}
+        {showCode && (
+          <div className="absolute inset-y-3 right-3 z-20 flex w-[min(480px,92%)] flex-col overflow-hidden rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-card)] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-[var(--cv-border)] px-3.5 py-2.5">
+              <span className="font-mono text-xs font-semibold text-[var(--cv-text)]">
+                scene.html (GSAP 3 Deterministic)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowCode(false)}
+                className="rounded-md p-1 text-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <pre className="min-h-0 flex-1 overflow-auto bg-[var(--cv-well)] p-3 font-mono text-[11px] leading-relaxed text-[var(--cv-text-secondary)]">
+              {html}
+            </pre>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Precision Timeline Dock */}
+      <div className="shrink-0 border-t border-[var(--cv-border)] bg-[var(--cv-card)] px-4 py-3">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)]"
+              title={playing ? t('motion.pause') : t('motion.play')}
+            >
+              {playing ? (
+                <Pause className="h-4 w-4" />
+              ) : (
+                <Play className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleReplay}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+              title={t('motion.replay')}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="w-28 shrink-0 font-mono text-xs font-semibold tabular-nums text-[var(--cv-text)]">
+            {timeSec.toFixed(2)}s{' '}
+            <span className="font-normal text-[var(--cv-text-muted)]">
+              / {durationSec.toFixed(1)}s
+            </span>
+          </div>
+
+          {/* Ruler + Phase Track */}
+          <div className="relative min-w-0 flex-1">
+            <div className="mb-1 flex justify-between px-0.5 font-mono text-[9px] text-[var(--cv-text-muted)]">
+              {ticks
+                .filter(
+                  (sec) =>
+                    durationSec <= 8 || sec % 2 === 0 || sec === durationSec,
+                )
+                .map((sec) => (
+                  <span key={sec}>{sec}s</span>
+                ))}
+            </div>
+
+            <div className="relative h-6 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)]">
+              {/* Visual Motion Beat Segments */}
+              <div className="pointer-events-none flex h-full w-full">
+                <div className="flex w-[22%] items-center justify-center border-r border-[var(--cv-border)] bg-[var(--cv-accent-soft)] text-[9px] font-medium text-[var(--cv-accent-text)]">
+                  Intro
+                </div>
+                <div className="flex w-[58%] items-center justify-center border-r border-[var(--cv-border)] text-[9px] font-medium text-[var(--cv-text-muted)]">
+                  Motion Beats
+                </div>
+                <div className="flex w-[20%] items-center justify-center text-[9px] font-medium text-[var(--cv-text-muted)]">
+                  Settle
+                </div>
+              </div>
+
+              {/* Playhead Needle */}
+              <div
+                style={{ left: `${progressPct}%` }}
+                className="pointer-events-none absolute inset-y-0 w-0.5 bg-[var(--cv-accent)] shadow-[0_0_8px_var(--cv-accent)]"
+              />
+
+              {/* Transparent Range Scrubber Overlay */}
+              <input
+                type="range"
+                min={0}
+                max={durationSec}
+                step={0.02}
+                value={Math.min(durationSec, timeSec)}
+                onChange={(e) => handleSeek(Number(e.target.value))}
+                aria-label="Timeline scrubber"
+                className="absolute inset-0 h-full w-full cursor-ew-resize opacity-0"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
