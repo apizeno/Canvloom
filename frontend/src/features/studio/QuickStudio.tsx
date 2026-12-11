@@ -62,6 +62,10 @@ import {
   type AgentSkill,
 } from '../agent/agentSkills'
 import { buildDemoAgentPlan } from '../agent/planUtils'
+import {
+  filterModelsByModality,
+  type ModelModality,
+} from '../models/modalityFilter'
 
 type StudioModality = 'agent' | 'image' | 'video' | 'text' | 'audio'
 type PopoverKey =
@@ -202,6 +206,7 @@ export function QuickStudio({
   >({})
   const [fetchingModelsFor, setFetchingModelsFor] = useState<string | null>(null)
   const [fetchModelsErr, setFetchModelsErr] = useState<string | null>(null)
+  const [showAllUpstreamModels, setShowAllUpstreamModels] = useState(false)
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null)
   const [skillSearch, setSkillSearch] = useState('')
   const [customSkills, setCustomSkills] = useState<AgentSkill[]>(() => loadCustomSkills())
@@ -1944,9 +1949,14 @@ export function QuickStudio({
                               ? agentImageProviderId
                               : agentVideoProviderId
                           const effectiveProvId = customProvVal || activeProvider?.id || ''
-                          const fetchedList = effectiveProvId
+                          const rawFetched = effectiveProvId
                             ? fetchedModelsByProvider[effectiveProvId] ?? []
                             : []
+                          const { matched: modalityFetched, total: totalFetched } =
+                            filterModelsByModality(rawFetched, agentPrefsTab)
+                          const fetchedList = showAllUpstreamModels
+                            ? rawFetched
+                            : modalityFetched
                           const isAutoActive =
                             agentPrefsAuto || (!selectedRegId && !customModelVal.trim())
 
@@ -2036,38 +2046,61 @@ export function QuickStudio({
                                   )
                                 })}
 
-                                {fetchedList.length > 0 && (
+                                {totalFetched > 0 && (
                                   <>
-                                    <div className="px-1 pt-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                                      {t('studio.modelUpstreamTitle')} ({fetchedList.length})
+                                    <div className="flex items-center justify-between px-1 pt-1 text-[10px]">
+                                      <span className="font-medium text-[var(--cv-text-muted)]">
+                                        {t('studio.modelUpstreamTitle')} (
+                                        {showAllUpstreamModels
+                                          ? totalFetched
+                                          : `${modalityFetched.length}/${totalFetched}`}
+                                        )
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setShowAllUpstreamModels((prev) => !prev)
+                                        }
+                                        className="font-medium text-[var(--cv-accent-text)] hover:underline"
+                                      >
+                                        {showAllUpstreamModels
+                                          ? t('studio.modelOnlyCurrent')
+                                          : `${t('studio.modelShowAll')} (${totalFetched})`}
+                                      </button>
                                     </div>
-                                    {fetchedList.slice(0, 20).map((mid) => {
-                                      const selected =
-                                        !agentPrefsAuto &&
-                                        !selectedRegId &&
-                                        customModelVal.trim() === mid
-                                      return (
-                                        <button
-                                          key={`up-${mid}`}
-                                          type="button"
-                                          onClick={() => selectModelChoice(mid)}
-                                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
-                                            selected
-                                              ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                                              : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
-                                          }`}
-                                        >
-                                          <span className="truncate font-mono text-[11px]">
-                                            {mid}
-                                          </span>
-                                          {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
-                                        </button>
-                                      )
-                                    })}
+                                    {fetchedList.length > 0 ? (
+                                      fetchedList.slice(0, 30).map((mid) => {
+                                        const selected =
+                                          !agentPrefsAuto &&
+                                          !selectedRegId &&
+                                          customModelVal.trim() === mid
+                                        return (
+                                          <button
+                                            key={`up-${mid}`}
+                                            type="button"
+                                            onClick={() => selectModelChoice(mid)}
+                                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                              selected
+                                                ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                                : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                                            }`}
+                                          >
+                                            <span className="truncate font-mono text-[11px]">
+                                              {mid}
+                                            </span>
+                                            {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                          </button>
+                                        )
+                                      })
+                                    ) : (
+                                      <div className="rounded-lg border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-center text-[10px] text-[var(--cv-text-muted)]">
+                                        {t('studio.modelFilteredEmpty')}
+                                      </div>
+                                    )}
                                   </>
                                 )}
 
-                                {regList.length === 0 && fetchedList.length === 0 && (
+                                {regList.length === 0 && totalFetched === 0 && (
                                   <div className="rounded-lg border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-center">
                                     <p className="text-[10px] leading-relaxed text-[var(--cv-text-muted)]">
                                       {enabledProviders.length === 0
@@ -2436,9 +2469,16 @@ export function QuickStudio({
                           )}
 
                           {(() => {
-                            const upstream = activeProvider
+                            const targetMod: ModelModality =
+                              modality === 'agent' ? 'text' : modality
+                            const rawUpstream = activeProvider
                               ? fetchedModelsByProvider[activeProvider.id] ?? []
                               : []
+                            const { matched: modalityUpstream, total: totalUpstream } =
+                              filterModelsByModality(rawUpstream, targetMod)
+                            const upstreamPool = showAllUpstreamModels
+                              ? rawUpstream
+                              : modalityUpstream
                             const q = modelId.trim().toLowerCase()
                             const filteredReg = q
                               ? modalityModels.filter(
@@ -2448,8 +2488,8 @@ export function QuickStudio({
                                 )
                               : modalityModels
                             const filteredUpstream = q
-                              ? upstream.filter((m) => m.toLowerCase().includes(q))
-                              : upstream
+                              ? upstreamPool.filter((m) => m.toLowerCase().includes(q))
+                              : upstreamPool
 
                             return (
                               <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
@@ -2490,38 +2530,61 @@ export function QuickStudio({
                                   </>
                                 )}
 
-                                {filteredUpstream.length > 0 && (
+                                {totalUpstream > 0 && (
                                   <>
-                                    <div className="px-1 pt-0.5 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                                      {t('studio.modelUpstreamTitle')} ({filteredUpstream.length})
+                                    <div className="flex items-center justify-between px-1 pt-0.5 text-[10px]">
+                                      <span className="font-medium text-[var(--cv-text-muted)]">
+                                        {t('studio.modelUpstreamTitle')} (
+                                        {showAllUpstreamModels
+                                          ? filteredUpstream.length
+                                          : `${filteredUpstream.length}/${totalUpstream}`}
+                                        )
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setShowAllUpstreamModels((prev) => !prev)
+                                        }
+                                        className="font-medium text-[var(--cv-accent-text)] hover:underline"
+                                      >
+                                        {showAllUpstreamModels
+                                          ? t('studio.modelOnlyCurrent')
+                                          : `${t('studio.modelShowAll')} (${totalUpstream})`}
+                                      </button>
                                     </div>
-                                    {filteredUpstream.slice(0, 30).map((mid) => {
-                                      const selected = modelId.trim() === mid
-                                      return (
-                                        <button
-                                          key={`m-up-${mid}`}
-                                          type="button"
-                                          onClick={() => {
-                                            setModelId(mid)
-                                            setOpenPopover(null)
-                                          }}
-                                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
-                                            selected
-                                              ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                                              : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
-                                          }`}
-                                        >
-                                          <span className="truncate font-mono text-[11px]">
-                                            {mid}
-                                          </span>
-                                          {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
-                                        </button>
-                                      )
-                                    })}
+                                    {filteredUpstream.length > 0 ? (
+                                      filteredUpstream.slice(0, 30).map((mid) => {
+                                        const selected = modelId.trim() === mid
+                                        return (
+                                          <button
+                                            key={`m-up-${mid}`}
+                                            type="button"
+                                            onClick={() => {
+                                              setModelId(mid)
+                                              setOpenPopover(null)
+                                            }}
+                                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                              selected
+                                                ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                                : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                                            }`}
+                                          >
+                                            <span className="truncate font-mono text-[11px]">
+                                              {mid}
+                                            </span>
+                                            {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                          </button>
+                                        )
+                                      })
+                                    ) : (
+                                      <div className="rounded-lg border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-center text-[10px] text-[var(--cv-text-muted)]">
+                                        {t('studio.modelFilteredEmpty')}
+                                      </div>
+                                    )}
                                   </>
                                 )}
 
-                                {filteredReg.length === 0 && filteredUpstream.length === 0 && (
+                                {filteredReg.length === 0 && totalUpstream === 0 && (
                                   <div className="rounded-lg border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-center">
                                     <p className="text-[10px] leading-relaxed text-[var(--cv-text-muted)]">
                                       {enabledProviders.length === 0
