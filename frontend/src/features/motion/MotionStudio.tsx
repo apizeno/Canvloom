@@ -402,6 +402,20 @@ export function MotionStudio({
       setAiStages(res.stages ?? [])
       setAiVersion(1)
       setAiModelUsed(res.model || null)
+      if (
+        (res.technicalReport && !res.technicalReport.passed) ||
+        res.finishReason === 'length'
+      ) {
+        setCritiqueBanner({
+          status: 'needs_review',
+          message:
+            locale === 'zh'
+              ? '生成代码未通过第一层技术门禁（可能输出截断或缺少时间轴），建议点击「VLM 审片」或对话微调修复。'
+              : 'Generated HTML failed Layer 1 technical gate (truncated or missing timeline). Run VLM Audit or refine.',
+        })
+      } else {
+        setCritiqueBanner(null)
+      }
     } catch (err) {
       setMotionErr((err as Error).message)
     } finally {

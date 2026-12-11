@@ -20,7 +20,7 @@ func TestOrchestrator_StandardTwoStageFlow(t *testing.T) {
 			}, nil
 		}
 		return &protocol.ChatResult{
-			Text:         "```html\n<!doctype html><html><head><title>Test</title></head><body><div id=\"a\">Hi</div></body></html>\n```",
+			Text:         "```html\n<!doctype html><html><head><title>Test</title></head><body><div id=\"a\">Hi</div><script>const tl = gsap.timeline({paused:true}); window.CanvloomMotion.registerTimeline(tl, 8);</script></body></html>\n```",
 			FinishReason: "stop",
 			Usage:        &protocol.Usage{PromptTokens: 200, CompletionTokens: 300, TotalTokens: 500},
 		}, nil
@@ -57,5 +57,51 @@ func TestOrchestrator_StandardTwoStageFlow(t *testing.T) {
 	}
 	if res.TotalTokens != 720 {
 		t.Fatalf("expected aggregated 720 tokens, got %d", res.TotalTokens)
+	}
+}
+
+func TestOrchestrator_AutoRecoversTruncatedHTML(t *testing.T) {
+	orch := NewOrchestrator(nil)
+	calls := 0
+	mockInvoke := func(_ context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
+		calls++
+		if req.MaxTokens == nil || *req.MaxTokens <= 0 {
+			t.Fatalf("expected explicit MaxTokens on call %d", calls)
+		}
+		switch calls {
+		case 1:
+			return &protocol.ChatResult{
+				Text: `{"title":"Camera","intent":{"type":"product-explainer","objective":"Show layers"},"canvas":{"duration":8},"artDirection":{"concept":"Tech","palette":["#071318","#fff","#10b981"],"typography":"Sans","composition":"Center","motionLanguage":"Crisp"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"demo","visual":"Explode","engine":"gsap-svg"}]}`,
+			}, nil
+		case 2:
+			// Simulate truncated response (finish_reason=length, missing </script> and </html>)
+			return &protocol.ChatResult{
+				Text:         "<!doctype html><html><body><svg><path d=\"M0 0",
+				FinishReason: "length",
+			}, nil
+		default:
+			// Recovery pass succeeds cleanly
+			return &protocol.ChatResult{
+				Text:         "<!doctype html><html><head><title>Fixed</title></head><body><div id=\"stage\">OK</div><script>const tl = gsap.timeline({paused:true}); window.CanvloomMotion.registerTimeline(tl, 8);</script></body></html>",
+				FinishReason: "stop",
+			}, nil
+		}
+	}
+
+	res, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Exploded camera",
+		AspectRatio: "16:9",
+		DurationSec: 8,
+		Mode:        "standard",
+		ModelID:     "test-model",
+	}, mockInvoke)
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("expected 3 calls (planning + truncated implementing + tech-repair), got %d", calls)
+	}
+	if res.FinishReason != "stop" || !strings.Contains(res.HTML, "registerTimeline") {
+		t.Fatalf("expected recovered HTML with registerTimeline, got finishReason=%q html=%q", res.FinishReason, res.HTML)
 	}
 }
