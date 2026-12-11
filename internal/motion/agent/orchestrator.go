@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apizeno/Canvloom/internal/motion/critic"
 	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/skills"
@@ -126,7 +127,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		planUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
 
 		planRes, err := invoke(ctx, protocol.ChatRequest{
-			Model: in.ModelID,
+			Model:     in.ModelID,
+			MaxTokens: intPtr(2048),
 			Messages: []protocol.ChatMessage{
 				{Role: "system", Content: planSys},
 				{Role: "user", Content: planUser},
@@ -173,7 +175,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
 
 	implRes, err := invoke(ctx, protocol.ChatRequest{
-		Model: in.ModelID,
+		Model:     in.ModelID,
+		MaxTokens: intPtr(8192),
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: implSys},
 			{Role: "user", Content: implUser},
@@ -198,8 +201,59 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		Stage: "implementing", DurationMs: time.Since(implStart).Milliseconds(),
 		SkillRefs: implIDs, Status: "succeeded",
 	})
+
+	// Stage 2.5: Automatic Technical Hard-Gate Recovery (if truncated or missing GSAP timeline)
+	tech := critic.RunTechnicalCheck(out.HTML, motionSpec)
+	if mode != "fast" && (!tech.Passed || strings.EqualFold(out.FinishReason, "length")) {
+		repairStart := time.Now()
+		var reasons []string
+		if strings.EqualFold(out.FinishReason, "length") {
+			reasons = append(reasons, "previous output was truncated (finish_reason=length) before closing </html> and <script>")
+		}
+		for _, iss := range tech.BlockingIssues {
+			reasons = append(reasons, iss.Evidence)
+		}
+		repairPrompt := fmt.Sprintf(
+			"%s\n\nCRITICAL TECHNICAL RECOVERY:\nYour previous HTML failed deterministic verification (%s).\nRegenerate a MORE COMPACT, 100%% COMPLETE single HTML5 document (target 3,500-6,500 characters total so it NEVER truncates). Simplify verbose SVG paths while keeping crisp visual craft, and MUST include the full <script> with gsap.timeline + window.CanvloomMotion.registerTimeline(tl, %d) and closing </body></html>.",
+			implUser, strings.Join(reasons, "; "), dur,
+		)
+		repRes, repErr := invoke(ctx, protocol.ChatRequest{
+			Model:     in.ModelID,
+			MaxTokens: intPtr(8192),
+			Messages: []protocol.ChatMessage{
+				{Role: "system", Content: implSys},
+				{Role: "user", Content: repairPrompt},
+			},
+		})
+		if repErr == nil && repRes != nil {
+			accumulateUsage(out, repRes.Usage)
+			repHTML := motionruntime.SanitizeAndWrapHTML(repRes.Text)
+			repTech := critic.RunTechnicalCheck(repHTML, motionSpec)
+			if repHTML != "" && (repTech.Passed || repTech.Score > tech.Score) {
+				out.HTML = repHTML
+				out.FinishReason = repRes.FinishReason
+				out.Stages = append(out.Stages, StageTrace{
+					Stage: "tech-repair", DurationMs: time.Since(repairStart).Milliseconds(),
+					SkillRefs: implIDs, Status: "succeeded",
+				})
+			} else {
+				out.Stages = append(out.Stages, StageTrace{
+					Stage: "tech-repair", DurationMs: time.Since(repairStart).Milliseconds(),
+					SkillRefs: implIDs, Status: "failed",
+				})
+			}
+		} else {
+			out.Stages = append(out.Stages, StageTrace{
+				Stage: "tech-repair", DurationMs: time.Since(repairStart).Milliseconds(),
+				SkillRefs: implIDs, Status: "failed",
+			})
+		}
+	}
+
 	return out, nil
 }
+
+func intPtr(v int) *int { return &v }
 
 func normalizeMode(m string) string {
 	switch strings.ToLower(strings.TrimSpace(m)) {
@@ -308,6 +362,7 @@ Verified Local Runtime & Primitives Available (already loaded via local scripts)
 - GSAP 3 global: gsap
 - Trusted Runtime: window.CanvloomMotion.registerTimeline(tl, %d) and window.CanvloomMotion.createRng(seed)
 - Verified Primitives: window.CanvloomPrimitives.{splitTextReveal, maskReveal, drawSvgPath, countUp, cameraPush, explodeLayers, lightSweep, staggerCards, heroParallax, glowPulse, barChartGrow, wipeTransition}
+- Keep SVG geometry and CSS clean and compact (target 3,500-7,000 chars total) so the entire document including the GSAP <script> and closing </html> is never truncated.
 
 Mandatory Script Structure:
 <script>
