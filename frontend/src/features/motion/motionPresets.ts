@@ -13,14 +13,15 @@ export const MOTION_ASPECT_RATIOS: {
   value: MotionAspectRatio
   resolution: string
   stageClass: string
+  boxClass: string
 }[] = [
-  { value: '16:9', resolution: '1920×1080', stageClass: 'w-full max-w-[880px] aspect-video' },
-  { value: '9:16', resolution: '1080×1920', stageClass: 'h-full max-h-[540px] aspect-[9/16]' },
-  { value: '1:1', resolution: '1080×1080', stageClass: 'h-full max-h-[500px] aspect-square' },
-  { value: '4:3', resolution: '1440×1080', stageClass: 'h-full max-h-[520px] aspect-[4/3]' },
-  { value: '3:4', resolution: '1080×1440', stageClass: 'h-full max-h-[540px] aspect-[3/4]' },
-  { value: '21:9', resolution: '2560×1080', stageClass: 'w-full max-w-[920px] aspect-[21/9]' },
-  { value: '2:3', resolution: '1080×1620', stageClass: 'h-full max-h-[540px] aspect-[2/3]' },
+  { value: '21:9', resolution: '2560×1080', stageClass: 'w-full max-w-[920px] aspect-[21/9]', boxClass: 'h-2 w-4.5 rounded-[2px]' },
+  { value: '16:9', resolution: '1920×1080', stageClass: 'w-full max-w-[880px] aspect-video', boxClass: 'h-2.5 w-4 rounded-[2px]' },
+  { value: '4:3', resolution: '1440×1080', stageClass: 'h-full max-h-[520px] aspect-[4/3]', boxClass: 'h-3 w-4 rounded-[2px]' },
+  { value: '1:1', resolution: '1080×1080', stageClass: 'h-full max-h-[500px] aspect-square', boxClass: 'h-3.5 w-3.5 rounded-[2px]' },
+  { value: '3:4', resolution: '1080×1440', stageClass: 'h-full max-h-[540px] aspect-[3/4]', boxClass: 'h-4 w-3 rounded-[2px]' },
+  { value: '9:16', resolution: '1080×1920', stageClass: 'h-full max-h-[540px] aspect-[9/16]', boxClass: 'h-4 w-2.5 rounded-[2px]' },
+  { value: '2:3', resolution: '1080×1620', stageClass: 'h-full max-h-[540px] aspect-[2/3]', boxClass: 'h-4 w-2.5 rounded-[2px]' },
 ]
 
 export const MOTION_DURATION_PRESETS = [3, 5, 8, 10, 15, 30, 60] as const
@@ -193,7 +194,7 @@ export function buildDemoMotionHtml(opts: MotionBuildOptions): string {
     opts.subtitle.trim() || 'Programmatic Motion Graphics · 60fps Deterministic Engine',
   )
   const accent = /^#[0-9a-fA-F]{3,8}$/.test(opts.accent) ? opts.accent : '#10b981'
-  const dur = Math.max(3, Math.min(60, opts.durationSec || 8))
+  const dur = Math.max(3, Math.min(360, opts.durationSec || 8))
   const gsapSrc = opts.gsapUrl || `${window.location.origin}/motion/gsap.min.js`
   const logoHtml = opts.logoUrl
     ? `<img src="${escapeHtml(opts.logoUrl)}" alt="Logo" class="user-logo" />`

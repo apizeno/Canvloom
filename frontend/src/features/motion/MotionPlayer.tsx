@@ -123,7 +123,11 @@ export function MotionPlayer({
         ? 4
         : durationSec <= 35
           ? 5
-          : 10
+          : durationSec <= 90
+            ? 15
+            : durationSec <= 180
+              ? 30
+              : 60
   const ticks: number[] = []
   for (let s = 0; s <= durationSec; s += tickStep) ticks.push(s)
   if (ticks[ticks.length - 1] !== durationSec) ticks.push(durationSec)
