@@ -884,6 +884,32 @@ export async function exportMotionMp4Api(params: {
   })
 }
 
+export interface MotionCritiqueResult {
+  passed: boolean
+  summary: string
+  issues: string[]
+  fixedHtml?: string
+  model?: string
+  routeMode?: string
+}
+
+export async function critiqueMotionApi(params: {
+  currentHtml: string
+  keyframes: string[]
+  aspectRatio?: string
+  durationSec?: number
+  language?: 'zh' | 'en'
+  routeMode?: RouteMode
+  providerId?: string
+  channelId?: string
+  model?: string
+}): Promise<MotionCritiqueResult> {
+  return apiJson<MotionCritiqueResult>('/api/v1/motion/critique', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
 export function previewEndpointUrl(
   baseUrl: string,
   mode: URLMode,

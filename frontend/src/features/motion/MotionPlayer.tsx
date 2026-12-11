@@ -4,6 +4,7 @@ import {
   Code2,
   Copy,
   Download,
+  Eye,
   Film,
   Layers,
   Loader2,
@@ -35,6 +36,9 @@ interface MotionPlayerProps {
   exportError?: string | null
   onExportMp4?: () => void
   onSendToCanvas?: () => void
+  critiquing?: boolean
+  critiqueBanner?: { passed: boolean; message: string } | null
+  onRunCritique?: () => void
 }
 
 export function MotionPlayer({
@@ -52,6 +56,9 @@ export function MotionPlayer({
   exportError = null,
   onExportMp4,
   onSendToCanvas,
+  critiquing = false,
+  critiqueBanner = null,
+  onRunCritique,
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -269,6 +276,25 @@ export function MotionPlayer({
             <span>HTML</span>
           </button>
 
+          {onRunCritique && (
+            <button
+              type="button"
+              disabled={critiquing}
+              onClick={onRunCritique}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)] disabled:opacity-60"
+              title={t('motion.vlmCritic')}
+            >
+              {critiquing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--cv-accent)]" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
+              )}
+              <span className="hidden lg:inline">
+                {critiquing ? t('motion.vlmChecking') : t('motion.vlmCritic')}
+              </span>
+            </button>
+          )}
+
           {onSendToCanvas && (
             <button
               type="button"
@@ -305,7 +331,7 @@ export function MotionPlayer({
         </div>
       </div>
 
-      {(exportError || exportedResult) && (
+      {(exportError || exportedResult || critiqueBanner) && (
         <div
           className={`flex items-center justify-between gap-2 border-b border-[var(--cv-border)] px-4 py-1.5 text-[11px] ${
             exportError
@@ -316,7 +342,9 @@ export function MotionPlayer({
           <span>
             {exportError
               ? exportError
-              : `${t('motion.exportSuccess')} (${exportedResult?.format.toUpperCase()})`}
+              : exportedResult
+                ? `${t('motion.exportSuccess')} (${exportedResult.format.toUpperCase()})`
+                : critiqueBanner?.message}
           </span>
           {exportedResult && (
             <a

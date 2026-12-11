@@ -4,7 +4,7 @@
 
 **开源全模态 AI 无限创作画布 | Open-Source Multimodal AI Infinite Canvas Workbench**
 
-Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md](docs/design.md) | Releases: [v0.3.0](https://github.com/apizeno/Canvloom/releases/tag/v0.3.0)
+Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md](docs/design.md) | Releases: [v0.4.0](https://github.com/apizeno/Canvloom/releases/tag/v0.4.0)
 
 [简体中文](#简体中文) | [English](#english)
 
@@ -46,7 +46,11 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 
 ### 核心能力
 
-- **「快速创作」+「无限画布」双模式无缝联动**：默认进入极简一体化创作输入框（支持参考图、场景标签、**AI 智能追问**、免 Key 试玩演示），生成结果一键**「转入画布继续延展」**，随时在单步快速出图与多节点 DAG 工作流之间自由切换。
+- **Canvloom Motion（程序化 60fps 动效 IDE 工作台，v0.4 核心大功能）**：
+  - 原创**左控右台专业动效工作台**：本地内置 **GSAP 3** 确定性 60fps 动效运行时（零外部 CDN 依赖）、8 大高审美风格基因预设、7 种全规格画幅（`21:9`～`9:16`）、`3s–360s` 智能时长与带刻度尺的专业时间轴轨道。
+  - **多协议 AI 动效生成 + 对话式二次微调 + VLM 视觉审片**：支持普通文本/代码 LLM（OpenAI / Anthropic / Gemini / DeepSeek / Ollama）一句话生成自定义 GSAP 动效、自然语言多轮微调、**VLM 抽帧自动审片与排版自修复**，以及 Logo 本地/HTTPS/Base64/`Ctrl+V` 一键导入。
+  - **确定性逐帧导出 MP4 + 无限画布 `MotionNode`**：按帧步进无掉帧导出 H.264 MP4（支持混入素材库 TTS 配音音轨，无 FFmpeg 自动降级浏览器 WebM），并可一键 **`转入画布`** 成为实时 60fps 动效节点。
+- **「快速创作」+「Agent Skills」+「无限画布」三模式无缝联动**：创作页内置即梦级多轮对话流、12 素材全能多参考（`@图片1/@视频1/@音频1`）、**Agent 模式会话内直出与 6 大官方技能 + 自定义技能**、**上游拉取模型智能模态分类过滤**、AI 智能追问与免 Key 演示，结果随时一键转入无限画布继续延展。
 - **AI 制片 Agent（Prompt-to-Canvas）**：一句话描述完整短片或营销套图，Agent 自动拆解视觉基调、分镜脚本、多镜头生图、首帧视频与旁白配音，一键铺开成无环 DAG 拓扑画布并支持立即全波次自动运行。
 - **画笔局部重绘（Inpainting）+ 视频首尾帧与运镜控制**：内置 HTML5 交互式蒙版画笔（画笔 / 橡皮擦 / 笔刷尺寸 / 撤销 / 清空），导出标准透明镂空 PNG 蒙版透传给 OpenAI `/v1/images/edits` 与 fal.ai；视频节点支持**首帧 + 尾帧双图过渡**与 **7 档可视化运镜预设**。
 - **主体与角色一致性库（`@主体` 引用）+ 故事板时间轴成片**：保存可复用的角色/商品/画风主体卡，在任意节点提示词中 `@主体名` 自动展开外貌描述并附带参考图；内置**故事板时间轴**支持画布分镜调序、浏览器内连续同步预览及本机 FFmpeg **一键合成 MP4 成片**。
@@ -162,7 +166,11 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 
 ### Key Features
 
-- **Dual-Mode "Quick Studio" + "Infinite Canvas"**: Start on a clean prompt-first home composer (reference image upload, scene chips, **Ask First** AI Director clarification, zero-key Demo Try), then click **"Continue in Canvas"** anytime to expand your result into a full DAG workflow.
+- **Canvloom Motion (Programmatic 60fps Motion IDE, v0.4 Flagship)**:
+  - Original **split-stage Motion IDE workbench** with a locally bundled **GSAP 3** deterministic 60fps runtime (zero external CDN dependencies), 8 curated style presets, 7 aspect ratios (`21:9` to `9:16`), `3s–360s` duration control, and a precision ruler timeline dock.
+  - **Multi-Protocol AI Code Generation, Conversational Refine & VLM Visual Critic**: Use any code/text LLM (OpenAI / Anthropic / Gemini / DeepSeek / Ollama) to generate and iteratively refine custom GSAP animations, run **VLM keyframe visual auditing with auto-patching**, and import brand Logos via local file, HTTPS URL, Base64, or `Ctrl+V`.
+  - **Deterministic MP4 Export + Canvas `MotionNode`**: Frame-by-frame deterministic H.264 MP4 export via local FFmpeg with optional TTS audio muxing (plus zero-FFmpeg browser WebM fallback), and one-click **"Send to Canvas"** as a live 60fps `MotionNode`.
+- **Tri-Mode "Quick Studio" + "Canvloom Motion" + "Infinite Canvas"**: Multi-turn creation feed with 12-asset multi-reference (`@Image1/@Video1/@Audio1`), **in-chat Agent Mode with 6 built-in Skills + custom skill creator**, **smart modality filtering for fetched upstream models**, Ask First clarification, and zero-key Demo Try.
 - **Prompt-to-Canvas AI Production Agent**: Describe a complete short film or campaign in one sentence — the Agent decomposes a cohesive style guide, storyboard script, multi-shot images, first-frame videos, and master voiceover into an auto-laid-out DAG canvas ready to run immediately.
 - **Brush Inpainting Mask Editor & Video First/Last Frame + Camera Motion**: Interactive HTML5 canvas mask brush (brush, eraser, size, undo, clear) exporting standard RGBA transparent-hole PNG masks for OpenAI `/v1/images/edits` and fal.ai; video nodes support **First + Last Frame** transitions and **7 visual camera motion presets**.
 - **Subject Consistency Library (`@Subject`) & Storyboard MP4 Composer**: Save reusable Character, Product, and Style cards and mention `@Name` in any prompt to auto-inject descriptions and reference images; assemble canvas clips + audio into a reorderable **Storyboard Timeline** with synchronized in-browser playback and one-click local FFmpeg **MP4 export**.
