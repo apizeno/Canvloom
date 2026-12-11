@@ -18,6 +18,7 @@ import {
   Mic,
   Plus,
   Ratio,
+  RefreshCw,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -29,6 +30,7 @@ import {
 import {
   agentPlanWorkflowApi,
   createProject,
+  fetchProviderModels,
   getProject,
   listAssets,
   runAudioNodeApi,
@@ -148,6 +150,40 @@ const AUDIO_VOICES = [
   { value: 'shimmer', labelKey: 'voice.shimmer' as const },
 ]
 
+const STUDIO_MODEL_PRESETS: Record<
+  'image' | 'video' | 'text' | 'audio',
+  { id: string; label: string; vendor: string }[]
+> = {
+  image: [
+    { id: 'gpt-image-1', label: 'GPT Image 1', vendor: 'OpenAI' },
+    { id: 'dall-e-3', label: 'DALL·E 3', vendor: 'OpenAI' },
+    { id: 'fal-ai/flux-pro/v1.1', label: 'FLUX 1.1 Pro', vendor: 'fal.ai' },
+    { id: 'fal-ai/flux/dev', label: 'FLUX.1 dev', vendor: 'fal.ai' },
+    { id: 'imagen-3.0-generate-002', label: 'Imagen 3', vendor: 'Gemini' },
+    { id: 'doubao-seedream-3-0-t2i-250415', label: 'Seedream 3.0', vendor: '火山/即梦' },
+  ],
+  video: [
+    { id: 'sora-2', label: 'Sora 2', vendor: 'OpenAI' },
+    { id: 'veo-3.0-generate-preview', label: 'Veo 3', vendor: 'Gemini' },
+    { id: 'fal-ai/kling-video/v2/master/text-to-video', label: 'Kling 2.0 Master', vendor: 'fal.ai' },
+    { id: 'fal-ai/minimax/video-01', label: 'Hailuo / MiniMax', vendor: 'fal.ai' },
+    { id: 'doubao-seedance-1-0-pro-250528', label: 'Seedance 1.0 Pro', vendor: '火山/即梦' },
+  ],
+  text: [
+    { id: 'gpt-4o', label: 'GPT-4o', vendor: 'OpenAI' },
+    { id: 'gpt-4o-mini', label: 'GPT-4o mini', vendor: 'OpenAI' },
+    { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4', vendor: 'Anthropic' },
+    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', vendor: 'Gemini' },
+    { id: 'deepseek-chat', label: 'DeepSeek Chat', vendor: 'DeepSeek' },
+    { id: 'deepseek-reasoner', label: 'DeepSeek R1', vendor: 'DeepSeek' },
+  ],
+  audio: [
+    { id: 'gpt-4o-mini-tts', label: 'GPT-4o mini TTS', vendor: 'OpenAI' },
+    { id: 'tts-1', label: 'TTS-1', vendor: 'OpenAI' },
+    { id: 'tts-1-hd', label: 'TTS-1 HD', vendor: 'OpenAI' },
+  ],
+}
+
 export function QuickStudio({
   projectId,
   projects,
@@ -194,6 +230,12 @@ export function QuickStudio({
   const [agentVideoModel, setAgentVideoModel] = useState('')
   const [agentImageProviderId, setAgentImageProviderId] = useState('')
   const [agentVideoProviderId, setAgentVideoProviderId] = useState('')
+  const [showCustomAgentModel, setShowCustomAgentModel] = useState(false)
+  const [fetchedModelsByProvider, setFetchedModelsByProvider] = useState<
+    Record<string, string[]>
+  >({})
+  const [fetchingModelsFor, setFetchingModelsFor] = useState<string | null>(null)
+  const [fetchModelsErr, setFetchModelsErr] = useState<string | null>(null)
   const [selectedSkillId, setSelectedSkillId] = useState<string | null>(null)
   const [skillSearch, setSkillSearch] = useState('')
   const [customSkills, setCustomSkills] = useState<AgentSkill[]>(() => loadCustomSkills())
@@ -252,6 +294,24 @@ export function QuickStudio({
   const videoRegisteredModels = models
     .filter((m) => m.enabled && m.modality === 'video')
     .sort((a, b) => a.priority - b.priority)
+
+  const handleFetchUpstreamModels = async (targetProviderId?: string) => {
+    const pid = targetProviderId || activeProvider?.id
+    if (!pid) return
+    setFetchingModelsFor(pid)
+    setFetchModelsErr(null)
+    try {
+      const res = await fetchProviderModels(pid)
+      setFetchedModelsByProvider((prev) => ({
+        ...prev,
+        [pid]: res.models ?? [],
+      }))
+    } catch (err) {
+      setFetchModelsErr((err as Error).message)
+    } finally {
+      setFetchingModelsFor(null)
+    }
+  }
 
   const resolveAgentExecTarget = (targetModality: 'image' | 'video') => {
     const regList =
@@ -1861,22 +1921,47 @@ export function QuickStudio({
                           })}
                         </div>
 
-                        <div className="mt-3 flex items-center justify-between">
+                        <div className="mt-3 flex items-center justify-between gap-2">
                           <span className="text-[11px] font-medium text-[var(--cv-text-muted)]">
                             {agentPrefsTab === 'image'
                               ? t('studio.agentImageExecModel')
                               : t('studio.agentVideoExecModel')}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenPopover(null)
-                              onOpenModels()
-                            }}
-                            className="text-[10px] font-medium text-[var(--cv-accent-text)] hover:underline"
-                          >
-                            {t('nav.models')}
-                          </button>
+                          <div className="flex items-center gap-2">
+                            {enabledProviders.length > 0 && (
+                              <button
+                                type="button"
+                                disabled={fetchingModelsFor !== null}
+                                onClick={() => {
+                                  const pid =
+                                    (agentPrefsTab === 'image'
+                                      ? agentImageProviderId
+                                      : agentVideoProviderId) || activeProvider?.id
+                                  void handleFetchUpstreamModels(pid)
+                                }}
+                                className="inline-flex items-center gap-1 text-[10px] font-medium text-[var(--cv-accent-text)] hover:underline disabled:opacity-50"
+                              >
+                                <RefreshCw
+                                  className={`h-2.5 w-2.5 ${fetchingModelsFor ? 'animate-spin' : ''}`}
+                                />
+                                <span>
+                                  {fetchingModelsFor
+                                    ? t('studio.modelFetching')
+                                    : t('studio.modelFetchBtn')}
+                                </span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenPopover(null)
+                                onOpenModels()
+                              }}
+                              className="text-[10px] font-medium text-[var(--cv-text-muted)] hover:text-[var(--cv-accent-text)] hover:underline"
+                            >
+                              {t('nav.models')}
+                            </button>
+                          </div>
                         </div>
 
                         {(() => {
@@ -1892,12 +1977,34 @@ export function QuickStudio({
                             agentPrefsTab === 'image'
                               ? agentImageProviderId
                               : agentVideoProviderId
+                          const effectiveProvId = customProvVal || activeProvider?.id || ''
+                          const fetchedList = effectiveProvId
+                            ? fetchedModelsByProvider[effectiveProvId] ?? []
+                            : []
+                          const presetList = STUDIO_MODEL_PRESETS[agentPrefsTab]
                           const isAutoActive =
                             agentPrefsAuto || (!selectedRegId && !customModelVal.trim())
 
+                          const selectModelChoice = (chosenId: string) => {
+                            setAgentPrefsAuto(false)
+                            if (agentPrefsTab === 'image') {
+                              setAgentImageRegId('')
+                              setAgentImageModel(chosenId)
+                            } else {
+                              setAgentVideoRegId('')
+                              setAgentVideoModel(chosenId)
+                            }
+                          }
+
                           return (
                             <div className="mt-1.5 space-y-1.5">
-                              <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                              {fetchModelsErr && (
+                                <p className="rounded-md bg-rose-500/10 px-2 py-1 text-[10px] text-rose-500">
+                                  {fetchModelsErr}
+                                </p>
+                              )}
+
+                              <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1963,29 +2070,75 @@ export function QuickStudio({
                                     </button>
                                   )
                                 })}
-                              </div>
 
-                              <input
-                                type="text"
-                                value={customModelVal}
-                                onChange={(e) => {
-                                  const val = e.target.value
-                                  if (val.trim()) setAgentPrefsAuto(false)
-                                  if (agentPrefsTab === 'image') {
-                                    setAgentImageModel(val)
-                                    if (val.trim()) setAgentImageRegId('')
-                                  } else {
-                                    setAgentVideoModel(val)
-                                    if (val.trim()) setAgentVideoRegId('')
-                                  }
-                                }}
-                                placeholder={
-                                  agentPrefsTab === 'image'
-                                    ? t('studio.agentCustomModelPlaceholderImage')
-                                    : t('studio.agentCustomModelPlaceholderVideo')
-                                }
-                                className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-[11px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-                              />
+                                {fetchedList.length > 0 && (
+                                  <>
+                                    <div className="px-1 pt-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
+                                      {t('studio.modelUpstreamTitle')} ({fetchedList.length})
+                                    </div>
+                                    {fetchedList.slice(0, 20).map((mid) => {
+                                      const selected =
+                                        !agentPrefsAuto &&
+                                        !selectedRegId &&
+                                        customModelVal.trim() === mid
+                                      return (
+                                        <button
+                                          key={`up-${mid}`}
+                                          type="button"
+                                          onClick={() => selectModelChoice(mid)}
+                                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                            selected
+                                              ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                              : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                                          }`}
+                                        >
+                                          <span className="truncate font-mono text-[11px]">
+                                            {mid}
+                                          </span>
+                                          {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                        </button>
+                                      )
+                                    })}
+                                  </>
+                                )}
+
+                                <div className="px-1 pt-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
+                                  {t('studio.modelPresetsTitle')}
+                                </div>
+                                {presetList.map((preset) => {
+                                  const selected =
+                                    !agentPrefsAuto &&
+                                    !selectedRegId &&
+                                    customModelVal.trim() === preset.id
+                                  return (
+                                    <button
+                                      key={preset.id}
+                                      type="button"
+                                      onClick={() => selectModelChoice(preset.id)}
+                                      className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                        selected
+                                          ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                          : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                                      }`}
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="truncate font-medium">
+                                            {preset.label}
+                                          </span>
+                                          <span className="shrink-0 rounded bg-[var(--cv-card)] px-1 py-0.2 text-[9px] text-[var(--cv-text-muted)]">
+                                            {preset.vendor}
+                                          </span>
+                                        </div>
+                                        <div className="truncate font-mono text-[10px] text-[var(--cv-text-muted)]">
+                                          {preset.id}
+                                        </div>
+                                      </div>
+                                      {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                    </button>
+                                  )
+                                })}
+                              </div>
 
                               {customModelVal.trim() && enabledProviders.length > 0 && (
                                 <div className="flex flex-wrap gap-1 pt-0.5">
@@ -2013,6 +2166,40 @@ export function QuickStudio({
                                   })}
                                 </div>
                               )}
+
+                              <div className="pt-0.5">
+                                {showCustomAgentModel ? (
+                                  <input
+                                    type="text"
+                                    value={customModelVal}
+                                    onChange={(e) => {
+                                      const val = e.target.value
+                                      if (val.trim()) setAgentPrefsAuto(false)
+                                      if (agentPrefsTab === 'image') {
+                                        setAgentImageModel(val)
+                                        if (val.trim()) setAgentImageRegId('')
+                                      } else {
+                                        setAgentVideoModel(val)
+                                        if (val.trim()) setAgentVideoRegId('')
+                                      }
+                                    }}
+                                    placeholder={
+                                      agentPrefsTab === 'image'
+                                        ? t('studio.agentCustomModelPlaceholderImage')
+                                        : t('studio.agentCustomModelPlaceholderVideo')
+                                    }
+                                    className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-[11px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                                  />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowCustomAgentModel(true)}
+                                    className="w-full rounded-lg border border-dashed border-[var(--cv-border)] py-1 text-center text-[10px] text-[var(--cv-text-muted)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+                                  >
+                                    + {t('studio.modelCustomToggle')}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           )
                         })()}
@@ -2228,7 +2415,7 @@ export function QuickStudio({
                       {routeMode === 'manual' ? (
                         <div className="space-y-2">
                           {enabledProviders.length > 0 && (
-                            <div className="flex flex-wrap gap-1">
+                            <div className="flex flex-wrap items-center gap-1">
                               {enabledProviders.map((p) => (
                                 <button
                                   key={p.id}
@@ -2243,15 +2430,137 @@ export function QuickStudio({
                                   {p.name}
                                 </button>
                               ))}
+                              <button
+                                type="button"
+                                disabled={fetchingModelsFor !== null}
+                                onClick={() => void handleFetchUpstreamModels(activeProvider?.id)}
+                                className="ml-auto inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 text-[10px] font-medium text-[var(--cv-accent-text)] transition hover:bg-[var(--cv-hover)] disabled:opacity-50"
+                              >
+                                <RefreshCw
+                                  className={`h-2.5 w-2.5 ${fetchingModelsFor ? 'animate-spin' : ''}`}
+                                />
+                                <span>
+                                  {fetchingModelsFor
+                                    ? t('studio.modelFetching')
+                                    : t('studio.modelFetchBtn')}
+                                </span>
+                              </button>
                             </div>
                           )}
-                          <input
-                            type="text"
-                            value={modelId}
-                            onChange={(e) => setModelId(e.target.value)}
-                            placeholder={t('inspector.modelPlaceholder')}
-                            className="h-8 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 font-mono text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-                          />
+
+                          <div className="relative">
+                            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--cv-text-muted)]" />
+                            <input
+                              type="text"
+                              value={modelId}
+                              onChange={(e) => setModelId(e.target.value)}
+                              placeholder={t('studio.modelSearchPlaceholder')}
+                              className="h-8 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] pl-7 pr-2.5 font-mono text-[11px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                            />
+                          </div>
+
+                          {fetchModelsErr && (
+                            <p className="rounded-md bg-rose-500/10 px-2 py-1 text-[10px] text-rose-500">
+                              {fetchModelsErr}
+                            </p>
+                          )}
+
+                          {(() => {
+                            const presetMod: 'image' | 'video' | 'text' | 'audio' =
+                              modality === 'agent' ? 'text' : modality
+                            const presets = STUDIO_MODEL_PRESETS[presetMod]
+                            const upstream = activeProvider
+                              ? fetchedModelsByProvider[activeProvider.id] ?? []
+                              : []
+                            const q = modelId.trim().toLowerCase()
+                            const filteredUpstream = q
+                              ? upstream.filter((m) => m.toLowerCase().includes(q))
+                              : upstream
+                            const filteredPresets = q
+                              ? presets.filter(
+                                  (p) =>
+                                    p.id.toLowerCase().includes(q) ||
+                                    p.label.toLowerCase().includes(q) ||
+                                    p.vendor.toLowerCase().includes(q),
+                                )
+                              : presets
+
+                            return (
+                              <div className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                                {filteredUpstream.length > 0 && (
+                                  <>
+                                    <div className="px-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
+                                      {t('studio.modelUpstreamTitle')} ({filteredUpstream.length})
+                                    </div>
+                                    {filteredUpstream.slice(0, 20).map((mid) => {
+                                      const selected = modelId.trim() === mid
+                                      return (
+                                        <button
+                                          key={`m-up-${mid}`}
+                                          type="button"
+                                          onClick={() => {
+                                            setModelId(mid)
+                                            setOpenPopover(null)
+                                          }}
+                                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                            selected
+                                              ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                              : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                                          }`}
+                                        >
+                                          <span className="truncate font-mono text-[11px]">
+                                            {mid}
+                                          </span>
+                                          {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                        </button>
+                                      )
+                                    })}
+                                  </>
+                                )}
+
+                                {filteredPresets.length > 0 && (
+                                  <>
+                                    <div className="px-1 pt-0.5 text-[10px] font-medium text-[var(--cv-text-muted)]">
+                                      {t('studio.modelPresetsTitle')}
+                                    </div>
+                                    {filteredPresets.map((preset) => {
+                                      const selected = modelId.trim() === preset.id
+                                      return (
+                                        <button
+                                          key={`m-pre-${preset.id}`}
+                                          type="button"
+                                          onClick={() => {
+                                            setModelId(preset.id)
+                                            setOpenPopover(null)
+                                          }}
+                                          className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-[11px] transition ${
+                                            selected
+                                              ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                                              : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                                          }`}
+                                        >
+                                          <div className="min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="truncate font-medium">
+                                                {preset.label}
+                                              </span>
+                                              <span className="shrink-0 rounded bg-[var(--cv-card)] px-1 text-[9px] text-[var(--cv-text-muted)]">
+                                                {preset.vendor}
+                                              </span>
+                                            </div>
+                                            <div className="truncate font-mono text-[10px] text-[var(--cv-text-muted)]">
+                                              {preset.id}
+                                            </div>
+                                          </div>
+                                          {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                                        </button>
+                                      )
+                                    })}
+                                  </>
+                                )}
+                              </div>
+                            )
+                          })()}
                         </div>
                       ) : (
                         <div className="space-y-1">
