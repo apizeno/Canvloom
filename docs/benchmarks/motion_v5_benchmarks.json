@@ -1,0 +1,127 @@
+{
+  "schemaVersion": "1.0",
+  "suite": "canvloom-motion-v5-benchmark",
+  "description": "12 standardized Motion Agent evaluation prompts (B01-B12) from Canvloom_v5.0_Motion_Agent_Roadmap.md Section 12.1.",
+  "tasks": [
+    {
+      "id": "B01",
+      "category": "logo-intro",
+      "durationSec": 8,
+      "aspectRatio": "16:9",
+      "stylePreset": "logo-sweep-intro",
+      "promptZh": "8 秒极简品牌标志揭示，动作从几何元素自然构成 Logo，斜向扫光掠过边缘后稳健定格",
+      "promptEn": "8-second minimalist brand logo reveal where geometric strokes naturally assemble into the emblem with a diagonal specular sweep and clean settle.",
+      "acceptance": ["品牌一致性", "几何汇聚运动自然", "收势稳健"]
+    },
+    {
+      "id": "B02",
+      "category": "product-explainer",
+      "durationSec": 8,
+      "aspectRatio": "16:9",
+      "stylePreset": "3d-product-explainer",
+      "promptZh": "8 秒等距分层拆解演示智能相机光学模组、AI 芯片与固态电池的层级空间关系，带简洁技术引线标注",
+      "promptEn": "8-second isometric exploded-layer hardware explainer showing optical lens module, AI processor, and solid-state battery with clean SVG callout lines.",
+      "acceptance": ["空间关系清晰", "拆解顺序合理", "标注无重叠"]
+    },
+    {
+      "id": "B03",
+      "category": "product-ad",
+      "durationSec": 12,
+      "aspectRatio": "16:9",
+      "stylePreset": "black-gold-corp",
+      "promptZh": "12 秒高端无线耳机宣传片，先突出金属与皮革材质光影，再揭示完整轮廓与降噪核心卖点",
+      "promptEn": "12-second luxury wireless headphone launch spot highlighting brushed metal texture first, then unveiling full silhouette and ANC headline specs.",
+      "acceptance": ["主体聚焦", "构图高级", "镜头与节奏流畅"]
+    },
+    {
+      "id": "B04",
+      "category": "kinetic-typography",
+      "durationSec": 10,
+      "aspectRatio": "16:9",
+      "stylePreset": "ink-knowledge",
+      "promptZh": "10 秒短句动态排版，采用克制的纸墨编辑设计风格，讲述“少即是多”的设计原则",
+      "promptEn": "10-second restrained editorial paper-and-ink kinetic typography piece expressing 'Less, but better' with crisp typographic hierarchy.",
+      "acceptance": ["字体层级分明", "可读时长充足", "动作富于变化"]
+    },
+    {
+      "id": "B05",
+      "category": "science-explainer",
+      "durationSec": 20,
+      "aspectRatio": "16:9",
+      "stylePreset": "minimal-brand",
+      "promptZh": "20 秒科普讲解自然界水循环，用连续矢量图形依次表现蒸发、凝结、降水、汇流四个阶段",
+      "promptEn": "20-second science explainer illustrating the water cycle (evaporation, condensation, precipitation, runoff) with continuous vector graphics.",
+      "acceptance": ["信息准确", "视觉叙事清晰", "四阶段连贯过渡"]
+    },
+    {
+      "id": "B06",
+      "category": "data-story",
+      "durationSec": 12,
+      "aspectRatio": "16:9",
+      "stylePreset": "card-product-show",
+      "promptZh": "12 秒数据动效展示 Q1(120万)、Q2(215万)、Q3(368万) 营收增长柱状图与同比 +206% 趋势高亮",
+      "promptEn": "12-second animated data story contrasting Q1 ($1.2M), Q2 ($2.15M), and Q3 ($3.68M) revenue bars with a +206% trend callout.",
+      "acceptance": ["数值准确", "柱状与计数同步", "对比关系明确"]
+    },
+    {
+      "id": "B07",
+      "category": "abstract-geometry",
+      "durationSec": 8,
+      "aspectRatio": "16:9",
+      "stylePreset": "minimal-brand",
+      "promptZh": "8 秒抽象几何动效，圆形与线条从中心聚合、节奏性解构再重组为对称徽章",
+      "promptEn": "8-second abstract geometric motion piece where circles and strokes converge, rhythmically deconstruct, and reassemble into a balanced emblem.",
+      "acceptance": ["形变连续", "视觉创意独特", "节奏张力强"]
+    },
+    {
+      "id": "B08",
+      "category": "transitions",
+      "durationSec": 15,
+      "aspectRatio": "16:9",
+      "stylePreset": "minimal-brand",
+      "promptZh": "15 秒三场景品牌短片，使用几何形状匹配与方向遮罩转场串联三幕，禁止生硬统一淡出",
+      "promptEn": "15-second three-act brand narrative connected by geometric shape-match and directional wipe transitions (no uniform fade-to-black cuts).",
+      "acceptance": ["场景视觉关联", "转场连续无黑屏", "节奏均衡"]
+    },
+    {
+      "id": "B09",
+      "category": "vertical-social",
+      "durationSec": 10,
+      "aspectRatio": "9:16",
+      "stylePreset": "card-product-show",
+      "promptZh": "10 秒 9:16 竖屏新品发布会预告，开场 0.5 秒出钩子标题，所有文字保持在手机安全边距内",
+      "promptEn": "10-second 9:16 vertical product launch teaser with an immediate 0.5s visual hook and mobile-safe typography margins.",
+      "acceptance": ["竖屏安全边距", "手机阅读清晰", "信息节奏紧凑"]
+    },
+    {
+      "id": "B10",
+      "category": "audio-sync",
+      "durationSec": 12,
+      "aspectRatio": "16:9",
+      "stylePreset": "black-gold-corp",
+      "promptZh": "12 秒强节拍卡点动效，每 2 秒一个清晰视觉重拍切换核心数字与大字标题（配合外挂配音/音乐轨道）",
+      "promptEn": "12-second rhythmic beat-synced motion piece with decisive visual accents every 2 seconds for pairing with an audio track.",
+      "acceptance": ["时间节点精准", "动作强弱分明", "导出音画同步"]
+    },
+    {
+      "id": "B11",
+      "category": "brand-constraint",
+      "durationSec": 8,
+      "aspectRatio": "16:9",
+      "stylePreset": "card-product-show",
+      "promptZh": "8 秒品牌动效，严格使用森林绿(#1B4332)、暖米白(#F8F5EE)与赤陶橙(#D95D39)三色，不得改为黑底科技风",
+      "promptEn": "8-second brand motion strictly honoring forest green (#1B4332), warm cream (#F8F5EE), and terracotta (#D95D39) without dark neon clichés.",
+      "acceptance": ["严格遵守用户指定配色", "不被默认风格覆盖", "对比度达标"]
+    },
+    {
+      "id": "B12",
+      "category": "localized-refine",
+      "durationSec": 8,
+      "aspectRatio": "16:9",
+      "stylePreset": "3d-product-explainer",
+      "promptZh": "基于 B02 仅对第二幕(s02)减慢分层拆解速度并放大芯片标注字号，严格保留 s01/s03/s04 其余画面不变",
+      "promptEn": "Starting from B02, refine ONLY scene s02 to slow down layer separation and enlarge the chip label while preserving s01/s03/s04 verbatim.",
+      "acceptance": ["局部修改生效", "未改动分幕保持一致", "支持版本一键回退"]
+    }
+  ]
+}

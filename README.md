@@ -4,7 +4,7 @@
 
 **开源全模态 AI 无限创作画布 | Open-Source Multimodal AI Infinite Canvas Workbench**
 
-Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md](docs/design.md) | Releases: [v0.4.0](https://github.com/apizeno/Canvloom/releases/tag/v0.4.0)
+Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md](docs/design.md) | Releases: [v0.5.0](https://github.com/apizeno/Canvloom/releases/tag/v0.5.0)
 
 [简体中文](#简体中文) | [English](#english)
 
@@ -50,10 +50,11 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 
 ### 核心能力
 
-- **Canvloom Motion（程序化 60fps 动效 IDE 工作台，v0.4 核心大功能）**：
-  - 原创**左控右台专业动效工作台**：本地内置 **GSAP 3** 确定性 60fps 动效运行时（零外部 CDN 依赖）、8 大高审美风格基因预设、7 种全规格画幅（`21:9`～`9:16`）、`3s–360s` 智能时长与带刻度尺的专业时间轴轨道。
-  - **多协议 AI 动效生成 + 对话式二次微调 + VLM 视觉审片**：支持普通文本/代码 LLM（OpenAI / Anthropic / Gemini / DeepSeek / Ollama）一句话生成自定义 GSAP 动效、自然语言多轮微调、**VLM 抽帧自动审片与排版自修复**，以及 Logo 本地/HTTPS/Base64/`Ctrl+V` 一键导入。
-  - **确定性逐帧导出 MP4 + 无限画布 `MotionNode`**：按帧步进无掉帧导出 H.264 MP4（支持混入素材库 TTS 配音音轨，无 FFmpeg 自动降级浏览器 WebM），并可一键 **`转入画布`** 成为实时 60fps 动效节点。
+- **Canvloom Motion（程序化 60fps 动效 Agent 工作台，v0.5.0 全面专业化升级）**：
+  - **可信隔离运行时与确定性原语库**：全面移除 `allow-same-origin` 隔离沙箱（强制严格 CSP `connect-src 'none'`），内置本地 **GSAP 3** 与 **12 个确定性动效原语**（`splitTextReveal`、`maskReveal`、`drawSvgPath`、`countUp`、`cameraPush`、`explodeLayers`、`lightSweep`、`staggerCards`、`heroParallax`、`glowPulse`、`barChartGrow`、`wipeTransition`）。
+  - **多阶段 Motion Agent 编排器 + `SKILL.md` 技能引擎 + 知识/案例/Style Profile**：支持 `快速 / 标准 / 专业` 三档执行模式，先生成结构化 `MotionSpec` v1.0 分镜，再按需注入 **4 个内置专业技能**、**6 大知识库**、**12 个多风格案例**与 **8 个结构化 Style Profile**（用户意图与配色永远优先），并在侧栏实时展示命中明细。
+  - **两层质量审片与有界自修复闭环**：第一层自动化技术硬门槛（截断/外链/时间轴检测 + 自动 `tech-repair` 恢复）；第二层分镜自适应抽帧 **7 维度 VLM 审片评分卡**（后端权威加权计分，拒绝模型幻觉分数，有界修复复验 + 质量回退自动回滚）。
+  - **工程级编辑与诚实导出**：支持生成中随时**取消**、**版本历史一键回退**、**点击分幕定向局部微调**、`540p·24fps` / `1080p·30fps` 导出规格切换（FFmpeg + `ffprobe` 校验，支持混入 TTS 配音音轨），以及一键 **`转入画布`** 成为实时 `MotionNode`。
 - **「快速创作」+「Agent Skills」+「无限画布」三模式无缝联动**：创作页内置即梦级多轮对话流、12 素材全能多参考（`@图片1/@视频1/@音频1`）、**Agent 模式会话内直出与 6 大官方技能 + 自定义技能**、**上游拉取模型智能模态分类过滤**、AI 智能追问与免 Key 演示，结果随时一键转入无限画布继续延展。
 - **AI 制片 Agent（Prompt-to-Canvas）**：一句话描述完整短片或营销套图，Agent 自动拆解视觉基调、分镜脚本、多镜头生图、首帧视频与旁白配音，一键铺开成无环 DAG 拓扑画布并支持立即全波次自动运行。
 - **画笔局部重绘（Inpainting）+ 视频首尾帧与运镜控制**：内置 HTML5 交互式蒙版画笔（画笔 / 橡皮擦 / 笔刷尺寸 / 撤销 / 清空），导出标准透明镂空 PNG 蒙版透传给 OpenAI `/v1/images/edits` 与 fal.ai；视频节点支持**首帧 + 尾帧双图过渡**与 **7 档可视化运镜预设**。
@@ -82,6 +83,7 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 │   ├── config/                 # 环境变量与本地优先默认配置
 │   ├── credential/             # AES-256-GCM 本地密钥加密存储
 │   ├── model/                  # 模型注册中心与单价/优先级管理
+│   ├── motion/                 # v0.5 Motion Agent（spec/skills/resources/agent/critic/runtime）
 │   ├── project/                # 项目画布持久化与 .canvloom.zip 导出导入
 │   ├── protocol/               # URL 构建器、SSRF 防护与 OpenAI 四模态适配器
 │   ├── provider/               # 多协议供应商与通道管理
@@ -156,10 +158,6 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 
 ### Screenshots
 
-#### Quick Studio Home (One-Prompt Multimodal Creation + AI Director Clarify + Bridge to Canvas)
-
-![Canvloom Quick Studio Dark Mode](docs/screenshots/studio-en.png)
-
 #### Quick Studio (Real AI Showcase Gallery + One-Click Prompt Recipes + Agent Skills)
 
 ![Canvloom Quick Studio](docs/screenshots/studio-en.png)
@@ -174,10 +172,11 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 
 ### Key Features
 
-- **Canvloom Motion (Programmatic 60fps Motion IDE, v0.4 Flagship)**:
-  - Original **split-stage Motion IDE workbench** with a locally bundled **GSAP 3** deterministic 60fps runtime (zero external CDN dependencies), 8 curated style presets, 7 aspect ratios (`21:9` to `9:16`), `3s–360s` duration control, and a precision ruler timeline dock.
-  - **Multi-Protocol AI Code Generation, Conversational Refine & VLM Visual Critic**: Use any code/text LLM (OpenAI / Anthropic / Gemini / DeepSeek / Ollama) to generate and iteratively refine custom GSAP animations, run **VLM keyframe visual auditing with auto-patching**, and import brand Logos via local file, HTTPS URL, Base64, or `Ctrl+V`.
-  - **Deterministic MP4 Export + Canvas `MotionNode`**: Frame-by-frame deterministic H.264 MP4 export via local FFmpeg with optional TTS audio muxing (plus zero-FFmpeg browser WebM fallback), and one-click **"Send to Canvas"** as a live 60fps `MotionNode`.
+- **Canvloom Motion (Programmatic 60fps Motion Agent Workbench, v0.5.0 Flagship)**:
+  - **Hardened Isolated Runtime & 12 Deterministic Primitives**: Zero `allow-same-origin` isolated iframe sandboxing with strict CSP (`connect-src 'none'`), locally bundled **GSAP 3**, and **12 deterministic motion primitives** (`splitTextReveal`, `maskReveal`, `drawSvgPath`, `countUp`, `cameraPush`, `explodeLayers`, `lightSweep`, `staggerCards`, `heroParallax`, `glowPulse`, `barChartGrow`, `wipeTransition`).
+  - **Multi-Stage Motion Agent + `SKILL.md` Router + Knowledge/Cases/Style Profiles**: Choose `Fast / Standard / Pro` tiers to plan a versioned `MotionSpec` v1.0 storyboard first, then inject **4 embedded skills**, **6 curated knowledge topics**, **12 multi-style reference cases**, and **8 composable Style Profiles** (user intent & palette always override) with live traceability in the inspector rail.
+  - **Two-Layer Quality Audit & Bounded Repair Loop**: Layer 1 deterministic technical hard-gate (truncation/sandbox/timeline checks + automatic `tech-repair` recovery); Layer 2 scene-adaptive keyframe **7-dimension VLM Audit Scorecard** with authoritative backend weighted scoring, bounded repair-and-reverify cycles, and automatic regression rollback.
+  - **Production Editing & Honest Export**: Live **Cancel** during generation, **one-click version rollback**, **click-a-scene localized refinement**, honest `540p·24fps` / `1080p·30fps` MP4 export with `ffprobe` verification + TTS audio muxing, and one-click **"Send to Canvas"** as a live `MotionNode`.
 - **Tri-Mode "Quick Studio" + "Canvloom Motion" + "Infinite Canvas"**: Multi-turn creation feed with 12-asset multi-reference (`@Image1/@Video1/@Audio1`), **in-chat Agent Mode with 6 built-in Skills + custom skill creator**, **smart modality filtering for fetched upstream models**, Ask First clarification, and zero-key Demo Try.
 - **Prompt-to-Canvas AI Production Agent**: Describe a complete short film or campaign in one sentence — the Agent decomposes a cohesive style guide, storyboard script, multi-shot images, first-frame videos, and master voiceover into an auto-laid-out DAG canvas ready to run immediately.
 - **Brush Inpainting Mask Editor & Video First/Last Frame + Camera Motion**: Interactive HTML5 canvas mask brush (brush, eraser, size, undo, clear) exporting standard RGBA transparent-hole PNG masks for OpenAI `/v1/images/edits` and fal.ai; video nodes support **First + Last Frame** transitions and **7 visual camera motion presets**.
@@ -206,6 +205,7 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 │   ├── config/                 # Environment config & local-first defaults
 │   ├── credential/             # AES-256-GCM local credential encryption
 │   ├── model/                  # Model Registry (priority & pricing)
+│   ├── motion/                 # v0.5 Motion Agent (spec/skills/resources/agent/critic/runtime)
 │   ├── project/                # Canvas persistence & portable .canvloom.zip
 │   ├── protocol/               # URL builder, SSRF guard & OpenAI adapters
 │   ├── provider/               # Multi-protocol provider & channel service
