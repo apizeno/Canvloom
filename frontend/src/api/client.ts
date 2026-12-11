@@ -942,40 +942,51 @@ export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
   return data.skills ?? []
 }
 
-export async function generateMotionApi(params: {
-  prompt: string
-  stylePreset?: string
-  aspectRatio?: string
-  durationSec?: number
-  logoUrl?: string
-  language?: 'zh' | 'en'
-  mode?: MotionMode
-  routeMode?: RouteMode
-  providerId?: string
-  channelId?: string
-  model?: string
-}): Promise<MotionResult> {
+export async function generateMotionApi(
+  params: {
+    prompt: string
+    stylePreset?: string
+    aspectRatio?: string
+    durationSec?: number
+    logoUrl?: string
+    language?: 'zh' | 'en'
+    mode?: MotionMode
+    routeMode?: RouteMode
+    providerId?: string
+    channelId?: string
+    model?: string
+  },
+  signal?: AbortSignal,
+): Promise<MotionResult> {
   return apiJson<MotionResult>('/api/v1/motion/generate', {
     method: 'POST',
     body: JSON.stringify(params),
+    signal,
   })
 }
 
-export async function refineMotionApi(params: {
-  currentHtml: string
-  instruction: string
-  aspectRatio?: string
-  durationSec?: number
-  logoUrl?: string
-  language?: 'zh' | 'en'
-  routeMode?: RouteMode
-  providerId?: string
-  channelId?: string
-  model?: string
-}): Promise<MotionResult> {
+export async function refineMotionApi(
+  params: {
+    currentHtml: string
+    instruction: string
+    sceneId?: string
+    timeRange?: [number, number]
+    spec?: MotionSpec | null
+    aspectRatio?: string
+    durationSec?: number
+    logoUrl?: string
+    language?: 'zh' | 'en'
+    routeMode?: RouteMode
+    providerId?: string
+    channelId?: string
+    model?: string
+  },
+  signal?: AbortSignal,
+): Promise<MotionResult> {
   return apiJson<MotionResult>('/api/v1/motion/refine', {
     method: 'POST',
     body: JSON.stringify(params),
+    signal,
   })
 }
 

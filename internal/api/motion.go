@@ -10,6 +10,7 @@ import (
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
+	"github.com/apizeno/Canvloom/internal/motion/spec"
 	"github.com/apizeno/Canvloom/internal/protocol"
 	"github.com/apizeno/Canvloom/internal/router"
 	"github.com/apizeno/Canvloom/internal/usage"
@@ -45,16 +46,19 @@ type motionGenerateReq struct {
 }
 
 type motionRefineReq struct {
-	CurrentHTML string `json:"currentHtml"`
-	Instruction string `json:"instruction"`
-	AspectRatio string `json:"aspectRatio"`
-	DurationSec int    `json:"durationSec"`
-	LogoURL     string `json:"logoUrl"`
-	Language    string `json:"language"`
-	RouteMode   string `json:"routeMode"`
-	ProviderID  string `json:"providerId"`
-	ChannelID   string `json:"channelId"`
-	Model       string `json:"model"`
+	CurrentHTML string           `json:"currentHtml"`
+	Instruction string           `json:"instruction"`
+	SceneID     string           `json:"sceneId,omitempty"`
+	TimeRange   []float64        `json:"timeRange,omitempty"`
+	Spec        *spec.MotionSpec `json:"spec,omitempty"`
+	AspectRatio string           `json:"aspectRatio"`
+	DurationSec int              `json:"durationSec"`
+	LogoURL     string           `json:"logoUrl"`
+	Language    string           `json:"language"`
+	RouteMode   string           `json:"routeMode"`
+	ProviderID  string           `json:"providerId"`
+	ChannelID   string           `json:"channelId"`
+	Model       string           `json:"model"`
 }
 
 // GenerateMotion asks the configured LLM to synthesize a deterministic 60fps GSAP 3 HTML5 motion scene.
@@ -186,13 +190,24 @@ func (h *Handlers) RefineMotion(c *gin.Context) {
 	}
 	ensureMotionTimeout(decision)
 
+	scopeRule := ""
+	if sid := strings.TrimSpace(body.SceneID); sid != "" {
+		if len(body.TimeRange) >= 2 {
+			scopeRule = fmt.Sprintf("\n\nLOCALIZED SCENE EDIT CONSTRAINT (M6-06): Modify ONLY scene %q (time window %.2fs–%.2fs). Preserve all other scenes, their timestamps, styling, assets, and transitions verbatim.", sid, body.TimeRange[0], body.TimeRange[1])
+		} else {
+			scopeRule = fmt.Sprintf("\n\nLOCALIZED SCENE EDIT CONSTRAINT (M6-06): Modify ONLY scene %q. Preserve all other scenes, timestamps, assets, and transitions verbatim.", sid)
+		}
+	}
+
 	sysPrompt := buildMotionSystemPrompt(lang, dur, ratio, "", strings.TrimSpace(body.LogoURL)) +
-		"\n\nYou are refining an EXISTING motion HTML document. Preserve the deterministic GSAP timeline sync protocol (`window.__canvloomMotion` and `postMessage`) while applying the user's requested visual, copy, timing, or style edits. Return ONLY the complete updated HTML document."
+		"\n\nYou are refining an EXISTING motion HTML document. Preserve window.CanvloomMotion.registerTimeline(tl, DURATION) / window.__canvloomMotion and local /motion/gsap.min.js + /motion/canvloom-primitives.js while applying the user's requested edits. Return ONLY the complete updated HTML document." + scopeRule
 	userPrompt := fmt.Sprintf("Current HTML:\n```html\n%s\n```\n\nRefinement Instruction: %s", currentHTML, instruction)
 
+	maxTok := 8192
 	start := time.Now()
 	res, err := h.invokeTextProtocol(c.Request.Context(), decision, protocol.ChatRequest{
-		Model: decision.ProviderModelID,
+		Model:     decision.ProviderModelID,
+		MaxTokens: &maxTok,
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: sysPrompt},
 			{Role: "user", Content: userPrompt},
@@ -225,15 +240,18 @@ func (h *Handlers) RefineMotion(c *gin.Context) {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "model returned empty refined HTML"})
 		return
 	}
+	techReport := critic.RunTechnicalCheck(html, body.Spec)
 	c.JSON(http.StatusOK, gin.H{
-		"html":         html,
-		"durationSec":  dur,
-		"aspectRatio":  ratio,
-		"model":        decision.ProviderModelID,
-		"routeMode":    decision.RouteMode,
-		"sourceKind":   "ai",
-		"durationMs":   durationMs,
-		"finishReason": res.FinishReason,
+		"html":            html,
+		"sceneId":         strings.TrimSpace(body.SceneID),
+		"technicalReport": techReport,
+		"durationSec":     dur,
+		"aspectRatio":     ratio,
+		"model":           decision.ProviderModelID,
+		"routeMode":       decision.RouteMode,
+		"sourceKind":      "ai",
+		"durationMs":      durationMs,
+		"finishReason":    res.FinishReason,
 	})
 }
 

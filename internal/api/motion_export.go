@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -15,11 +16,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// MotionCapabilities reports whether local FFmpeg is available for MP4 export.
+// MotionCapabilities reports local FFmpeg/FFprobe availability and honest supported export profiles.
 func (h *Handlers) MotionCapabilities(c *gin.Context) {
-	_, err := exec.LookPath("ffmpeg")
+	_, ffmpegErr := exec.LookPath("ffmpeg")
+	_, ffprobeErr := exec.LookPath("ffprobe")
 	c.JSON(http.StatusOK, gin.H{
-		"ffmpegAvailable": err == nil,
+		"ffmpegAvailable":   ffmpegErr == nil,
+		"ffprobeAvailable":  ffprobeErr == nil,
+		"maxFps":            30,
+		"supportedProfiles": []string{"540p24", "1080p30"},
 	})
 }
 
@@ -141,6 +146,29 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"error": "ffmpeg motion export failed: " + msg})
 		return
+	}
+
+	// Optional ffprobe verification of exported MP4 dimensions & integrity (M6-12)
+	if ffprobePath, pErr := exec.LookPath("ffprobe"); pErr == nil {
+		probeCmd := exec.CommandContext(ctx, ffprobePath,
+			"-v", "error",
+			"-select_streams", "v:0",
+			"-show_entries", "stream=width,height",
+			"-of", "json",
+			outPath,
+		)
+		if probeOut, prErr := probeCmd.Output(); prErr == nil {
+			var probe struct {
+				Streams []struct {
+					Width  int `json:"width"`
+					Height int `json:"height"`
+				} `json:"streams"`
+			}
+			if json.Unmarshal(probeOut, &probe) == nil && len(probe.Streams) > 0 {
+				c.Header("X-Canvloom-Export-Verified", "true")
+				c.Header("X-Canvloom-Export-Dims", fmt.Sprintf("%dx%d", probe.Streams[0].Width, probe.Streams[0].Height))
+			}
+		}
 	}
 
 	f, err := os.Open(outPath)

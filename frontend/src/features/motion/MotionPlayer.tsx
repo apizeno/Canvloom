@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import type { AssetItem } from '../../api/client'
 import { useT } from '../../i18n'
+import type { MotionExportProfile } from './motionExporter'
 import {
   MOTION_ASPECT_RATIOS,
   type MotionAspectRatio,
@@ -32,6 +33,8 @@ interface MotionPlayerProps {
   onSelectAudioId?: (id: string) => void
   exporting?: boolean
   exportProgress?: number
+  exportProfile?: MotionExportProfile
+  onChangeExportProfile?: (profile: MotionExportProfile) => void
   exportedResult?: {
     format: 'mp4' | 'webm'
     downloadUrl: string
@@ -64,6 +67,8 @@ export function MotionPlayer({
   onSelectAudioId,
   exporting = false,
   exportProgress = 0,
+  exportProfile = '540p24',
+  onChangeExportProfile,
   exportedResult = null,
   exportError = null,
   onExportMp4,
@@ -325,6 +330,31 @@ export function MotionPlayer({
             >
               <Layers className="h-3.5 w-3.5" />
               <span>{t('motion.sendToCanvas')}</span>
+            </button>
+          )}
+
+          {onExportMp4 && onChangeExportProfile && !exporting && (
+            <button
+              type="button"
+              onClick={() =>
+                onChangeExportProfile(
+                  exportProfile === '1080p30' ? '540p24' : '1080p30',
+                )
+              }
+              title={
+                exportProfile === '1080p30'
+                  ? 'Switch to 540p·24fps fast export'
+                  : 'Switch to 1080p·30fps HD export'
+              }
+              className={`inline-flex h-7 items-center rounded-lg border px-2 font-mono text-[10px] font-medium transition ${
+                exportProfile === '1080p30'
+                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                  : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+              }`}
+            >
+              {exportProfile === '1080p30'
+                ? t('motion.exportHd')
+                : t('motion.exportFast')}
             </button>
           )}
 
