@@ -4,11 +4,16 @@ import {
   Code2,
   Copy,
   Download,
+  Film,
+  Layers,
+  Loader2,
+  Mic,
   Pause,
   Play,
   RotateCcw,
   X,
 } from 'lucide-react'
+import type { AssetItem } from '../../api/client'
 import { useT } from '../../i18n'
 import {
   MOTION_ASPECT_RATIOS,
@@ -21,6 +26,15 @@ interface MotionPlayerProps {
   aspectRatio: MotionAspectRatio
   title: string
   presetLabel: string
+  audioAssets?: AssetItem[]
+  selectedAudioId?: string
+  onSelectAudioId?: (id: string) => void
+  exporting?: boolean
+  exportProgress?: number
+  exportedResult?: { format: 'mp4' | 'webm'; downloadUrl: string; fileName: string } | null
+  exportError?: string | null
+  onExportMp4?: () => void
+  onSendToCanvas?: () => void
 }
 
 export function MotionPlayer({
@@ -29,12 +43,22 @@ export function MotionPlayer({
   aspectRatio,
   title,
   presetLabel,
+  audioAssets = [],
+  selectedAudioId = '',
+  onSelectAudioId,
+  exporting = false,
+  exportProgress = 0,
+  exportedResult = null,
+  exportError = null,
+  onExportMp4,
+  onSendToCanvas,
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [playing, setPlaying] = useState(true)
   const [timeSec, setTimeSec] = useState(0)
   const [showCode, setShowCode] = useState(false)
+  const [showAudioMenu, setShowAudioMenu] = useState(false)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -146,43 +170,166 @@ export function MotionPlayer({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="relative flex items-center gap-1.5">
+          {onSelectAudioId && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowAudioMenu((v) => !v)}
+                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
+                  selectedAudioId
+                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                    : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                }`}
+                title={t('motion.audioTrack')}
+              >
+                <Mic className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">{t('motion.audioTrack')}</span>
+              </button>
+
+              {showAudioMenu && (
+                <div className="absolute right-0 top-full z-30 mt-1.5 w-60 space-y-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2 shadow-2xl">
+                  <div className="px-1.5 pb-1 text-[10px] font-semibold text-[var(--cv-text-muted)]">
+                    {t('motion.audioTrack')}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectAudioId('')
+                      setShowAudioMenu(false)
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[11px] ${
+                      !selectedAudioId
+                        ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                        : 'text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                    }`}
+                  >
+                    <span>{t('motion.noAudioTrack')}</span>
+                    {!selectedAudioId && <Check className="h-3 w-3" />}
+                  </button>
+                  {audioAssets.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectAudioId(a.id)
+                        setShowAudioMenu(false)
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] ${
+                        selectedAudioId === a.id
+                          ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                          : 'text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                      }`}
+                    >
+                      <span className="truncate">{a.fileName}</span>
+                      {selectedAudioId === a.id && (
+                        <Check className="h-3 w-3 shrink-0" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             onClick={() => setShowCode((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition ${
+            className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
               showCode
                 ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
                 : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
             }`}
           >
             <Code2 className="h-3.5 w-3.5" />
-            <span>{t('motion.code')}</span>
+            <span className="hidden sm:inline">{t('motion.code')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => void handleCopyCode()}
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 text-emerald-500" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
-            <span>{copied ? t('motion.copied') : t('motion.copy')}</span>
+            <span className="hidden md:inline">
+              {copied ? t('motion.copied') : t('motion.copy')}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={handleDownloadHtml}
-            className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)]"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
           >
             <Download className="h-3.5 w-3.5" />
             <span>HTML</span>
           </button>
+
+          {onSendToCanvas && (
+            <button
+              type="button"
+              onClick={onSendToCanvas}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2.5 text-[11px] font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>{t('motion.sendToCanvas')}</span>
+            </button>
+          )}
+
+          {onExportMp4 && (
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={onExportMp4}
+              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
+            >
+              {exporting ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>
+                    {t('motion.exporting')} {exportProgress}%
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Film className="h-3.5 w-3.5" />
+                  <span>{t('motion.exportMp4')}</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
+
+      {(exportError || exportedResult) && (
+        <div
+          className={`flex items-center justify-between gap-2 border-b border-[var(--cv-border)] px-4 py-1.5 text-[11px] ${
+            exportError
+              ? 'bg-rose-500/10 text-rose-500'
+              : 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+          }`}
+        >
+          <span>
+            {exportError
+              ? exportError
+              : `${t('motion.exportSuccess')} (${exportedResult?.format.toUpperCase()})`}
+          </span>
+          {exportedResult && (
+            <a
+              href={exportedResult.downloadUrl}
+              download={exportedResult.fileName}
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--cv-accent)] px-2 py-0.5 font-semibold text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]"
+            >
+              <Download className="h-3 w-3" />
+              <span>{exportedResult.fileName}</span>
+            </a>
+          )}
+        </div>
+      )}
 
       {/* Dot-Grid Engineering Stage */}
       <div

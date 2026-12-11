@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Check,
   Clock,
@@ -20,6 +21,7 @@ import {
   fetchProviderModels,
   generateMotionApi,
   importAsset,
+  listAssets,
   refineMotionApi,
   uploadAsset,
   type AssetItem,
@@ -29,6 +31,7 @@ import {
 } from '../../api/client'
 import { useI18nStore, useT } from '../../i18n'
 import { filterModelsByModality } from '../models/modalityFilter'
+import { exportMotionVideo, type MotionExportOutcome } from './motionExporter'
 import { MotionPlayer } from './MotionPlayer'
 import {
   buildDemoMotionHtml,
@@ -54,6 +57,14 @@ interface MotionStudioProps {
   models: RegisteredModel[]
   onOpenProviders: () => void
   onOpenModels: () => void
+  onSendToCanvas: (payload: {
+    label: string
+    html: string
+    aspectRatio: string
+    durationSec: number
+    exportedAssetId?: string
+    exportedUrl?: string
+  }) => void
 }
 
 export function MotionStudio({
@@ -61,11 +72,27 @@ export function MotionStudio({
   models,
   onOpenProviders,
   onOpenModels,
+  onSendToCanvas,
 }: MotionStudioProps) {
   const t = useT()
   const locale = useI18nStore((s) => s.locale)
+  const queryClient = useQueryClient()
   const logoInputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLElement>(null)
+
+  const assetsQuery = useQuery({
+    queryKey: ['assets'],
+    queryFn: listAssets,
+  })
+  const audioAssets = (assetsQuery.data ?? []).filter((a) =>
+    a.mimeType.startsWith('audio/'),
+  )
+  const [selectedAudioId, setSelectedAudioId] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportProgress, setExportProgress] = useState(0)
+  const [exportedResult, setExportedResult] =
+    useState<MotionExportOutcome | null>(null)
+  const [exportErr, setExportErr] = useState<string | null>(null)
 
   const initialPreset =
     MOTION_PRESETS.find((p) => p.id === '3d-product-explainer') ??
@@ -1161,6 +1188,50 @@ export function MotionStudio({
             : locale === 'zh'
               ? activePreset.nameZh
               : activePreset.nameEn
+        }
+        audioAssets={audioAssets}
+        selectedAudioId={selectedAudioId}
+        onSelectAudioId={setSelectedAudioId}
+        exporting={exporting}
+        exportProgress={exportProgress}
+        exportedResult={exportedResult}
+        exportError={exportErr}
+        onExportMp4={() => {
+          if (exporting) return
+          setExporting(true)
+          setExportProgress(2)
+          setExportErr(null)
+          setExportedResult(null)
+          void exportMotionVideo({
+            html: activeHtml,
+            durationSec: scene.durationSec,
+            aspectRatio: scene.aspectRatio,
+            title: scene.title,
+            audioAssetId: selectedAudioId || undefined,
+            onProgress: (pct) => setExportProgress(pct),
+          })
+            .then((res) => {
+              setExportedResult(res)
+              if (res.asset) {
+                void queryClient.invalidateQueries({ queryKey: ['assets'] })
+              }
+            })
+            .catch((err) => {
+              setExportErr((err as Error).message)
+            })
+            .finally(() => {
+              setExporting(false)
+            })
+        }}
+        onSendToCanvas={() =>
+          onSendToCanvas({
+            label: scene.title || (locale === 'zh' ? activePreset.nameZh : activePreset.nameEn),
+            html: activeHtml,
+            aspectRatio: scene.aspectRatio,
+            durationSec: scene.durationSec,
+            exportedAssetId: exportedResult?.asset?.id,
+            exportedUrl: exportedResult?.downloadUrl,
+          })
         }
       />
     </div>

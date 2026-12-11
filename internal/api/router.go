@@ -134,8 +134,10 @@ func NewRouter(
 		v1.POST("/compose/video", h.ComposeStoryboardVideo)
 
 		// Canvloom Motion (AI Programmatic Motion Graphics)
+		v1.GET("/motion/capabilities", h.MotionCapabilities)
 		v1.POST("/motion/generate", h.GenerateMotion)
 		v1.POST("/motion/refine", h.RefineMotion)
+		v1.POST("/motion/export-mp4", h.ExportMotionMP4)
 	}
 
 	if cfg.StaticDir != "" {
