@@ -24,6 +24,11 @@ func (h *Handlers) ListMotionSkills(c *gin.Context) {
 	})
 }
 
+// ListMotionResources returns the curated M4 knowledge, reference cases, style profiles, and primitives.
+func (h *Handlers) ListMotionResources(c *gin.Context) {
+	c.JSON(http.StatusOK, defaultMotionOrchestrator.Resources().Catalog())
+}
+
 type motionGenerateReq struct {
 	Prompt      string `json:"prompt"`
 	StylePreset string `json:"stylePreset"`
@@ -121,18 +126,22 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	})
 
 	c.JSON(http.StatusOK, gin.H{
-		"html":         orchOut.HTML,
-		"spec":         orchOut.Spec,
-		"skillRefs":    orchOut.SkillRefs,
-		"stages":       orchOut.Stages,
-		"mode":         orchOut.Mode,
-		"durationSec":  orchOut.DurationSec,
-		"aspectRatio":  orchOut.AspectRatio,
-		"model":        decision.ProviderModelID,
-		"routeMode":    decision.RouteMode,
-		"sourceKind":   "ai",
-		"durationMs":   durationMs,
-		"finishReason": orchOut.FinishReason,
+		"html":           orchOut.HTML,
+		"spec":           orchOut.Spec,
+		"skillRefs":      orchOut.SkillRefs,
+		"styleProfileId": orchOut.StyleProfileID,
+		"knowledgeRefs":  orchOut.KnowledgeRefs,
+		"caseRefs":       orchOut.CaseRefs,
+		"primitiveRefs":  orchOut.PrimitiveRefs,
+		"stages":         orchOut.Stages,
+		"mode":           orchOut.Mode,
+		"durationSec":    orchOut.DurationSec,
+		"aspectRatio":    orchOut.AspectRatio,
+		"model":          decision.ProviderModelID,
+		"routeMode":      decision.RouteMode,
+		"sourceKind":     "ai",
+		"durationMs":     durationMs,
+		"finishReason":   orchOut.FinishReason,
 	})
 }
 

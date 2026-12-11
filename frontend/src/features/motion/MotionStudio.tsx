@@ -155,6 +155,12 @@ export function MotionStudio({
   const [aiHtml, setAiHtml] = useState<string | null>(null)
   const [aiSpec, setAiSpec] = useState<MotionSpec | null>(null)
   const [aiSkillRefs, setAiSkillRefs] = useState<string[]>([])
+  const [aiResources, setAiResources] = useState<{
+    styleProfileId?: string
+    knowledgeRefs: string[]
+    caseRefs: string[]
+    primitiveRefs: string[]
+  }>({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
   const [aiStages, setAiStages] = useState<MotionStageTrace[]>([])
   const [specExpanded, setSpecExpanded] = useState(true)
   const [aiVersion, setAiVersion] = useState(0)
@@ -299,6 +305,7 @@ export function MotionStudio({
     setAiHtml(null)
     setAiSpec(null)
     setAiSkillRefs([])
+    setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
     setAiStages([])
     setAiVersion(0)
     setAiModelUsed(null)
@@ -365,7 +372,7 @@ export function MotionStudio({
     try {
       const res = await generateMotionApi({
         prompt: effectivePrompt,
-        stylePreset: `${activePreset.nameEn} (${activePreset.nameZh})`,
+        stylePreset: activePreset.id,
         aspectRatio: scene.aspectRatio,
         durationSec: scene.durationSec,
         logoUrl: logoAsset?.url,
@@ -379,6 +386,12 @@ export function MotionStudio({
       setAiHtml(res.html)
       setAiSpec(res.spec ?? null)
       setAiSkillRefs(res.skillRefs ?? [])
+      setAiResources({
+        styleProfileId: res.styleProfileId,
+        knowledgeRefs: res.knowledgeRefs ?? [],
+        caseRefs: res.caseRefs ?? [],
+        primitiveRefs: res.primitiveRefs ?? [],
+      })
       setAiStages(res.stages ?? [])
       setAiVersion(1)
       setAiModelUsed(res.model || null)
@@ -469,6 +482,7 @@ export function MotionStudio({
                   setAiHtml(null)
                   setAiSpec(null)
                   setAiSkillRefs([])
+                  setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
                   setAiStages([])
                   setAiVersion(0)
                   setAiModelUsed(null)
@@ -1133,6 +1147,48 @@ export function MotionStudio({
                             className="rounded-md bg-[var(--cv-accent-soft)] px-1.5 py-0.5 font-mono text-[9px] font-medium text-[var(--cv-accent-text)]"
                           >
                             {ref}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {(aiResources.styleProfileId ||
+                    aiResources.knowledgeRefs.length > 0 ||
+                    aiResources.caseRefs.length > 0 ||
+                    aiResources.primitiveRefs.length > 0) && (
+                    <div className="space-y-1">
+                      <span className="text-[var(--cv-text-muted)]">
+                        {t('motion.resourcesUsed')}
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {aiResources.styleProfileId && (
+                          <span className="rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text)]">
+                            profile:{aiResources.styleProfileId}
+                          </span>
+                        )}
+                        {aiResources.knowledgeRefs.map((ref) => (
+                          <span
+                            key={ref}
+                            className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text-secondary)]"
+                          >
+                            {ref}
+                          </span>
+                        ))}
+                        {aiResources.caseRefs.map((ref) => (
+                          <span
+                            key={ref}
+                            className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text-secondary)]"
+                          >
+                            {ref}
+                          </span>
+                        ))}
+                        {aiResources.primitiveRefs.map((ref) => (
+                          <span
+                            key={ref}
+                            className="rounded-md bg-[var(--cv-hover)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text)]"
+                          >
+                            {ref}()
                           </span>
                         ))}
                       </div>

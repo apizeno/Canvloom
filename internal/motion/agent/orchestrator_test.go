@@ -28,6 +28,7 @@ func TestOrchestrator_StandardTwoStageFlow(t *testing.T) {
 
 	res, err := orch.Generate(context.Background(), GenerateInput{
 		Prompt:      "Brand logo reveal",
+		StylePreset: "logo-sweep-intro",
 		AspectRatio: "16:9",
 		DurationSec: 8,
 		Mode:        "standard",
@@ -44,6 +45,12 @@ func TestOrchestrator_StandardTwoStageFlow(t *testing.T) {
 	}
 	if len(res.SkillRefs) < 4 {
 		t.Fatalf("expected 4 skillRefs across planning & implementing, got %v", res.SkillRefs)
+	}
+	if res.StyleProfileID != "logo-sweep-intro" {
+		t.Fatalf("expected styleProfileId logo-sweep-intro, got %q", res.StyleProfileID)
+	}
+	if len(res.KnowledgeRefs) == 0 || len(res.CaseRefs) == 0 || len(res.PrimitiveRefs) == 0 {
+		t.Fatalf("expected non-empty M4 resource refs, got kb=%v cases=%v prims=%v", res.KnowledgeRefs, res.CaseRefs, res.PrimitiveRefs)
 	}
 	if !strings.Contains(res.HTML, "/motion/canvloom-primitives.js") || !strings.Contains(res.HTML, "connect-src 'none'") {
 		t.Fatalf("expected trusted runtime, primitives & strict CSP in output HTML, got %q", res.HTML)

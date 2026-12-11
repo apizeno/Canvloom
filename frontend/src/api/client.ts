@@ -885,6 +885,10 @@ export interface MotionResult {
   html: string
   spec?: MotionSpec | null
   skillRefs?: string[]
+  styleProfileId?: string
+  knowledgeRefs?: string[]
+  caseRefs?: string[]
+  primitiveRefs?: string[]
   stages?: MotionStageTrace[]
   mode?: MotionMode
   sourceKind?: 'ai' | 'preset'

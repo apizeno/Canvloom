@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/skills"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
@@ -38,33 +39,45 @@ type StageTrace struct {
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
 type GenerateOutput struct {
-	HTML         string           `json:"html"`
-	Spec         *spec.MotionSpec `json:"spec,omitempty"`
-	SkillRefs    []string         `json:"skillRefs"`
-	Stages       []StageTrace     `json:"stages"`
-	Mode         string           `json:"mode"`
-	DurationSec  int              `json:"durationSec"`
-	AspectRatio  string           `json:"aspectRatio"`
-	PromptTokens int              `json:"-"`
-	CompTokens   int              `json:"-"`
-	TotalTokens  int              `json:"-"`
-	FinishReason string           `json:"finishReason,omitempty"`
+	HTML           string           `json:"html"`
+	Spec           *spec.MotionSpec `json:"spec,omitempty"`
+	SkillRefs      []string         `json:"skillRefs"`
+	StyleProfileID string           `json:"styleProfileId,omitempty"`
+	KnowledgeRefs  []string         `json:"knowledgeRefs,omitempty"`
+	CaseRefs       []string         `json:"caseRefs,omitempty"`
+	PrimitiveRefs  []string         `json:"primitiveRefs,omitempty"`
+	Stages         []StageTrace     `json:"stages"`
+	Mode           string           `json:"mode"`
+	DurationSec    int              `json:"durationSec"`
+	AspectRatio    string           `json:"aspectRatio"`
+	PromptTokens   int              `json:"-"`
+	CompTokens     int              `json:"-"`
+	TotalTokens    int              `json:"-"`
+	FinishReason   string           `json:"finishReason,omitempty"`
 }
 
-// Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, and deterministic compilation.
+// Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, M4 resource retrieval, and deterministic compilation.
 type Orchestrator struct {
-	skills *skills.Registry
+	skills    *skills.Registry
+	resources *resources.Registry
 }
 
 func NewOrchestrator(skillReg *skills.Registry) *Orchestrator {
 	if skillReg == nil {
 		skillReg = skills.NewBuiltinRegistry()
 	}
-	return &Orchestrator{skills: skillReg}
+	return &Orchestrator{
+		skills:    skillReg,
+		resources: resources.DefaultRegistry(),
+	}
 }
 
 func (o *Orchestrator) Skills() *skills.Registry {
 	return o.skills
+}
+
+func (o *Orchestrator) Resources() *resources.Registry {
+	return o.resources
 }
 
 // Generate runs the requested execution tier (`fast` = 1 pass, `standard`/`pro` = Planning MotionSpec -> Implementing HTML).
@@ -86,12 +99,18 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		dur = 360
 	}
 
+	resSel := o.resources.SelectForTask(in.Prompt, in.StylePreset, ratio)
+
 	out := &GenerateOutput{
-		Mode:        mode,
-		DurationSec: dur,
-		AspectRatio: ratio,
-		SkillRefs:   make([]string, 0),
-		Stages:      make([]StageTrace, 0, 2),
+		Mode:           mode,
+		DurationSec:    dur,
+		AspectRatio:    ratio,
+		SkillRefs:      make([]string, 0),
+		StyleProfileID: resSel.ProfileID(),
+		KnowledgeRefs:  resSel.KnowledgeIDs(),
+		CaseRefs:       resSel.CaseIDs(),
+		PrimitiveRefs:  resSel.PrimitiveIDs(),
+		Stages:         make([]StageTrace, 0, 2),
 	}
 
 	var motionSpec *spec.MotionSpec
@@ -103,7 +122,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		planSkillCtx, planIDs := skills.RenderContext(planSkills)
 		out.SkillRefs = appendUnique(out.SkillRefs, planIDs...)
 
-		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx)
+		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, resSel.RenderPlanningContext())
 		planUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
 
 		planRes, err := invoke(ctx, protocol.ChatRequest{
@@ -131,6 +150,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			})
 		} else {
 			parsed.SkillRefs = planIDs
+			parsed.PrimitiveRefs = appendUnique(parsed.PrimitiveRefs, resSel.PrimitiveIDs()...)
 			motionSpec = parsed
 			out.Spec = parsed
 			out.Stages = append(out.Stages, StageTrace{
@@ -149,7 +169,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	implSkillCtx, implIDs := skills.RenderContext(implSkills)
 	out.SkillRefs = appendUnique(out.SkillRefs, implIDs...)
 
-	implSys := buildImplementingSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx)
+	implSys := buildImplementingSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, resSel.RenderImplementationContext())
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
 
 	implRes, err := invoke(ctx, protocol.ChatRequest{
@@ -215,7 +235,7 @@ func appendUnique(dst []string, items ...string) []string {
 	return dst
 }
 
-func buildPlanningSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext string) string {
+func buildPlanningSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext, resourceContext string) string {
 	w, h := spec.DimensionsForRatio(aspectRatio)
 	langRule := "Write title, intent, artDirection, and scene descriptions in Simplified Chinese."
 	if lang == "en" {
@@ -229,11 +249,15 @@ func buildPlanningSystemPrompt(lang string, durationSec int, aspectRatio, styleP
 	if strings.TrimSpace(logoURL) != "" {
 		logoNote = fmt.Sprintf("\n- User provided a brand Logo asset at %q; plan a clean reveal moment for it.", logoURL)
 	}
+	resBlock := ""
+	if strings.TrimSpace(resourceContext) != "" {
+		resBlock = "\n\n" + resourceContext
+	}
 
 	return fmt.Sprintf(`You are the Canvloom Motion Creative Director (Stage 1: Planning).
 %s
 Canvas: %dx%d (%s), 60fps, total duration: %d seconds.%s%s
-%s
+%s%s
 
 Output ONLY valid JSON matching MotionSpec v1.0 (no markdown prose outside JSON):
 {
@@ -253,10 +277,10 @@ Output ONLY valid JSON matching MotionSpec v1.0 (no markdown prose outside JSON)
     {"id": "s01", "start": 0, "end": 2.5, "purpose": "hook", "visual": "concrete visual state & motion", "camera": "dolly-in", "engine": "gsap-svg", "primitives": ["maskReveal"], "transition": "continuous"}
   ],
   "qualityRequirements": ["readable copy", "zero clipping", "clear focal hierarchy"]
-}`, langRule, w, h, aspectRatio, durationSec, styleNote, logoNote, skillContext, w, h, durationSec)
+}`, langRule, w, h, aspectRatio, durationSec, styleNote, logoNote, skillContext, resBlock, w, h, durationSec)
 }
 
-func buildImplementingSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext string) string {
+func buildImplementingSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext, primitiveContext string) string {
 	langRule := "Write all on-screen copy, labels, and typography in crisp Simplified Chinese."
 	if lang == "en" {
 		langRule = "Write all on-screen copy, labels, and typography in crisp English."
@@ -269,17 +293,21 @@ func buildImplementingSystemPrompt(lang string, durationSec int, aspectRatio, st
 	if strings.TrimSpace(logoURL) != "" {
 		logoNote = fmt.Sprintf("\n- Embed the user's Logo via <img src=%q style=\"object-fit:contain\" />.", logoURL)
 	}
+	primBlock := ""
+	if strings.TrimSpace(primitiveContext) != "" {
+		primBlock = "\n\n" + primitiveContext
+	}
 
 	return fmt.Sprintf(`You are the Canvloom Motion Engineer (Stage 2: Deterministic GSAP 3 Implementation).
 Output ONLY a single complete, self-contained HTML5 document starting with <!doctype html> and ending with </html>.
 %s
 Canvas aspect ratio: %s | Total duration: %d seconds.%s%s
-%s
+%s%s
 
 Verified Local Runtime & Primitives Available (already loaded via local scripts):
 - GSAP 3 global: gsap
 - Trusted Runtime: window.CanvloomMotion.registerTimeline(tl, %d) and window.CanvloomMotion.createRng(seed)
-- Verified Primitives: window.CanvloomPrimitives.{splitTextReveal, maskReveal, drawSvgPath, countUp, cameraPush, explodeLayers, lightSweep, staggerCards}
+- Verified Primitives: window.CanvloomPrimitives.{splitTextReveal, maskReveal, drawSvgPath, countUp, cameraPush, explodeLayers, lightSweep, staggerCards, heroParallax, glowPulse, barChartGrow, wipeTransition}
 
 Mandatory Script Structure:
 <script>
@@ -289,7 +317,7 @@ Mandatory Script Structure:
     // Build all scenes at exact timestamps on tl using GSAP + SVG/Canvas + CanvloomPrimitives
     window.CanvloomMotion.registerTimeline(tl, DURATION);
   })();
-</script>`, langRule, aspectRatio, durationSec, styleNote, logoNote, skillContext, durationSec, durationSec)
+</script>`, langRule, aspectRatio, durationSec, styleNote, logoNote, skillContext, primBlock, durationSec, durationSec)
 }
 
 func buildImplementingUserPrompt(brief string, sp *spec.MotionSpec) string {
