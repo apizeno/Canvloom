@@ -49,8 +49,9 @@ type openAIVideoResponse struct {
 	TaskID   string `json:"task_id"`
 	Status   string `json:"status"`
 	Progress int    `json:"progress"`
-	VideoURL string `json:"video_url"`
-	URL      string `json:"url"`
+	VideoURL   string `json:"video_url"`
+	ContentURL string `json:"content_url"`
+	URL        string `json:"url"`
 	Output   *struct {
 		URL      string `json:"url"`
 		VideoURL string `json:"video_url"`
@@ -223,10 +224,24 @@ func (a *VideoAdapter) Poll(
 	if outputURL == "" {
 		outputURL = strings.TrimSpace(parsed.URL)
 	}
+	if outputURL == "" {
+		outputURL = strings.TrimSpace(parsed.ContentURL)
+	}
 	if outputURL == "" && parsed.Output != nil {
 		outputURL = strings.TrimSpace(parsed.Output.VideoURL)
 		if outputURL == "" {
 			outputURL = strings.TrimSpace(parsed.Output.URL)
+		}
+	}
+
+	normStatus := normalizeVideoStatus(parsed.Status)
+	if outputURL == "" && normStatus == "succeeded" {
+		outputURL = pollURL + "/content"
+	} else if outputURL != "" && strings.HasPrefix(outputURL, "/") {
+		if baseParsed, uErr := url.Parse(pollURL); uErr == nil {
+			if relParsed, rErr := url.Parse(outputURL); rErr == nil {
+				outputURL = baseParsed.ResolveReference(relParsed).String()
+			}
 		}
 	}
 
@@ -237,7 +252,7 @@ func (a *VideoAdapter) Poll(
 
 	return &protocol.VideoStatusResult{
 		UpstreamTaskID: upstreamTaskID,
-		Status:         normalizeVideoStatus(parsed.Status),
+		Status:         normStatus,
 		Progress:       parsed.Progress,
 		OutputURL:      outputURL,
 		ErrorMessage:   errMsg,

@@ -1165,22 +1165,64 @@ export function QuickStudio({
 
   const inspirationCards = [
     {
-      title: t('studio.chipProduct'),
-      desc: t('studio.chipProductPrompt'),
+      id: 'perfume-studio',
+      image: '/showcase/perfume-studio.jpg',
+      badge: 'gpt-image-2',
+      title: locale === 'zh' ? '质感商业产品摄影' : 'Luxury Product Photography',
+      summary:
+        locale === 'zh'
+          ? '磨砂翡翠玻璃香水瓶与清晨湿润玄武岩，哈苏棚拍光影质感'
+          : 'Frosted emerald glass bottle on wet basalt stone with golden rim light',
+      prompt:
+        locale === 'zh'
+          ? '极简磨砂翡翠玻璃香水瓶静置在湿润的深色玄武岩上，清晨柔和金色轮廓光，细腻水珠与薄雾，哈苏 85mm 商业棚拍质感，浅景深超清细节'
+          : 'Editorial commercial product photography of a minimalist frosted emerald glass perfume bottle resting on wet dark basalt stone, soft morning golden rim lighting, subtle mist and water droplets, 85mm Hasselblad studio aesthetic',
       modality: 'image' as StudioModality,
-      gradient: 'from-amber-500/20 via-orange-500/10 to-teal-500/20',
     },
     {
-      title: t('studio.chipPoster'),
-      desc: t('studio.chipPosterPrompt'),
+      id: 'film-portrait',
+      image: '/showcase/film-portrait.jpg',
+      badge: 'gpt-image-2',
+      title: locale === 'zh' ? '棱镜光影胶片人像' : 'Prism Editorial Portrait',
+      summary:
+        locale === 'zh'
+          ? '复古柯达胶片色彩与细腻棱镜彩虹折射，呈现自然生动人像'
+          : 'Kodak Portra 400 fashion portrait with warm sunset prism refraction',
+      prompt:
+        locale === 'zh'
+          ? '电影感柯达 Portra 400 时尚杂志封面人像，东亚女模特手持透明玻璃棱镜沐浴在日落窗光中，脸颊折射出细腻彩虹光斑，柔和胶片颗粒，高级静谧氛围'
+          : 'Cinematic Kodak Portra 400 editorial portrait of an East Asian fashion model holding a translucent glass prism in warm sunset window light, delicate rainbow light refraction across cheekbones, soft film grain, magazine cover',
       modality: 'image' as StudioModality,
-      gradient: 'from-sky-500/20 via-indigo-500/10 to-violet-500/20',
     },
     {
-      title: t('studio.modeAgent'),
-      desc: t('agent.goalPlaceholder'),
-      modality: 'agent' as StudioModality,
-      gradient: 'from-emerald-500/20 via-teal-500/10 to-cyan-500/20',
+      id: 'mirror-museum',
+      image: '/showcase/mirror-museum.jpg',
+      badge: 'gpt-image-2',
+      title: locale === 'zh' ? '镜湖极简未来建筑' : 'Twilight Mirror Museum',
+      summary:
+        locale === 'zh'
+          ? '悬挑清水混凝土与玻璃美术馆倒映暮色镜湖，暖调室内展陈光'
+          : 'Cantilevered concrete and glass museum floating over a twilight mirror lake',
+      prompt:
+        locale === 'zh'
+          ? '极简未来主义清水混凝土与落地玻璃美术馆悬挑在平静暮色镜湖之上，暖金色室内展厅灯光通透映在水面，远处云雾松林雪山，建筑摄影大师级大片'
+          : 'Minimalist futuristic concrete and glass museum floating over a calm twilight mirror lake, warm architectural interior lighting glowing through floor-to-ceiling windows, misty pine mountains in distance, Architectural Digest photography',
+      modality: 'image' as StudioModality,
+    },
+    {
+      id: 'design-poster',
+      image: '/showcase/design-poster.jpg',
+      badge: 'gpt-image-2',
+      title: locale === 'zh' ? '设计感创意品牌海报' : 'Modernist Brand Poster',
+      summary:
+        locale === 'zh'
+          ? '透明糖果色玻璃球、悬浮柑橘与现代主义几何色块排版海报'
+          : 'Translucent pastel glass spheres, botanical citrus & modernist typography',
+      prompt:
+        locale === 'zh'
+          ? '现代主义创意平面设计海报，晶莹透明糖果色玻璃球、悬浮新鲜柑橘切片与大胆几何色块在暖奶油色棚拍背景上构图，干净利落的投影与极简无衬线英文排版'
+          : 'Playful contemporary graphic design poster featuring translucent pastel glass spheres, floating botanical citrus slices, and bold modernist geometric color blocks on warm cream studio backdrop, crisp studio shadows, Behance featured art direction',
+      modality: 'image' as StudioModality,
     },
   ]
 
@@ -1188,40 +1230,67 @@ export function QuickStudio({
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--cv-canvas)]">
       {/* Scrollable Upper Stage: Hero / Inspiration / Multi-Turn Creation Feed / Gallery */}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-        <div className="mx-auto max-w-4xl">
+        <div className="mx-auto max-w-5xl">
           {feed.length === 0 ? (
             <>
               {/* Welcoming Hero */}
-              <div className="mb-8 pt-6 text-center">
+              <div className="mb-7 pt-4 text-center">
                 <h1 className="cv-hero-title text-3xl font-normal sm:text-4xl">
                   {t('studio.greeting')}
                 </h1>
               </div>
 
-              {/* 3 Visual Inspiration Cards (Jimeng-style) */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {/* 4 Real-Artwork Inspiration Showcase Cards */}
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
                 {inspirationCards.map((card) => (
-                  <button
-                    key={card.title}
-                    type="button"
-                    onClick={() => {
-                      setModality(card.modality)
-                      setPrompt(card.desc)
-                    }}
-                    className={`group flex flex-col justify-between rounded-2xl border border-[var(--cv-border)] bg-gradient-to-br ${card.gradient} p-4 text-left transition hover:border-[var(--cv-accent)]`}
+                  <div
+                    key={card.id}
+                    className="group flex flex-col overflow-hidden rounded-2xl border border-[var(--cv-border)] bg-[var(--cv-surface)] transition hover:-translate-y-0.5 hover:border-[var(--cv-accent)] hover:shadow-lg"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--cv-text)]">
-                        {card.title}
+                    <div className="relative aspect-[4/3] overflow-hidden bg-[var(--cv-well)]">
+                      <img
+                        src={card.image}
+                        alt={card.title}
+                        onClick={() =>
+                          openLightbox({
+                            type: 'image',
+                            url: card.image,
+                            title: card.title,
+                            fileName: `${card.id}.jpg`,
+                          })
+                        }
+                        className="h-full w-full cursor-zoom-in object-cover transition duration-500 group-hover:scale-105"
+                      />
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/75 via-black/30 to-transparent" />
+                      <span className="absolute left-2.5 top-2.5 rounded-md bg-black/55 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white/90 backdrop-blur-sm">
+                        {card.badge}
                       </span>
-                      <span className="rounded-full bg-[var(--cv-card)]/85 px-2 py-0.5 text-[10px] font-medium text-[var(--cv-text-secondary)]">
-                        {modeMeta[card.modality].label}
-                      </span>
+                      <div className="absolute inset-x-2.5 bottom-2 flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-white drop-shadow">
+                          {card.title}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModality(card.modality)
+                            setPrompt(card.prompt)
+                          }}
+                          className="shrink-0 rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-md transition hover:bg-[var(--cv-accent)] hover:text-[var(--cv-accent-fg)]"
+                        >
+                          {t('motion.tryPreset')}
+                        </button>
+                      </div>
                     </div>
-                    <p className="mt-2.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--cv-text-secondary)]">
-                      {card.desc}
+                    <p
+                      onClick={() => {
+                        setModality(card.modality)
+                        setPrompt(card.prompt)
+                      }}
+                      className="cursor-pointer px-3 py-2.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--cv-text-secondary)] hover:text-[var(--cv-text)]"
+                    >
+                      {card.summary}
                     </p>
-                  </button>
+                  </div>
                 ))}
               </div>
 

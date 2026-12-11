@@ -64,9 +64,17 @@ func (s *Service) SaveFromBytes(ctx context.Context, data []byte, fileName, mime
 
 // SaveFromURL downloads an external media URL and persists it locally so it never expires.
 func (s *Service) SaveFromURL(ctx context.Context, rawURL, fallbackExt, source string) (*Asset, error) {
+	return s.SaveFromURLWithHeaders(ctx, rawURL, fallbackExt, source, nil)
+}
+
+// SaveFromURLWithHeaders downloads an upstream asset with optional request headers (e.g., Bearer auth for /v1/videos/{id}/content).
+func (s *Service) SaveFromURLWithHeaders(ctx context.Context, rawURL, fallbackExt, source string, headers map[string]string) (*Asset, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build download request: %w", err)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
