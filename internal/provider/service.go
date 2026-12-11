@@ -92,20 +92,38 @@ func (s *Service) List(ctx context.Context) ([]Provider, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list providers: %w", err)
 	}
-	defer rows.Close()
 
-	providers := make([]Provider, 0)
+	type rawProv struct {
+		provider Provider
+		credRef  string
+	}
+	rawList := make([]rawProv, 0)
 	for rows.Next() {
 		var p Provider
 		var credRef string
 		var enabledInt int
 		if err := rows.Scan(&p.ID, &p.Name, &p.BaseURL, &credRef, &enabledInt, &p.CreatedAt, &p.UpdatedAt); err != nil {
+			_ = rows.Close()
 			return nil, fmt.Errorf("scan provider: %w", err)
 		}
 		p.Enabled = enabledInt != 0
-		if hint, ok, err := s.creds.Hint(ctx, credRef); err == nil && ok {
-			p.HasCredential = true
-			p.CredentialHint = hint
+		rawList = append(rawList, rawProv{provider: p, credRef: credRef})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	// Close cursor BEFORE issuing secondary queries so MaxOpenConns(1) SQLite never deadlocks.
+	_ = rows.Close()
+
+	providers := make([]Provider, 0, len(rawList))
+	for _, item := range rawList {
+		p := item.provider
+		if item.credRef != "" {
+			if hint, ok, err := s.creds.Hint(ctx, item.credRef); err == nil && ok {
+				p.HasCredential = true
+				p.CredentialHint = hint
+			}
 		}
 		channels, err := s.listChannels(ctx, p.ID, p.BaseURL)
 		if err != nil {
@@ -114,7 +132,7 @@ func (s *Service) List(ctx context.Context) ([]Provider, error) {
 		p.Channels = channels
 		providers = append(providers, p)
 	}
-	return providers, rows.Err()
+	return providers, nil
 }
 
 // Get fetches a single provider by ID.
@@ -432,9 +450,12 @@ func (s *Service) listChannels(ctx context.Context, providerID, defaultBaseURL s
 	if err != nil {
 		return nil, fmt.Errorf("list channels: %w", err)
 	}
-	defer rows.Close()
 
-	channels := make([]Channel, 0)
+	type rawChan struct {
+		ch      Channel
+		credRef string
+	}
+	rawList := make([]rawChan, 0)
 	for rows.Next() {
 		var ch Channel
 		var modeStr, credRef, headersStr string
@@ -444,16 +465,13 @@ func (s *Service) listChannels(ctx context.Context, providerID, defaultBaseURL s
 			&credRef, &headersStr, &ch.TimeoutMs, &ch.MaxConcurrency, &enabledInt,
 			&ch.CreatedAt, &ch.UpdatedAt,
 		); err != nil {
+			_ = rows.Close()
 			return nil, fmt.Errorf("scan channel: %w", err)
 		}
 		ch.BaseURLMode = protocol.URLMode(modeStr)
 		ch.Enabled = enabledInt != 0
 		ch.Headers = map[string]string{}
 		_ = json.Unmarshal([]byte(headersStr), &ch.Headers)
-		if hint, ok, err := s.creds.Hint(ctx, credRef); err == nil && ok {
-			ch.HasCredential = true
-			ch.CredentialHint = hint
-		}
 
 		effectiveBase := defaultBaseURL
 		if strings.TrimSpace(ch.BaseURLOverride) != "" {
@@ -463,7 +481,25 @@ func (s *Service) listChannels(ctx context.Context, providerID, defaultBaseURL s
 			ch.FinalURL = finalURL
 		}
 
+		rawList = append(rawList, rawChan{ch: ch, credRef: credRef})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	// Close cursor BEFORE issuing credential hint queries so MaxOpenConns(1) SQLite never deadlocks.
+	_ = rows.Close()
+
+	channels := make([]Channel, 0, len(rawList))
+	for _, item := range rawList {
+		ch := item.ch
+		if item.credRef != "" {
+			if hint, ok, err := s.creds.Hint(ctx, item.credRef); err == nil && ok {
+				ch.HasCredential = true
+				ch.CredentialHint = hint
+			}
+		}
 		channels = append(channels, ch)
 	}
-	return channels, rows.Err()
+	return channels, nil
 }

@@ -32,9 +32,13 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 
 ### 界面预览
 
-#### 快速创作首页（一键出图/视频/文案/配音 + AI 智能追问 + 转入无限画布）
+#### 快速创作首页（真实 AI 精选图例 + 一键试一试 + Agent 技能 + 多参考输入）
 
 ![Canvloom 快速创作首页](docs/screenshots/studio-zh.png)
+
+#### Canvloom Motion（原创左控右台 60fps 动效 IDE + 刻度时间轴 + VLM 审片）
+
+![Canvloom Motion 动效工作台](docs/screenshots/motion-zh.png)
 
 #### 无限画布工作台（苹果灰白天模式 + 底部悬浮工具栏 + 多模态连线联动）
 
@@ -155,6 +159,10 @@ Bring Your Own Key (BYOK) and connect official APIs, model aggregation gateways,
 #### Quick Studio Home (One-Prompt Multimodal Creation + AI Director Clarify + Bridge to Canvas)
 
 ![Canvloom Quick Studio Dark Mode](docs/screenshots/studio-en.png)
+
+#### Quick Studio (Real AI Showcase Gallery + One-Click Prompt Recipes + Agent Skills)
+
+![Canvloom Quick Studio](docs/screenshots/studio-en.png)
 
 #### Infinite Canvas Workbench (Dark Mode + Floating Creation Dock + Node Inspector)
 
