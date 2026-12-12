@@ -1,0 +1,205 @@
+{
+  "aspectRatio": "16:9",
+  "caseRefs": [
+    "case-editorial-kinetic-type",
+    "case-pixel-retro-explainer"
+  ],
+  "durationMs": 113122,
+  "durationSec": 8,
+  "finishReason": "stop",
+  "knowledgeRefs": [
+    "kb-visual-design",
+    "kb-visual-storytelling",
+    "kb-technical-implementation"
+  ],
+  "mode": "standard",
+  "model": "gpt-6.2-sol",
+  "primitiveRefs": [
+    "wipeTransition",
+    "splitTextReveal",
+    "maskReveal",
+    "drawSvgPath",
+    "staggerCards",
+    "barChartGrow"
+  ],
+  "routeMode": "manual",
+  "skillRefs": [
+    "art-direction",
+    "motion-director",
+    "motion-design",
+    "motion-engineering"
+  ],
+  "sourceKind": "ai",
+  "spec": {
+    "schemaVersion": "1.0",
+    "title": "知识，如何显影？",
+    "intent": {
+      "type": "kinetic-type",
+      "objective": "以纸墨的视觉隐喻开启知识科普旅程，呈现从提问到理解的节奏与脉络。",
+      "audience": "对新知感兴趣的广泛受众"
+    },
+    "canvas": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "duration": 8
+    },
+    "seed": 2026,
+    "artDirection": {
+      "concept": "一滴朱砂落在纸上，晕开为知识的脉络：从一个醒目的问题出发，逐步显影为清晰的理解。",
+      "palette": [
+        "#F4F0E6",
+        "#232321",
+        "#C44731"
+      ],
+      "typography": "以厚重现代中文黑体为主标题，单字或短句约占画面高度的20%–28%；辅助语采用清晰易读的中小字号。全片限两种字重角色，炭墨主字与朱砂强调字形成鲜明层级。",
+      "composition": "暖白纸面铺底，采用偏左的大字排印与偏右的稀疏线描形成编辑式留白；重要文字与印章均置于画面中央安全区，距边缘至少8%，保留约三分之一呼吸空间，适配裁切时不损失关键信息。",
+      "motionLanguage": "以利落的遮罩显字、短促落墨和逐拍展开的线条建立节奏；缓入后快速定格，段落间用纸面擦拭式切换，结尾稳住画面完成落版。"
+    },
+    "scenes": [
+      {
+        "id": "s01",
+        "start": 0,
+        "end": 1.5,
+        "purpose": "hook",
+        "visual": "暖白纸纹从首帧即出现，巨大的炭墨字“为什么？”以遮罩擦显落在画面偏左，末尾朱砂问号像一滴新落的印泥轻轻压实；画面保持清爽，不叠加浮动标签。",
+        "camera": "dolly-in",
+        "engine": "gsap-svg",
+        "primitives": [
+          "maskReveal",
+          "cameraPushPull"
+        ],
+        "transition": "朱砂墨迹沿纸面横向晕开，连续带入下一幕"
+      },
+      {
+        "id": "s02",
+        "start": 1.5,
+        "end": 3.3,
+        "purpose": "reveal",
+        "visual": "问号化为一枚简洁墨圈，圈内显出短句“从一个问题开始”；细线由墨圈向外生长，形成克制的知识脉络，朱砂只点亮起始节点。",
+        "camera": "pan-left",
+        "engine": "gsap-svg",
+        "primitives": [
+          "svgPathDraw",
+          "maskReveal"
+        ],
+        "transition": "纸面遮罩由左至右擦过，切入逐步展开的词组"
+      },
+      {
+        "id": "s03",
+        "start": 3.3,
+        "end": 6.8,
+        "purpose": "elaboration",
+        "visual": "三组大字按节拍依次显现：“观察”“推演”“发现”；细墨线将词组串联，朱砂节点逐个落印，最终构成清晰而简练的探索路径。每次显字后留出短暂停顿，让排印节奏有呼吸感。",
+        "camera": "focus-shift",
+        "engine": "gsap-svg",
+        "primitives": [
+          "splitTextReveal",
+          "svgPathDraw"
+        ],
+        "transition": "线条收束为一枚朱砂圆印，顺势落到最终标题旁"
+      },
+      {
+        "id": "s04",
+        "start": 6.8,
+        "end": 8,
+        "purpose": "resolve",
+        "visual": "画面收束为稳定的纸面标题锁定：“把复杂，读清楚”；下方以小一档字号呈现“知识科普 · 从好奇出发”。朱砂圆印停在标题侧边作为唯一装饰，最后1.2秒保持清晰静止。",
+        "camera": "pull-back",
+        "engine": "gsap-svg",
+        "primitives": [
+          "maskReveal",
+          "cameraPushPull"
+        ],
+        "transition": "定格收尾"
+      }
+    ],
+    "qualityRequirements": [
+      "主标题与纸面背景保持高对比，正文与注释清晰可读",
+      "所有文字、印章与线描均位于安全边距内，避免裁切",
+      "每个段落只有一个明确的视觉焦点，并保留充足留白",
+      "结尾标题锁定稳定呈现至少0.8秒"
+    ],
+    "skillRefs": [
+      "art-direction",
+      "motion-director"
+    ],
+    "primitiveRefs": [
+      "wipeTransition",
+      "splitTextReveal",
+      "maskReveal",
+      "drawSvgPath",
+      "staggerCards",
+      "barChartGrow"
+    ]
+  },
+  "stages": [
+    {
+      "stage": "planning",
+      "durationMs": 59026,
+      "skillRefs": [
+        "art-direction",
+        "motion-director"
+      ],
+      "status": "succeeded"
+    },
+    {
+      "stage": "implementing",
+      "durationMs": 54095,
+      "skillRefs": [
+        "motion-design",
+        "motion-engineering"
+      ],
+      "status": "succeeded"
+    }
+  ],
+  "styleProfileId": "ink-knowledge",
+  "technicalReport": {
+    "passed": true,
+    "score": 100,
+    "checks": [
+      {
+        "id": "html-structure",
+        "passed": true,
+        "blocking": true,
+        "detail": "Valid HTML5 document envelope"
+      },
+      {
+        "id": "script-balance",
+        "passed": true,
+        "blocking": true,
+        "detail": "Balanced <script> tags (4)"
+      },
+      {
+        "id": "gsap-timeline",
+        "passed": true,
+        "blocking": true,
+        "detail": "GSAP timeline & Canvloom runtime hook present"
+      },
+      {
+        "id": "sandbox-isolation",
+        "passed": true,
+        "blocking": true,
+        "detail": "No external CDN scripts or runtime network calls"
+      },
+      {
+        "id": "deterministic-clock",
+        "passed": true,
+        "blocking": false,
+        "detail": "No setInterval/setTimeout wall-clock timers"
+      },
+      {
+        "id": "seeded-rng",
+        "passed": true,
+        "blocking": false,
+        "detail": "No unseeded Math.random() calls"
+      },
+      {
+        "id": "spec-contract",
+        "passed": true,
+        "blocking": false,
+        "detail": "MotionSpec v1.0 valid"
+      }
+    ]
+  }
+}

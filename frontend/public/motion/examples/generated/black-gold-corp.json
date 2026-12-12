@@ -1,0 +1,218 @@
+{
+  "aspectRatio": "16:9",
+  "caseRefs": [
+    "case-obsidian-gold-keynote",
+    "case-logo-specular-ident"
+  ],
+  "durationMs": 126394,
+  "durationSec": 8,
+  "finishReason": "stop",
+  "knowledgeRefs": [
+    "kb-visual-storytelling",
+    "kb-visual-design",
+    "kb-motion-principles"
+  ],
+  "mode": "standard",
+  "model": "gpt-6.2-sol",
+  "primitiveRefs": [
+    "cameraPush",
+    "lightSweep",
+    "splitTextReveal",
+    "drawSvgPath",
+    "countUp",
+    "glowPulse"
+  ],
+  "routeMode": "manual",
+  "skillRefs": [
+    "art-direction",
+    "motion-director",
+    "motion-design",
+    "motion-engineering"
+  ],
+  "sourceKind": "ai",
+  "spec": {
+    "schemaVersion": "1.0",
+    "title": "年度增长 · 共赴远见",
+    "intent": {
+      "type": "brand-intro",
+      "objective": "以黑金电影感呈现品牌年度增长成果，并将数据力量自然升华为面向未来的核心愿景",
+      "audience": "品牌客户、合作伙伴、投资人及企业内部团队"
+    },
+    "canvas": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "duration": 8
+    },
+    "seed": 2026,
+    "artDirection": {
+      "concept": "以一束持续向前的金色光轨象征品牌增长路径：光轨从黑暗中显现，穿过年度数据节点，最终汇聚成品牌愿景的完整光环",
+      "palette": [
+        "#0A0A0A",
+        "#D6AD62",
+        "#F5F0E6"
+      ],
+      "typography": "主标题使用高对比现代无衬线粗体，最大字号约为画面高度的12%，采用温暖象牙白；年度数据使用超大金色数字作为唯一视觉焦点；辅助信息使用小字号等宽字体，字号不低于28px，所有文字保持清晰高对比并位于8%安全边距内",
+      "composition": "1920x1080宽银幕构图，背景为深黑曜石质感并叠加极细颗粒纹理。核心文字集中在画面中央偏左区域，右侧留出约35%的呼吸空间供金色光轨与数据节点展开。所有标题、数字、标识与线条均距离画面边缘至少7%，避免任何比例下裁切",
+      "motionLanguage": "整体采用克制、重量感明确的运动节奏。重元素使用power3.out缓慢推进，金色光轨使用power2.in加速后平滑减速，文字以分层淡入和向上位移呈现，辅助元素错峰0.08秒进入；避免弹跳，转场以连续光扫和遮罩擦除完成"
+    },
+    "scenes": [
+      {
+        "id": "s01",
+        "start": 0,
+        "end": 1.8,
+        "purpose": "hook",
+        "visual": "画面从近乎纯黑的黑曜石纹理开始，0.3秒内一条细窄的香槟金光线从左下方向右上方划过，留下微弱余辉。中央逐字显现主标题“向上生长”，标题下方以极小字号出现“年度品牌回望 · 2026”。金色光线保持运动，立即建立增长方向与电影感。",
+        "camera": "dolly-in",
+        "engine": "gsap-svg",
+        "primitives": [
+          "lightSweep",
+          "maskReveal",
+          "splitTextReveal",
+          "cameraPush"
+        ],
+        "transition": "continuous"
+      },
+      {
+        "id": "s02",
+        "start": 1.8,
+        "end": 4.5,
+        "purpose": "proof",
+        "visual": "光轨在画面中段展开为一条上升曲线，三个金色数据节点依次点亮。主数据“+38%”从中心放大并稳定落位，随后左右出现两项辅助指标：“营收增长”“客户持续选择”。数据节点伴随细微金色脉冲，背景保持安静，确保年度增长数据成为唯一焦点。",
+        "camera": "pan-left",
+        "engine": "gsap-svg",
+        "primitives": [
+          "drawSvgPath",
+          "countUp",
+          "staggerReveal",
+          "glowPulse",
+          "lineWipe"
+        ],
+        "transition": "light-sweep"
+      },
+      {
+        "id": "s03",
+        "start": 4.5,
+        "end": 6.8,
+        "purpose": "elaboration",
+        "visual": "上升曲线逐渐收束成一个简洁的圆形光环，镜头沿光环轻微环绕。画面中央主标题切换为“增长，不止于数字”，下方以象牙白显现辅助文案“以长期价值，回应每一次信任”。三条极细金色短线从数据节点汇聚到光环，表现数据、客户与愿景之间的联系。",
+        "camera": "orbit",
+        "engine": "gsap-svg",
+        "primitives": [
+          "morphPath",
+          "orbitMotion",
+          "wipeTransition",
+          "textReplace",
+          "focusShift"
+        ],
+        "transition": "continuous"
+      },
+      {
+        "id": "s04",
+        "start": 6.8,
+        "end": 8,
+        "purpose": "resolve",
+        "visual": "光环稳定悬停并形成品牌愿景的视觉印章。中央锁定主文案“与时代同行，向更远生长”，下方保留简洁品牌占位文字“品牌名称”。金色光扫从右上至左下轻柔掠过后消失，最后保持约1秒干净定格，让愿景与品牌形成清晰记忆点。",
+        "camera": "pull-back",
+        "engine": "gsap-svg",
+        "primitives": [
+          "lightSweep",
+          "logoReveal",
+          "fadeThrough",
+          "heroLockup"
+        ],
+        "transition": "clean-hold"
+      }
+    ],
+    "qualityRequirements": [
+      "所有中文文案在对应场景内保持至少1.2秒可读",
+      "主标题与年度增长数据保持单一视觉焦点，避免元素重叠",
+      "所有文字、数据节点、光轨与品牌标识均位于8%安全边距内",
+      "主标题与背景对比度至少达到7:1，辅助文字对比度至少达到4.5:1",
+      "数据计数动画在进入后完整停留，避免数字变化过快影响识读",
+      "最终品牌愿景锁定至少1秒，确保结尾画面稳定",
+      "确保全片无文字裁切、无关键元素出框、无不必要的装饰性浮动徽章"
+    ],
+    "skillRefs": [
+      "art-direction",
+      "motion-director"
+    ],
+    "primitiveRefs": [
+      "cameraPush",
+      "lightSweep",
+      "splitTextReveal",
+      "drawSvgPath",
+      "countUp",
+      "glowPulse"
+    ]
+  },
+  "stages": [
+    {
+      "stage": "planning",
+      "durationMs": 62682,
+      "skillRefs": [
+        "art-direction",
+        "motion-director"
+      ],
+      "status": "succeeded"
+    },
+    {
+      "stage": "implementing",
+      "durationMs": 63711,
+      "skillRefs": [
+        "motion-design",
+        "motion-engineering"
+      ],
+      "status": "succeeded"
+    }
+  ],
+  "styleProfileId": "black-gold-corp",
+  "technicalReport": {
+    "passed": true,
+    "score": 100,
+    "checks": [
+      {
+        "id": "html-structure",
+        "passed": true,
+        "blocking": true,
+        "detail": "Valid HTML5 document envelope"
+      },
+      {
+        "id": "script-balance",
+        "passed": true,
+        "blocking": true,
+        "detail": "Balanced <script> tags (4)"
+      },
+      {
+        "id": "gsap-timeline",
+        "passed": true,
+        "blocking": true,
+        "detail": "GSAP timeline & Canvloom runtime hook present"
+      },
+      {
+        "id": "sandbox-isolation",
+        "passed": true,
+        "blocking": true,
+        "detail": "No external CDN scripts or runtime network calls"
+      },
+      {
+        "id": "deterministic-clock",
+        "passed": true,
+        "blocking": false,
+        "detail": "No setInterval/setTimeout wall-clock timers"
+      },
+      {
+        "id": "seeded-rng",
+        "passed": true,
+        "blocking": false,
+        "detail": "No unseeded Math.random() calls"
+      },
+      {
+        "id": "spec-contract",
+        "passed": true,
+        "blocking": false,
+        "detail": "MotionSpec v1.0 valid"
+      }
+    ]
+  }
+}

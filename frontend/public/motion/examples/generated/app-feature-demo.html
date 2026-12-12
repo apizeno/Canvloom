@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一笔完成，计划就位</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#F4F1EA;display:grid;place-items:center;height:100vh;overflow:hidden}svg{display:block;width:min(100vw,177.7778vh);height:auto;font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#1F332E}.muted{fill:#5A6B62}.accent{fill:#B84F35}.white{fill:white}.label{font-size:21px;font-weight:600}.small{font-size:20px}.row{font-size:24px;font-weight:600}.line{stroke:#E4E8E3}.tick{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:3}.hidden{opacity:0}
+</style>
+</head>
+<body>
+<svg viewBox="0 0 1920 1080" role="img" aria-label="在本周计划中创建任务并确认同步的界面演示">
+<defs>
+<radialGradient id="paper" cx=".62" cy=".38" r=".8"><stop stop-color="#FFFDF8"/><stop offset="1" stop-color="#F4F1EA"/></radialGradient>
+<pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.3" fill="#586B60" opacity=".17"/></pattern>
+<g id="box"><rect width="23" height="23" rx="6" fill="white" stroke="#AEBDB3" stroke-width="1.5"/></g>
+<path id="check" d="m0 5 4 4 9-9" class="tick"/>
+</defs>
+<rect width="1920" height="1080" fill="url(#paper)"/>
+<rect x="1488" y="144" width="267" height="750" fill="url(#dots)"/>
+<path d="M164 168h34" stroke="#B84F35" stroke-width="3"/>
+<text x="215" y="176" class="label" letter-spacing="4">产品操作演示</text>
+<g font-size="72" font-weight="750" letter-spacing="1">
+<text x="160" y="456">一笔完成，</text><text x="160" y="550">计划就位</text>
+</g>
+<text x="164" y="622" font-size="28" class="muted">在本周计划里，快速添加一项任务。</text>
+<text id="summary" x="164" y="665" font-size="28" class="accent hidden">从输入到确认，工作流自然衔接</text>
+<path d="M164 918H1748" stroke="#C9CEC3"/>
+<g class="small">
+<g transform="translate(164 949)"><circle id="dot1" cx="5" cy="5" r="5" fill="#B84F35"/><text x="21" y="12">新建</text></g>
+<g transform="translate(284 949)"><circle id="dot2" cx="5" cy="5" r="5" fill="#B7BEB4"/><text x="21" y="12">输入</text></g>
+<g transform="translate(404 949)"><circle id="dot3" cx="5" cy="5" r="5" fill="#B7BEB4"/><text x="21" y="12">确认</text></g>
+<text x="1748" y="961" text-anchor="end" class="muted" letter-spacing="2">团队工作区</text>
+</g>
+<g transform="translate(748 224)"><g id="app">
+<rect width="1000" height="620" rx="26" fill="white" stroke="#DCE3DB" style="filter:drop-shadow(0 19px 25px #1f332e18)"/>
+<path d="M0 76H1000M205 76V620" class="line" fill="none"/>
+<rect x="27" y="22" width="32" height="32" rx="10" fill="#1F332E"/>
+<path d="m35 45 16-14M39 33h10v10" stroke="white" fill="none" stroke-width="2" stroke-linecap="round"/>
+<text x="72" y="46" class="label">协作台</text>
+<text x="246" y="46" class="small muted">工作区　／　任务</text>
+<text x="28" y="123" class="small muted">计划视图</text>
+<rect x="16" y="143" width="173" height="51" rx="10" fill="#EEF2ED"/>
+<path d="M33 160h18v17H33zM33 166h18" fill="none" stroke="#446354" stroke-width="1.7"/>
+<text x="65" y="177" class="label">本周计划</text>
+<text x="65" y="232" class="small muted">全部任务</text>
+<g id="board">
+<text x="244" y="143" font-size="40" font-weight="750">本周计划</text>
+<rect id="open" x="757" y="106" width="195" height="52" rx="12" fill="#1F332E"/>
+<text x="854" y="140" text-anchor="middle" class="white label">＋ 新建任务</text>
+<text x="246" y="195" class="small muted">任务名称</text><text x="857" y="195" class="small muted">状态</text>
+<path d="M244 207h708" class="line"/>
+<g id="old">
+<g transform="translate(244 217)">
+<use href="#box" x="14" y="19"/><text x="55" y="40" class="row">更新项目进度</text><text x="612" y="39" class="small muted">进行中</text><path d="M0 67h708" class="line"/>
+</g>
+<g transform="translate(244 292)">
+<use href="#box" x="14" y="19"/><text x="55" y="40" class="row">收集团队反馈</text><text x="612" y="39" class="small muted">待开始</text><path d="M0 67h708" class="line"/>
+</g>
+</g>
+<g id="newRow" class="hidden" transform="translate(244 215)"><g id="rowMotion">
+<rect id="highlight" width="708" height="64" rx="12" fill="#F8EAE3" stroke="#EBCFC2"/>
+<use href="#box" x="14" y="20"/><text x="55" y="41" class="row">整理本周发布计划</text><text x="612" y="40" class="small muted">待开始</text>
+</g></g>
+</g>
+<rect id="veil" class="hidden" x="206" y="77" width="793" height="513" fill="#F4F1EA"/>
+<g id="editor" class="hidden">
+<rect x="365" y="184" width="571" height="308" rx="20" fill="white" stroke="#DDE5DC" style="filter:drop-shadow(0 12px 22px #1f332e21)"/>
+<text x="398" y="234" font-size="31" font-weight="750">新建任务</text>
+<text x="398" y="278" class="label">任务名称</text>
+<rect id="field" x="398" y="294" width="505" height="59" rx="10" fill="#FBFAF7" stroke="#BCCABE" stroke-width="2"/>
+<text id="placeholder" x="416" y="332" font-size="23" class="muted">输入任务名称</text>
+<text id="typed" x="416" y="332" font-size="24" font-weight="600"></text>
+<path id="caret" d="M416 308v30" stroke="#B84F35" stroke-width="2" opacity="0"/>
+<path d="M398 391h505" class="line"/>
+<rect id="submit" x="744" y="414" width="159" height="52" rx="11" fill="#1F332E"/>
+<text x="823" y="448" text-anchor="middle" class="white label">创建任务</text>
+</g>
+<g id="badge" class="hidden">
+<rect x="837" y="15" width="122" height="46" rx="23" fill="#F9ECE5"/>
+<use href="#check" x="853" y="33" stroke="#B84F35"/><text x="878" y="46" class="small accent">已同步</text>
+</g>
+<g id="toast" class="hidden">
+<rect x="643" y="12" width="316" height="52" rx="14" fill="#F9ECE5" stroke="#EBCFC2"/>
+<circle cx="670" cy="38" r="13" fill="#B84F35"/>
+<use href="#check" x="663" y="33" stroke="white"/>
+<text x="693" y="46" class="label accent">已创建 · 计划已同步</text>
+</g>
+<circle id="ripple" cx="0" cy="0" r="9" fill="none" stroke="#B84F35" stroke-width="3" opacity="0"/>
+<path id="cursor" d="M0 0 2 32 10 24 17 36 23 32 16 21 28 19Z" fill="#1F332E" stroke="white" stroke-width="2.3" stroke-linejoin="round" style="filter:drop-shadow(0 2px 3px #1f332e42)"/>
+</g></g>
+</svg>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+<script>
+(function () {
+  const DURATION = 8;
+  const tl = gsap.timeline({ paused: true });
+  const P = window.CanvloomPrimitives;
+  const pos = (x,y) => ({x,y});
+  function arc(at,d,x,y,mid) {
+    tl.to("#cursor",{x,duration:d,ease:"power2.inOut"},at)
+      .to("#cursor",{y:mid,duration:d*.45,ease:"sine.inOut"},at)
+      .to("#cursor",{y,duration:d*.55,ease:"sine.inOut"},at+d*.45);
+  }
+  function click(at,x,y) {
+    tl.set("#ripple",{...pos(x,y),scale:1,opacity:1,transformOrigin:"50% 50%"},at)
+      .to("#ripple",{scale:3.4,opacity:0,duration:.43,ease:"power3.out"},at)
+      .to("#cursor",{scale:.84,duration:.07,ease:"power2.in"},at-.07)
+      .to("#cursor",{scale:1,duration:.23,ease:"back.out(1.4)"},at);
+  }
+  tl.set("#cursor",pos(420,379),0).set("#app",{transformOrigin:"50% 50%"},0);
+  tl.to("#app",{scale:1.022,x:-6,duration:1.4,ease:"power2.inOut"},0);
+  arc(.19,.96,839,131,191);
+  tl.to("#open",{fill:"#344E43",duration:.18},1.1);
+  click(1.4,839,131);
+
+  tl.set("#dot2",{fill:"#B84F35"},1.4)
+    .to("#veil",{opacity:.57,duration:.36},1.4)
+    .to("#board",{filter:"blur(1.3px)",duration:.36},1.4)
+    .fromTo("#editor",{opacity:0,y:-12,scale:.975,transformOrigin:"85% 0%"},{opacity:1,y:0,scale:1,duration:.43,ease:"expo.out"},1.4);
+  arc(1.53,.58,420,319,212);
+  click(2.11,420,319);
+  tl.to("#field",{stroke:"#B84F35",duration:.16},2.11)
+    .set("#placeholder",{opacity:0},2.11)
+    .set("#caret",{opacity:1},2.11);
+  const task = "整理本周发布计划";
+  Array.from(task).forEach((_,i)=>{
+    const at=2.25+i*.102;
+    tl.set("#typed",{textContent:task.slice(0,i+1)},at)
+      .set("#caret",{x:(i+1)*24+2},at);
+  });
+  tl.to("#caret",{opacity:0,duration:.12},3.27);
+
+  arc(3.5,.55,817,440,365);
+  tl.to("#submit",{fill:"#B84F35",duration:.2},3.87);
+  click(4.05,817,440);
+  tl.set("#dot3",{fill:"#B84F35"},4.05)
+    .to("#editor",{opacity:0,y:-10,scale:.98,duration:.27,ease:"power3.in"},4.15)
+    .to("#veil",{opacity:0,duration:.28},4.25)
+    .to("#board",{filter:"blur(0px)",duration:.28},4.25)
+    .to("#old",{y:76,duration:.49,ease:"power4.out"},4.42)
+    .set("#newRow",{opacity:1},4.44)
+    .to("#app",{x:-15,y:1,duration:.85,ease:"power3.inOut"},4.42)
+    .fromTo("#toast",{opacity:0,x:19,y:-9},{opacity:1,x:0,y:0,duration:.39,ease:"power4.out"},4.79);
+  P.staggerCards(tl,"#rowMotion",4.44,{y:12,scale:.98,duration:.46,stagger:.09,ease:"power4.out"});
+  arc(4.31,.56,923,527,501);
+  tl.to("#cursor",{opacity:0,duration:.27},4.97)
+    .to("#highlight",{fill:"#F8FAF7",stroke:"#E0E8DF",duration:.62},5.41)
+    .fromTo("#summary",{opacity:0,y:7},{opacity:1,y:0,duration:.3,ease:"power3.out"},5.9)
+    .to("#app",{scale:1,x:0,y:0,duration:.56,ease:"power3.inOut"},6.34)
+    .to("#toast",{opacity:0,x:8,duration:.2,ease:"power2.inOut"},6.7)
+    .fromTo("#badge",{opacity:0,scale:.94,transformOrigin:"100% 50%"},{opacity:1,scale:1,duration:.19,ease:"power3.out"},6.71)
+    .set("#app",{x:0},8);
+  window.CanvloomMotion.registerTimeline(tl, DURATION);
+})();
+</script>
+</body>
+</html>

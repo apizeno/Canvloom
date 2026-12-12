@@ -48,6 +48,7 @@ import {
   type MotionExportProfile,
 } from './motionExporter'
 import { MotionPlayer } from './MotionPlayer'
+import { loadBundledMotionExample } from './motionExamples'
 import {
   buildDemoMotionHtml,
   MOTION_ASPECT_RATIOS,
@@ -159,6 +160,12 @@ export function MotionStudio({
   const activeProvider =
     enabledProviders.find((p) => p.id === providerId) ?? enabledProviders[0]
 
+  useEffect(() => {
+    if (!activeProvider) return
+    setProviderId((current) => current || activeProvider.id)
+    setModelId((current) => current || 'gpt-6.2-sol')
+  }, [activeProvider])
+
   // AI generated / refined HTML state
   const [motionMode, setMotionMode] = useState<MotionMode>('standard')
   const [aiHtml, setAiHtml] = useState<string | null>(null)
@@ -174,6 +181,7 @@ export function MotionStudio({
   const [specExpanded, setSpecExpanded] = useState(true)
   const [aiVersion, setAiVersion] = useState(0)
   const [aiModelUsed, setAiModelUsed] = useState<string | null>(null)
+  const [bundledHtml, setBundledHtml] = useState<string | null>(null)
   const [versionHistory, setVersionHistory] = useState<
     {
       version: number
@@ -251,6 +259,17 @@ export function MotionStudio({
   const activePreset =
     MOTION_PRESETS.find((p) => p.id === selectedPresetId) ?? MOTION_PRESETS[0]
 
+  useEffect(() => {
+    let cancelled = false
+    setBundledHtml(null)
+    void loadBundledMotionExample(selectedPresetId).then((html) => {
+      if (!cancelled) setBundledHtml(html)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedPresetId])
+
   const visiblePresets =
     category === 'all'
       ? MOTION_PRESETS
@@ -269,7 +288,7 @@ export function MotionStudio({
     [scene, logoAsset],
   )
 
-  const activeHtml = aiHtml ?? presetHtml
+  const activeHtml = aiHtml ?? bundledHtml ?? presetHtml
 
   const canUseRealAI =
     (routeMode === 'auto' && textRegisteredModels.length > 0) ||
@@ -326,6 +345,7 @@ export function MotionStudio({
   const selectPreset = (preset: MotionPreset) => {
     setSelectedPresetId(preset.id)
     setAiHtml(null)
+    setBundledHtml(null)
     setAiSpec(null)
     setAiSkillRefs([])
     setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })

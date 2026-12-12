@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知识，如何显影？</title>
+<style>
+:root{--paper:#F4F0E6;--ink:#232321;--red:#C44731}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;display:grid;place-items:center;overflow:hidden;background:var(--paper);color:var(--ink);font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif}
+main{position:relative;width:min(100vw,177.777778vh);aspect-ratio:16/9;container-type:inline-size;isolation:isolate;overflow:hidden;background:var(--paper)}
+section,.field,svg,canvas{position:absolute;inset:0;width:100%;height:100%}
+section{background:var(--paper);overflow:hidden}
+#s2,#s3,#s4{clip-path:inset(0 100% 0 0)}
+canvas{z-index:12;pointer-events:none;mix-blend-mode:multiply;opacity:.63}
+h1,h2,p{margin:0}
+.heavy{font-weight:900;line-height:1.06;white-space:nowrap}
+.hook{position:absolute;left:10%;top:35%;font-size:13.05cqw;letter-spacing:-.075em}
+.question{position:absolute;left:47.45%;top:34%;width:13.05cqw;text-align:center;font-size:13.05cqw;color:var(--red);transform-origin:50% 75%}
+#bleed{position:absolute;left:54%;top:58%;width:35%;height:1.25%;background:var(--red);border-radius:55% 94% 70% 61%;transform-origin:0 50%;opacity:0}
+.circle-copy{position:absolute;left:30%;width:24%;top:40%;text-align:center;font-size:4.7cqw;line-height:1.16;letter-spacing:-.035em}
+.graph path,.ring{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round}
+.trace{stroke-width:2.1;opacity:.67}
+.crown{stroke-width:2.8}
+.echo{stroke-width:1.1;opacity:.46}
+.origin,.node{fill:var(--red)}
+.word{position:absolute;top:34.7%;font-size:10.65cqw;letter-spacing:-.072em}
+.w1{left:10%}.w2{left:37%}.w3{left:64%}
+.lockup{position:absolute;left:10%;top:35.3%;font-size:9.7cqw;letter-spacing:-.076em}
+.sub{position:absolute;left:10.35%;top:58.8%;font-size:2.22cqw;font-weight:400;letter-spacing:.12em}
+#seal{position:absolute;z-index:6;left:73.85%;top:64%;width:5.2cqw;aspect-ratio:1;transform:translate(-50%,-50%) scale(.18);opacity:0;border-radius:49% 51% 47% 53%;background:var(--red);pointer-events:none}
+#seal svg{opacity:0}
+</style>
+</head>
+<body>
+<main aria-label="知识，如何显影？">
+<section id="s1" aria-label="为什么？">
+  <div class="field" id="hook-field">
+    <h1 class="hook heavy">为什么</h1>
+    <span class="question heavy">？</span>
+  </div>
+  <i id="bleed" aria-hidden="true"></i>
+</section>
+<section id="s2" aria-label="从一个问题开始">
+  <div class="field" id="map">
+    <svg class="graph" viewBox="0 0 1920 1080" aria-hidden="true">
+      <path class="ring crown" d="M1034 540C1038 666 935 769 808 770C679 772 576 673 576 545C574 417 674 311 800 310C929 309 1033 410 1034 540Z"/>
+      <path class="ring echo" d="M587 489C608 387 688 326 784 318M927 727C981 692 1013 643 1024 582"/>
+      <path class="trace branch" d="M1034 540C1146 539 1191 540 1277 540S1436 540 1568 540"/>
+      <path class="trace branch" d="M1190 540C1260 540 1298 476 1341 432S1422 389 1470 389"/>
+      <path class="trace branch" d="M1277 540C1339 540 1373 600 1412 637S1496 682 1544 682"/>
+      <g class="term" fill="#232321">
+        <circle cx="1470" cy="389" r="4"/>
+        <circle cx="1568" cy="540" r="4"/>
+        <circle cx="1544" cy="682" r="4"/>
+      </g>
+      <circle class="origin" cx="1034" cy="540" r="10"/>
+    </svg>
+    <h2 class="circle-copy heavy">从一个<br>问题开始</h2>
+  </div>
+</section>
+<section id="s3" aria-label="观察、推演、发现">
+  <h2 class="heavy word w1">观察</h2>
+  <h2 class="heavy word w2">推演</h2>
+  <h2 class="heavy word w3">发现</h2>
+  <svg class="graph" viewBox="0 0 1920 1080" aria-hidden="true">
+    <path class="trace link a" d="M378 691.2H896.4"/>
+    <path class="trace link b" d="M896.4 691.2H1417.92"/>
+    <circle class="node n1" cx="378" cy="691.2" r="9"/>
+    <circle class="node n2" cx="896.4" cy="691.2" r="9"/>
+  </svg>
+</section>
+<section id="s4" aria-label="把复杂，读清楚">
+  <h2 class="lockup heavy">把复杂，读清楚</h2>
+  <p class="sub">知识科普 · 从好奇出发</p>
+</section>
+<div id="seal" aria-hidden="true">
+  <svg viewBox="0 0 100 100">
+    <path d="M67 13C53 8 39 10 28 17M18 72C29 86 43 91 57 90M83 29C89 39 90 49 88 56" fill="none" stroke="#F4F0E6" stroke-width="1.4" stroke-linecap="round"/>
+  </svg>
+</div>
+<canvas width="960" height="540" aria-hidden="true"></canvas>
+</main>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+<script>
+(function () {
+  const DURATION = 8;
+  const tl = gsap.timeline({ paused: true });
+  const P = window.CanvloomPrimitives;
+  const rng = window.CanvloomMotion.createRng(2026);
+  const c = document.querySelector("canvas");
+  const ctx = c.getContext("2d");
+  const grain = ctx.createImageData(c.width,c.height);
+  for(let i=0;i<grain.data.length;i+=4){
+    grain.data[i]=72;grain.data[i+1]=57;grain.data[i+2]=37;
+    grain.data[i+3]=Math.floor(Math.pow(rng(),5)*24);
+  }
+  ctx.putImageData(grain,0,0);
+  ctx.fillStyle="rgba(83,65,40,.11)";
+  for(let i=0;i<2800;i++)ctx.fillRect(rng()*960,rng()*540,.4+rng()*2.1,.35);
+
+  P.maskReveal(tl,".hook",0,{direction:"left",duration:.35,ease:"expo.out"});
+  tl.fromTo("#hook-field",{scale:.97,xPercent:-.35},{scale:1,xPercent:0,duration:1.39,ease:"power3.out"},0);
+  tl.fromTo(".question",{opacity:0,yPercent:-18,scale:.87},{opacity:1,yPercent:2,scale:1.045,duration:.25,ease:"power4.in"},.055)
+    .to(".question",{yPercent:0,scale:1,duration:.19,ease:"back.out(1.4)"},.305);
+  tl.fromTo("#bleed",{scaleX:.015,opacity:0},{scaleX:1,opacity:.84,duration:.21,ease:"power3.in"},1.36)
+    .to(".question",{scale:.78,opacity:0,duration:.17,ease:"power3.in"},1.44);
+
+  const wipe=(id,at,duration)=>tl.to(id,{clipPath:"inset(0% 0% 0% 0%)",duration,ease:"power3.inOut"},at);
+  wipe("#s2",1.5,.32);
+  tl.fromTo("#map",{xPercent:1.4},{xPercent:0,duration:.57,ease:"power3.out"},1.5);
+  tl.fromTo(".origin",{scale:1.8,opacity:0,transformOrigin:"center"},{scale:1,opacity:1,duration:.23,ease:"back.out(1.4)"},1.64);
+  P.drawSvgPath(tl,".ring",1.54,{duration:.52,stagger:.07,ease:"power3.out"});
+  P.maskReveal(tl,".circle-copy",1.64,{direction:"left",duration:.36,ease:"power4.out"});
+  P.drawSvgPath(tl,".branch",1.83,{duration:.52,stagger:.13,ease:"power3.out"});
+  tl.fromTo(".term circle",{opacity:0},{opacity:1,duration:.14,stagger:.11},2.19);
+
+  wipe("#s3",3.3,.34);
+  [".w1",".w2",".w3"].forEach((id,i)=>{
+    P.splitTextReveal(tl,id,[3.33,3.86,4.39][i],{duration:.36,stagger:.08,y:95,ease:"expo.out"});
+  });
+  const stamp=(id,at)=>{
+    tl.fromTo(id,{scale:2.05,opacity:0,transformOrigin:"center"},{scale:.89,opacity:1,duration:.14,ease:"power4.in"},at)
+      .to(id,{scale:1,duration:.16,ease:"back.out(1.4)"},at+.14);
+  };
+  stamp(".n1",3.51);
+  P.drawSvgPath(tl,".link.a",3.63,{duration:.41,ease:"power3.out"});
+  stamp(".n2",4.02);
+  P.drawSvgPath(tl,".link.b",4.13,{duration:.43,ease:"power3.out"});
+  tl.fromTo("#seal",{opacity:0,scale:.37},{opacity:1,scale:.162,duration:.16,ease:"power4.in"},4.46)
+    .to("#seal",{scale:.18,duration:.16,ease:"back.out(1.4)"},4.62);
+
+  tl.to(".link,.node",{scaleX:.003,transformOrigin:"1417.92px 691.2px",svgOrigin:"1417.92 691.2",duration:.21,ease:"power3.in"},6.59);
+  wipe("#s4",6.8,.27);
+  tl.fromTo("#s4 .lockup,#s4 .sub",{xPercent:1.3},{xPercent:0,duration:.29,ease:"power4.out"},6.8);
+  tl.to("#seal",{left:"85%",top:"46.1%",scale:1,rotation:-9,duration:.30,ease:"power3.inOut"},6.8)
+    .to("#seal svg",{opacity:.65,duration:.15,ease:"power2.out"},6.95);
+  tl.set("#s4",{visibility:"visible"},DURATION);
+  window.CanvloomMotion.registerTimeline(tl, DURATION);
+})();
+</script>
+</body>
+</html>
