@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>深海图鉴：章鱼的三颗心脏</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#081827}body{display:grid;place-items:center}svg{display:block;width:min(100vw,177.7778vh);height:auto;max-height:100vh;font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif}text{fill:#fff4db;font-weight:750}.muted{fill:#a2c0c8}.mint{fill:#78e8d2}.gold{fill:#ffdc88}.small{font-size:18px;letter-spacing:2px}.pixel{shape-rendering:crispEdges}
+</style>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+</head>
+<body>
+<svg viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+<title id="title">深海图鉴：章鱼的三颗心脏</title>
+<desc id="desc">章鱼有三颗心脏。两颗把血液送往鳃，一颗把血液送往全身。</desc>
+<defs>
+  <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M0 32V0H32" fill="none" stroke="#173044"/></pattern>
+  <pattern id="sea" width="48" height="40" patternUnits="userSpaceOnUse"><path d="M7 8h3v3H7zm23 20h5v2h-5z" fill="#235368"/></pattern>
+  <path id="heart" d="M0 5h5V0h10v5h5V0h10v5h5v15h-5v5h-5v5h-5v5h-5v-5h-5v-5H5v-5H0z"/>
+  <clipPath id="panel"><path d="M434 104h458v290H434z"/></clipPath>
+</defs>
+<rect width="960" height="540" fill="#081827"/>
+<rect width="960" height="540" fill="url(#grid)"/>
+<g class="pixel">
+  <path d="M40 32h32v8h8v22h-8v8H40v-8h-8V40h8z" fill="#78e8d2"/>
+  <path d="M43 49h8v-7h9v7h9v8H43z M49 59h14v4H49z" fill="#123843"/>
+  <path d="M32 84h896v2H32z" fill="#294a5d"/>
+  <path d="M32 96h376v310H32z" fill="#31586a"/>
+  <path d="M36 100h368v302H36z" fill="#102f42"/>
+  <path d="M36 100h368v302H36z" fill="url(#sea)"/>
+  <path d="M36 354h54v-8h38v8h91v-8h58v8h127v48H36z" fill="#204658"/>
+  <path d="M422 96h506v310H422z" fill="#355669"/>
+  <path d="M426 100h498v302H426z" fill="#112638"/>
+  <path d="M426 100h56v4h-56z M868 398h56v4h-56z" fill="#78e8d2"/>
+  <path d="M32 424h896v83H32z" fill="#55758a"/>
+  <path d="M36 428h888v75H36z" fill="#172e42"/>
+  <path d="M50 443h115v45H50z" fill="#78e8d2"/>
+</g>
+<text x="96" y="61" font-size="28" letter-spacing="3">深海图鉴</text>
+<text x="928" y="59" text-anchor="end" class="small muted">海洋冷知识</text>
+<g id="bubbles" class="pixel" fill="none" stroke="#66bdce" stroke-width="3" opacity=".7">
+  <path d="M101 221h11v11h-11z M87 201h6v6h-6z M327 165h12v12h-12z M346 143h6v6h-6z"/>
+</g>
+<path d="M150 337h140v5h-14v5H164v-5h-14z" fill="#081e30" class="pixel"/>
+<g transform="translate(100 157)">
+<g id="octopus" class="pixel">
+  <path d="M70 12h20V0h64v12h24v14h16v22h12v62h-10v20h16v16h24v-16h12v34h-12v12h-36v-12h-18v-14h-12v18h16v16h-34v-12h-12v-20h-14v24h-12v12H84v-16h16v-22H86v14H66v14H30v-12H14v-24h16v14h20v-14h14v-20H52V46h8V26h10z" fill="#9e486e"/>
+  <path d="M72 29h18V14h64v10h24v24h14v62h-12v19H74v-19H62V50h10z" fill="#f48791"/>
+  <path d="M89 31h15V20h42v7h-32v10H89z" fill="#ffc0a5"/>
+  <path d="M65 109h32v14h56v-8h36v15h-9v12H74v-12h-9z" fill="#dd657f"/>
+  <path d="M87 69h22v29H87z M145 69h22v29h-22z" fill="#24273e"/>
+  <path d="M90 72h8v8h-8z M148 72h8v8h-8z" fill="#fff4db"/>
+  <path d="M76 106h14v6H76z M164 106h14v6h-14z" fill="#ffb29f"/>
+  <path d="M119 105h17v6h-17z" fill="#71374f"/>
+  <path d="M44 159h12v5H44z M111 157h10v5h-10z M154 156h8v5h-8z M215 155h12v5h-12z" fill="#ffac9e"/>
+</g>
+</g>
+<text x="59" y="130" class="small mint">观察窗</text>
+<path d="M59 369h91v23H59z" fill="#102f42"/>
+<text x="72" y="387" class="small">章鱼</text>
+<g clip-path="url(#panel)">
+  <g id="intro">
+    <text x="457" y="149" class="small mint">发现新知识</text>
+    <g id="headline">
+      <text x="454" y="226" font-size="48">章鱼竟然有</text>
+      <text x="451" y="300" font-size="64" class="gold">三颗心脏！</text>
+    </g>
+    <g id="pips" class="pixel" fill="#ff8f9e">
+      <use href="#heart" transform="translate(460 331) scale(.68)"/>
+      <use href="#heart" transform="translate(497 331) scale(.68)"/>
+      <use href="#heart" transform="translate(534 331) scale(.68)"/>
+    </g>
+  </g>
+  <g id="diagram" opacity="0">
+    <text x="457" y="149" class="small mint">心脏分工</text>
+    <path d="M455 174h225v191H455z M692 174h200v191H692z" fill="#19394d"/>
+    <g class="unit">
+      <g class="pixel" fill="#ff8f9e">
+        <use href="#heart" x="510" y="196"/><use href="#heart" x="590" y="196"/>
+      </g>
+      <path d="M527.5 243v13h80v-13 M567.5 256v22m-7-7 7 7 7-7" fill="none" stroke="#ff8f9e" stroke-width="3"/>
+      <text x="568" y="323" text-anchor="middle" font-size="31">两颗 → 鳃</text>
+    </g>
+    <g class="unit">
+      <use href="#heart" x="774" y="196" fill="#ffdc88" class="pixel"/>
+      <path d="M791.5 243v35m-7-7 7 7 7-7" fill="none" stroke="#ffdc88" stroke-width="3"/>
+      <text x="792" y="323" text-anchor="middle" font-size="31">一颗 → 全身</text>
+    </g>
+  </g>
+  <path id="wipe" d="M426 100h498v302H426z" fill="#78e8d2"/>
+</g>
+<text x="107" y="474" text-anchor="middle" font-size="20" style="fill:#102f42">观察员</text>
+<text id="sub1" x="186" y="474" font-size="25">这三颗心脏，各管什么？</text>
+<text id="sub2" x="186" y="474" font-size="25" opacity="0">两颗把血液送往鳃，一颗把血液送往全身。</text>
+<path d="M879 459h22v5h-5v5h-6v5h-5v-5h-6z" fill="#78e8d2" class="pixel"/>
+</svg>
+<script>
+(function () {
+  const DURATION = 8;
+  const tl = gsap.timeline({ paused: true });
+  tl.set("#wipe",{x:-510},0)
+    .fromTo("#octopus",{y:18,scale:.96,transformOrigin:"50% 90%"},{y:-5,scale:1,duration:.57,ease:"back.out(1.4)"},0)
+    .to("#octopus",{y:0,duration:.26,ease:"power3.out"},.57)
+    .from("#headline",{y:24,opacity:0,duration:.68,ease:"expo.out"},.08)
+    .from("#pips use",{y:12,opacity:0,duration:.33,stagger:.11,ease:"back.out(1.4)"},.48)
+    .from("#sub1",{opacity:0,y:8,duration:.34,ease:"power3.out"},.45)
+    .to("#bubbles",{y:-16,duration:8,ease:"none"},0)
+    .to("#octopus",{y:5,scaleY:.97,duration:.18,ease:"power2.in"},2.99)
+    .to("#octopus",{y:-4,scaleY:1,duration:.42,ease:"back.out(1.4)"},3.17)
+    .to("#wipe",{x:0,duration:.27,ease:"power3.in"},3.17)
+    .to("#sub1",{opacity:0,y:-8,duration:.2,ease:"power2.in"},3.19)
+    .set("#intro",{opacity:0},3.44)
+    .set("#diagram",{opacity:1},3.44)
+    .to("#wipe",{x:510,duration:.36,ease:"power4.out"},3.44)
+    .from("#diagram .unit",{y:17,opacity:0,duration:.52,stagger:.12,ease:"power4.out"},3.52)
+    .fromTo("#sub2",{opacity:0,y:10},{opacity:1,y:0,duration:.4,ease:"power3.out"},3.56)
+    .to("#octopus",{y:0,duration:.42,ease:"power3.out"},3.59);
+  window.CanvloomMotion.registerTimeline(tl, DURATION);
+})();
+</script>
+</body>
+</html>

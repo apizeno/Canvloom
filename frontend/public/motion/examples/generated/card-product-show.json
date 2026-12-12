@@ -1,0 +1,209 @@
+{
+  "aspectRatio": "16:9",
+  "caseRefs": [
+    "case-card-product-showcase",
+    "case-app-interactive-walkthrough"
+  ],
+  "durationMs": 112940,
+  "durationSec": 8,
+  "finishReason": "stop",
+  "knowledgeRefs": [
+    "kb-camera-and-space",
+    "kb-visual-design",
+    "kb-motion-principles"
+  ],
+  "mode": "standard",
+  "model": "gpt-6.2-sol",
+  "primitiveRefs": [
+    "staggerCards",
+    "heroParallax",
+    "splitTextReveal",
+    "maskReveal",
+    "countUp",
+    "cameraPush"
+  ],
+  "routeMode": "manual",
+  "skillRefs": [
+    "art-direction",
+    "motion-director",
+    "motion-design",
+    "motion-engineering"
+  ],
+  "sourceKind": "ai",
+  "spec": {
+    "schemaVersion": "1.0",
+    "title": "核心卖点 · 动态卡片秀",
+    "intent": {
+      "type": "product-explainer",
+      "objective": "以极简高级的动态卡片，清晰展示 App 核心卖点，并用指标标注强化记忆。",
+      "audience": "正在了解产品的潜在用户与现有用户"
+    },
+    "canvas": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "duration": 8
+    },
+    "seed": 2026,
+    "artDirection": {
+      "concept": "把 App 界面想象成一件在明亮展台上展开的精致产品样品：卡片逐层显露，指标像细腻的展签轻轻就位。采用通用、可替换的卖点与指标文案，不预设产品功能或真实数据。",
+      "palette": [
+        "#F5F3EE",
+        "#17232D",
+        "#3568F5"
+      ],
+      "typography": "现代无衬线字体；主标题粗体约 76–92px，卖点标题约 38–46px，指标与说明约 24–30px。标题与正文层级分明，重点文案保持高对比，微标注克制且清晰。",
+      "composition": "浅暖灰画布搭配同色系留白，深色文字与单一蓝色强调。主产品卡居中略偏左，右侧或周边布置 2–3 个指标展签；所有关键元素距画布边缘至少 8%，保留充足呼吸空间。",
+      "motionLanguage": "卡片采用有预备、轻弹性入场与干净收势的节奏；次级标注间隔 0.07–0.1 秒依次出现，背景、主卡与前景标注形成轻微视差。关键标题与指标留出清晰阅读时间，转场保持连贯。"
+    },
+    "scenes": [
+      {
+        "id": "s01",
+        "start": 0,
+        "end": 1.7,
+        "purpose": "hook",
+        "visual": "暖灰留白中，一条细蓝色线条掠过并勾勒出主卡轮廓。通用 App 主界面卡片从画面下方轻弹升起并稳稳停住；左侧显现标题“让核心优势，一眼可见”。界面文字使用简洁占位内容，不暗示具体行业或未提供的产品功能。",
+        "camera": "dolly-in",
+        "engine": "gsap-svg",
+        "primitives": [
+          "maskReveal",
+          "heroParallax",
+          "splitTextReveal"
+        ],
+        "transition": "continuous"
+      },
+      {
+        "id": "s02",
+        "start": 1.7,
+        "end": 3.7,
+        "purpose": "reveal",
+        "visual": "主卡保持稳定，镜头缓慢向左横移，依次显现三张轻薄功能展签，标签为“卖点一”“卖点二”“卖点三”，下方留有可替换的简短说明。展签以错落的层次环绕主卡，不遮挡主标题；蓝色细线将展签与界面中的对应区域轻轻连接。",
+        "camera": "pan-left",
+        "engine": "gsap-svg",
+        "primitives": [
+          "staggerCards",
+          "heroParallax",
+          "maskReveal"
+        ],
+        "transition": "match-cut"
+      },
+      {
+        "id": "s03",
+        "start": 3.7,
+        "end": 6,
+        "purpose": "elaboration",
+        "visual": "焦点移至主卡旁的指标标注：两项展签依次放大落位，显示“核心指标 · XX%”与“响应时间 · X.X秒”。数值明确作为待替换占位符呈现，不表达未经确认的产品表现；蓝色数字高亮，细线和刻度保持轻盈克制。",
+        "camera": "focus-shift",
+        "engine": "gsap-svg",
+        "primitives": [
+          "countUp",
+          "staggerCards",
+          "heroParallax"
+        ],
+        "transition": "continuous"
+      },
+      {
+        "id": "s04",
+        "start": 6,
+        "end": 8,
+        "purpose": "resolve",
+        "visual": "镜头轻柔拉远，主卡、三张卖点展签与指标排成完整的产品展示构图。标题收束为“核心体验，清晰呈现”，下方出现简短行动文案占位“了解更多”。蓝色线条回环至主卡边缘，所有元素干净定格。",
+        "camera": "pull-back",
+        "engine": "gsap-svg",
+        "primitives": [
+          "splitTextReveal",
+          "staggerCards",
+          "cameraPush"
+        ],
+        "transition": "clean-settle"
+      }
+    ],
+    "qualityRequirements": [
+      "所有标题、卖点与指标文案保持清晰易读",
+      "主标题、卡片与标注均完整位于安全边距内",
+      "每个镜头维持单一明确的视觉焦点",
+      "占位指标应在制作时替换为经确认的真实数据"
+    ],
+    "skillRefs": [
+      "art-direction",
+      "motion-director"
+    ],
+    "primitiveRefs": [
+      "staggerCards",
+      "heroParallax",
+      "splitTextReveal",
+      "maskReveal",
+      "countUp",
+      "cameraPush"
+    ]
+  },
+  "stages": [
+    {
+      "stage": "planning",
+      "durationMs": 63205,
+      "skillRefs": [
+        "art-direction",
+        "motion-director"
+      ],
+      "status": "succeeded"
+    },
+    {
+      "stage": "implementing",
+      "durationMs": 49735,
+      "skillRefs": [
+        "motion-design",
+        "motion-engineering"
+      ],
+      "status": "succeeded"
+    }
+  ],
+  "styleProfileId": "card-product-show",
+  "technicalReport": {
+    "passed": true,
+    "score": 100,
+    "checks": [
+      {
+        "id": "html-structure",
+        "passed": true,
+        "blocking": true,
+        "detail": "Valid HTML5 document envelope"
+      },
+      {
+        "id": "script-balance",
+        "passed": true,
+        "blocking": true,
+        "detail": "Balanced <script> tags (4)"
+      },
+      {
+        "id": "gsap-timeline",
+        "passed": true,
+        "blocking": true,
+        "detail": "GSAP timeline & Canvloom runtime hook present"
+      },
+      {
+        "id": "sandbox-isolation",
+        "passed": true,
+        "blocking": true,
+        "detail": "No external CDN scripts or runtime network calls"
+      },
+      {
+        "id": "deterministic-clock",
+        "passed": true,
+        "blocking": false,
+        "detail": "No setInterval/setTimeout wall-clock timers"
+      },
+      {
+        "id": "seeded-rng",
+        "passed": true,
+        "blocking": false,
+        "detail": "No unseeded Math.random() calls"
+      },
+      {
+        "id": "spec-contract",
+        "passed": true,
+        "blocking": false,
+        "detail": "MotionSpec v1.0 valid"
+      }
+    ]
+  }
+}

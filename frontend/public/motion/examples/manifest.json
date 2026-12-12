@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "generatedBy": "gpt-6.2-sol",
+  "source": "Canvloom local Motion Agent",
+  "examples": [
+    {"id":"card-product-show","nameZh":"卡片动效产品秀","category":"brand","durationSec":8,"html":"generated/card-product-show.html","metadata":"generated/card-product-show.json"},
+    {"id":"ink-knowledge","nameZh":"墨印知识科普","category":"knowledge","durationSec":8,"html":"generated/ink-knowledge.html","metadata":"generated/ink-knowledge.json"},
+    {"id":"black-gold-corp","nameZh":"黑金企业宣传片","category":"brand","durationSec":8,"html":"generated/black-gold-corp.html","metadata":"generated/black-gold-corp.json"},
+    {"id":"3d-product-explainer","nameZh":"3D 产品原理拆解","category":"vfx","durationSec":8,"html":"generated/3d-product-explainer.html","metadata":"generated/3d-product-explainer.json"},
+    {"id":"logo-sweep-intro","nameZh":"Logo 扫光片头","category":"vfx","durationSec":5,"html":"generated/logo-sweep-intro.html","metadata":"generated/logo-sweep-intro.json"},
+    {"id":"minimal-brand","nameZh":"极简品牌叙事","category":"story","durationSec":8,"html":"generated/minimal-brand.html","metadata":"generated/minimal-brand.json"},
+    {"id":"pixel-explainer","nameZh":"像素动画讲解","category":"knowledge","durationSec":8,"html":"generated/pixel-explainer.html","metadata":"generated/pixel-explainer.json"},
+    {"id":"app-feature-demo","nameZh":"App 交互功能演示","category":"story","durationSec":8,"html":"generated/app-feature-demo.html","metadata":"generated/app-feature-demo.json"}
+  ]
+}

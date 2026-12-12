@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>年度增长 · 共赴远见</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0a0a0a}body{display:grid;place-items:center;color:#f5f0e6;font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+main{position:relative;width:min(100vw,177.77778vh);aspect-ratio:16/9;container-type:inline-size;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 75% 47%,#231c13 0%,#100e0c 37%,#0a0a0a 73%)}
+svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#camera{transform-origin:74% 48%}.mono{font-family:"SFMono-Regular","Microsoft YaHei",monospace;font-size:1.53cqw;font-weight:500;letter-spacing:.15em}
+.mast{position:absolute;left:9%;right:9%;top:8.7%;display:flex;align-items:center;gap:1.05cqw;color:#d6ad62}.mast i{width:.42cqw;height:.42cqw;border:1px solid #d6ad62;transform:rotate(45deg)}.mast b{flex:1;height:1px;background:linear-gradient(90deg,#bc98545e,#bc98542a)}
+.foot{position:absolute;left:9%;right:9%;bottom:8.7%;height:1px;background:linear-gradient(90deg,#bc985477,#bc985418 78%,#bc985459)}.foot::after{content:"";position:absolute;right:0;top:-.34cqw;height:.7cqw;border-right:1px solid #d6ad6288}
+section{position:absolute;left:10%;opacity:0}h1,h2,p{margin:0}h1,h2{line-height:1.18;font-weight:800;letter-spacing:.025em;white-space:nowrap}
+#intro{top:35%}#intro h1{font-size:6.88cqw}#intro h1 span{display:inline-block}#intro p,#vision p{margin-top:1.48cqw;color:#e0ccb0}
+#proof{top:24.7%}.kicker{color:#ead3a9;display:flex;align-items:center;gap:.9cqw}.kicker::before{content:"";width:1.9cqw;height:1px;background:#d6ad62}
+#num{font-family:"Arial",sans-serif;font-variant-numeric:tabular-nums;font-size:14.1cqw;line-height:1.04;font-weight:700;letter-spacing:-.055em;margin:.1em 0 .035em -.045em;color:#e6bf75;background:linear-gradient(170deg,#fff0cb 7%,#e6bf75 49%,#b78642 95%);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.metrics{display:flex;align-items:center;gap:1.24cqw;color:#f5f0e6}.metrics span+span{border-left:1px solid #9f804d;padding-left:1.24cqw;color:#e0ccb0}
+#vision{top:37.6%}#vision h2{font-size:5.42cqw}
+#final{top:35.7%;left:9.5%;width:52%;text-align:center}#final h2{font-size:4.52cqw;line-height:1.14}#brand{margin-top:1.48cqw;color:#ebd4aa;display:flex;align-items:center;justify-content:center;gap:1cqw}#brand::before,#brand::after{content:"";width:2.15cqw;border-top:1px solid #aa884e}
+</style>
+</head>
+<body>
+<main aria-label="年度增长 · 共赴远见">
+<svg viewBox="0 0 1920 1080" aria-hidden="true">
+<defs>
+<linearGradient id="gold" x1="0" y1="1" x2="1" y2="0" gradientUnits="objectBoundingBox"><stop stop-color="#7e5b31" stop-opacity=".22"/><stop offset=".51" stop-color="#d6ad62"/><stop offset=".81" stop-color="#ffe5b0"/><stop offset="1" stop-color="#b38647"/></linearGradient>
+<linearGradient id="ringGold" x1="1" y1="0" x2="0" y2="1"><stop stop-color="#ffdf9d"/><stop offset=".49" stop-color="#ba884d"/><stop offset="1" stop-color="#725436"/></linearGradient>
+<filter id="soft" x="-20%" y="-30%" width="140%" height="160%"><feGaussianBlur stdDeviation="5"/></filter>
+</defs>
+<g id="grain"></g>
+<g id="camera">
+<g id="dial" opacity="0" fill="none">
+<circle cx="1430" cy="516" r="250" stroke="#9f7945" stroke-opacity=".42" stroke-width="1"/>
+<circle cx="1430" cy="516" r="205" stroke="#d6ad62" stroke-opacity=".27" stroke-width="1"/>
+<g id="ticks" stroke="#d6ad62" stroke-opacity=".62"/>
+</g>
+<path id="rail" d="M210 860 C438 828 639 794 850 751 C1015 720 1125 681 1220 645 C1339 600 1390 566 1460 519 C1528 475 1590 428 1684 366" fill="none" stroke="url(#gold)" stroke-width="2" stroke-linecap="round"/>
+<use href="#rail" filter="url(#soft)" opacity=".82"/>
+<g id="nodes" fill="none" stroke="#e8bb73">
+<g transform="translate(850 826)"><circle class="halo" r="14" opacity="0"/><circle class="pin" r="4" fill="#ffe6b2" opacity="0"/></g>
+<g transform="translate(1220 670)"><circle class="halo" r="14" opacity="0"/><circle class="pin" r="4" fill="#ffe6b2" opacity="0"/></g>
+<g transform="translate(1460 440)"><circle class="halo" r="14" opacity="0"/><circle class="pin" r="4" fill="#ffe6b2" opacity="0"/></g>
+</g>
+<g id="links" stroke="#ddb36c" stroke-width="1.4"><path d="M850 826l39 -14"/><path d="M1220 670l34 -18"/><path d="M1460 440l28 -30"/></g>
+<circle id="seal" cx="1430" cy="516" r="226" fill="none" stroke="url(#ringGold)" stroke-width="2.2" opacity="0"/>
+<circle id="gleam" cx="1430" cy="516" r="226" fill="none" stroke="#fff1c9" stroke-width="3" stroke-linecap="round" stroke-dasharray="74 1346" opacity="0"/>
+</g>
+</svg>
+<div class="mast mono"><i></i><span>品牌年度纪实</span><b></b><span>2026</span></div>
+<div class="foot"></div>
+<section id="intro"><h1 aria-label="向上生长"><span>向</span><span>上</span><span>生</span><span>长</span></h1><p class="mono">年度品牌回望 · 2026</p></section>
+<section id="proof"><p class="kicker mono">年度增长</p><p id="num">+38%</p><p class="metrics mono"><span>营收增长</span><span>客户持续选择</span></p></section>
+<section id="vision"><h2>增长，不止于数字</h2><p class="mono">以长期价值，回应每一次信任</p></section>
+<section id="final"><h2>与时代同行，<br>向更远生长</h2><p id="brand" class="mono">品牌名称</p></section>
+</main>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+<script>
+(function () {
+  const DURATION = 8;
+  const tl = gsap.timeline({ paused: true });
+  const P = window.CanvloomPrimitives;
+  const rng = window.CanvloomMotion.createRng(2026);
+  const $ = s => document.querySelector(s);
+  let grain = "";
+  for(let i=0;i<1600;i++) grain+=`<circle cx="${(rng()*1920).toFixed(1)}" cy="${(rng()*1080).toFixed(1)}" r="${(.23+rng()*.72).toFixed(2)}" fill="#f5f0e6" opacity="${(.025+rng()*.074).toFixed(3)}"/>`;
+  $("#grain").innerHTML=grain;
+  let ticks="";
+  for(let i=0;i<60;i++) ticks+=`<path d="M1430 266v${i%5===0?10:4}" transform="rotate(${i*6} 1430 516)"/>`;
+  $("#ticks").innerHTML=ticks;
+  const rising="M210 873 C455 865 638 861 850 826 C1050 808 1125 738 1220 670 C1339 590 1390 507 1460 440 C1528 366 1590 323 1684 304";
+  const ring="M1430 742 C1305.18 742 1204 640.82 1204 516 C1204 391.18 1305.18 290 1430 290 C1554.82 290 1656 391.18 1656 516 C1656 640.82 1554.82 742 1430 742";
+  function rise(s,t,d,y=20,stagger=0){
+    tl.fromTo(s,{opacity:0,y},{opacity:1,y:0,duration:d,stagger,ease:"power3.out",immediateRender:false},t);
+  }
+  function wipe(s,t,d){
+    tl.to(s,{clipPath:"inset(0% 0% 100% 0%)",y:-18,opacity:0,duration:d,ease:"power3.inOut"},t);
+  }
+  const length=$("#rail").getTotalLength();
+  tl.set("#rail",{strokeDasharray:length,strokeDashoffset:length},0)
+    .set("#links path",{opacity:0},0)
+    .set("#intro",{opacity:1},0)
+    .fromTo("#camera",{scale:.985},{scale:1,duration:1.8,ease:"power3.out"},0)
+    .to("#rail",{strokeDashoffset:length*.62,duration:.095,ease:"power2.in"},0)
+    .to("#rail",{strokeDashoffset:0,duration:.205,ease:"power3.out"},.095)
+    .set("#rail",{strokeDasharray:"none"},.3);
+  rise("#intro h1 span",.025,.12,26,.035);
+  rise("#intro p",.15,.19,10);
+
+  wipe("#intro",1.8,.21);
+  tl.to("#rail",{attr:{d:rising},duration:.37,ease:"power3.out"},1.8)
+    .to("#camera",{x:"-.55%",duration:2.7,ease:"power2.inOut"},1.8)
+    .to(".pin",{opacity:1,duration:.14,stagger:.09,ease:"power3.out"},2.08)
+    .set("#proof",{opacity:1},1.92)
+    .fromTo("#num",{scale:.92,y:19,opacity:0},{scale:1,y:0,opacity:1,transformOrigin:"0% 75%",duration:.43,ease:"power4.out"},1.93);
+  rise("#proof .kicker",1.94,.28,11);
+  P.countUp(tl,"#num",1.93,{from:0,to:38,duration:.47,prefix:"+",suffix:"%",decimals:0});
+  rise(".metrics span",2.17,.27,13,.09);
+  [2.16,2.25,2.34].forEach((t,i)=>{
+    const halo=document.querySelectorAll(".halo")[i];
+    tl.fromTo(halo,{attr:{r:5},opacity:.72},{attr:{r:25},opacity:0,duration:.56,ease:"power3.out",immediateRender:false},t);
+  });
+
+  wipe("#proof",4.5,.22);
+  tl.to("#rail",{attr:{d:ring},duration:.64,ease:"power3.inOut"},4.5)
+    .to("#nodes",{opacity:0,duration:.19},4.5)
+    .to("#camera",{x:0,y:"-.35%",scale:1.012,duration:2.3,ease:"sine.inOut"},4.5)
+    .to("#dial",{opacity:1,duration:.46,ease:"power3.out"},4.85)
+    .to("#seal",{opacity:1,duration:.31},4.98)
+    .to("#rail",{opacity:0,duration:.27},5.13)
+    .set("#vision",{opacity:1},4.64);
+  rise("#vision h2",4.64,.27,21);
+  rise("#vision p",4.75,.25,12);
+  [[351,-304],[186,-381],[194,35]].forEach(([x,y],i)=>{
+    const path=document.querySelectorAll("#links path")[i],t=4.5+i*.08;
+    tl.to(path,{opacity:.88,duration:.09},t)
+      .to(path,{x,y,opacity:0,duration:.54,ease:"power3.inOut"},t+.09);
+  });
+
+  wipe("#vision",6.8,.13);
+  tl.set("#final",{opacity:1},6.8)
+    .to("#camera",{scale:.989,y:0,duration:.19,ease:"power3.out"},6.8)
+    .fromTo("#gleam",{opacity:.92,strokeDashoffset:156},{opacity:0,strokeDashoffset:-360,duration:.2,ease:"power2.inOut",immediateRender:false},6.8);
+  rise("#final h2",6.8,.17,13);
+  rise("#brand",6.88,.12,8);
+  tl.set("#final",{opacity:1},DURATION);
+  window.CanvloomMotion.registerTimeline(tl,DURATION);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,97 @@
+{
+  "aspectRatio": "16:9",
+  "caseRefs": [
+    "case-pixel-retro-explainer",
+    "case-science-diagram-flow"
+  ],
+  "durationMs": 89562,
+  "durationSec": 8,
+  "finishReason": "stop",
+  "knowledgeRefs": [
+    "kb-visual-storytelling",
+    "kb-quality-and-performance",
+    "kb-visual-design"
+  ],
+  "mode": "standard",
+  "model": "gpt-6.2-sol",
+  "primitiveRefs": [
+    "staggerCards",
+    "barChartGrow",
+    "splitTextReveal",
+    "drawSvgPath",
+    "glowPulse",
+    "wipeTransition"
+  ],
+  "routeMode": "manual",
+  "skillRefs": [
+    "art-direction",
+    "motion-director",
+    "motion-design",
+    "motion-engineering"
+  ],
+  "sourceKind": "ai",
+  "spec": null,
+  "stages": [
+    {
+      "stage": "planning",
+      "durationMs": 40486,
+      "skillRefs": [
+        "art-direction",
+        "motion-director"
+      ],
+      "status": "fallback"
+    },
+    {
+      "stage": "implementing",
+      "durationMs": 49076,
+      "skillRefs": [
+        "motion-design",
+        "motion-engineering"
+      ],
+      "status": "succeeded"
+    }
+  ],
+  "styleProfileId": "pixel-explainer",
+  "technicalReport": {
+    "passed": true,
+    "score": 100,
+    "checks": [
+      {
+        "id": "html-structure",
+        "passed": true,
+        "blocking": true,
+        "detail": "Valid HTML5 document envelope"
+      },
+      {
+        "id": "script-balance",
+        "passed": true,
+        "blocking": true,
+        "detail": "Balanced <script> tags (4)"
+      },
+      {
+        "id": "gsap-timeline",
+        "passed": true,
+        "blocking": true,
+        "detail": "GSAP timeline & Canvloom runtime hook present"
+      },
+      {
+        "id": "sandbox-isolation",
+        "passed": true,
+        "blocking": true,
+        "detail": "No external CDN scripts or runtime network calls"
+      },
+      {
+        "id": "deterministic-clock",
+        "passed": true,
+        "blocking": false,
+        "detail": "No setInterval/setTimeout wall-clock timers"
+      },
+      {
+        "id": "seeded-rng",
+        "passed": true,
+        "blocking": false,
+        "detail": "No unseeded Math.random() calls"
+      }
+    ]
+  }
+}

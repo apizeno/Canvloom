@@ -1,0 +1,205 @@
+{
+  "aspectRatio": "16:9",
+  "caseRefs": [
+    "case-swiss-minimal-narrative",
+    "case-editorial-kinetic-type"
+  ],
+  "durationMs": 89566,
+  "durationSec": 8,
+  "finishReason": "stop",
+  "knowledgeRefs": [
+    "kb-visual-design",
+    "kb-visual-storytelling",
+    "kb-technical-implementation"
+  ],
+  "mode": "standard",
+  "model": "gpt-6.2-sol",
+  "primitiveRefs": [
+    "splitTextReveal",
+    "maskReveal",
+    "wipeTransition",
+    "drawSvgPath",
+    "cameraPush",
+    "lightSweep"
+  ],
+  "routeMode": "manual",
+  "skillRefs": [
+    "art-direction",
+    "motion-director",
+    "motion-design",
+    "motion-engineering"
+  ],
+  "sourceKind": "ai",
+  "spec": {
+    "schemaVersion": "1.0",
+    "title": "理念成形",
+    "intent": {
+      "type": "brand-intro",
+      "objective": "用色块从一个想法变为前行路径的过程，讲述品牌理念如何逐步成形并指引行动。",
+      "audience": "关注品牌价值与故事的广泛受众"
+    },
+    "canvas": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "duration": 8
+    },
+    "seed": 2026,
+    "artDirection": {
+      "concept": "以一枚朱红几何方块作为“想法的种子”，让它逐步拆解、排列并延展为一条清晰路径；用形状的连续变形讲述理念从萌芽到方向的过程。",
+      "palette": [
+        "#F5F2EA",
+        "#14233B",
+        "#E84A36"
+      ],
+      "typography": "采用现代无衬线黑体：主标题约180–220px、粗体；辅助短句约44–52px；如需微标注则控制在24px以上。深蓝文字置于暖白底上，保证标题高对比、易读。",
+      "composition": "以瑞士网格组织不对称色块，主标题与几何主体错位呼应，并保留约35%的留白。关键信息置于画面中央安全区，距边缘至少8%；适配其他画幅时重新排布，不裁切标题或图形。",
+      "motionLanguage": "使用干脆的几何擦拭、方形到路径的连续变形与克制的文字错峰显现；缓入缓出为主，段落切换利落，最后定格保持稳定。"
+    },
+    "scenes": [
+      {
+        "id": "s01",
+        "start": 0,
+        "end": 1.7,
+        "purpose": "hook",
+        "visual": "暖白底上立即出现一枚朱红方块，从画面左侧快速落定并轻微放大。大字「始于一个想法」由遮罩显现，留出充足空白。",
+        "camera": "dolly-in",
+        "engine": "gsap-svg",
+        "primitives": [
+          "maskReveal",
+          "splitTextReveal"
+        ],
+        "transition": "方块沿水平轴拉伸，直接变形成下一幕的色块序列。"
+      },
+      {
+        "id": "s02",
+        "start": 1.7,
+        "end": 3.7,
+        "purpose": "reveal",
+        "visual": "朱红方块拆分为三块错落几何形，沿网格逐一对齐；标题切换为「在坚持中成形」，下方短句「让想法，成为信念」。",
+        "camera": "pan-left",
+        "engine": "gsap-svg",
+        "primitives": [
+          "wipeTransition",
+          "splitTextReveal"
+        ],
+        "transition": "三块色形同步向右滑移，边缘接合成一条连续路径。"
+      },
+      {
+        "id": "s03",
+        "start": 3.7,
+        "end": 6.8,
+        "purpose": "elaboration",
+        "visual": "几何块延展为一条朱红折线路径，深蓝矩形依次落在转折点，形成由左下通向右上的明确方向。大字「汇成前行的方向」在路径旁显现，背景保持简洁。",
+        "camera": "orbit",
+        "engine": "gsap-svg",
+        "primitives": [
+          "svgPathDraw",
+          "maskReveal"
+        ],
+        "transition": "路径收束为简洁的几何标记，版面平稳切换至最终标题构图。"
+      },
+      {
+        "id": "s04",
+        "start": 6.8,
+        "end": 8,
+        "purpose": "resolve",
+        "visual": "最终锁定为暖白底上的深蓝主标题「让理念，成为方向」，旁置朱红几何标记；下方以较小字号收尾「从一个想法，走向真实改变」。构图清晰平衡，并稳定停留至结束。",
+        "camera": "pull-back",
+        "engine": "gsap-svg",
+        "primitives": [
+          "maskReveal",
+          "cameraPushPull"
+        ],
+        "transition": "几何元素轻缓归位，最终画面定格。"
+      }
+    ],
+    "qualityRequirements": [
+      "标题与辅助文案清晰易读",
+      "关键信息与图形不越安全边距",
+      "每幕保持明确单一焦点",
+      "结尾锁定画面稳定呈现"
+    ],
+    "skillRefs": [
+      "art-direction",
+      "motion-director"
+    ],
+    "primitiveRefs": [
+      "splitTextReveal",
+      "maskReveal",
+      "wipeTransition",
+      "drawSvgPath",
+      "cameraPush",
+      "lightSweep"
+    ]
+  },
+  "stages": [
+    {
+      "stage": "planning",
+      "durationMs": 47530,
+      "skillRefs": [
+        "art-direction",
+        "motion-director"
+      ],
+      "status": "succeeded"
+    },
+    {
+      "stage": "implementing",
+      "durationMs": 42035,
+      "skillRefs": [
+        "motion-design",
+        "motion-engineering"
+      ],
+      "status": "succeeded"
+    }
+  ],
+  "styleProfileId": "minimal-brand",
+  "technicalReport": {
+    "passed": true,
+    "score": 100,
+    "checks": [
+      {
+        "id": "html-structure",
+        "passed": true,
+        "blocking": true,
+        "detail": "Valid HTML5 document envelope"
+      },
+      {
+        "id": "script-balance",
+        "passed": true,
+        "blocking": true,
+        "detail": "Balanced <script> tags (4)"
+      },
+      {
+        "id": "gsap-timeline",
+        "passed": true,
+        "blocking": true,
+        "detail": "GSAP timeline & Canvloom runtime hook present"
+      },
+      {
+        "id": "sandbox-isolation",
+        "passed": true,
+        "blocking": true,
+        "detail": "No external CDN scripts or runtime network calls"
+      },
+      {
+        "id": "deterministic-clock",
+        "passed": true,
+        "blocking": false,
+        "detail": "No setInterval/setTimeout wall-clock timers"
+      },
+      {
+        "id": "seeded-rng",
+        "passed": true,
+        "blocking": false,
+        "detail": "No unseeded Math.random() calls"
+      },
+      {
+        "id": "spec-contract",
+        "passed": true,
+        "blocking": false,
+        "detail": "MotionSpec v1.0 valid"
+      }
+    ]
+  }
+}

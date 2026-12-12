@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'" />
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>理念成形</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#F5F2EA}
+  body{display:grid;place-items:center}
+  #frame{width:min(100vw,177.7778vh);height:min(100vh,56.25vw);aspect-ratio:16/9;background:#F5F2EA;overflow:hidden}
+  svg{display:block;width:100%;height:100%;font-family:"Noto Sans CJK SC","Microsoft YaHei","PingFang SC",sans-serif}
+  .ink{fill:#14233B}.red{fill:#E84A36}.copy{font-weight:800}
+  .small{font-size:30px;font-weight:500}
+  .headline{font-size:116px;font-weight:800}
+  .hero{font-size:144px;font-weight:800}
+  .label{font-size:24px;font-weight:600;letter-spacing:0}
+</style>
+</head>
+<body>
+<div id="frame">
+<svg viewBox="0 0 1920 1080" role="img" aria-label="理念成形：从一个想法，走向真实改变">
+  <rect width="1920" height="1080" fill="#F5F2EA"/>
+  <g id="stage">
+    <g id="s1">
+      <text x="170" y="265" class="ink label">理念成形</text>
+      <rect id="seed" x="210" y="420" width="180" height="180" class="red"/>
+      <text id="h1" x="500" y="550" class="ink hero">始于一个想法</text>
+      <rect x="500" y="610" width="110" height="8" class="red"/>
+    </g>
+    <g id="s2" opacity="0">
+      <text x="170" y="265" class="ink label">由想法，到信念</text>
+      <g id="blocks">
+        <rect x="240" y="430" width="150" height="150" class="red"/>
+        <rect x="430" y="430" width="150" height="150" class="red"/>
+        <rect x="620" y="430" width="150" height="150" class="red"/>
+      </g>
+      <text x="900" y="500" class="ink headline">在坚持中成形</text>
+      <text x="905" y="585" class="ink small">让想法，成为信念</text>
+      <path d="M900 630H1120" stroke="#E84A36" stroke-width="7"/>
+    </g>
+    <g id="s3" opacity="0">
+      <text x="170" y="265" class="ink label">信念，指引行动</text>
+      <path id="route" d="M290 760 L610 760 L610 610 L920 610 L920 450 L1270 450 L1270 300 L1550 300"
+        fill="none" stroke="#E84A36" stroke-width="22" stroke-linecap="square" stroke-linejoin="miter"/>
+      <g id="milestones">
+        <rect x="565" y="715" width="90" height="90" class="ink"/>
+        <rect x="875" y="565" width="90" height="90" class="ink"/>
+        <rect x="1225" y="255" width="90" height="90" class="ink"/>
+      </g>
+      <text x="690" y="890" class="ink headline">汇成前行的方向</text>
+    </g>
+    <g id="s4" opacity="0">
+      <text x="170" y="265" class="ink label">理念成形</text>
+      <g id="mark" transform="translate(255 420)">
+        <path d="M0 0H170V170H0Z" class="red"/>
+        <path d="M170 130H270V170H170Z" class="red"/>
+        <path d="M230 70H270V170H230Z" class="red"/>
+      </g>
+      <text x="610" y="535" class="ink hero">让理念，成为方向</text>
+      <text x="620" y="635" class="ink small">从一个想法，走向真实改变</text>
+      <path d="M620 690H1020" stroke="#E84A36" stroke-width="7"/>
+      <text x="620" y="800" class="ink label">由信念出发，向行动抵达</text>
+    </g>
+  </g>
+</svg>
+</div>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+<script>
+(function () {
+  const DURATION = 8;
+  const tl = gsap.timeline({ paused: true });
+  const route = document.querySelector("#route");
+  const routeLength = route.getTotalLength();
+
+  gsap.set("#route", {strokeDasharray: routeLength, strokeDashoffset: routeLength});
+  gsap.set(["#h1", "#s2 text:not(.label)", "#s3 text:not(.label)", "#s4 text:not(.label)"], {
+    clipPath: "inset(0 100% 0 0)"
+  });
+  gsap.set("#blocks rect", {scale: 0.15, transformOrigin: "50% 50%"});
+  gsap.set("#milestones rect", {y: -38, opacity: 0});
+  gsap.set("#mark", {scale: 0.82, transformOrigin: "center"});
+
+  tl.from("#seed", {x: -120, scale: 0.72, duration: 0.62, ease: "expo.out"}, 0)
+    .to("#seed", {scale: 1.08, duration: 0.2, ease: "power2.out"}, 0.55)
+    .to("#seed", {scale: 1, duration: 0.22, ease: "power3.inOut"}, 0.75)
+    .to("#h1", {clipPath: "inset(0 0% 0 0)", duration: 0.66, ease: "power4.out"}, 0.28);
+
+  tl.to("#s1", {opacity: 0, duration: 0.2, ease: "power2.in"}, 1.52)
+    .to("#s2", {opacity: 1, duration: 0.18}, 1.58)
+    .from("#blocks rect", {x: -24, duration: 0.52, stagger: 0.13, ease: "back.out(1.4)"}, 1.68)
+    .to("#blocks rect", {scale: 1, duration: 0.4, stagger: 0.13, ease: "back.out(1.4)"}, 1.68)
+    .to("#s2 text:not(.label)", {clipPath: "inset(0 0% 0 0)", duration: 0.62, stagger: 0.12, ease: "power4.out"}, 1.95)
+    .to("#blocks", {x: 90, duration: 0.6, ease: "power3.inOut"}, 3.16);
+
+  tl.to("#s2", {opacity: 0, duration: 0.18}, 3.53)
+    .to("#s3", {opacity: 1, duration: 0.18}, 3.58)
+    .to("#route", {strokeDashoffset: 0, duration: 1.25, ease: "power3.inOut"}, 3.72)
+    .to("#milestones rect", {y: 0, opacity: 1, duration: 0.42, stagger: 0.16, ease: "back.out(1.4)"}, 4.05)
+    .to("#s3 text:not(.label)", {clipPath: "inset(0 0% 0 0)", duration: 0.65, ease: "power4.out"}, 4.58);
+
+  tl.to("#s3", {opacity: 0, duration: 0.18}, 6.72)
+    .to("#s4", {opacity: 1, duration: 0.18}, 6.76)
+    .to("#mark", {scale: 1, duration: 0.5, ease: "power3.out"}, 6.82)
+    .to("#s4 text:not(.label)", {clipPath: "inset(0 0% 0 0)", duration: 0.52, stagger: 0.12, ease: "power4.out"}, 6.88)
+    .to("#stage", {scale: 0.98, transformOrigin: "50% 50%", duration: 0.72, ease: "power3.inOut"}, 7.18);
+
+  window.CanvloomMotion.registerTimeline(tl, DURATION);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,192 @@
+{
+  "aspectRatio": "16:9",
+  "caseRefs": [
+    "case-logo-specular-ident",
+    "case-obsidian-gold-keynote"
+  ],
+  "durationMs": 82978,
+  "durationSec": 5,
+  "finishReason": "stop",
+  "knowledgeRefs": [
+    "kb-motion-principles",
+    "kb-visual-storytelling",
+    "kb-visual-design"
+  ],
+  "mode": "standard",
+  "model": "gpt-6.2-sol",
+  "primitiveRefs": [
+    "lightSweep",
+    "cameraPush",
+    "drawSvgPath",
+    "glowPulse",
+    "splitTextReveal",
+    "countUp"
+  ],
+  "routeMode": "manual",
+  "skillRefs": [
+    "art-direction",
+    "motion-director",
+    "motion-design",
+    "motion-engineering"
+  ],
+  "sourceKind": "ai",
+  "spec": {
+    "schemaVersion": "1.0",
+    "title": "暗面显形",
+    "intent": {
+      "type": "brand-intro",
+      "objective": "以斜向掠过的冷冽扫光唤出几何标志，营造克制而有电影质感的片头。",
+      "audience": "品牌片头观众"
+    },
+    "canvas": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "duration": 5
+    },
+    "seed": 2026,
+    "artDirection": {
+      "concept": "一道掠过暗面的光，像雕刻刀般只点亮几何标志的切面边缘；标志由幽暗轮廓凝成清晰实体。",
+      "palette": [
+        "#080A0D",
+        "#E8EBEF",
+        "#B99A6A"
+      ],
+      "typography": "不添加文案；以单一几何标志作为视觉焦点，边缘细节清晰克制。",
+      "composition": "标志居中，占画面高度约三成；四周保留充足暗部留白，所有关键图形距画幅边缘至少百分之八。",
+      "motionLanguage": "先以轻微收拢制造期待，再用迅速而平滑的斜向扫光揭示切面，随后以柔和减速定格；节奏克制，不做夸张弹跳。"
+    },
+    "scenes": [
+      {
+        "id": "s01",
+        "start": 0,
+        "end": 1.1,
+        "purpose": "hook",
+        "visual": "暗色背景中立即显现一条极细的斜向冷光与若隐若现的菱形轮廓；轮廓两侧几何线段缓缓向中心靠拢。",
+        "camera": "dolly-in",
+        "engine": "gsap-svg",
+        "primitives": [
+          "drawSvgPath",
+          "glowPulse"
+        ],
+        "transition": "continuous"
+      },
+      {
+        "id": "s02",
+        "start": 1.1,
+        "end": 3.6,
+        "purpose": "reveal",
+        "visual": "两道错位的折角菱形轮廓合为完整抽象标志，从暗处浮现；一束斜向银白扫光掠过边缘，短暂点亮香槟金切面，标志稳稳落位。",
+        "camera": "orbit",
+        "engine": "gsap-svg",
+        "primitives": [
+          "maskReveal",
+          "lightSweep",
+          "drawSvgPath"
+        ],
+        "transition": "continuous"
+      },
+      {
+        "id": "s03",
+        "start": 3.6,
+        "end": 5,
+        "purpose": "resolve",
+        "visual": "扫光退去，几何标志以清晰银白轮廓居中停留；暗部保持平静，仅留一丝微弱边缘反光，形成干净定格。",
+        "camera": "pull-back",
+        "engine": "gsap-svg",
+        "primitives": [
+          "glowPulse",
+          "cameraPush"
+        ],
+        "transition": "continuous"
+      }
+    ],
+    "qualityRequirements": [
+      "标志轮廓清晰可辨",
+      "关键图形保持安全边距且不裁切",
+      "单一视觉焦点与充足留白",
+      "扫光不过曝，结尾稳定定格"
+    ],
+    "skillRefs": [
+      "art-direction",
+      "motion-director"
+    ],
+    "primitiveRefs": [
+      "lightSweep",
+      "cameraPush",
+      "drawSvgPath",
+      "glowPulse",
+      "splitTextReveal",
+      "countUp"
+    ]
+  },
+  "stages": [
+    {
+      "stage": "planning",
+      "durationMs": 25702,
+      "skillRefs": [
+        "art-direction",
+        "motion-director"
+      ],
+      "status": "succeeded"
+    },
+    {
+      "stage": "implementing",
+      "durationMs": 57274,
+      "skillRefs": [
+        "motion-design",
+        "motion-engineering"
+      ],
+      "status": "succeeded"
+    }
+  ],
+  "styleProfileId": "logo-sweep-intro",
+  "technicalReport": {
+    "passed": true,
+    "score": 100,
+    "checks": [
+      {
+        "id": "html-structure",
+        "passed": true,
+        "blocking": true,
+        "detail": "Valid HTML5 document envelope"
+      },
+      {
+        "id": "script-balance",
+        "passed": true,
+        "blocking": true,
+        "detail": "Balanced <script> tags (4)"
+      },
+      {
+        "id": "gsap-timeline",
+        "passed": true,
+        "blocking": true,
+        "detail": "GSAP timeline & Canvloom runtime hook present"
+      },
+      {
+        "id": "sandbox-isolation",
+        "passed": true,
+        "blocking": true,
+        "detail": "No external CDN scripts or runtime network calls"
+      },
+      {
+        "id": "deterministic-clock",
+        "passed": true,
+        "blocking": false,
+        "detail": "No setInterval/setTimeout wall-clock timers"
+      },
+      {
+        "id": "seeded-rng",
+        "passed": true,
+        "blocking": false,
+        "detail": "No unseeded Math.random() calls"
+      },
+      {
+        "id": "spec-contract",
+        "passed": true,
+        "blocking": false,
+        "detail": "MotionSpec v1.0 valid"
+      }
+    ]
+  }
+}

@@ -1,0 +1,211 @@
+{
+  "aspectRatio": "16:9",
+  "caseRefs": [
+    "case-app-interactive-walkthrough",
+    "case-card-product-showcase"
+  ],
+  "durationMs": 131950,
+  "durationSec": 8,
+  "finishReason": "stop",
+  "knowledgeRefs": [
+    "kb-visual-storytelling",
+    "kb-camera-and-space",
+    "kb-visual-design"
+  ],
+  "mode": "standard",
+  "model": "gpt-6.2-sol",
+  "primitiveRefs": [
+    "staggerCards",
+    "splitTextReveal",
+    "maskReveal",
+    "countUp",
+    "cameraPush",
+    "heroParallax"
+  ],
+  "routeMode": "manual",
+  "skillRefs": [
+    "art-direction",
+    "motion-director",
+    "motion-design",
+    "motion-engineering"
+  ],
+  "sourceKind": "ai",
+  "spec": {
+    "schemaVersion": "1.0",
+    "title": "一笔完成，计划就位",
+    "intent": {
+      "type": "product-explainer",
+      "objective": "用一次创建任务的完整操作，直观呈现从输入到成功确认的顺滑工作流。",
+      "audience": "希望快速了解产品操作体验的团队成员与潜在用户。"
+    },
+    "canvas": {
+      "width": 1920,
+      "height": 1080,
+      "fps": 60,
+      "duration": 8
+    },
+    "seed": 2026,
+    "artDirection": {
+      "concept": "以光标划出的流畅轨迹串联输入、创建与同步，让一项计划像落笔成形般自然就位。",
+      "palette": [
+        "#F4F1EA",
+        "#FFFFFF",
+        "#1F332E",
+        "#B84F35"
+      ],
+      "typography": "采用清晰的现代中文无衬线字体：主标题约72px、说明文字约28px、界面标签不小于20px；用深墨绿承载主要文字，砖红仅强调交互与成功状态。",
+      "composition": "暖白工作室背景搭配一扇简洁、真实感的浅色应用窗口；左侧留出标题与说明空间，右侧聚焦单一任务流程。重要文字、按钮和指针活动范围均距画面边缘至少8%，保留充足留白。",
+      "motionLanguage": "全程使用平滑曲线缓动，光标沿自然弧线移动，点击以克制的圆形波纹回应；表单、列表更新与成功提示依次出现，场景以连续推近、焦点转换和拉远衔接。"
+    },
+    "scenes": [
+      {
+        "id": "s01",
+        "start": 0,
+        "end": 1.4,
+        "purpose": "hook",
+        "visual": "首帧即呈现暖白背景、左侧标题「一笔完成，计划就位」和右侧任务工作区。工作区突出「本周计划」与「＋ 新建任务」按钮，其他内容安静退后；鼠标从画面内沿弧线滑向按钮，悬停时按钮轻微变色。",
+        "camera": "dolly-in",
+        "engine": "gsap-svg",
+        "primitives": [
+          "maskReveal",
+          "cameraPush",
+          "cursorPath"
+        ],
+        "transition": "连续推近至新建按钮，鼠标轻点后接入表单展开。"
+      },
+      {
+        "id": "s02",
+        "start": 1.4,
+        "end": 3.5,
+        "purpose": "reveal",
+        "visual": "新建任务编辑区从工作区内平顺展开，镜头焦点移至输入框。鼠标落入输入位置，文字逐字显现为「整理本周发布计划」；下方清晰显示主操作按钮「创建任务」，其余界面轻微虚化但仍保持可辨。",
+        "camera": "focus-shift",
+        "engine": "gsap-svg",
+        "primitives": [
+          "maskReveal",
+          "cursorPath",
+          "splitTextReveal"
+        ],
+        "transition": "保持编辑区位置与界面布局连续，鼠标转向创建按钮。"
+      },
+      {
+        "id": "s03",
+        "start": 3.5,
+        "end": 6.9,
+        "purpose": "proof",
+        "visual": "鼠标沿短弧平滑移至「创建任务」并点击，按钮出现清晰的砖红色点击波纹。编辑区收合，新任务加入「本周计划」列表并短暂高亮；随后成功提示从窗口右上方滑入：「已创建 · 计划已同步」。",
+        "camera": "pan-left",
+        "engine": "gsap-svg",
+        "primitives": [
+          "cursorPath",
+          "clickRipple",
+          "staggerCards",
+          "toastSlide"
+        ],
+        "transition": "成功提示与新增任务保持可见，镜头平顺拉回完整工作区。"
+      },
+      {
+        "id": "s04",
+        "start": 6.9,
+        "end": 8,
+        "purpose": "resolve",
+        "visual": "完整应用窗口与左侧标题构成安定的结束画面；新任务清楚显示在计划列表中，成功提示停留片刻后淡化为小型确认标记。标题下补充简短说明「从输入到确认，工作流自然衔接」，最终画面稳定保持1.1秒。",
+        "camera": "pull-back",
+        "engine": "gsap-svg",
+        "primitives": [
+          "cameraPush",
+          "heroParallax"
+        ],
+        "transition": "平稳定格结束。"
+      }
+    ],
+    "qualityRequirements": [
+      "界面文案与主标题在画面中清晰可读",
+      "所有标题、按钮、提示与插画均不越出安全边距",
+      "鼠标路径连贯自然，并明确表现点击与成功反馈",
+      "每个场景只有一个明确视觉焦点，留白充足",
+      "保持应用窗口、光标轨迹与配色在场景间连续一致"
+    ],
+    "skillRefs": [
+      "art-direction",
+      "motion-director"
+    ],
+    "primitiveRefs": [
+      "staggerCards",
+      "splitTextReveal",
+      "maskReveal",
+      "countUp",
+      "cameraPush",
+      "heroParallax"
+    ]
+  },
+  "stages": [
+    {
+      "stage": "planning",
+      "durationMs": 69255,
+      "skillRefs": [
+        "art-direction",
+        "motion-director"
+      ],
+      "status": "succeeded"
+    },
+    {
+      "stage": "implementing",
+      "durationMs": 62693,
+      "skillRefs": [
+        "motion-design",
+        "motion-engineering"
+      ],
+      "status": "succeeded"
+    }
+  ],
+  "styleProfileId": "app-feature-demo",
+  "technicalReport": {
+    "passed": true,
+    "score": 100,
+    "checks": [
+      {
+        "id": "html-structure",
+        "passed": true,
+        "blocking": true,
+        "detail": "Valid HTML5 document envelope"
+      },
+      {
+        "id": "script-balance",
+        "passed": true,
+        "blocking": true,
+        "detail": "Balanced <script> tags (4)"
+      },
+      {
+        "id": "gsap-timeline",
+        "passed": true,
+        "blocking": true,
+        "detail": "GSAP timeline & Canvloom runtime hook present"
+      },
+      {
+        "id": "sandbox-isolation",
+        "passed": true,
+        "blocking": true,
+        "detail": "No external CDN scripts or runtime network calls"
+      },
+      {
+        "id": "deterministic-clock",
+        "passed": true,
+        "blocking": false,
+        "detail": "No setInterval/setTimeout wall-clock timers"
+      },
+      {
+        "id": "seeded-rng",
+        "passed": true,
+        "blocking": false,
+        "detail": "No unseeded Math.random() calls"
+      },
+      {
+        "id": "spec-contract",
+        "passed": true,
+        "blocking": false,
+        "detail": "MotionSpec v1.0 valid"
+      }
+    ]
+  }
+}
