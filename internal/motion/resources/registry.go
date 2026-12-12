@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Selection holds the matched M4 resources for a single Motion Agent run.
@@ -24,10 +25,20 @@ type Catalog struct {
 
 // Registry stores curated knowledge, reference cases, style profiles, and primitives.
 type Registry struct {
-	profiles   []StyleProfile
-	knowledge  []KnowledgeEntry
-	cases      []CaseEntry
-	primitives []PrimitiveInfo
+	mu                sync.RWMutex
+	profiles          []StyleProfile
+	knowledge         []KnowledgeEntry
+	externalKnowledge []KnowledgeEntry
+	cases             []CaseEntry
+	primitives        []PrimitiveInfo
+}
+
+// SetApprovedKnowledge replaces the locally approved M8 candidates used by retrieval.
+// Candidates remain outside the built-in catalog and are only advisory context.
+func (r *Registry) SetApprovedKnowledge(entries []KnowledgeEntry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.externalKnowledge = append([]KnowledgeEntry(nil), entries...)
 }
 
 var defaultReg = NewRegistry()
@@ -49,9 +60,13 @@ func NewRegistry() *Registry {
 
 // Catalog returns all built-in profiles, knowledge entries, cases, and primitives.
 func (r *Registry) Catalog() Catalog {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	knowledge := append([]KnowledgeEntry(nil), r.knowledge...)
+	knowledge = append(knowledge, r.externalKnowledge...)
 	return Catalog{
 		Profiles:   append([]StyleProfile(nil), r.profiles...),
-		Knowledge:  append([]KnowledgeEntry(nil), r.knowledge...),
+		Knowledge:  knowledge,
 		Cases:      append([]CaseEntry(nil), r.cases...),
 		Primitives: append([]PrimitiveInfo(nil), r.primitives...),
 	}
@@ -179,12 +194,16 @@ func (s Selection) RenderImplementationContext() string {
 }
 
 func (r *Registry) rankKnowledge(query string, boost map[string]int, limit int) []KnowledgeEntry {
+	r.mu.RLock()
+	knowledge := append([]KnowledgeEntry(nil), r.knowledge...)
+	knowledge = append(knowledge, r.externalKnowledge...)
+	r.mu.RUnlock()
 	type scored struct {
 		entry KnowledgeEntry
 		score int
 	}
-	list := make([]scored, 0, len(r.knowledge))
-	for _, k := range r.knowledge {
+	list := make([]scored, 0, len(knowledge))
+	for _, k := range knowledge {
 		sc := 1
 		// Always favor technical-implementation & visual-design baseline
 		if k.Topic == "technical-implementation" || k.Topic == "visual-design" {

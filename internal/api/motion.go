@@ -9,6 +9,7 @@ import (
 
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
+	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
 	"github.com/apizeno/Canvloom/internal/protocol"
@@ -28,7 +29,25 @@ func (h *Handlers) ListMotionSkills(c *gin.Context) {
 
 // ListMotionResources returns the curated M4 knowledge, reference cases, style profiles, and primitives.
 func (h *Handlers) ListMotionResources(c *gin.Context) {
+	h.syncApprovedMotionKnowledge(c)
 	c.JSON(http.StatusOK, defaultMotionOrchestrator.Resources().Catalog())
+}
+
+func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
+	candidates, err := h.knowledge.List(c.Request.Context(), "approved")
+	if err != nil {
+		return
+	}
+	entries := make([]resources.KnowledgeEntry, 0, len(candidates))
+	for _, candidate := range candidates {
+		entries = append(entries, resources.KnowledgeEntry{
+			ID: candidate.ID, Title: candidate.Title, Topic: "external-knowledge",
+			Summary: candidate.Summary, Rules: []string{candidate.Content},
+			Version: fmt.Sprintf("candidate-%d", candidate.Version), License: candidate.SourceLicense,
+			ValidationStatus: "approved",
+		})
+	}
+	defaultMotionOrchestrator.Resources().SetApprovedKnowledge(entries)
 }
 
 type motionGenerateReq struct {
@@ -82,6 +101,9 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	if lang != "en" {
 		lang = "zh"
 	}
+	// Only approved candidates enter the retrieval context. Their content is
+	// rendered as advisory knowledge and never executed as a skill or program.
+	h.syncApprovedMotionKnowledge(c)
 
 	decision, err := h.routing.Resolve(c.Request.Context(), router.Request{
 		Modality:   "text",

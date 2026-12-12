@@ -12,6 +12,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/config"
 	"github.com/apizeno/Canvloom/internal/credential"
 	"github.com/apizeno/Canvloom/internal/model"
+	"github.com/apizeno/Canvloom/internal/motion/knowledge"
 	"github.com/apizeno/Canvloom/internal/project"
 	"github.com/apizeno/Canvloom/internal/provider"
 	"github.com/apizeno/Canvloom/internal/router"
@@ -48,7 +49,7 @@ func NewRouter(
 	if sched == nil {
 		sched = scheduler.New(db, providerSvc, assetSvc, nil)
 	}
-	h := NewHandlers(db, projectSvc, providerSvc, modelSvc, routingEng, usageSvc, assetSvc, subjectSvc, sched)
+	h := NewHandlers(db, projectSvc, providerSvc, modelSvc, routingEng, usageSvc, assetSvc, subjectSvc, sched, knowledge.NewStore(db))
 
 	v1 := r.Group("/api/v1")
 	{
@@ -137,6 +138,10 @@ func NewRouter(
 		v1.GET("/motion/capabilities", h.MotionCapabilities)
 		v1.GET("/motion/skills", h.ListMotionSkills)
 		v1.GET("/motion/resources", h.ListMotionResources)
+		v1.GET("/motion/knowledge/candidates", h.ListMotionKnowledgeCandidates)
+		v1.POST("/motion/knowledge/candidates", h.CreateMotionKnowledgeCandidate)
+		v1.PUT("/motion/knowledge/candidates/:id/status", h.SetMotionKnowledgeCandidateStatus)
+		v1.POST("/motion/knowledge/candidates/:id/rollback", h.RollbackMotionKnowledgeCandidate)
 		v1.POST("/motion/generate", h.GenerateMotion)
 		v1.POST("/motion/refine", h.RefineMotion)
 		v1.POST("/motion/critique", h.CritiqueMotion)
