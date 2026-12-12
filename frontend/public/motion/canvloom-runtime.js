@@ -42,8 +42,21 @@
 
   function twoFrames() {
     return new Promise(function (resolve) {
+      // Chromium may throttle requestAnimationFrame for a zero-visibility or
+      // offscreen sandbox used by export. Keep the normal two-frame barrier,
+      // but use a bounded wall-clock fallback so frame capture cannot hang.
+      let settled = false;
+      const finish = function () {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const fallback = setTimeout(finish, 120);
       requestAnimationFrame(function () {
-        requestAnimationFrame(resolve);
+        requestAnimationFrame(function () {
+          clearTimeout(fallback);
+          finish();
+        });
       });
     });
   }
@@ -53,24 +66,46 @@
       try {
         const w = Math.max(64, Math.min(1920, width || window.innerWidth || 960));
         const h = Math.max(64, Math.min(1920, height || window.innerHeight || 540));
-        const clone = document.documentElement.cloneNode(true);
-        // Strip scripts from SVG foreignObject snapshot
-        const scripts = clone.querySelectorAll('script');
-        scripts.forEach(function (s) {
-          s.remove();
-        });
-        clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
-        const serialized = new XMLSerializer().serializeToString(clone);
-        const svg =
-          '<svg xmlns="http://www.w3.org/2000/svg" width="' +
-          w +
-          '" height="' +
-          h +
-          '"><foreignObject width="100%" height="100%">' +
-          serialized +
-          '</foreignObject></svg>';
-        const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        const rootSvg = document.querySelector('svg');
+        let svg;
+        let useBlobURL = false;
+        if (rootSvg) {
+          // SVG scenes can be serialized without foreignObject. This keeps the
+          // canvas same-origin-safe inside an opaque sandbox and preserves the
+          // scene's local CSS rules.
+          const clone = rootSvg.cloneNode(true);
+          clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          clone.setAttribute('width', String(w));
+          clone.setAttribute('height', String(h));
+          const styles = Array.from(document.querySelectorAll('style'))
+            .map(function (style) { return style.textContent || ''; })
+            .join('\n');
+          if (styles) {
+            const styleNode = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+            styleNode.textContent = styles;
+            clone.insertBefore(styleNode, clone.firstChild);
+          }
+          svg = new XMLSerializer().serializeToString(clone);
+        } else {
+          const clone = document.documentElement.cloneNode(true);
+          const scripts = clone.querySelectorAll('script');
+          scripts.forEach(function (s) { s.remove(); });
+          clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+          const serialized = new XMLSerializer().serializeToString(clone);
+          svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w +
+            '" height="' + h + '"><foreignObject width="100%" height="100%">' +
+            serialized + '</foreignObject></svg>';
+          useBlobURL = true;
+        }
+        const svgUrl = useBlobURL
+          ? URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
+          : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
         const img = new Image();
+        const cleanup = function () {
+          if (useBlobURL) {
+            try { URL.revokeObjectURL(svgUrl); } catch (e) {}
+          }
+        };
         img.onload = function () {
           try {
             const canvas = document.createElement('canvas');
@@ -88,8 +123,10 @@
           } catch (err) {
             reject(err);
           }
+          cleanup();
         };
         img.onerror = function () {
+          cleanup();
           reject(new Error('SVG snapshot render failed'));
         };
         img.src = svgUrl;
