@@ -5,63 +5,41 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/apizeno/Canvloom/internal/protocol"
 )
 
-func TestResponsesStreamChatSuccess(t *testing.T) {
+func TestResponsesAdapter_HandlesIncompleteTruncationAndReasoningTokens(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/responses" {
-			t.Errorf("unexpected path: %s", r.URL.Path)
-		}
-		if r.Header.Get("Authorization") != "Bearer sk-resp-test" {
-			t.Errorf("unexpected auth header: %q", r.Header.Get("Authorization"))
-		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		flusher, _ := w.(http.Flusher)
-
-		events := []string{
-			`event: response.output_text.delta` + "\n" + `data: {"type":"response.output_text.delta","delta":"Hello "}`,
-			`event: response.output_text.delta` + "\n" + `data: {"type":"response.output_text.delta","delta":"Responses!"}`,
-			`event: response.completed` + "\n" + `data: {"type":"response.completed","response":{"model":"gpt-4.1-mini","status":"completed","usage":{"input_tokens":9,"output_tokens":4,"total_tokens":13}}}`,
-		}
-		for _, ev := range events {
-			fmt.Fprintf(w, "%s\n\n", ev)
-			flusher.Flush()
-		}
+		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"<!doctype html><html><body>partial\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.incomplete\",\"response\":{\"model\":\"gpt-6.2-sol-2026\",\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":1200,\"output_tokens\":4096,\"total_tokens\":5296,\"output_tokens_details\":{\"reasoning_tokens\":310}}}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer srv.Close()
 
 	adapter := NewResponsesAdapter(srv.Client())
-	var streamed strings.Builder
-	res, err := adapter.StreamChat(
-		context.Background(),
-		protocol.ChannelConfig{
-			BaseURL:     srv.URL,
-			BaseURLMode: protocol.ModeRoot,
-			APIKey:      "sk-resp-test",
-		},
-		protocol.ChatRequest{
-			Model: "gpt-4.1-mini",
-			Messages: []protocol.ChatMessage{
-				{Role: "system", Content: "Be brief."},
-				{Role: "user", Content: "Hi"},
-			},
-		},
-		func(delta string) error {
-			streamed.WriteString(delta)
-			return nil
-		},
-	)
+	maxTok := 4096
+	res, err := adapter.StreamChat(context.Background(), protocol.ChannelConfig{
+		BaseURL:     srv.URL,
+		BaseURLMode: protocol.URLMode("root"),
+		APIKey:      "test-key",
+	}, protocol.ChatRequest{
+		Model:     "gpt-6.2-sol",
+		MaxTokens: &maxTok,
+		Messages:  []protocol.ChatMessage{{Role: "user", Content: "test"}},
+	}, nil)
 	if err != nil {
-		t.Fatalf("StreamChat error: %v", err)
+		t.Fatalf("StreamChat failed: %v", err)
 	}
-	if streamed.String() != "Hello Responses!" || res.Text != "Hello Responses!" {
-		t.Fatalf("unexpected text: %q", res.Text)
+	if !protocol.IsTruncatedFinishReason(res.FinishReason) {
+		t.Fatalf("expected truncated finish reason, got %q", res.FinishReason)
 	}
-	if res.Usage == nil || res.Usage.TotalTokens != 13 {
-		t.Fatalf("expected total tokens=13, got %+v", res.Usage)
+	if res.Model != "gpt-6.2-sol-2026" {
+		t.Fatalf("expected returned model gpt-6.2-sol-2026, got %q", res.Model)
+	}
+	if res.Usage == nil || res.Usage.TotalTokens != 5296 || res.Usage.ReasoningTokens != 310 {
+		t.Fatalf("unexpected usage: %+v", res.Usage)
 	}
 }

@@ -70,41 +70,145 @@ var allowedEngines = map[string]bool{
 	"gsap-canvas": true,
 }
 
-// Validate checks structural integrity, scene time bounds, and supported engines.
+var knownBuiltinPrimitives = map[string]bool{
+	"splitTextReveal": true,
+	"maskReveal":      true,
+	"drawSvgPath":     true,
+	"countUp":         true,
+	"cameraPush":      true,
+	"explodeLayers":   true,
+	"lightSweep":      true,
+	"staggerCards":    true,
+	"heroParallax":    true,
+	"glowPulse":       true,
+	"barChartGrow":    true,
+	"wipeTransition":  true,
+}
+
+// DeterministicFix records a low-cost structural normalization applied to a MotionSpec (Q1-08).
+type DeterministicFix struct {
+	Field  string `json:"field"`
+	Action string `json:"action"`
+}
+
+// Validate checks structural integrity, required fields, scene time bounds,
+// duration coverage, primitive references, and supported engines (Q1-08).
 func (s *MotionSpec) Validate() error {
-	if s == nil {
-		return errors.New("motion spec is nil")
+	issues := s.ValidateDetailed(nil)
+	if len(issues) > 0 {
+		return errors.New(strings.Join(issues, "; "))
 	}
+	return nil
+}
+
+// ValidateDetailed returns all structural validation errors so planning retries
+// can receive exact, actionable diagnostics.
+func (s *MotionSpec) ValidateDetailed(knownPrimitives map[string]bool) []string {
+	if s == nil {
+		return []string{"motion spec is nil"}
+	}
+	if knownPrimitives == nil {
+		knownPrimitives = knownBuiltinPrimitives
+	}
+	var errs []string
 	if strings.TrimSpace(s.Title) == "" {
-		return errors.New("motion spec title is required")
+		errs = append(errs, "motion spec title is required")
 	}
 	if s.Canvas.Duration < 3 || s.Canvas.Duration > 360 {
-		return fmt.Errorf("invalid canvas duration: %d", s.Canvas.Duration)
+		errs = append(errs, fmt.Errorf("invalid canvas duration: %d", s.Canvas.Duration).Error())
+	}
+	if strings.TrimSpace(s.Intent.Objective) == "" {
+		errs = append(errs, "intent.objective is required")
+	}
+	if strings.TrimSpace(s.ArtDirection.Concept) == "" {
+		errs = append(errs, "artDirection.concept is required")
+	}
+	if len(s.ArtDirection.Palette) == 0 {
+		errs = append(errs, "artDirection.palette must include at least one color")
 	}
 	if len(s.Scenes) == 0 {
-		return errors.New("at least one scene is required")
+		errs = append(errs, "at least one scene is required")
+		return errs
 	}
 
 	seen := make(map[string]bool, len(s.Scenes))
+	maxEnd := 0.0
 	for i, sc := range s.Scenes {
 		if strings.TrimSpace(sc.ID) == "" {
-			return fmt.Errorf("scene %d missing id", i)
+			errs = append(errs, fmt.Sprintf("scene %d missing id", i))
+		} else if seen[sc.ID] {
+			errs = append(errs, fmt.Sprintf("duplicate scene id %q", sc.ID))
+		} else {
+			seen[sc.ID] = true
 		}
-		if seen[sc.ID] {
-			return fmt.Errorf("duplicate scene id %q", sc.ID)
-		}
-		seen[sc.ID] = true
 		if sc.Start < 0 || sc.End <= sc.Start {
-			return fmt.Errorf("scene %q has invalid time range [%.2f, %.2f]", sc.ID, sc.Start, sc.End)
+			errs = append(errs, fmt.Sprintf("scene %q has invalid time range [%.2f, %.2f]", sc.ID, sc.Start, sc.End))
 		}
 		if sc.End > float64(s.Canvas.Duration)+0.5 {
-			return fmt.Errorf("scene %q end %.2f exceeds canvas duration %d", sc.ID, sc.End, s.Canvas.Duration)
+			errs = append(errs, fmt.Sprintf("scene %q end %.2f exceeds canvas duration %d", sc.ID, sc.End, s.Canvas.Duration))
+		}
+		if strings.TrimSpace(sc.Visual) == "" {
+			errs = append(errs, fmt.Sprintf("scene %q missing visual description", sc.ID))
 		}
 		if !allowedEngines[strings.ToLower(strings.TrimSpace(sc.Engine))] {
-			return fmt.Errorf("scene %q uses unsupported engine %q", sc.ID, sc.Engine)
+			errs = append(errs, fmt.Sprintf("scene %q uses unsupported engine %q", sc.ID, sc.Engine))
+		}
+		for _, pref := range sc.Primitives {
+			if p := strings.TrimSpace(pref); p != "" && !knownPrimitives[p] {
+				errs = append(errs, fmt.Sprintf("scene %q references unknown primitive %q", sc.ID, p))
+			}
+		}
+		if sc.End > maxEnd {
+			maxEnd = sc.End
 		}
 	}
-	return nil
+	if s.Canvas.Duration >= 3 && maxEnd < float64(s.Canvas.Duration)*0.5 {
+		errs = append(errs, fmt.Sprintf("scenes only cover %.2fs of %ds total duration", maxEnd, s.Canvas.Duration))
+	}
+	return errs
+}
+
+// SanitizeReferences deterministically strips unknown primitive references and
+// clamps minor duration overflows before falling back to an LLM retry (Q1-08).
+func (s *MotionSpec) SanitizeReferences(knownPrimitives map[string]bool) []DeterministicFix {
+	if s == nil {
+		return nil
+	}
+	if knownPrimitives == nil {
+		knownPrimitives = knownBuiltinPrimitives
+	}
+	var fixes []DeterministicFix
+	for i := range s.Scenes {
+		if len(s.Scenes[i].Primitives) > 0 {
+			kept := make([]string, 0, len(s.Scenes[i].Primitives))
+			for _, pref := range s.Scenes[i].Primitives {
+				p := strings.TrimSpace(pref)
+				if p == "" {
+					continue
+				}
+				if knownPrimitives[p] {
+					kept = append(kept, p)
+				} else {
+					fixes = append(fixes, DeterministicFix{
+						Field:  fmt.Sprintf("scenes[%d].primitives", i),
+						Action: fmt.Sprintf("removed unknown primitive %q", p),
+					})
+				}
+			}
+			s.Scenes[i].Primitives = kept
+		}
+	}
+	if len(s.PrimitiveRefs) > 0 {
+		kept := make([]string, 0, len(s.PrimitiveRefs))
+		for _, pref := range s.PrimitiveRefs {
+			p := strings.TrimSpace(pref)
+			if knownPrimitives[p] {
+				kept = append(kept, p)
+			}
+		}
+		s.PrimitiveRefs = kept
+	}
+	return fixes
 }
 
 // Normalize fills safe defaults before validation.
@@ -159,7 +263,8 @@ func DimensionsForRatio(ratio string) (int, int) {
 
 var specFenceRe = regexp.MustCompile("(?s)```(?:json)?\\s*(\\{.*?\\})\\s*```")
 
-// ParseSpecJSON extracts, normalizes, and validates a MotionSpec from raw LLM output.
+// ParseSpecJSON extracts, normalizes, deterministically sanitizes known primitive
+// references, and validates a MotionSpec from raw LLM output.
 func ParseSpecJSON(raw string, fallbackDuration int, aspectRatio string) (*MotionSpec, error) {
 	s := strings.TrimSpace(raw)
 	if m := specFenceRe.FindStringSubmatch(s); len(m) > 1 {
@@ -175,6 +280,7 @@ func ParseSpecJSON(raw string, fallbackDuration int, aspectRatio string) (*Motio
 		return nil, fmt.Errorf("parse MotionSpec JSON: %w", err)
 	}
 	out.Normalize(fallbackDuration, aspectRatio)
+	out.SanitizeReferences(nil)
 	if err := out.Validate(); err != nil {
 		return nil, err
 	}

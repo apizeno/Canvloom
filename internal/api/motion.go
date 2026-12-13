@@ -50,18 +50,27 @@ func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
 	defaultMotionOrchestrator.Resources().SetApprovedKnowledge(entries)
 }
 
+type motionBudgetReq struct {
+	MaxTotalTokens       int      `json:"maxTotalTokens,omitempty"`
+	MaxCalls             int      `json:"maxCalls,omitempty"`
+	MaxWallTimeSeconds   int      `json:"maxWallTimeSeconds,omitempty"`
+	MaxCostUSD           *float64 `json:"maxCostUsd,omitempty"`
+	DisableDynamicBudget bool     `json:"disableDynamicBudget,omitempty"`
+}
+
 type motionGenerateReq struct {
-	Prompt      string `json:"prompt"`
-	StylePreset string `json:"stylePreset"`
-	AspectRatio string `json:"aspectRatio"`
-	DurationSec int    `json:"durationSec"`
-	LogoURL     string `json:"logoUrl"`
-	Language    string `json:"language"`
-	Mode        string `json:"mode"` // fast | standard | pro
-	RouteMode   string `json:"routeMode"`
-	ProviderID  string `json:"providerId"`
-	ChannelID   string `json:"channelId"`
-	Model       string `json:"model"`
+	Prompt      string           `json:"prompt"`
+	StylePreset string           `json:"stylePreset"`
+	AspectRatio string           `json:"aspectRatio"`
+	DurationSec int              `json:"durationSec"`
+	LogoURL     string           `json:"logoUrl"`
+	Language    string           `json:"language"`
+	Mode        string           `json:"mode"` // fast | standard | pro
+	RouteMode   string           `json:"routeMode"`
+	ProviderID  string           `json:"providerId"`
+	ChannelID   string           `json:"channelId"`
+	Model       string           `json:"model"`
+	Budget      *motionBudgetReq `json:"budget,omitempty"`
 }
 
 type motionRefineReq struct {
@@ -118,18 +127,31 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	}
 	ensureMotionTimeout(decision)
 
+	var budgetReq *motionagent.BudgetRequest
+	if body.Budget != nil {
+		budgetReq = &motionagent.BudgetRequest{
+			MaxTotalTokens:       body.Budget.MaxTotalTokens,
+			MaxCalls:             body.Budget.MaxCalls,
+			MaxWallTimeSeconds:   body.Budget.MaxWallTimeSeconds,
+			MaxCostUSD:           body.Budget.MaxCostUSD,
+			DisableDynamicBudget: body.Budget.DisableDynamicBudget,
+		}
+	}
+
 	start := time.Now()
 	orchOut, err := defaultMotionOrchestrator.Generate(
 		c.Request.Context(),
 		motionagent.GenerateInput{
-			Prompt:      prompt,
-			StylePreset: strings.TrimSpace(body.StylePreset),
-			AspectRatio: ratio,
-			DurationSec: dur,
-			LogoURL:     strings.TrimSpace(body.LogoURL),
-			Language:    lang,
-			Mode:        body.Mode,
-			ModelID:     decision.ProviderModelID,
+			Prompt:       prompt,
+			StylePreset:  strings.TrimSpace(body.StylePreset),
+			AspectRatio:  ratio,
+			DurationSec:  dur,
+			LogoURL:      strings.TrimSpace(body.LogoURL),
+			Language:     lang,
+			Mode:         body.Mode,
+			ModelID:      decision.ProviderModelID,
+			ProtocolType: decision.ProtocolType,
+			Budget:       budgetReq,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
@@ -156,23 +178,28 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	techReport := critic.RunTechnicalCheck(orchOut.HTML, orchOut.Spec)
 
 	c.JSON(http.StatusOK, gin.H{
-		"html":            orchOut.HTML,
-		"spec":            orchOut.Spec,
-		"skillRefs":       orchOut.SkillRefs,
-		"styleProfileId":  orchOut.StyleProfileID,
-		"knowledgeRefs":   orchOut.KnowledgeRefs,
-		"caseRefs":        orchOut.CaseRefs,
-		"primitiveRefs":   orchOut.PrimitiveRefs,
-		"technicalReport": techReport,
-		"stages":          orchOut.Stages,
-		"mode":            orchOut.Mode,
-		"durationSec":     orchOut.DurationSec,
-		"aspectRatio":     orchOut.AspectRatio,
-		"model":           decision.ProviderModelID,
-		"routeMode":       decision.RouteMode,
-		"sourceKind":      "ai",
-		"durationMs":      durationMs,
-		"finishReason":    orchOut.FinishReason,
+		"html":                  orchOut.HTML,
+		"spec":                  orchOut.Spec,
+		"skillRefs":             orchOut.SkillRefs,
+		"styleProfileId":        orchOut.StyleProfileID,
+		"knowledgeRefs":         orchOut.KnowledgeRefs,
+		"caseRefs":              orchOut.CaseRefs,
+		"primitiveRefs":         orchOut.PrimitiveRefs,
+		"technicalReport":       techReport,
+		"stages":                orchOut.Stages,
+		"mode":                  orchOut.Mode,
+		"durationSec":           orchOut.DurationSec,
+		"aspectRatio":           orchOut.AspectRatio,
+		"model":                 decision.ProviderModelID,
+		"providerReturnedModel": orchOut.ProviderReturnedModel,
+		"routeMode":             decision.RouteMode,
+		"sourceKind":            "ai",
+		"durationMs":            durationMs,
+		"finishReason":          orchOut.FinishReason,
+		"planningStatus":        orchOut.PlanningStatus,
+		"taskAnalysis":          orchOut.TaskAnalysis,
+		"budgetPlan":            orchOut.BudgetPlan,
+		"runReport":             orchOut.RunReport,
 	})
 }
 

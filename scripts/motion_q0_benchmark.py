@@ -296,8 +296,10 @@ def render(context, origin, root, directory, html, metadata, archived=False, scr
 
 def task_record(metadata):
     stages = metadata.get("stages") or []
-    return {
-        "routeModel": metadata.get("model"), "providerReturnedModel": None,
+    run_report = metadata.get("runReport")
+    rec = {
+        "routeModel": metadata.get("model"),
+        "providerReturnedModel": metadata.get("providerReturnedModel") or None,
         "mode": metadata.get("mode"), "finishReason": metadata.get("finishReason"),
         "durationMs": metadata.get("durationMs"), "stages": stages,
         "modelCallsInferredFromStages": len(stages) if stages else None,
@@ -310,6 +312,13 @@ def task_record(metadata):
         "usage": {"inputTokens": None, "outputTokens": None, "totalTokens": None,
                   "reasoningTokens": None, "estimatedCostUsd": None},
     }
+    if metadata.get("planningStatus"):
+        rec["planningStatus"] = metadata.get("planningStatus")
+    if run_report:
+        rec["runReport"] = run_report
+        if run_report.get("totalReasoningTokens") is not None:
+            rec["usage"]["reasoningTokens"] = run_report.get("totalReasoningTokens")
+    return rec
 
 
 def collect_usage(api, route_parameters, prior_ids):

@@ -159,12 +159,18 @@ func (a *ResponsesAdapter) StreamChat(
 			Type     string `json:"type"`
 			Delta    string `json:"delta"`
 			Response *struct {
-				Model  string `json:"model"`
-				Status string `json:"status"`
-				Usage  *struct {
-					InputTokens  int `json:"input_tokens"`
-					OutputTokens int `json:"output_tokens"`
-					TotalTokens  int `json:"total_tokens"`
+				Model             string `json:"model"`
+				Status            string `json:"status"`
+				IncompleteDetails *struct {
+					Reason string `json:"reason"`
+				} `json:"incomplete_details"`
+				Usage *struct {
+					InputTokens         int `json:"input_tokens"`
+					OutputTokens        int `json:"output_tokens"`
+					TotalTokens         int `json:"total_tokens"`
+					OutputTokensDetails *struct {
+						ReasoningTokens int `json:"reasoning_tokens"`
+					} `json:"output_tokens_details"`
 				} `json:"usage"`
 				Error *struct {
 					Code    string `json:"code"`
@@ -190,18 +196,30 @@ func (a *ResponsesAdapter) StreamChat(
 					}
 				}
 			}
-		case "response.completed":
+		case "response.completed", "response.incomplete":
 			if ev.Response != nil {
 				if ev.Response.Model != "" {
 					result.Model = ev.Response.Model
 				}
-				result.FinishReason = ev.Response.Status
+				if ev.Type == "response.incomplete" || strings.EqualFold(ev.Response.Status, "incomplete") {
+					if ev.Response.IncompleteDetails != nil && strings.TrimSpace(ev.Response.IncompleteDetails.Reason) != "" {
+						result.FinishReason = "incomplete:" + strings.TrimSpace(ev.Response.IncompleteDetails.Reason)
+					} else {
+						result.FinishReason = "incomplete"
+					}
+				} else {
+					result.FinishReason = ev.Response.Status
+				}
 				if ev.Response.Usage != nil {
-					result.Usage = &protocol.Usage{
+					u := &protocol.Usage{
 						PromptTokens:     ev.Response.Usage.InputTokens,
 						CompletionTokens: ev.Response.Usage.OutputTokens,
 						TotalTokens:      ev.Response.Usage.TotalTokens,
 					}
+					if ev.Response.Usage.OutputTokensDetails != nil {
+						u.ReasoningTokens = ev.Response.Usage.OutputTokensDetails.ReasoningTokens
+					}
+					result.Usage = u
 				}
 			}
 		case "response.failed":
