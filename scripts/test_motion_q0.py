@@ -34,7 +34,8 @@ def main() -> int:
     assert not re.search(r"sandbox.{0,40}allow-same-origin", exporter)
     assert "TRUSTED_MOTION_SCRIPTS" in exporter
     assert "setTimeout(finish, 120)" in runtime
-    assert "const rootSvg = document.querySelector('svg')" in runtime
+    assert "URL.createObjectURL" not in runtime, "opaque-origin capture must not use blob: URLs"
+    assert (ROOT / "scripts/test_motion_render_scenarios.py").is_file()
 
     tracked_report = read("docs/motion-quality/Q0-baseline.md")
     q0_status = re.search(r"Q0[^\n]{0,80}\b(PASS|FAIL|BLOCKED|NOT RUN|EXPERIMENTAL)\b", tracked_report, re.IGNORECASE)

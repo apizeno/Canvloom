@@ -1,17 +1,19 @@
 # Canvloom Development Status
 
-- Current branch: `codex/engineering-readiness-e0`
-- Audit baseline commit: `ba7a3cedae06a587e3e6e816a67d07e6278dc888`
+- Current branch: `antigravity/motion-q0-followup`
+- Base main commit: `6f044eed2a49caab43ae8f2ed9db27662eb1f58f`
 - Product version: `0.5.0`
-- Current initiative: Engineering and Open Source Readiness
-- Active milestone: E0-E8 engineering readiness complete, handoff to Antigravity
-- Status: PASS WITH MAINTAINER FOLLOW-UP
+- Current initiative: Motion Agent 2.5 Quality Enhancement — Q0 Closeout (Q0-A / Q0-B completed; Q0-C / Q0-D pending)
+- Active milestone: Q0-A & Q0-B verified; Q0 remains BLOCKED pending live generations and human blind review
+- Status: Q0 BLOCKED (E0-E8 merged)
 - Last verified at: 2026-12-13 America/Los_Angeles
 
 ## Baselines and protected history
 
 - `motion-m8-quality-baseline` remains at `95592a3403943779755f6af807ec2935e3f146df`.
 - PR #37 merged Q0 closeout at `ba7a3cedae06a587e3e6e816a67d07e6278dc888`.
+- PR #38 merged E0-E8 engineering readiness at `d832015c95d759699a63e72e0175331965d166be`.
+- PR #39 merged private vulnerability reporting confirmation at `6f044eed2a49caab43ae8f2ed9db27662eb1f58f`.
 - Q0 reports and source indexes remain under `docs/motion-quality/`.
 - Local MP4, keyframes, archive ZIP files and test databases remain ignored under `data/`.
 
@@ -33,9 +35,8 @@ Q0 remains `BLOCKED` in `docs/motion-quality/Q0-baseline.md`. Engineering work d
 
 - Nine independent real B01-B03 model generations are not completed.
 - Formal human blind review has zero submitted reviewer forms.
-- Hybrid SVG and HTML scenes still have different capture paths. Root SVG scenes use direct SVG serialization. Non-SVG scenes retain the foreignObject path and require additional browser coverage.
-- The report currently records a fixed Q0 status and must be updated only when real evidence changes the status.
-- Isolated iframe lifecycle cleanup and object URL cleanup need a dedicated regression review.
+- Hybrid SVG/HTML, pure HTML/CSS, Canvas 2D bitmap serialization, inline image/Logo capture, RAF disposal, and isolated sandbox init-failure/cancel cleanup have been repaired and verified in real Chromium (`scripts/test_motion_render_scenarios.py`, 11/11 scenarios PASS) and across all 8 bundled examples (`data/motion-quality/q0-a-workbench-regression/`).
+- The report currently records a fixed Q0 `BLOCKED` status and must be updated only when real live-generation and human blind-review evidence changes the status.
 - VLM audit has not been run as part of Q0 closeout.
 
 ## E0-E8 engineering status
@@ -47,17 +48,17 @@ Q0 remains `BLOCKED` in `docs/motion-quality/Q0-baseline.md`. Engineering work d
 | E2 local development standardization | PASS | `Makefile`, `.editorconfig`, `.env.example` |
 | E3 scripts and browser E2E | PASS | `scripts/e2e_smoke.py`, `requirements-dev.txt` |
 | E4 CI and quality gates | PASS | `.github/workflows/ci.yml`, PR and Issue templates |
-| E5 security and community governance | PASS WITH FOLLOW-UP | `SECURITY.md` and community policy. Private reporting channel needs maintainer confirmation |
+| E5 security and community governance | PASS | `SECURITY.md` and community policy. Private reporting channel confirmed in PR #39 |
 | E6 release and technical docs | PASS | `CHANGELOG.md`, `ROADMAP.md`, status and architecture docs |
 | E7 examples and development environment | PASS | `examples/README.md`; devcontainer deferred as P2 |
 | E8 full regression and handoff | PASS | Local regression and browser E2E completed. PR #38 remote CI passed |
 
 ## Next approved order
 
-1. Maintainer reviews and merges PR #38.
-2. Antigravity reads `docs/engineering/agent-handoff.md` and the Motion Agent quality roadmap.
-3. Antigravity completes Q0 real generation and blind review, then updates the Q0 status only with evidence.
-4. After Q0 approval or explicit maintainer parallel-work approval, begin Q1 and continue in roadmap order.
+1. Maintainer configures a text provider/model in Canvloom and authorizes the Q0-C budget for nine independent Standard generations (B01-B03 × 3).
+2. Antigravity runs Q0-C live generation and generates the Q0-D blind-review pack.
+3. Maintainer/reviewers complete human blind review in `reviewer/scores.csv`, after which Q0 status is updated strictly according to real evidence.
+4. After Q0 PR approval (or explicit maintainer authorization), begin Q1 and continue in Motion Agent 2.5 roadmap order.
 
 ## Handoff notes
 

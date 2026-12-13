@@ -72,6 +72,21 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+function createAbortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('Motion capture aborted', 'AbortError')
+  }
+  const err = new Error('Motion capture aborted')
+  err.name = 'AbortError'
+  return err
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw createAbortError()
+  }
+}
+
 /**
  * Embeds the three pinned local motion scripts before creating the null-origin
  * sandbox. A sandboxed srcdoc document has an opaque origin, so a CSP of
@@ -79,7 +94,11 @@ function escapeRegExp(value: string): string {
  * in the trusted parent and embedding their source keeps the iframe at
  * `sandbox="allow-scripts"` without widening the document's network policy.
  */
-async function prepareIsolatedHtml(html: string): Promise<string> {
+async function prepareIsolatedHtml(
+  html: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  throwIfAborted(signal)
   const origin = window.location.origin
   let out = html
     .replace(/(["'])\/api\/v1\/assets\//g, `$1${origin}/api/v1/assets/`)
@@ -87,13 +106,17 @@ async function prepareIsolatedHtml(html: string): Promise<string> {
 
   const scripts = await Promise.all(
     TRUSTED_MOTION_SCRIPTS.map(async (path) => {
-      const response = await fetch(`${origin}${path}`, { credentials: 'same-origin' })
+      const response = await fetch(`${origin}${path}`, {
+        credentials: 'same-origin',
+        signal,
+      })
       if (!response.ok) {
         throw new Error(`Unable to load trusted motion runtime ${path} (${response.status})`)
       }
       return { path, source: await response.text() }
     }),
   )
+  throwIfAborted(signal)
 
   for (const { path, source } of scripts) {
     if (/<\/script/i.test(source)) {
@@ -125,7 +148,12 @@ async function openIsolatedSandbox(
   html: string,
   width: number,
   height: number,
+  signal?: AbortSignal,
 ): Promise<IsolatedSession> {
+  throwIfAborted(signal)
+  const isolatedHtml = await prepareIsolatedHtml(html, signal)
+  throwIfAborted(signal)
+
   const iframe = document.createElement('iframe')
   // STRICT ISOLATION (M1-01): allow-scripts ONLY — NO allow-same-origin!
   iframe.setAttribute('sandbox', 'allow-scripts')
@@ -140,8 +168,11 @@ async function openIsolatedSandbox(
 
   const pending = new Map<
     string,
-    { resolve: (val: string) => void; reject: (err: Error) => void }
+    { resolve: (val: string) => void; reject: (err: Error) => void; timer: number }
   >()
+  let disposed = false
+  let loadTimer: number | null = null
+  let rejectLoad: ((err: Error) => void) | null = null
 
   const onMessage = (e: MessageEvent) => {
     if (e.source !== iframe.contentWindow) return
@@ -157,37 +188,76 @@ async function openIsolatedSandbox(
     if (!entry) return
     if (d.type === 'canvloom-ready') {
       pending.delete(reqId)
+      window.clearTimeout(entry.timer)
       entry.resolve('ready')
     } else if (d.type === 'canvloom-frame-data' && d.dataUrl) {
       pending.delete(reqId)
+      window.clearTimeout(entry.timer)
       entry.resolve(d.dataUrl)
     } else if (d.type === 'canvloom-frame-error') {
       pending.delete(reqId)
+      window.clearTimeout(entry.timer)
       entry.reject(new Error(d.error || 'Isolated frame capture failed'))
     }
   }
-  window.addEventListener('message', onMessage)
-  const isolatedHtml = await prepareIsolatedHtml(html)
 
-  const dispose = () => {
+  const dispose = (reason?: Error) => {
+    if (disposed) return
+    disposed = true
+    signal?.removeEventListener('abort', onAbort)
     window.removeEventListener('message', onMessage)
-    pending.forEach((p) => p.reject(new Error('Sandbox closed')))
+    if (loadTimer !== null) {
+      window.clearTimeout(loadTimer)
+      loadTimer = null
+    }
+    if (rejectLoad) {
+      const fn = rejectLoad
+      rejectLoad = null
+      fn(reason || new Error('Sandbox closed'))
+    }
+    try {
+      iframe.contentWindow?.postMessage({ type: 'canvloom-dispose' }, '*')
+    } catch {
+      // Ignore postMessage errors when tearing down an isolated iframe.
+    }
+    pending.forEach((p) => {
+      window.clearTimeout(p.timer)
+      p.reject(reason || new Error('Sandbox closed'))
+    })
     pending.clear()
+    iframe.onload = null
     iframe.remove()
   }
 
+  const onAbort = () => {
+    dispose(createAbortError())
+  }
+
+  window.addEventListener('message', onMessage)
+  signal?.addEventListener('abort', onAbort, { once: true })
+
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = window.setTimeout(
-        () => reject(new Error('Isolated motion iframe load timeout')),
+      rejectLoad = reject
+      loadTimer = window.setTimeout(
+        () => {
+          loadTimer = null
+          rejectLoad = null
+          reject(new Error('Isolated motion iframe load timeout'))
+        },
         12000,
       )
       iframe.onload = () => {
-        window.clearTimeout(timer)
+        if (loadTimer !== null) {
+          window.clearTimeout(loadTimer)
+          loadTimer = null
+        }
+        rejectLoad = null
         resolve()
       }
       iframe.srcdoc = isolatedHtml
     })
+    throwIfAborted(signal)
 
     // Ping the trusted runtime bridge inside the null-origin iframe
     await new Promise<string>((resolve, reject) => {
@@ -199,44 +269,34 @@ async function openIsolatedSandbox(
         },
         6000,
       )
-      pending.set(reqId, {
-        resolve: (v) => {
-          window.clearTimeout(timer)
-          resolve(v)
-        },
-        reject: (err) => {
-          window.clearTimeout(timer)
-          reject(err)
-        },
-      })
+      pending.set(reqId, { resolve, reject, timer })
       iframe.contentWindow?.postMessage(
         { type: 'canvloom-ping', requestId: reqId },
         '*',
       )
     })
   } catch (err) {
-    dispose()
+    dispose(err instanceof Error ? err : new Error(String(err)))
     throw err
   }
 
   let seq = 0
   const captureAt = (timeSec: number, quality = 0.88): Promise<string> =>
     new Promise<string>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(createAbortError())
+        return
+      }
+      if (disposed) {
+        reject(new Error('Sandbox closed'))
+        return
+      }
       const reqId = `cap-${++seq}-${Date.now()}`
       const timer = window.setTimeout(() => {
         pending.delete(reqId)
         reject(new Error(`Frame capture timed out at ${timeSec.toFixed(2)}s`))
       }, 10000)
-      pending.set(reqId, {
-        resolve: (v) => {
-          window.clearTimeout(timer)
-          resolve(v)
-        },
-        reject: (err) => {
-          window.clearTimeout(timer)
-          reject(err)
-        },
-      })
+      pending.set(reqId, { resolve, reject, timer })
       iframe.contentWindow?.postMessage(
         {
           type: 'canvloom-capture-frame',
@@ -250,7 +310,7 @@ async function openIsolatedSandbox(
       )
     })
 
-  return { captureAt, dispose }
+  return { captureAt, dispose: () => dispose() }
 }
 
 /**
@@ -264,18 +324,21 @@ export async function exportMotionVideo(opts: {
   title: string
   audioAssetId?: string
   profile?: MotionExportProfile
+  signal?: AbortSignal
   onProgress?: (pct: number, stage: 'capture' | 'encode') => void
 }): Promise<MotionExportOutcome> {
+  throwIfAborted(opts.signal)
   const profile: MotionExportProfile = opts.profile ?? '540p24'
   const { width, height } = resolveExportSize(opts.aspectRatio, profile)
   const capDuration = Math.min(opts.durationSec, 30)
   const fps = profile === '1080p30' ? 30 : capDuration <= 10 ? 24 : 15
   const totalFrames = Math.max(2, Math.round(capDuration * fps))
 
-  const session = await openIsolatedSandbox(opts.html, width, height)
+  const session = await openIsolatedSandbox(opts.html, width, height, opts.signal)
   const frames: string[] = []
   try {
     for (let i = 0; i < totalFrames; i++) {
+      throwIfAborted(opts.signal)
       const t = (i / totalFrames) * capDuration
       const dataUrl = await session.captureAt(t, 0.9)
       frames.push(dataUrl)
@@ -284,6 +347,7 @@ export async function exportMotionVideo(opts: {
   } finally {
     session.dispose()
   }
+  throwIfAborted(opts.signal)
 
   opts.onProgress?.(90, 'encode')
   const caps = await getMotionCapabilitiesApi().catch(() => ({
@@ -387,16 +451,19 @@ export async function captureMotionKeyframes(opts: {
   durationSec: number
   aspectRatio: MotionAspectRatio
   spec?: MotionSpec | null
+  signal?: AbortSignal
 }): Promise<CapturedKeyframe[]> {
+  throwIfAborted(opts.signal)
   const { width, height } = resolveExportSize(opts.aspectRatio)
   const sampleW = Math.round(width * 0.75)
   const sampleH = Math.round(height * 0.75)
   const timestamps = planAdaptiveKeyframeTimestamps(opts.durationSec, opts.spec)
 
-  const session = await openIsolatedSandbox(opts.html, sampleW, sampleH)
+  const session = await openIsolatedSandbox(opts.html, sampleW, sampleH, opts.signal)
   const frames: CapturedKeyframe[] = []
   try {
     for (const timeSec of timestamps) {
+      throwIfAborted(opts.signal)
       const dataUrl = await session.captureAt(Math.max(0, timeSec), 0.82)
       frames.push({ dataUrl, timeSec })
     }

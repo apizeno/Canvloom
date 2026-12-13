@@ -2,7 +2,7 @@
 
 ## 交接对象
 
-本文面向 Antigravity、Codex 和其他 AI 编程工具。当前交接基线是 main 提交 `ba7a3cedae06a587e3e6e816a67d07e6278dc888`，产品版本为 `0.5.0`。当前工程治理分支为 `codex/engineering-readiness-e0`。
+本文面向 Antigravity、Codex 和其他 AI 编程工具。当前已合并 `main` 基线为 `6f044eed2a49caab43ae8f2ed9db27662eb1f58f`（包含 PR #37 Q0 基线、PR #38 E0-E8 工程治理及 PR #39 安全报告通道确认），产品版本为 `0.5.0`。当前 Q0 收尾开发分支为 `antigravity/motion-q0-followup`。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
 
 ## 先读文件
 
@@ -28,19 +28,19 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - M0-M8 已合并到 main。
 - Motion Agent 2.5 Q0 的工程基础设施已合并，但 Q0 报告仍为 `BLOCKED`。
 - PR #37 的工作台抽帧故障修复已合并，主分支 CI 已通过。
-- E0-E8 工程治理已在本分支完成，PR #38 的五项 CI 检查已通过，等待维护者合并。
-- Q1-Q8 和 Style DNA 2.0 尚未在本专项实施。
+- E0-E8 工程治理（PR #38）与安全报告通道确认（PR #39）已合并到 main，主分支 CI 已通过。
+- `antigravity/motion-q0-followup` 已完成 Q0-A 与 Q0-B（修复混合 HTML+多 SVG、纯 HTML/CSS、Canvas 2D 位图、内联图片抽帧以及 RAF/iframe 生命周期清理，并补齐多场景真实 Chromium 行为测试）。
+- Q1-Q8 和 Style DNA 2.0 尚未实施。
 
 ## Q0 遗留问题
 
 - B01-B03 九次独立真实模型生成没有完成。当前仓库没有默认供应商、模型或预算授权。
 - 人工盲评没有提交评分表，不能把技术检查分数当作艺术质量结论。
-- 混合 SVG/HTML 场景使用不同截图策略。根 SVG 走直接 SVG 序列化，非 SVG 场景仍使用 foreignObject，后续需要继续验证复杂混合场景。
-- Q0 报告的验收状态是明确的 `BLOCKED` 文本，只有真实证据改变后才允许更新。
-- 需要继续检查 iframe 的事件监听、pending Promise、Blob URL 和销毁顺序，避免长时间任务产生资源泄漏。
+- Q0-A 已在 `antigravity/motion-q0-followup` 修复混合 SVG/HTML、纯 HTML/CSS、Canvas 2D 位图、内联图片抽帧以及 RAF 与 iframe 初始化/取消清理问题，并通过 11 项真实 Chromium 行为测试与 8 示例工作台 MP4 内容回归。
+- Q0 报告的验收状态保持 `BLOCKED`，只有真实生成与人工盲评证据齐备后才允许更新。
 - VLM 审片前置流程已可抽帧，但真实 VLM 审片未纳入 Q0 验收。
 
-浏览器 E2E 当前只覆盖一个代表性示例 `3d-product-explainer`。它验证真实工作台的健康接口、示例清单、6 张关键帧、960×540 24fps MP4 导出和 FFprobe 解码。它不代表八个示例或全部混合 HTML/SVG 场景均已完成 E2E 覆盖。
+浏览器 E2E（`scripts/e2e_smoke.py`）覆盖一个代表性示例 `3d-product-explainer`（验证健康接口、示例清单、6 张关键帧、960×540 24fps MP4 导出、FFprobe 解码以及 MP4 首中尾帧非空白与动态变化）。多场景渲染与生命周期回归由 `scripts/test_motion_render_scenarios.py` 独立覆盖（纯 SVG、纯 HTML/CSS、HTML+多 SVG 混合、Canvas 2D、内联图片、B02/B05 像素完整性、MP4 内容及异常/取消清理）。
 
 ## 关键源码路径
 
@@ -77,12 +77,11 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. 维护者审查并合并 PR #38。
-2. Antigravity 阅读本交接文档和 `docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md`。
-3. Antigravity 按 Q0 报告补齐供应商配置，执行 B01-B03 九次真实生成。
-4. 更新匿名盲评包，由真实评审填写评分后再决定 Q0 是否 PASS。
-5. 只有 Q0 达标或维护者明确批准带阻塞项并行时，开始 Q1。
-6. 按 Q1、Q2、Q3、Q4 顺序推进，之后根据质量证据决定 Q5-Q8。
+1. 维护者配置可用供应商/文本模型并授权 Q0-C 预算。
+2. Antigravity 执行 B01-B03 九次独立真实生成，并打包匿名盲评包。
+3. 维护者及评审人员在匿名看片包填写人工评分表，依据真实证据决定 Q0 是否 PASS。
+4. 只有 Q0 达标或维护者明确批准带阻塞项并行时，开始 Q1。
+5. 按 Q1、Q2、Q3、Q4 顺序推进，之后根据质量证据决定 Q5-Q8。
 
 ## 禁止事项
 

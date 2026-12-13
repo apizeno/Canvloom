@@ -103,6 +103,20 @@ VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片�
 - [x] Q0-08 匿名看片包和评分表已验证，正式人工评分待提交。
 - [ ] Q0 总体验收。真实生成和人工盲评仍未完成。
 
+## Q0-A / Q0-B 补充修复与行为回归（antigravity/motion-q0-followup）
+
+在接手审计中复现并修复了以下渲染与生命周期缺陷（继续保持 `sandbox="allow-scripts"`、无 `allow-same-origin`、严格 CSP 与既有 M8 创作基线不变）：
+
+1. **混合 HTML + 多 SVG 场景漏元素**：此前 `document.querySelector('svg')` 会把混合场景中的首个 `<svg>` 误当成整屏场景序列化，导致 B02（`ink-knowledge`）与 B05（`black-gold-corp`）的 HTML 文字及背景丢失。现改为 `findStandaloneRootSvg()`，仅对真正的单根 `<svg>` 直接序列化，其余场景走全文档序列化。
+2. **非根 SVG 场景 Canvas 污染与 `<canvas>` 位图丢失**：移除 opaque-origin 下会导致 `Tainted canvases` 的 `URL.createObjectURL(Blob)`，统一使用 `data:image/svg+xml;charset=utf-8,` 编码，并在克隆文档前将 `<canvas>` 2D 位图内联为 `<img>` 数据 URI。
+3. **生命周期与异常清理**：`canvloom-runtime.js` 的 `dispose()` 现会取消 RAF 循环并使 `gsap.ticker` 休眠；`motionExporter.ts` 在挂载 `iframe` 与事件监听前执行 `prepareIsolatedHtml`，并支持 `AbortSignal` 取消和全量定时器/监听器释放。
+4. **行为回归证据**：
+   - `python scripts/test_motion_render_scenarios.py`：11/11 场景通过（纯 SVG、纯 HTML/CSS、HTML+多 SVG 混合、Canvas 2D、内联图片、B02/B05 像素完整性、MP4 解码帧内容与动态变化、RAF 停止、初始化失败零泄漏、取消清理）。
+   - 8 个内置示例完整工作台回归输出至独立目录 `data/motion-quality/q0-a-workbench-regression/`：8/8 成功，0 浏览器错误，0 拦截请求，全部 MP4 通过 FFprobe 与解码首/中/尾帧非空白及动态变化校验。
+   - 历史 62 个基线产物（`data/motion-quality/q0-archive-540p24/`）SHA-256 62/62 完整保留。
+
+本轮未修改 M8 创作逻辑，未实施 Q1～Q8；因九次真实 B01～B03 生成与人工盲评仍未完成，Q0 整体状态继续保持 **BLOCKED**。
+
 ## 下一步
 
 模型配置和预算授权完成后，运行以下命令。每次使用新的输出目录，不覆盖冻结资料。
