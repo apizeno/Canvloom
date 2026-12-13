@@ -14,7 +14,7 @@
 - PR #37 merged Q0 closeout at `ba7a3cedae06a587e3e6e816a67d07e6278dc888`.
 - PR #38 merged E0-E8 engineering readiness at `d832015c95d759699a63e72e0175331965d166be`.
 - PR #39 merged private vulnerability reporting confirmation at `6f044eed2a49caab43ae8f2ed9db27662eb1f58f`.
-- Q0 reports and source indexes remain under `docs/motion-quality/`.
+- Q0 reports and frozen SHA-256 indexes remain under `docs/motion-quality/` (`Q0-artifacts.json`, `Q0-workbench-regression.json`, `Q0-live-baseline-index.json`).
 - Local MP4, keyframes, archive ZIP files and test databases remain ignored under `data/`.
 
 ## Completed and verified
@@ -54,8 +54,9 @@ Q0 is now `PASS` in `docs/motion-quality/Q0-baseline.md` (meaning the reproducib
 
 ## Next approved order
 
-1. Maintainer reviews PR #40 and decides whether to merge Q0 closeout into `main`.
-2. After maintainer authorization, begin Q1 (dynamic budget, task complexity analysis, planning reliability, removing short-HTML constraint) on a new branch, then continue in Motion Agent 2.5 roadmap order (Q1 -> Q2 -> Q3 -> Q4).
+1. Maintainer merges PR #40 into `main`.
+2. Based on updated `main`, create `antigravity/motion-q1-budget-planner` and implement Q1-01 to Q1-11 per `Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md`.
+3. After Q1 unit/integration verification and separate budget authorization, run 9 live generations under identical model/prompt/render settings and perform mixed anonymous blind review against the frozen Q0 control group (`docs/motion-quality/Q0-live-baseline-index.json`).
 
 ## Handoff notes
 

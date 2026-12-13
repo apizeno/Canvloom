@@ -53,41 +53,26 @@ python scripts/motion_q0_benchmark.py archive --allow-runtime-drift --out data/m
 
 B01 的独立真实工作台调用也通过。`captureMotionKeyframes` 返回 6 张关键帧，耗时 865ms。`exportMotionVideo` 返回本地 MP4 资产，耗时 27.678s，规格为 960×540、24fps、8 秒。
 
-## 模型配置状态
+## 模型配置状态（历史记录与本轮实测）
 
-本地测试服务检查结果如下。
-
-| 接口 | 实际结果 |
-| --- | --- |
-| `/api/v1/health` | 200，数据库正常，版本 0.5.0 |
-| `/api/v1/providers` | `providers: []` |
-| `/api/v1/models?modality=text` | `models: []` |
-| `/api/v1/motion/capabilities` | FFmpeg 与 FFprobe 可用，支持 540p24 和 1080p30 |
-
-需要在工作台完成以下配置后，才能执行九次真实生成。
-
-1. 打开顶部导航的「供应商」，新增实际可访问的 OpenAI 兼容、Anthropic、Gemini 或本地服务。填写 Base URL 和 API Key，并启用文本 Chat/Responses/Messages/GenerateContent 通道。
-2. 打开「模型路由」，注册一个 `text` 模态模型，并确认模型 ID 是供应商真实返回且支持长文本输出。只有供应商确实提供 `gpt-6.2-sol` 时才使用该 ID。当前仓库没有预置这个供应商或密钥。
-3. 在 Motion Studio 的模型选择中选择「手动」路由和上述文本模型。真实生成会固定使用 Standard、中文、16:9、现有 B01～B03 提示词和各自 8 秒时长。
-4. 需要允许九个生成任务的费用上限。每个 Standard 任务最多包含规划、实现和一次技术恢复，评测 runner 最多发起 9 个生成请求，按当前编排逻辑上游调用理论上限为 27 次。模型价格、输出 Token 和实际账单由供应商决定，仓库无法诚实推算一个美元金额。请在供应商侧设置一个可观测的美元上限，并把该上限告知我后再运行。
-
-VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片，需要另行配置支持图片输入的模型和额外预算。未配置 VLM 时，审片状态必须记录为 `not_evaluated`。
+- **历史记录（PR #37 阶段）**：PR #37 验收时本地测试服务未配置任何供应商或文本模型（`/api/v1/providers` 为 `[]`，`/api/v1/models?modality=text` 为 `[]`），当时 Q0 因而处于 `BLOCKED`。
+- **本轮 Q0-C 实测配置（2026-12-13）**：维护者在本地工作台配置可用供应商与 `gpt-6.2-sol` 文本模型路由（`openai.responses` 通道），并在供应商侧设置 `$45` 预算上限；`/api/v1/motion/capabilities` 确认 FFmpeg 与 FFprobe 可用（支持 540p24 和 1080p30）。VLM 审片不作为 Q0 前置条件，审片状态如实记录为 `not_evaluated`。
 
 ## 测试结果
 
 | 测试 | 实际结果 |
 | --- | --- |
-| `go test ./...` | 退出 0 |
-| `pnpm typecheck` | 退出 0 |
-| `pnpm build` | 退出 0。Vite 保留现有主包超过 500 kB 的提示 |
-| 工作台八示例回归 | 退出 0，8/8 成功 |
-| 工作台关键帧提取 | B01 独立验证通过，6 张。VLM 审片前置采样通过，实际 VLM 请求未执行 |
-| 工作台 MP4 导出 | B01 独立验证通过，960×540、24fps、8 秒 |
-| iframe 安全属性 | 仍为 `sandbox="allow-scripts"`，bridge origin 为 `null` |
-| 浏览器错误和拦截请求 | 工作台八示例均为 0 |
-| 原始基线归档 | 未覆盖，原始 SHA、HTML、元数据和历史媒体仍保留 |
-| 真实模型生成 B01～B03 | 0/9，阻塞于未配置供应商和文本模型 |
-| 人工盲评 | 0 份，等待评审 |
+| `go test ./...` / `go vet ./...` / `go build ./cmd/server` | 退出 0（`-race` 由 GitHub Ubuntu CI `backend` 验证通过） |
+| `pnpm typecheck` & `pnpm build` | 退出 0（保留 Vite 既有主包超过 500 kB 提示） |
+| `python scripts/test_motion_q0.py` & `test_engineering_readiness.py` | 退出 0 |
+| `python scripts/test_motion_render_scenarios.py` | 退出 0，12/12 场景全部通过（已纳入 CI `browser-e2e`） |
+| `python scripts/e2e_smoke.py` | 退出 0（含解码 MP4 首/中/尾帧非空白与动态变化校验） |
+| 工作台八示例回归 | 退出 0，8/8 成功（`data/motion-quality/q0-a-workbench-regression/`，0 浏览器错误，0 拦截请求） |
+| iframe 安全属性 | 仍为 `sandbox="allow-scripts"`，无 `allow-same-origin`，bridge origin 为 `null` |
+| 原始基线归档（62 文件） | 未覆盖，`data/motion-quality/q0-archive-540p24/` 62/62 SHA-256 一致 |
+| 真实模型生成 B01～B03（Q0-C） | **9/9 完成**（`gpt-6.2-sol` / `openai.responses`，18 次上游调用，87,673 tokens；历史 PR #37 阶段曾为 0/9；此前 `openai.chat` 首次 502 排障记录另存保留） |
+| 人工盲评（Q0-D） | **9/9 已由维护者完成并解盲**（自动技术分 100，人工可用率 0/9，综合均分 2.78 / 5.0） |
+| Q0 真实对照组冻结索引 | 已建立 [Q0-live-baseline-index.json](Q0-live-baseline-index.json)（9 样本，124 项 SHA-256） |
 
 ## Q0 任务状态
 
@@ -109,7 +94,7 @@ VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片�
 2. **非根 SVG 场景 Canvas 污染与 `<canvas>` 位图丢失**：移除 opaque-origin 下会导致 `Tainted canvases` 的 `URL.createObjectURL(Blob)`，统一使用 `data:image/svg+xml;charset=utf-8,` 编码，并在克隆文档前将 `<canvas>` 2D 位图内联为 `<img>` 数据 URI。
 3. **生命周期与异常清理**：`canvloom-runtime.js` 的 `dispose()` 现会取消 RAF 循环并使 `gsap.ticker` 休眠；`motionExporter.ts` 在挂载 `iframe` 与事件监听前执行 `prepareIsolatedHtml`，并支持 `AbortSignal` 取消和全量定时器/监听器释放。
 4. **行为回归证据**：
-   - `python scripts/test_motion_render_scenarios.py`：11/11 场景通过（纯 SVG、纯 HTML/CSS、HTML+多 SVG 混合、Canvas 2D、内联图片、B02/B05 像素完整性、MP4 解码帧内容与动态变化、RAF 停止、初始化失败零泄漏、取消清理）。
+   - `python scripts/test_motion_render_scenarios.py`：12/12 场景通过（纯 SVG、纯 HTML/CSS、HTML+多 SVG 混合、Canvas 2D、内联图片、B02/B05 像素完整性、MP4 解码帧内容与动态变化、RAF 停止、初始化失败零泄漏、前置与抽帧中途 `AbortSignal` 取消清理），已纳入 CI `browser-e2e`。
    - 8 个内置示例完整工作台回归输出至独立目录 `data/motion-quality/q0-a-workbench-regression/`：8/8 成功，0 浏览器错误，0 拦截请求，全部 MP4 通过 FFprobe 与解码首/中/尾帧非空白及动态变化校验。
    - 历史 62 个基线产物（`data/motion-quality/q0-archive-540p24/`）SHA-256 62/62 完整保留。
 
@@ -122,7 +107,9 @@ VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片�
 - **独立输出目录**：`data/motion-quality/q0-live-20261213-responses/`（含 `report.json` 及 `B01-01`～`B03-03` 全部请求、响应、HTML、MotionSpec、首帧、关键帧与 MP4）。
 - **匿名看片包**：`data/motion-quality/q0-blind-review-live-20261213/reviewer/index.html`（评分表 `reviewer/scores.csv`，解盲映射独立保存于 `coordinator-key.json`）。
 
-| 样本 | HTTP | hasSpec | 降级 | 技术分 | 生成耗时 | Input / Output / Total Tokens | 渲染与 MP4（960×540@24fps, 192 帧） | 艺术评分 |
+- **冻结对照索引**：[Q0-live-baseline-index.json](Q0-live-baseline-index.json)（覆盖全部 9 条样本源码、MotionSpec、请求/响应、首帧、关键帧、MP4、`report.json`、`scores.csv`、解盲映射与汇总，共 124 项 SHA-256，冻结为 Q1～Q8 的真实质量对照组）。
+
+| 样本 | HTTP | hasSpec | 降级 | 技术分 | 生成耗时 | Input / Output / Total Tokens | 渲染与 MP4（960×540@24fps, 192 帧） | VLM 艺术审片 |
 | --- | ---: | --- | --- | ---: | ---: | --- | --- | --- |
 | B01-01 | 200 | true | 无 | 100 | 242.1s | 4,723 / 5,594 / 10,317 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
 | B01-02 | 200 | true | 无 | 100 | 187.6s | 4,771 / 5,377 / 10,148 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
@@ -133,7 +120,7 @@ VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片�
 | B03-01 | 200 | true | 无 | 100 | 138.2s | 4,407 / 4,060 / 8,467 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
 | B03-02 | 200 | true | 无 | 100 | 202.2s | 4,416 / 5,280 / 9,696 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
 | B03-03 | 200 | true | 无 | 100 | 208.0s | 4,614 / 4,825 / 9,439 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
-| **合计** | **9/9** | **9/9** | **0** | **100** | **1805.8s** | **41,126 / 46,547 / 87,673** | **9/9 成片（总计 18 次上游模型调用）** | **待盲评** |
+| **合计** | **9/9** | **9/9** | **0** | **100** | **1805.8s** | **41,126 / 46,547 / 87,673** | **9/9 成片（总计 18 次上游模型调用）** | **人工盲评见下节** |
 
 注：`providerReturnedModel`、`reasoningTokens` 与 `estimatedCostUsd` 在当前接口返回中不可得，均如实记为 `null`。
 
@@ -170,18 +157,8 @@ VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片�
 
 ## 下一步
 
-模型配置和预算授权完成后，运行以下命令。每次使用新的输出目录，不覆盖冻结资料。
+1. 维护者合并 **PR #40** 至 `main`。
+2. 合并后，基于最新 `main` 创建独立分支 `antigravity/motion-q1-budget-planner`，严格按照 [Motion Agent 2.5 质量强化路线图](../roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md) 实施 **Q1-01～Q1-11**（任务复杂度分析、模型能力探测、动态预算 `BudgetPlanner`、取消短 HTML 导向、规划校验与有限重试、运行报告）。
+3. Q1 完成后，使用相同模型、提示词与渲染条件，在另行获得预算授权后执行九次独立真实生成，并与本轮冻结的 Q0 样本混合进行匿名对照盲评。
 
-```powershell
-python scripts/motion_q0_benchmark.py live --provider $q0Provider --channel $q0Channel --approved-budget-usd $q0ApprovedUsd --out data/motion-quality/q0-live-20261212
-```
-
-生成结束后，runner 会保存每个请求的 HTTP 结果、HTML、MotionSpec、阶段状态、Token 用量、耗时、失败原因和可取得的费用数据。随后执行：
-
-```powershell
-python scripts/motion_q0_blind_pack.py data/motion-quality/q0-live-20261212/report.json data/motion-quality/q0-blind-review-live --seed 20261212
-```
-
-人工评分应在匿名看片包的 `reviewer/index.html` 中完成，并填写 `reviewer/scores.csv`。播放顺序、完整观看要求、1～5 分锚点、时间点证据、技术缺陷和配对偏好均已写入页面。收回评分表后再解盲汇总。没有评分结果之前，Q0 不能标记为 PASS。
-
-本轮未实施 Q1 的动态预算、复杂度分析或 Agent 创作逻辑改造。
+本轮 Q0 分支未实施 Q1 的动态预算、复杂度分析或 Agent 创作逻辑改造。

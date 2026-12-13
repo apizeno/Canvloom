@@ -26,19 +26,17 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 ## 当前真实进度
 
 - M0-M8 已合并到 main。
-- Motion Agent 2.5 Q0 的工程基础设施已合并，但 Q0 报告仍为 `BLOCKED`。
-- PR #37 的工作台抽帧故障修复已合并，主分支 CI 已通过。
+- PR #37 的工作台抽帧故障修复与 Q0 工程基础设施已合并到 main（历史阶段 Q0 曾为 `BLOCKED`）。
 - E0-E8 工程治理（PR #38）与安全报告通道确认（PR #39）已合并到 main，主分支 CI 已通过。
-- `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B、Q0-C 与 Q0-D（多场景抽帧与生命周期修复并纳入 CI `browser-e2e`，B01-B03 九次独立真实模型生成完成，维护者已完成 9 条成片的人工盲评与解盲汇总，Q0 正式验收状态为 `PASS`，人工可用率 0/9、综合均分 2.78/5.0）。
+- `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B、Q0-C 与 Q0-D（12 项多场景抽帧与生命周期回归已纳入 CI `browser-e2e`，B01-B03 九次独立真实模型生成完成并建立 124 项 SHA-256 冻结对照索引 `docs/motion-quality/Q0-live-baseline-index.json`，维护者已完成 9 条成片的人工盲评与解盲汇总，Q0 正式验收状态为 `PASS`，人工可用率 0/9、综合均分 2.78/5.0）。
 - Q1-Q8 和 Style DNA 2.0 尚未实施。
 
-## Q0 遗留问题
+## Q0 验收结论与边界
 
-- B01-B03 九次独立真实模型生成已在本地完成（`gpt-6.2-sol` / `openai.responses`，9/9 成片保存于 `data/motion-quality/q0-live-20261213-responses/`，匿名看片包与解盲汇总位于 `data/motion-quality/q0-blind-review-live-20261213/`）。
+- B01-B03 九次独立真实模型生成已在本地完成（`gpt-6.2-sol` / `openai.responses`，9/9 成片保存于 `data/motion-quality/q0-live-20261213-responses/`，匿名看片包与解盲汇总位于 `data/motion-quality/q0-blind-review-live-20261213/`，冻结 SHA-256 索引位于 `docs/motion-quality/Q0-live-baseline-index.json`；此前 `openai.chat` 首次 502 排障记录保留于 `data/motion-quality/q0-live-20261213/`）。
 - 维护者已完成 9 条成片的人工盲评：技术检查 9/9 为 100 分，但人工可用率 0/9、综合均分 2.78/5.0；Q0 报告已据此更新为 `PASS`（基线建设通过，成片质量亟待 Q1-Q8 强化）。
-- Q0-A 已在 `antigravity/motion-q0-followup` 修复混合 SVG/HTML、纯 HTML/CSS、Canvas 2D 位图、内联图片抽帧以及 RAF 与 iframe 初始化/取消清理问题，并通过 11 项真实 Chromium 行为测试与 8 示例工作台 MP4 内容回归。
-- Q0 报告的验收状态保持 `BLOCKED`，只有真实生成与人工盲评证据齐备后才允许更新。
-- VLM 审片前置流程已可抽帧，但真实 VLM 审片未纳入 Q0 验收。
+- Q0-A 已在 `antigravity/motion-q0-followup` 修复混合 SVG/HTML、纯 HTML/CSS、Canvas 2D 位图、内联图片抽帧以及 RAF 与 iframe 初始化/中断取消清理问题，并通过 12 项真实 Chromium 行为测试与 8 示例工作台 MP4 内容回归。
+- VLM 审片前置流程已可抽帧，但真实 VLM 审片未纳入 Q0 验收（归入 Q2 实施）。
 
 浏览器 E2E（`scripts/e2e_smoke.py`）覆盖一个代表性示例 `3d-product-explainer`（验证健康接口、示例清单、6 张关键帧、960×540 24fps MP4 导出、FFprobe 解码以及 MP4 首中尾帧非空白与动态变化）。多场景渲染与生命周期回归由 `scripts/test_motion_render_scenarios.py` 独立覆盖（纯 SVG、纯 HTML/CSS、HTML+多 SVG 混合、Canvas 2D、内联图片、B02/B05 像素完整性、MP4 内容及异常/取消清理）。
 
@@ -77,16 +75,15 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. 维护者配置可用供应商/文本模型并授权 Q0-C 预算。
-2. Antigravity 执行 B01-B03 九次独立真实生成，并打包匿名盲评包。
-3. 维护者及评审人员在匿名看片包填写人工评分表，依据真实证据决定 Q0 是否 PASS。
-4. 只有 Q0 达标或维护者明确批准带阻塞项并行时，开始 Q1。
-5. 按 Q1、Q2、Q3、Q4 顺序推进，之后根据质量证据决定 Q5-Q8。
+1. 维护者合并 PR #40（Q0 PASS 收尾）。
+2. Antigravity 基于最新 `main` 创建独立分支 `antigravity/motion-q1-budget-planner`，实施 Q1-01～Q1-11。
+3. Q1 完成后在另行获得预算授权的前提下执行 9 次真实对照生成，并与冻结的 Q0 对照组（`docs/motion-quality/Q0-live-baseline-index.json`）混合盲评。
+4. 按 Q1、Q2、Q3、Q4 顺序推进，之后根据质量证据决定 Q5-Q8。
 
 ## 禁止事项
 
 - 不修改 `motion-m8-quality-baseline` 标签或其提交。
-- 不覆盖 `data/` 中的本地历史媒体，不把大型媒体加入 Git。
-- 不把 Q0 改成 PASS，不伪造模型用量、费用、VLM 评分或人工评审。
-- 不在 E 专项中修改 Motion Agent 创作逻辑、动态预算或 Style DNA。
+- 不覆盖 `data/` 中的本地历史媒体与 Q0 冻结对照组，不把大型媒体加入 Git。
+- 不在缺乏真实证据时更改阶段状态，不伪造模型用量、费用、VLM 评分或人工评审。
+- 不在未获授权时提前实施后续阶段或扩大工程专项范围。
 - 不把 API Key、主密钥、私有供应商地址或生产数据库写入日志、报告或提交。
