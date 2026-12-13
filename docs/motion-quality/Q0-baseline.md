@@ -99,9 +99,9 @@ VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片�
 - [x] Q0-04 区分历史 Agent 生成、缓存展示和规划回退。
 - [x] Q0-05 固定 B01～B10 评测配置。
 - [x] Q0-06 benchmark runner、归档、关键帧、导出和结果 JSON 已可执行。
-- [ ] Q0-07 B01～B03 各 3 个独立真实模型样本。当前 0/9，等待模型配置和预算授权。
-- [x] Q0-08 匿名看片包和评分表已验证，正式人工评分待提交。
-- [ ] Q0 总体验收。真实生成和人工盲评仍未完成。
+- [x] Q0-07 B01～B03 各 3 个独立真实模型样本（9/9 已完成，使用 `gpt-6.2-sol` / `openai.responses` 与 Q0-A 修复后渲染运行时；此前 `openai.chat` 通道 1 次 502 排障记录另存保留）。
+- [ ] Q0-08 匿名看片包已生成，正式人工盲评评分表待维护者观看并提交。
+- [ ] Q0 总体验收。人工盲评尚未提交，Q0 继续保持 **BLOCKED**。
 
 ## Q0-A / Q0-B 补充修复与行为回归（antigravity/motion-q0-followup）
 
@@ -115,7 +115,31 @@ VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片�
    - 8 个内置示例完整工作台回归输出至独立目录 `data/motion-quality/q0-a-workbench-regression/`：8/8 成功，0 浏览器错误，0 拦截请求，全部 MP4 通过 FFprobe 与解码首/中/尾帧非空白及动态变化校验。
    - 历史 62 个基线产物（`data/motion-quality/q0-archive-540p24/`）SHA-256 62/62 完整保留。
 
-本轮未修改 M8 创作逻辑，未实施 Q1～Q8；因九次真实 B01～B03 生成与人工盲评仍未完成，Q0 整体状态继续保持 **BLOCKED**。
+## Q0-C 九次独立真实生成记录（2026-12-13）
+
+- **创作代码**：保持 M8 原始编排逻辑、提示词、模型预算、Skills、资源检索与 MotionSpec 不变。
+- **渲染运行时**：使用 Q0-A 修复后的 `canvloom-runtime.js`（`--allow-runtime-drift`，`baselineRuntimeMatch`: `gsap.min.js=true`, `canvloom-runtime.js=false`, `canvloom-primitives.js=true`），不覆盖冻结基线。
+- **模型与参数**：路由模型 `gpt-6.2-sol`，协议通道 `openai.responses`，模式 `standard`，语言 `zh`，画幅 `16:9`，时长 `8s`，无外部素材；维护者授权供应商侧预算上限 `$45`（`authorizedCostCeilingUsd: 45.0`）。
+- **前置排障记录**：首次通过 `openai.chat` 通道执行 `B01-01` 时耗时 `5.026s` 返回 HTTP 502（0 Token），已独立保留在本地 `data/motion-quality/q0-live-20261213/` 未删除。改用 `openai.responses` 通道后，先独立执行 `B01-01` 验通全链路，再以 `--resume` 串行续跑剩余 8 条（`B01-01` 计入 9 次总数）。
+- **独立输出目录**：`data/motion-quality/q0-live-20261213-responses/`（含 `report.json` 及 `B01-01`～`B03-03` 全部请求、响应、HTML、MotionSpec、首帧、关键帧与 MP4）。
+- **匿名看片包**：`data/motion-quality/q0-blind-review-live-20261213/reviewer/index.html`（评分表 `reviewer/scores.csv`，解盲映射独立保存于 `coordinator-key.json`）。
+
+| 样本 | HTTP | hasSpec | 降级 | 技术分 | 生成耗时 | Input / Output / Total Tokens | 渲染与 MP4（960×540@24fps, 192 帧） | 艺术评分 |
+| --- | ---: | --- | --- | ---: | ---: | --- | --- | --- |
+| B01-01 | 200 | true | 无 | 100 | 242.1s | 4,723 / 5,594 / 10,317 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| B01-02 | 200 | true | 无 | 100 | 187.6s | 4,771 / 5,377 / 10,148 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| B01-03 | 200 | true | 无 | 100 | 198.7s | 4,753 / 5,803 / 10,556 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| B02-01 | 200 | true | 无 | 100 | 225.0s | 4,529 / 5,833 / 10,362 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| B02-02 | 200 | true | 无 | 100 | 204.6s | 4,417 / 4,762 / 9,179 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| B02-03 | 200 | true | 无 | 100 | 199.4s | 4,496 / 5,013 / 9,509 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| B03-01 | 200 | true | 无 | 100 | 138.2s | 4,407 / 4,060 / 8,467 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| B03-02 | 200 | true | 无 | 100 | 202.2s | 4,416 / 5,280 / 9,696 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| B03-03 | 200 | true | 无 | 100 | 208.0s | 4,614 / 4,825 / 9,439 | succeeded（6 帧，0 错，解码非空白且动态） | not_evaluated |
+| **合计** | **9/9** | **9/9** | **0** | **100** | **1805.8s** | **41,126 / 46,547 / 87,673** | **9/9 成片（总计 18 次上游模型调用）** | **待盲评** |
+
+注：`providerReturnedModel`、`reasoningTokens` 与 `estimatedCostUsd` 在当前接口返回中不可得，均如实记为 `null`。
+
+本轮未修改 M8 创作逻辑，未实施 Q1～Q8；因正式人工盲评（Q0-D）尚未提交，Q0 整体状态继续保持 **BLOCKED**。
 
 ## 下一步
 

@@ -604,7 +604,7 @@ def run_all_checks(out_dir: Path | None = None) -> list[tuple[str, bool, str]]:
                 )
                 record("init-failure-no-leak", ok_leak, f"{leak_res}")
 
-                # 8c. AbortSignal cancellation cleans up iframe & listeners
+                # 8c. AbortSignal cancellation (pre-aborted) cleans up iframe & listeners
                 cancel_res = page.evaluate(
                     """async ({html}) => {
                       const {captureMotionKeyframes} = await import('/src/features/motion/motionExporter.ts');
@@ -623,6 +623,62 @@ def run_all_checks(out_dir: Path | None = None) -> list[tuple[str, bool, str]]:
                 )
                 ok_cancel = cancel_res["errName"] == "AbortError" and cancel_res["leakedIframes"] == 0
                 record("abort-cancel-cleanup", ok_cancel, f"{cancel_res}")
+
+                # 8d. Mid-capture AbortSignal cancellation cleans up iframe & message listeners
+                mid_cancel_res = page.evaluate(
+                    """async ({html}) => {
+                      const beforeIframes = document.querySelectorAll('iframe').length;
+                      const origAdd = window.addEventListener.bind(window);
+                      const origRem = window.removeEventListener.bind(window);
+                      let added = 0, removed = 0;
+                      window.addEventListener = function(type, ...rest) {
+                        if (type === 'message') added++;
+                        return origAdd(type, ...rest);
+                      };
+                      window.removeEventListener = function(type, ...rest) {
+                        if (type === 'message') removed++;
+                        return origRem(type, ...rest);
+                      };
+                      try {
+                        const {exportMotionVideo} = await import('/src/features/motion/motionExporter.ts');
+                        const ctrl = new AbortController();
+                        let progressCalls = 0;
+                        let errName = null;
+                        try {
+                          await exportMotionVideo({
+                            html, durationSec: 2, aspectRatio: '16:9',
+                            title: 'mid-abort-test', profile: '540p24',
+                            signal: ctrl.signal,
+                            onProgress: (_pct, stage) => {
+                              progressCalls++;
+                              if (stage === 'capture' && progressCalls >= 2 && !ctrl.signal.aborted) {
+                                ctrl.abort();
+                              }
+                            },
+                          });
+                        } catch (err) {
+                          errName = err?.name || String(err);
+                        }
+                        return {
+                          errName,
+                          progressCalls,
+                          leakedIframes: document.querySelectorAll('iframe').length - beforeIframes,
+                          leakedListeners: added - removed,
+                        };
+                      } finally {
+                        window.addEventListener = origAdd;
+                        window.removeEventListener = origRem;
+                      }
+                    }""",
+                    {"html": HYBRID_HTML_MULTI_SVG},
+                )
+                ok_mid_cancel = (
+                    mid_cancel_res["errName"] == "AbortError"
+                    and mid_cancel_res["progressCalls"] >= 2
+                    and mid_cancel_res["leakedIframes"] == 0
+                    and mid_cancel_res["leakedListeners"] == 0
+                )
+                record("mid-capture-abort-cleanup", ok_mid_cancel, f"{mid_cancel_res}")
 
                 page.close()
                 browser.close()

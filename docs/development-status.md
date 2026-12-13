@@ -3,8 +3,8 @@
 - Current branch: `antigravity/motion-q0-followup`
 - Base main commit: `6f044eed2a49caab43ae8f2ed9db27662eb1f58f`
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — Q0 Closeout (Q0-A / Q0-B completed; Q0-C / Q0-D pending)
-- Active milestone: Q0-A & Q0-B verified; Q0 remains BLOCKED pending live generations and human blind review
+- Current initiative: Motion Agent 2.5 Quality Enhancement — Q0 Closeout (Q0-A / Q0-B / Q0-C completed; Q0-D human blind review pending)
+- Active milestone: Q0-A, Q0-B & Q0-C verified; Q0 remains BLOCKED pending human blind review scores
 - Status: Q0 BLOCKED (E0-E8 merged)
 - Last verified at: 2026-12-13 America/Los_Angeles
 
@@ -33,10 +33,10 @@
 
 Q0 remains `BLOCKED` in `docs/motion-quality/Q0-baseline.md`. Engineering work does not change that status.
 
-- Nine independent real B01-B03 model generations are not completed.
-- Formal human blind review has zero submitted reviewer forms.
-- Hybrid SVG/HTML, pure HTML/CSS, Canvas 2D bitmap serialization, inline image/Logo capture, RAF disposal, and isolated sandbox init-failure/cancel cleanup have been repaired and verified in real Chromium (`scripts/test_motion_render_scenarios.py`, 11/11 scenarios PASS) and across all 8 bundled examples (`data/motion-quality/q0-a-workbench-regression/`).
-- The report currently records a fixed Q0 `BLOCKED` status and must be updated only when real live-generation and human blind-review evidence changes the status.
+- Nine independent real B01-B03 model generations (Q0-C) are completed (`gpt-6.2-sol` via `openai.responses`, 9/9 movies in `data/motion-quality/q0-live-20261213-responses/`, blind pack in `data/motion-quality/q0-blind-review-live-20261213/reviewer/index.html`).
+- Formal human blind review (Q0-D) has zero submitted reviewer forms; Q0 remains `BLOCKED` until real reviewer scores are submitted and verified.
+- Hybrid SVG/HTML, pure HTML/CSS, Canvas 2D bitmap serialization, inline image/Logo capture, RAF disposal, and isolated sandbox init-failure/cancel cleanup (including mid-capture abort) have been repaired and verified in real Chromium (`scripts/test_motion_render_scenarios.py`, 12/12 scenarios PASS, wired into CI `browser-e2e`) and across all 8 bundled examples (`data/motion-quality/q0-a-workbench-regression/`).
+- The report currently records a fixed Q0 `BLOCKED` status and must be updated only when real human blind-review evidence changes the status.
 - VLM audit has not been run as part of Q0 closeout.
 
 ## E0-E8 engineering status
@@ -55,10 +55,9 @@ Q0 remains `BLOCKED` in `docs/motion-quality/Q0-baseline.md`. Engineering work d
 
 ## Next approved order
 
-1. Maintainer configures a text provider/model in Canvloom and authorizes the Q0-C budget for nine independent Standard generations (B01-B03 × 3).
-2. Antigravity runs Q0-C live generation and generates the Q0-D blind-review pack.
-3. Maintainer/reviewers complete human blind review in `reviewer/scores.csv`, after which Q0 status is updated strictly according to real evidence.
-4. After Q0 PR approval (or explicit maintainer authorization), begin Q1 and continue in Motion Agent 2.5 roadmap order.
+1. Maintainer/reviewers open `data/motion-quality/q0-blind-review-live-20261213/reviewer/index.html`, watch all 9 anonymous videos, and submit `reviewer/scores.csv` for Q0-D human blind review.
+2. Antigravity unblinds and summarizes the real scores, then updates Q0 status strictly according to evidence.
+3. After Q0 PR (#40) approval (or explicit maintainer authorization), begin Q1 and continue in Motion Agent 2.5 roadmap order.
 
 ## Handoff notes
 

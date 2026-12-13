@@ -29,13 +29,13 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - Motion Agent 2.5 Q0 的工程基础设施已合并，但 Q0 报告仍为 `BLOCKED`。
 - PR #37 的工作台抽帧故障修复已合并，主分支 CI 已通过。
 - E0-E8 工程治理（PR #38）与安全报告通道确认（PR #39）已合并到 main，主分支 CI 已通过。
-- `antigravity/motion-q0-followup` 已完成 Q0-A 与 Q0-B（修复混合 HTML+多 SVG、纯 HTML/CSS、Canvas 2D 位图、内联图片抽帧以及 RAF/iframe 生命周期清理，并补齐多场景真实 Chromium 行为测试）。
+- `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B 与 Q0-C（修复多场景抽帧与生命周期清理并纳入 CI `browser-e2e`，完成 B01-B03 九次独立真实模型生成并生成 Q0-D 匿名看片包）。
 - Q1-Q8 和 Style DNA 2.0 尚未实施。
 
 ## Q0 遗留问题
 
-- B01-B03 九次独立真实模型生成没有完成。当前仓库没有默认供应商、模型或预算授权。
-- 人工盲评没有提交评分表，不能把技术检查分数当作艺术质量结论。
+- B01-B03 九次独立真实模型生成已在本地完成（`gpt-6.2-sol` / `openai.responses`，9/9 成片保存于 `data/motion-quality/q0-live-20261213-responses/`，匿名看片包位于 `data/motion-quality/q0-blind-review-live-20261213/reviewer/index.html`）。
+- 人工盲评尚未提交评分表，不能把技术检查分数当作艺术质量结论；Q0 报告继续保持 `BLOCKED`。
 - Q0-A 已在 `antigravity/motion-q0-followup` 修复混合 SVG/HTML、纯 HTML/CSS、Canvas 2D 位图、内联图片抽帧以及 RAF 与 iframe 初始化/取消清理问题，并通过 11 项真实 Chromium 行为测试与 8 示例工作台 MP4 内容回归。
 - Q0 报告的验收状态保持 `BLOCKED`，只有真实生成与人工盲评证据齐备后才允许更新。
 - VLM 审片前置流程已可抽帧，但真实 VLM 审片未纳入 Q0 验收。
