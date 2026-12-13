@@ -12,7 +12,7 @@
 4. `docs/development-status.md`
 5. `docs/motion-quality/Q0-baseline.md`
 6. `docs/motion-quality/Q0-workbench-regression.json`
-7. `docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md`（如果仓库内尚未同步，则使用维护者提供的路线图副本）
+7. `docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md`
 8. 本文档
 
 ## 架构速览
@@ -28,7 +28,7 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - M0-M8 已合并到 main。
 - Motion Agent 2.5 Q0 的工程基础设施已合并，但 Q0 报告仍为 `BLOCKED`。
 - PR #37 的工作台抽帧故障修复已合并，主分支 CI 已通过。
-- E0 审计已完成，E1-E8 工程治理正在本分支实施。
+- E0-E8 工程治理已在本分支完成，PR #38 的五项 CI 检查已通过，等待维护者合并。
 - Q1-Q8 和 Style DNA 2.0 尚未在本专项实施。
 
 ## Q0 遗留问题
@@ -39,6 +39,8 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - Q0 报告的验收状态是明确的 `BLOCKED` 文本，只有真实证据改变后才允许更新。
 - 需要继续检查 iframe 的事件监听、pending Promise、Blob URL 和销毁顺序，避免长时间任务产生资源泄漏。
 - VLM 审片前置流程已可抽帧，但真实 VLM 审片未纳入 Q0 验收。
+
+浏览器 E2E 当前只覆盖一个代表性示例 `3d-product-explainer`。它验证真实工作台的健康接口、示例清单、6 张关键帧、960×540 24fps MP4 导出和 FFprobe 解码。它不代表八个示例或全部混合 HTML/SVG 场景均已完成 E2E 覆盖。
 
 ## 关键源码路径
 
@@ -75,11 +77,12 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. 完成 E8 工程治理全量回归和 PR。
-2. 由 Antigravity 按 Q0 报告补齐供应商配置，执行 B01-B03 九次真实生成。
-3. 更新匿名盲评包，由真实评审填写评分后再决定 Q0 是否 PASS。
-4. 只有 Q0 达标或维护者明确批准带阻塞项并行时，开始 Q1。
-5. 按 Q1、Q2、Q3、Q4 顺序推进，之后根据质量证据决定 Q5-Q8。
+1. 维护者审查并合并 PR #38。
+2. Antigravity 阅读本交接文档和 `docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md`。
+3. Antigravity 按 Q0 报告补齐供应商配置，执行 B01-B03 九次真实生成。
+4. 更新匿名盲评包，由真实评审填写评分后再决定 Q0 是否 PASS。
+5. 只有 Q0 达标或维护者明确批准带阻塞项并行时，开始 Q1。
+6. 按 Q1、Q2、Q3、Q4 顺序推进，之后根据质量证据决定 Q5-Q8。
 
 ## 禁止事项
 

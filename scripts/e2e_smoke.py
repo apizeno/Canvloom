@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import json
+import socket
 import shutil
 import subprocess
 import sys
@@ -19,20 +20,30 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 FRONTEND = ROOT / "frontend"
+LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def wait_http(url: str, timeout: float = 45.0) -> None:
+def wait_http(url: str, process: subprocess.Popen[str] | None = None, timeout: float = 45.0) -> None:
     deadline = time.monotonic() + timeout
     last_error = ""
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=2) as response:
+            with LOCAL_OPENER.open(url, timeout=2) as response:
                 if response.status < 500:
                     return
         except (OSError, urllib.error.URLError) as error:
             last_error = str(error)
+            if process is not None and process.poll() is not None:
+                output = process.stdout.read() if process.stdout else ""
+                raise RuntimeError(f"process exited while waiting for {url}: {output[-2000:]}")
         time.sleep(0.25)
     raise RuntimeError(f"timed out waiting for {url}: {last_error}")
+
+
+def assert_port_available(port: int) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        if sock.connect_ex(("127.0.0.1", port)) == 0:
+            raise RuntimeError(f"E2E port is already in use: {port}")
 
 
 def stop_process(process: subprocess.Popen[str] | None) -> None:
@@ -60,13 +71,30 @@ def main() -> int:
     if go_bin is None or pnpm_bin is None:
         raise RuntimeError("go and pnpm are required")
 
+    backend_port = 18080
+    frontend_port = 15173
+    assert_port_available(backend_port)
+    assert_port_available(frontend_port)
+
     with tempfile.TemporaryDirectory(prefix="canvloom-e2e-") as data_dir:
-        environment = os.environ.copy()
+        data_path = Path(data_dir)
+        db_path = data_path / "test.sqlite"
+        assets_path = data_path / "assets"
+        test_key = "e2e-test-master-key-do-not-use-outside-test"
+        environment = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith("CANVLOOM_")
+        }
         environment.update(
             {
-                "CANVLOOM_ADDR": "127.0.0.1:18080",
+                "CANVLOOM_ENV": "test",
+                "CANVLOOM_ADDR": f"127.0.0.1:{backend_port}",
                 "CANVLOOM_DATA_DIR": data_dir,
-                "CANVLOOM_ALLOWED_ORIGIN": "http://127.0.0.1:15173",
+                "CANVLOOM_DB_PATH": str(db_path),
+                "CANVLOOM_ASSETS_DIR": str(assets_path),
+                "CANVLOOM_MASTER_KEY": test_key,
+                "CANVLOOM_STATIC_DIR": "",
+                "CANVLOOM_ALLOWED_ORIGIN": f"http://127.0.0.1:{frontend_port}",
             }
         )
         server_binary = Path(data_dir) / ("canvloom-e2e.exe" if os.name == "nt" else "canvloom-e2e")
@@ -76,34 +104,33 @@ def main() -> int:
             env=environment,
             check=True,
         )
-        backend = subprocess.Popen(
-            [str(server_binary)],
-            cwd=ROOT,
-            env=environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
         frontend_environment = environment.copy()
         frontend_environment["npm_config_frozen_lockfile"] = "true"
-        frontend_environment["CANVLOOM_VITE_API_TARGET"] = "http://127.0.0.1:18080"
-        frontend = subprocess.Popen(
-            [pnpm_bin, "exec", "vite", "--host", "127.0.0.1", "--strictPort", "--port", "15173"],
-            cwd=FRONTEND,
-            env=frontend_environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
+        frontend_environment["CANVLOOM_VITE_API_TARGET"] = f"http://127.0.0.1:{backend_port}"
+        backend: subprocess.Popen[str] | None = None
+        frontend: subprocess.Popen[str] | None = None
+        backend_log = (data_path / "backend.log").open("w", encoding="utf-8")
+        frontend_log = (data_path / "frontend.log").open("w", encoding="utf-8")
         try:
-            wait_http("http://127.0.0.1:18080/api/v1/health")
-            wait_http("http://127.0.0.1:15173/")
+            backend = subprocess.Popen(
+                [str(server_binary)], cwd=ROOT, env=environment,
+                stdout=backend_log, stderr=subprocess.STDOUT, text=True,
+            )
+            frontend = subprocess.Popen(
+                [pnpm_bin, "exec", "vite", "--host", "127.0.0.1", "--strictPort", "--port", str(frontend_port)],
+                cwd=FRONTEND, env=frontend_environment,
+                stdout=frontend_log, stderr=subprocess.STDOUT, text=True,
+            )
+            wait_http(f"http://127.0.0.1:{backend_port}/api/v1/health", backend)
+            wait_http(f"http://127.0.0.1:{frontend_port}/", frontend)
+            if backend.poll() is not None or frontend.poll() is not None:
+                raise RuntimeError("the E2E-owned server or Vite process exited before the browser run")
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
                 page = browser.new_page(viewport={"width": 1280, "height": 720})
                 errors: list[str] = []
                 page.on("pageerror", lambda error: errors.append(error.message))
-                page.goto("http://127.0.0.1:15173/", wait_until="domcontentloaded", timeout=30_000)
+                page.goto(f"http://127.0.0.1:{frontend_port}/", wait_until="domcontentloaded", timeout=30_000)
                 page.wait_for_timeout(750)
                 health = page.evaluate(
                     """async () => {
@@ -113,6 +140,13 @@ def main() -> int:
                 )
                 if health.get("status") != "ok":
                     raise RuntimeError(f"health check failed: {health}")
+                providers = page.evaluate(
+                    """async () => (await (await fetch('/api/v1/providers')).json()).providers"""
+                )
+                if providers:
+                    raise RuntimeError("E2E server did not start with an isolated empty provider database")
+                if not db_path.exists() or not assets_path.exists():
+                    raise RuntimeError("E2E server did not use its isolated database and assets paths")
 
                 manifest = page.evaluate(
                     """async () => {
@@ -166,10 +200,10 @@ def main() -> int:
                     raise RuntimeError(f"unexpected Motion E2E result: {result}")
                 if shutil.which("ffprobe") is None:
                     raise RuntimeError("ffprobe is required to verify the exported MP4")
-                video_url = f"http://127.0.0.1:15173{result['downloadUrl']}"
+                video_url = f"http://127.0.0.1:{frontend_port}{result['downloadUrl']}"
                 with tempfile.TemporaryDirectory() as video_dir:
                     video_path = Path(video_dir) / "export.mp4"
-                    video_path.write_bytes(urllib.request.urlopen(video_url, timeout=20).read())
+                    video_path.write_bytes(LOCAL_OPENER.open(video_url, timeout=20).read())
                     if video_path.stat().st_size < 1024:
                         raise RuntimeError(f"exported MP4 response is unexpectedly small: {video_path.stat().st_size}")
                     probe = subprocess.run(
@@ -198,7 +232,9 @@ def main() -> int:
         finally:
             stop_process(frontend)
             stop_process(backend)
-    print("Canvloom browser E2E smoke: PASS")
+            backend_log.close()
+            frontend_log.close()
+    print("Canvloom browser E2E smoke: PASS (representative Motion example only)")
     return 0
 
 

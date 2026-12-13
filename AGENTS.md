@@ -23,17 +23,26 @@ Canvloom 是 MIT 许可的本地优先全模态 AI 无限画布。后端使用 G
 
 ## 开始任务前
 
-先阅读 `README.md`、`CONTRIBUTING.md`、`docs/design.md`、`docs/development-status.md`、相关路线图和验收报告。确认当前分支、提交和工作树状态。优先复用已有实现，搜索现有 API、服务、测试和脚本后再新增代码。
+先阅读 `README.md`、`CONTRIBUTING.md`、`docs/design.md`、`docs/development-status.md`、`docs/roadmap/Canvloom_Engineering_and_Open_Source_Readiness_Roadmap.md`、`docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md` 和相关验收报告。确认当前分支、提交和工作树状态。优先复用已有实现，搜索现有 API、服务、测试和脚本后再新增代码。
 
 Motion Agent 2.5 的 Q0 基线标签是 `motion-m8-quality-baseline`，它必须继续指向提交 `95592a3403943779755f6af807ec2935e3f146df`。不得覆盖历史示例、评测索引、归档或标签。
 
-## 范围边界
+## 长期开发规范
 
-- E 工程治理专项与 Motion Agent 2.5 Q0～Q8、Style DNA 2.0 分开管理。
-- 当前专项不得修改 Motion Agent 的核心创作逻辑、模型预算、Skills 路由、质量评分策略或 MotionSpec 协议。
-- 不提前实施 Q1～Q8 或 M9，不以工程文件数量作为完成标准。
+- E 工程治理、Motion Agent 2.5 Q0～Q8 和 Style DNA 2.0 保持独立的报告与提交边界。
 - 修改已有安全、渲染、数据库或协议代码前，先添加针对真实行为的测试并说明兼容性影响。
-- 未经维护者明确授权，不执行付费模型调用、不发布版本、不创建 Release、不重写历史、不强推分支。
+- 真实模型调用、版本发布、Release、历史重写和强推都需要维护者明确授权。
+- 不以文件数量作为工程成熟度或质量完成标准。
+
+## 本次 E 专项的临时边界
+
+以下限制只适用于 `codex/engineering-readiness-e0` 及其 PR #38。专项合并后不约束 Antigravity 按批准路线图推进 Motion Agent。
+
+- 本分支不得修改 Motion Agent 核心创作逻辑、模型预算、Skills 路由、质量评分策略或 MotionSpec 协议。
+- 本分支不得实施 Q1～Q8 或 M9。
+- 本分支不执行付费模型调用，不发布版本，不创建 Release，不重写历史，不强推分支。
+
+后续接手者应先完成 Q0 遗留验收，再按批准顺序进入 Q1～Q8。工程规范、安全边界、测试真实性和基线保护属于长期规则。
 
 ## 常用命令
 

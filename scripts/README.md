@@ -10,7 +10,7 @@
 
 ## Browser E2E
 
-`e2e_smoke.py` starts an isolated Go server and Vite development server, opens the real workbench in Chromium, checks the health endpoint and default Motion example, then uses the product `motionExporter.ts` path for keyframes and MP4 export. It uses no provider and no paid model. Install `requirements-dev.txt` and Chromium first.
+`e2e_smoke.py` starts an isolated Go server and Vite development server, opens the real workbench in Chromium, checks the health endpoint and one representative Motion example (`3d-product-explainer`), then uses the product `motionExporter.ts` path for keyframes and MP4 export. It uses no provider and no paid model. It does not cover all eight examples or every mixed HTML/SVG scene. Install `requirements-dev.txt` and Chromium first.
 
 ```powershell
 python -m pip install -r requirements-dev.txt

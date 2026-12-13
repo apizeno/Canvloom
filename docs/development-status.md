@@ -4,7 +4,7 @@
 - Audit baseline commit: `ba7a3cedae06a587e3e6e816a67d07e6278dc888`
 - Product version: `0.5.0`
 - Current initiative: Engineering and Open Source Readiness
-- Active milestone: E8 engineering readiness regression and handoff
+- Active milestone: E0-E8 engineering readiness complete, handoff to Antigravity
 - Status: PASS WITH MAINTAINER FOLLOW-UP
 - Last verified at: 2026-12-13 America/Los_Angeles
 
@@ -50,14 +50,14 @@ Q0 remains `BLOCKED` in `docs/motion-quality/Q0-baseline.md`. Engineering work d
 | E5 security and community governance | PASS WITH FOLLOW-UP | `SECURITY.md` and community policy. Private reporting channel needs maintainer confirmation |
 | E6 release and technical docs | PASS | `CHANGELOG.md`, `ROADMAP.md`, status and architecture docs |
 | E7 examples and development environment | PASS | `examples/README.md`; devcontainer deferred as P2 |
-| E8 full regression and handoff | PASS | Local regression and browser E2E completed. Remote CI is required for final PR acceptance |
+| E8 full regression and handoff | PASS | Local regression and browser E2E completed. PR #38 remote CI passed |
 
 ## Next approved order
 
-1. Finish and verify E1-E7 governance files and browser E2E.
-2. Run E8 full regression and update the engineering readiness report.
-3. Submit the engineering governance PR without changing Q0 status or Motion Agent logic.
-4. Antigravity takes over Q0 real generation and blind review, then Q1-Q8 in roadmap order after maintainer confirmation.
+1. Maintainer reviews and merges PR #38.
+2. Antigravity reads `docs/engineering/agent-handoff.md` and the Motion Agent quality roadmap.
+3. Antigravity completes Q0 real generation and blind review, then updates the Q0 status only with evidence.
+4. After Q0 approval or explicit maintainer parallel-work approval, begin Q1 and continue in roadmap order.
 
 ## Handoff notes
 

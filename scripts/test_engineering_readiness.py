@@ -17,6 +17,8 @@ REQUIRED_FILES = (
     "docs/engineering/agent-handoff.md",
     "docs/engineering/architecture-overview.md",
     "docs/engineering/engineering-readiness-report.md",
+    "docs/roadmap/Canvloom_Engineering_and_Open_Source_Readiness_Roadmap.md",
+    "docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md",
     "scripts/README.md", "scripts/e2e_smoke.py",
     "scripts/test_engineering_readiness.py",
     ".github/pull_request_template.md", ".github/ISSUE_TEMPLATE/bug_report.md",
@@ -34,7 +36,8 @@ def main() -> int:
 
     status = text("docs/development-status.md")
     handoff = text("docs/engineering/agent-handoff.md")
-    assert "Q0 remains `BLOCKED`" in status
+    q0_status = re.search(r"Q0[\s\S]{0,180}\b(PASS|FAIL|BLOCKED|NOT RUN|EXPERIMENTAL)\b", status, re.IGNORECASE)
+    assert q0_status, "development status must declare an explicit Q0 state"
     assert "B01-B03 九次独立真实模型生成" in handoff
     assert "motion-m8-quality-baseline" in handoff
 
