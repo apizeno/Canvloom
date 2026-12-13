@@ -1,0 +1,175 @@
+{
+  "schemaVersion": "1.0",
+  "suite": "canvloom-motion-agent-2.5-q0",
+  "baselineCommit": "95592a3403943779755f6af807ec2935e3f146df",
+  "model": "gpt-6.2-sol",
+  "providerReturnedModel": null,
+  "mode": "standard",
+  "aspectRatio": "16:9",
+  "language": "zh",
+  "temperature": null,
+  "reasoning": null,
+  "providerSeed": null,
+  "usageCostCeilingUsd": null,
+  "exportProfile": "540p24",
+  "tasks": [
+    {
+      "initialSamples": 3,
+      "acceptance": [
+        "空间与拆解顺序",
+        "结构与材质",
+        "机械运动与原理准确性"
+      ],
+      "durationSec": 8,
+      "id": "B01",
+      "prompt": "用 3D 分层爆炸动画讲清智能硬件内部光学镜头、核心芯片与电池架构原理",
+      "promptSource": "frontend/src/features/motion/motionPresets.ts#3d-product-explainer.promptZh",
+      "exampleId": "3d-product-explainer",
+      "stylePreset": "3d-product-explainer",
+      "originalGenerationPrompt": null,
+      "assets": []
+    },
+    {
+      "initialSamples": 3,
+      "acceptance": [
+        "信息表达",
+        "视觉叙事",
+        "留白与艺术语言"
+      ],
+      "durationSec": 8,
+      "id": "B02",
+      "prompt": "用极简纸墨风格做一段高质感知识科普开场，强调节奏感与大字排印",
+      "promptSource": "frontend/src/features/motion/motionPresets.ts#ink-knowledge.promptZh",
+      "exampleId": "ink-knowledge",
+      "stylePreset": "ink-knowledge",
+      "originalGenerationPrompt": null,
+      "assets": []
+    },
+    {
+      "initialSamples": 3,
+      "acceptance": [
+        "构图与排版",
+        "视觉隐喻",
+        "节奏"
+      ],
+      "durationSec": 8,
+      "id": "B03",
+      "prompt": "把品牌故事画成极简几何叙事动画，用色块变形与大字标题讲清理念",
+      "promptSource": "frontend/src/features/motion/motionPresets.ts#minimal-brand.promptZh",
+      "exampleId": "minimal-brand",
+      "stylePreset": "minimal-brand",
+      "originalGenerationPrompt": null,
+      "assets": []
+    },
+    {
+      "initialSamples": 0,
+      "acceptance": [
+        "主体焦点",
+        "层次",
+        "视觉变化"
+      ],
+      "durationSec": 8,
+      "id": "B04",
+      "prompt": "把我的 App 核心卖点做成一组极简高级的动态卡片产品秀，带指标标注和弹性进场",
+      "promptSource": "frontend/src/features/motion/motionPresets.ts#card-product-show.promptZh",
+      "exampleId": "card-product-show",
+      "stylePreset": "card-product-show",
+      "originalGenerationPrompt": null,
+      "assets": []
+    },
+    {
+      "initialSamples": 0,
+      "acceptance": [
+        "视觉气质与光影",
+        "文字节奏",
+        "连贯性"
+      ],
+      "durationSec": 8,
+      "id": "B05",
+      "prompt": "为品牌打造一段黑金电影感宣传片，展示年度增长数据与核心愿景",
+      "promptSource": "frontend/src/features/motion/motionPresets.ts#black-gold-corp.promptZh",
+      "exampleId": "black-gold-corp",
+      "stylePreset": "black-gold-corp",
+      "originalGenerationPrompt": null,
+      "assets": []
+    },
+    {
+      "initialSamples": 0,
+      "acceptance": [
+        "品牌形态与识别",
+        "动作设计",
+        "收尾"
+      ],
+      "durationSec": 5,
+      "id": "B06",
+      "prompt": "用我上传的 Logo 做一段极简电影感片头，斜向扫光掠过边缘，标志从暗处浮现",
+      "promptSource": "frontend/src/features/motion/motionPresets.ts#logo-sweep-intro.promptZh",
+      "exampleId": "logo-sweep-intro",
+      "stylePreset": "logo-sweep-intro",
+      "originalGenerationPrompt": null,
+      "assets": []
+    },
+    {
+      "initialSamples": 0,
+      "acceptance": [
+        "像素一致性",
+        "动作与叙事",
+        "边缘清晰"
+      ],
+      "durationSec": 8,
+      "id": "B07",
+      "prompt": "做一条像素风科普短片，用游戏面板与对话字幕介绍有趣知识点",
+      "promptSource": "frontend/src/features/motion/motionPresets.ts#pixel-explainer.promptZh",
+      "exampleId": "pixel-explainer",
+      "stylePreset": "pixel-explainer",
+      "originalGenerationPrompt": null,
+      "assets": []
+    },
+    {
+      "initialSamples": 0,
+      "acceptance": [
+        "操作逻辑",
+        "信息路径",
+        "可读性"
+      ],
+      "durationSec": 8,
+      "id": "B08",
+      "prompt": "把产品工作流做成一段丝滑的 App 界面交互演示，包含鼠标点击与成功反馈",
+      "promptSource": "frontend/src/features/motion/motionPresets.ts#app-feature-demo.promptZh",
+      "exampleId": "app-feature-demo",
+      "stylePreset": "app-feature-demo",
+      "originalGenerationPrompt": null,
+      "assets": []
+    },
+    {
+      "initialSamples": 0,
+      "acceptance": [
+        "内容准确",
+        "地图可读",
+        "检索泛化"
+      ],
+      "assets": [],
+      "id": "B09",
+      "prompt": "做一段 8 秒的地图科普，沿郑和第一次下西洋的航线，展示刘家港出发、经过占城和抵达古里三个节点。用简洁地图和清晰地名，让观众看懂航行方向。",
+      "durationSec": 8,
+      "exampleId": null,
+      "stylePreset": "",
+      "promptSource": "Q0 新编保留题"
+    },
+    {
+      "initialSamples": 0,
+      "acceptance": [
+        "运动语言",
+        "节奏",
+        "创意多样性"
+      ],
+      "assets": [],
+      "id": "B10",
+      "prompt": "做一段 8 秒的抽象节奏视觉，用点、线与圆形表现三拍子的强弱弱。让图形从稀疏逐渐聚合，最后在一次短暂静默感中定格。用画面表达节奏，不添加音频。",
+      "durationSec": 8,
+      "exampleId": null,
+      "stylePreset": "",
+      "promptSource": "Q0 新编保留题"
+    }
+  ]
+}

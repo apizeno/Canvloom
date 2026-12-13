@@ -1,0 +1,1880 @@
+{
+  "schemaVersion": "1.0",
+  "commit": "95592a3403943779755f6af807ec2935e3f146df",
+  "track": "archive",
+  "startedAtUtc": "2026-12-12T11:02:06.596039+00:00",
+  "samples": [
+    {
+      "id": "B04",
+      "exampleId": "card-product-show",
+      "provenance": {
+        "display": "bundled_cache",
+        "recordedGeneration": "agent",
+        "originalPrompt": null,
+        "generation": "ai"
+      },
+      "generation": {
+        "routeModel": "gpt-6.2-sol",
+        "providerReturnedModel": null,
+        "mode": "standard",
+        "finishReason": "stop",
+        "durationMs": 112940,
+        "stages": [
+          {
+            "stage": "planning",
+            "durationMs": 63205,
+            "skillRefs": [
+              "art-direction",
+              "motion-director"
+            ],
+            "status": "succeeded"
+          },
+          {
+            "stage": "implementing",
+            "durationMs": 49735,
+            "skillRefs": [
+              "motion-design",
+              "motion-engineering"
+            ],
+            "status": "succeeded"
+          }
+        ],
+        "modelCallsInferredFromStages": 2,
+        "degradedStages": [],
+        "hasSpec": true,
+        "resources": {
+          "styleProfileId": "card-product-show",
+          "skillRefs": [
+            "art-direction",
+            "motion-director",
+            "motion-design",
+            "motion-engineering"
+          ],
+          "knowledgeRefs": [
+            "kb-camera-and-space",
+            "kb-visual-design",
+            "kb-motion-principles"
+          ],
+          "caseRefs": [
+            "case-card-product-showcase",
+            "case-app-interactive-walkthrough"
+          ],
+          "primitiveRefs": [
+            "staggerCards",
+            "heroParallax",
+            "splitTextReveal",
+            "maskReveal",
+            "countUp",
+            "cameraPush"
+          ]
+        },
+        "technical": {
+          "passed": true,
+          "score": 100,
+          "checks": [
+            {
+              "id": "html-structure",
+              "passed": true,
+              "blocking": true,
+              "detail": "Valid HTML5 document envelope"
+            },
+            {
+              "id": "script-balance",
+              "passed": true,
+              "blocking": true,
+              "detail": "Balanced <script> tags (4)"
+            },
+            {
+              "id": "gsap-timeline",
+              "passed": true,
+              "blocking": true,
+              "detail": "GSAP timeline & Canvloom runtime hook present"
+            },
+            {
+              "id": "sandbox-isolation",
+              "passed": true,
+              "blocking": true,
+              "detail": "No external CDN scripts or runtime network calls"
+            },
+            {
+              "id": "deterministic-clock",
+              "passed": true,
+              "blocking": false,
+              "detail": "No setInterval/setTimeout wall-clock timers"
+            },
+            {
+              "id": "seeded-rng",
+              "passed": true,
+              "blocking": false,
+              "detail": "No unseeded Math.random() calls"
+            },
+            {
+              "id": "spec-contract",
+              "passed": true,
+              "blocking": false,
+              "detail": "MotionSpec v1.0 valid"
+            }
+          ]
+        },
+        "artistic": {
+          "status": "not_evaluated",
+          "score": null,
+          "durationMs": null
+        },
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "reasoningTokens": null,
+          "estimatedCostUsd": null
+        }
+      },
+      "render": {
+        "status": "succeeded",
+        "runtime": [
+          {
+            "durationSec": 8,
+            "origin": "null",
+            "sandbox": "allow-scripts",
+            "hasBridge": true
+          }
+        ],
+        "capturedFrames": 192,
+        "captureMs": 3225,
+        "encodeMs": 764,
+        "keyframes": [
+          {
+            "path": "B04/keyframe-01.jpg",
+            "bytes": 35786,
+            "sha256": "cc952f65dcb39e18f791269d5d785e3ba31c5106671530bb8f1cdd021678c8ba",
+            "timeSec": 0.8333333333333334,
+            "nominalTimeSec": 0.85
+          },
+          {
+            "path": "B04/keyframe-02.jpg",
+            "bytes": 35827,
+            "sha256": "e2b9621a690784a1bb5bde066ac27f0a5026846ec74010677a70e58ee0fe1f28",
+            "timeSec": 1.5416666666666667,
+            "nominalTimeSec": 1.55
+          },
+          {
+            "path": "B04/keyframe-03.jpg",
+            "bytes": 43888,
+            "sha256": "61a4f46411e20a6b9ef01ee8741ae406b6cc2b46ba0315091559abbe5cd61cf1",
+            "timeSec": 3.5416666666666665,
+            "nominalTimeSec": 3.55
+          },
+          {
+            "path": "B04/keyframe-04.jpg",
+            "bytes": 49617,
+            "sha256": "c4dc029764b93349331a5f888ac356bb5683bbbd57ab7108bcb33997268f4080",
+            "timeSec": 4.833333333333333,
+            "nominalTimeSec": 4.85
+          },
+          {
+            "path": "B04/keyframe-05.jpg",
+            "bytes": 51490,
+            "sha256": "729811eda146c4224742f035ba7d5b3b474b4f677f75e47316a132844cfb8701",
+            "timeSec": 7.0,
+            "nominalTimeSec": 7
+          },
+          {
+            "path": "B04/keyframe-06.jpg",
+            "bytes": 51490,
+            "sha256": "729811eda146c4224742f035ba7d5b3b474b4f677f75e47316a132844cfb8701",
+            "timeSec": 7.666666666666667,
+            "nominalTimeSec": 7.65
+          }
+        ],
+        "firstFrame": {
+          "path": "B04/first-frame.jpg",
+          "bytes": 11440,
+          "sha256": "4a41fb734a184c4a6d5dbe06f17a4e5ae13c466f8f7feaabb9d075350a2b1a45",
+          "timeSec": 0
+        },
+        "video": {
+          "path": "B04/video.mp4",
+          "bytes": 236133,
+          "sha256": "a6ce69b792b46ffe97cfa3750d06668f2be7de1f920d725f028456cfa5a9bc84",
+          "probe": {
+            "streams": [
+              {
+                "codec_name": "h264",
+                "codec_type": "video",
+                "width": 960,
+                "height": 540,
+                "r_frame_rate": "24/1",
+                "nb_read_frames": "192",
+                "side_data_list": [
+                  {}
+                ]
+              }
+            ],
+            "format": {
+              "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+              "duration": "8.000000"
+            }
+          }
+        },
+        "exportResponse": {
+          "httpStatus": 201,
+          "dims": "960x540",
+          "verified": "true"
+        },
+        "blockedRequests": [],
+        "browserErrors": []
+      }
+    },
+    {
+      "id": "B02",
+      "exampleId": "ink-knowledge",
+      "provenance": {
+        "display": "bundled_cache",
+        "recordedGeneration": "agent",
+        "originalPrompt": null,
+        "generation": "ai"
+      },
+      "generation": {
+        "routeModel": "gpt-6.2-sol",
+        "providerReturnedModel": null,
+        "mode": "standard",
+        "finishReason": "stop",
+        "durationMs": 113122,
+        "stages": [
+          {
+            "stage": "planning",
+            "durationMs": 59026,
+            "skillRefs": [
+              "art-direction",
+              "motion-director"
+            ],
+            "status": "succeeded"
+          },
+          {
+            "stage": "implementing",
+            "durationMs": 54095,
+            "skillRefs": [
+              "motion-design",
+              "motion-engineering"
+            ],
+            "status": "succeeded"
+          }
+        ],
+        "modelCallsInferredFromStages": 2,
+        "degradedStages": [],
+        "hasSpec": true,
+        "resources": {
+          "styleProfileId": "ink-knowledge",
+          "skillRefs": [
+            "art-direction",
+            "motion-director",
+            "motion-design",
+            "motion-engineering"
+          ],
+          "knowledgeRefs": [
+            "kb-visual-design",
+            "kb-visual-storytelling",
+            "kb-technical-implementation"
+          ],
+          "caseRefs": [
+            "case-editorial-kinetic-type",
+            "case-pixel-retro-explainer"
+          ],
+          "primitiveRefs": [
+            "wipeTransition",
+            "splitTextReveal",
+            "maskReveal",
+            "drawSvgPath",
+            "staggerCards",
+            "barChartGrow"
+          ]
+        },
+        "technical": {
+          "passed": true,
+          "score": 100,
+          "checks": [
+            {
+              "id": "html-structure",
+              "passed": true,
+              "blocking": true,
+              "detail": "Valid HTML5 document envelope"
+            },
+            {
+              "id": "script-balance",
+              "passed": true,
+              "blocking": true,
+              "detail": "Balanced <script> tags (4)"
+            },
+            {
+              "id": "gsap-timeline",
+              "passed": true,
+              "blocking": true,
+              "detail": "GSAP timeline & Canvloom runtime hook present"
+            },
+            {
+              "id": "sandbox-isolation",
+              "passed": true,
+              "blocking": true,
+              "detail": "No external CDN scripts or runtime network calls"
+            },
+            {
+              "id": "deterministic-clock",
+              "passed": true,
+              "blocking": false,
+              "detail": "No setInterval/setTimeout wall-clock timers"
+            },
+            {
+              "id": "seeded-rng",
+              "passed": true,
+              "blocking": false,
+              "detail": "No unseeded Math.random() calls"
+            },
+            {
+              "id": "spec-contract",
+              "passed": true,
+              "blocking": false,
+              "detail": "MotionSpec v1.0 valid"
+            }
+          ]
+        },
+        "artistic": {
+          "status": "not_evaluated",
+          "score": null,
+          "durationMs": null
+        },
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "reasoningTokens": null,
+          "estimatedCostUsd": null
+        }
+      },
+      "render": {
+        "status": "succeeded",
+        "runtime": [
+          {
+            "durationSec": 8,
+            "origin": "null",
+            "sandbox": "allow-scripts",
+            "hasBridge": true
+          }
+        ],
+        "capturedFrames": 192,
+        "captureMs": 6405,
+        "encodeMs": 1258,
+        "keyframes": [
+          {
+            "path": "B02/keyframe-01.jpg",
+            "bytes": 72439,
+            "sha256": "2ce76eb06af20e0773459afc599667b0c8e3975c97f2764a82b45c389b219aa2",
+            "timeSec": 0.75,
+            "nominalTimeSec": 0.75
+          },
+          {
+            "path": "B02/keyframe-02.jpg",
+            "bytes": 72468,
+            "sha256": "178b22158d5cd446dd44b284bf26677cb310edf7f105cb83301b50c3e026a05a",
+            "timeSec": 1.3333333333333333,
+            "nominalTimeSec": 1.35
+          },
+          {
+            "path": "B02/keyframe-03.jpg",
+            "bytes": 77281,
+            "sha256": "2e061648fde299de6f2adb732ccb58578b9a331474eecaea29f1389e10302078",
+            "timeSec": 2.4166666666666665,
+            "nominalTimeSec": 2.4
+          },
+          {
+            "path": "B02/keyframe-04.jpg",
+            "bytes": 81535,
+            "sha256": "12bf04fa871b3bdb774ebf46f2b7e338d5e39dcb9759d880027e1bb09ddfd7d7",
+            "timeSec": 5.041666666666667,
+            "nominalTimeSec": 5.05
+          },
+          {
+            "path": "B02/keyframe-05.jpg",
+            "bytes": 81469,
+            "sha256": "1fb086e9c2eba3b1ce324a258a55d6940cc9ef99993fff192544f9ec642e34a7",
+            "timeSec": 6.666666666666667,
+            "nominalTimeSec": 6.65
+          },
+          {
+            "path": "B02/keyframe-06.jpg",
+            "bytes": 83693,
+            "sha256": "69fd9c96d2fa0508f645569e4904f49e209abf4cd5b6bda92f0d3c41bcaf221d",
+            "timeSec": 7.416666666666667,
+            "nominalTimeSec": 7.4
+          }
+        ],
+        "firstFrame": {
+          "path": "B02/first-frame.jpg",
+          "bytes": 63135,
+          "sha256": "c216c9c6a75886196a59a505c5dbc07f5f797b1fff5dccb9f54bf26ac0621002",
+          "timeSec": 0
+        },
+        "video": {
+          "path": "B02/video.mp4",
+          "bytes": 180805,
+          "sha256": "4b8d336aab160d6eb27f015cf15c8b2ec5877436e7a194eeea2ad1a63525eec7",
+          "probe": {
+            "streams": [
+              {
+                "codec_name": "h264",
+                "codec_type": "video",
+                "width": 960,
+                "height": 540,
+                "r_frame_rate": "24/1",
+                "nb_read_frames": "192",
+                "side_data_list": [
+                  {}
+                ]
+              }
+            ],
+            "format": {
+              "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+              "duration": "8.000000"
+            }
+          }
+        },
+        "exportResponse": {
+          "httpStatus": 201,
+          "dims": "960x540",
+          "verified": "true"
+        },
+        "blockedRequests": [],
+        "browserErrors": []
+      }
+    },
+    {
+      "id": "B05",
+      "exampleId": "black-gold-corp",
+      "provenance": {
+        "display": "bundled_cache",
+        "recordedGeneration": "agent",
+        "originalPrompt": null,
+        "generation": "ai"
+      },
+      "generation": {
+        "routeModel": "gpt-6.2-sol",
+        "providerReturnedModel": null,
+        "mode": "standard",
+        "finishReason": "stop",
+        "durationMs": 126394,
+        "stages": [
+          {
+            "stage": "planning",
+            "durationMs": 62682,
+            "skillRefs": [
+              "art-direction",
+              "motion-director"
+            ],
+            "status": "succeeded"
+          },
+          {
+            "stage": "implementing",
+            "durationMs": 63711,
+            "skillRefs": [
+              "motion-design",
+              "motion-engineering"
+            ],
+            "status": "succeeded"
+          }
+        ],
+        "modelCallsInferredFromStages": 2,
+        "degradedStages": [],
+        "hasSpec": true,
+        "resources": {
+          "styleProfileId": "black-gold-corp",
+          "skillRefs": [
+            "art-direction",
+            "motion-director",
+            "motion-design",
+            "motion-engineering"
+          ],
+          "knowledgeRefs": [
+            "kb-visual-storytelling",
+            "kb-visual-design",
+            "kb-motion-principles"
+          ],
+          "caseRefs": [
+            "case-obsidian-gold-keynote",
+            "case-logo-specular-ident"
+          ],
+          "primitiveRefs": [
+            "cameraPush",
+            "lightSweep",
+            "splitTextReveal",
+            "drawSvgPath",
+            "countUp",
+            "glowPulse"
+          ]
+        },
+        "technical": {
+          "passed": true,
+          "score": 100,
+          "checks": [
+            {
+              "id": "html-structure",
+              "passed": true,
+              "blocking": true,
+              "detail": "Valid HTML5 document envelope"
+            },
+            {
+              "id": "script-balance",
+              "passed": true,
+              "blocking": true,
+              "detail": "Balanced <script> tags (4)"
+            },
+            {
+              "id": "gsap-timeline",
+              "passed": true,
+              "blocking": true,
+              "detail": "GSAP timeline & Canvloom runtime hook present"
+            },
+            {
+              "id": "sandbox-isolation",
+              "passed": true,
+              "blocking": true,
+              "detail": "No external CDN scripts or runtime network calls"
+            },
+            {
+              "id": "deterministic-clock",
+              "passed": true,
+              "blocking": false,
+              "detail": "No setInterval/setTimeout wall-clock timers"
+            },
+            {
+              "id": "seeded-rng",
+              "passed": true,
+              "blocking": false,
+              "detail": "No unseeded Math.random() calls"
+            },
+            {
+              "id": "spec-contract",
+              "passed": true,
+              "blocking": false,
+              "detail": "MotionSpec v1.0 valid"
+            }
+          ]
+        },
+        "artistic": {
+          "status": "not_evaluated",
+          "score": null,
+          "durationMs": null
+        },
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "reasoningTokens": null,
+          "estimatedCostUsd": null
+        }
+      },
+      "render": {
+        "status": "succeeded",
+        "runtime": [
+          {
+            "durationSec": 8,
+            "origin": "null",
+            "sandbox": "allow-scripts",
+            "hasBridge": true
+          }
+        ],
+        "capturedFrames": 192,
+        "captureMs": 6390,
+        "encodeMs": 679,
+        "keyframes": [
+          {
+            "path": "B05/keyframe-01.jpg",
+            "bytes": 23917,
+            "sha256": "63db749f76051899c4654bf87221dbae2d0de17c158dbcfa3d71fc504a424674",
+            "timeSec": 0.9166666666666666,
+            "nominalTimeSec": 0.9
+          },
+          {
+            "path": "B05/keyframe-02.jpg",
+            "bytes": 23964,
+            "sha256": "da3ac9616cf906ca19fb659abea9e42c1b5e7a03b83318f1b77828cbcebe98a4",
+            "timeSec": 1.6666666666666667,
+            "nominalTimeSec": 1.65
+          },
+          {
+            "path": "B05/keyframe-03.jpg",
+            "bytes": 30473,
+            "sha256": "5989711268b07e683f2e98b863ce257faac038c6c1f14a6e0e7c59503d9a400c",
+            "timeSec": 3.1666666666666665,
+            "nominalTimeSec": 3.15
+          },
+          {
+            "path": "B05/keyframe-04.jpg",
+            "bytes": 31095,
+            "sha256": "4878bb302a1485f9c02d17da050e9d557885ce996ffa8ff7e2194011204b3f87",
+            "timeSec": 5.666666666666667,
+            "nominalTimeSec": 5.65
+          },
+          {
+            "path": "B05/keyframe-05.jpg",
+            "bytes": 31288,
+            "sha256": "fe870423800e98eda902e111092d4260744f930ab4116a62fd7c34578858ae70",
+            "timeSec": 6.666666666666667,
+            "nominalTimeSec": 6.65
+          },
+          {
+            "path": "B05/keyframe-06.jpg",
+            "bytes": 32105,
+            "sha256": "cdd055362fb82df77cf0e0e589f82d764fc7dc8a07b40da1db3d32cf9efb7e79",
+            "timeSec": 7.416666666666667,
+            "nominalTimeSec": 7.4
+          }
+        ],
+        "firstFrame": {
+          "path": "B05/first-frame.jpg",
+          "bytes": 19758,
+          "sha256": "8f2c95a13eea0fc4b530f3181cae3fbac55aa4d595712f5fa2f22da35ab1cc82",
+          "timeSec": 0
+        },
+        "video": {
+          "path": "B05/video.mp4",
+          "bytes": 166191,
+          "sha256": "085788e601490c773a1c07927d5a03945864668e594c07a835d11c81e1ba82b1",
+          "probe": {
+            "streams": [
+              {
+                "codec_name": "h264",
+                "codec_type": "video",
+                "width": 960,
+                "height": 540,
+                "r_frame_rate": "24/1",
+                "nb_read_frames": "192",
+                "side_data_list": [
+                  {}
+                ]
+              }
+            ],
+            "format": {
+              "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+              "duration": "8.000000"
+            }
+          }
+        },
+        "exportResponse": {
+          "httpStatus": 201,
+          "dims": "960x540",
+          "verified": "true"
+        },
+        "blockedRequests": [],
+        "browserErrors": []
+      }
+    },
+    {
+      "id": "B01",
+      "exampleId": "3d-product-explainer",
+      "provenance": {
+        "display": "bundled_cache",
+        "recordedGeneration": "agent",
+        "originalPrompt": null,
+        "generation": "ai"
+      },
+      "generation": {
+        "routeModel": "gpt-6.2-sol",
+        "providerReturnedModel": null,
+        "mode": "standard",
+        "finishReason": "stop",
+        "durationMs": 129329,
+        "stages": [
+          {
+            "stage": "planning",
+            "durationMs": 61368,
+            "skillRefs": [
+              "art-direction",
+              "motion-director"
+            ],
+            "status": "succeeded"
+          },
+          {
+            "stage": "implementing",
+            "durationMs": 67957,
+            "skillRefs": [
+              "motion-design",
+              "motion-engineering"
+            ],
+            "status": "succeeded"
+          }
+        ],
+        "modelCallsInferredFromStages": 2,
+        "degradedStages": [],
+        "hasSpec": true,
+        "resources": {
+          "styleProfileId": "3d-product-explainer",
+          "skillRefs": [
+            "art-direction",
+            "motion-director",
+            "motion-design",
+            "motion-engineering"
+          ],
+          "knowledgeRefs": [
+            "kb-camera-and-space",
+            "kb-visual-storytelling",
+            "kb-technical-implementation"
+          ],
+          "caseRefs": [
+            "case-industrial-exploded-hardware",
+            "case-card-product-showcase"
+          ],
+          "primitiveRefs": [
+            "explodeLayers",
+            "splitTextReveal",
+            "staggerCards",
+            "heroParallax",
+            "drawSvgPath",
+            "countUp"
+          ]
+        },
+        "technical": {
+          "passed": true,
+          "score": 100,
+          "checks": [
+            {
+              "id": "html-structure",
+              "passed": true,
+              "blocking": true,
+              "detail": "Valid HTML5 document envelope"
+            },
+            {
+              "id": "script-balance",
+              "passed": true,
+              "blocking": true,
+              "detail": "Balanced <script> tags (4)"
+            },
+            {
+              "id": "gsap-timeline",
+              "passed": true,
+              "blocking": true,
+              "detail": "GSAP timeline & Canvloom runtime hook present"
+            },
+            {
+              "id": "sandbox-isolation",
+              "passed": true,
+              "blocking": true,
+              "detail": "No external CDN scripts or runtime network calls"
+            },
+            {
+              "id": "deterministic-clock",
+              "passed": true,
+              "blocking": false,
+              "detail": "No setInterval/setTimeout wall-clock timers"
+            },
+            {
+              "id": "seeded-rng",
+              "passed": true,
+              "blocking": false,
+              "detail": "No unseeded Math.random() calls"
+            },
+            {
+              "id": "spec-contract",
+              "passed": true,
+              "blocking": false,
+              "detail": "MotionSpec v1.0 valid"
+            }
+          ]
+        },
+        "artistic": {
+          "status": "not_evaluated",
+          "score": null,
+          "durationMs": null
+        },
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "reasoningTokens": null,
+          "estimatedCostUsd": null
+        }
+      },
+      "render": {
+        "status": "succeeded",
+        "runtime": [
+          {
+            "durationSec": 8,
+            "origin": "null",
+            "sandbox": "allow-scripts",
+            "hasBridge": true
+          }
+        ],
+        "capturedFrames": 192,
+        "captureMs": 6388,
+        "encodeMs": 974,
+        "keyframes": [
+          {
+            "path": "B01/keyframe-01.jpg",
+            "bytes": 41004,
+            "sha256": "72ad38e328e176f363012e99251948e71329d043536eaa3d81f7147ce25dc8e6",
+            "timeSec": 0.7916666666666666,
+            "nominalTimeSec": 0.8
+          },
+          {
+            "path": "B01/keyframe-02.jpg",
+            "bytes": 40325,
+            "sha256": "31359e2f56dece406b1f09ea384e167693354a2745cd7d2847ec08a323ee489a",
+            "timeSec": 1.4583333333333333,
+            "nominalTimeSec": 1.45
+          },
+          {
+            "path": "B01/keyframe-03.jpg",
+            "bytes": 58406,
+            "sha256": "68d67068e02836c13234c680d352976a65f3b3a1ddd499241ccab20cbc2bd28b",
+            "timeSec": 4.041666666666667,
+            "nominalTimeSec": 4.05
+          },
+          {
+            "path": "B01/keyframe-04.jpg",
+            "bytes": 63424,
+            "sha256": "3aff70447bc82b9598ec980318bd5155f83673c459795df72d790d1a318bbfc0",
+            "timeSec": 5.333333333333333,
+            "nominalTimeSec": 5.35
+          },
+          {
+            "path": "B01/keyframe-05.jpg",
+            "bytes": 48508,
+            "sha256": "71b6e0b49cabe143d471a3b81d480f1d73c9cd093ca5e76aa1b53f2f9bb1946b",
+            "timeSec": 7.25,
+            "nominalTimeSec": 7.25
+          },
+          {
+            "path": "B01/keyframe-06.jpg",
+            "bytes": 48508,
+            "sha256": "71b6e0b49cabe143d471a3b81d480f1d73c9cd093ca5e76aa1b53f2f9bb1946b",
+            "timeSec": 7.666666666666667,
+            "nominalTimeSec": 7.65
+          }
+        ],
+        "firstFrame": {
+          "path": "B01/first-frame.jpg",
+          "bytes": 31670,
+          "sha256": "f39f0ec82a75eb717788228bf5b6d31dcdc3afa449e46d0a7a352b2ed4565438",
+          "timeSec": 0
+        },
+        "video": {
+          "path": "B01/video.mp4",
+          "bytes": 274192,
+          "sha256": "55233b0567f654f603d757869416b5ef89ac4148dc014ee3b3ded3edaf18f159",
+          "probe": {
+            "streams": [
+              {
+                "codec_name": "h264",
+                "codec_type": "video",
+                "width": 960,
+                "height": 540,
+                "r_frame_rate": "24/1",
+                "nb_read_frames": "192",
+                "side_data_list": [
+                  {}
+                ]
+              }
+            ],
+            "format": {
+              "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+              "duration": "8.000000"
+            }
+          }
+        },
+        "exportResponse": {
+          "httpStatus": 201,
+          "dims": "960x540",
+          "verified": "true"
+        },
+        "blockedRequests": [],
+        "browserErrors": []
+      }
+    },
+    {
+      "id": "B06",
+      "exampleId": "logo-sweep-intro",
+      "provenance": {
+        "display": "bundled_cache",
+        "recordedGeneration": "agent",
+        "originalPrompt": null,
+        "generation": "ai"
+      },
+      "generation": {
+        "routeModel": "gpt-6.2-sol",
+        "providerReturnedModel": null,
+        "mode": "standard",
+        "finishReason": "stop",
+        "durationMs": 82978,
+        "stages": [
+          {
+            "stage": "planning",
+            "durationMs": 25702,
+            "skillRefs": [
+              "art-direction",
+              "motion-director"
+            ],
+            "status": "succeeded"
+          },
+          {
+            "stage": "implementing",
+            "durationMs": 57274,
+            "skillRefs": [
+              "motion-design",
+              "motion-engineering"
+            ],
+            "status": "succeeded"
+          }
+        ],
+        "modelCallsInferredFromStages": 2,
+        "degradedStages": [],
+        "hasSpec": true,
+        "resources": {
+          "styleProfileId": "logo-sweep-intro",
+          "skillRefs": [
+            "art-direction",
+            "motion-director",
+            "motion-design",
+            "motion-engineering"
+          ],
+          "knowledgeRefs": [
+            "kb-motion-principles",
+            "kb-visual-storytelling",
+            "kb-visual-design"
+          ],
+          "caseRefs": [
+            "case-logo-specular-ident",
+            "case-obsidian-gold-keynote"
+          ],
+          "primitiveRefs": [
+            "lightSweep",
+            "cameraPush",
+            "drawSvgPath",
+            "glowPulse",
+            "splitTextReveal",
+            "countUp"
+          ]
+        },
+        "technical": {
+          "passed": true,
+          "score": 100,
+          "checks": [
+            {
+              "id": "html-structure",
+              "passed": true,
+              "blocking": true,
+              "detail": "Valid HTML5 document envelope"
+            },
+            {
+              "id": "script-balance",
+              "passed": true,
+              "blocking": true,
+              "detail": "Balanced <script> tags (4)"
+            },
+            {
+              "id": "gsap-timeline",
+              "passed": true,
+              "blocking": true,
+              "detail": "GSAP timeline & Canvloom runtime hook present"
+            },
+            {
+              "id": "sandbox-isolation",
+              "passed": true,
+              "blocking": true,
+              "detail": "No external CDN scripts or runtime network calls"
+            },
+            {
+              "id": "deterministic-clock",
+              "passed": true,
+              "blocking": false,
+              "detail": "No setInterval/setTimeout wall-clock timers"
+            },
+            {
+              "id": "seeded-rng",
+              "passed": true,
+              "blocking": false,
+              "detail": "No unseeded Math.random() calls"
+            },
+            {
+              "id": "spec-contract",
+              "passed": true,
+              "blocking": false,
+              "detail": "MotionSpec v1.0 valid"
+            }
+          ]
+        },
+        "artistic": {
+          "status": "not_evaluated",
+          "score": null,
+          "durationMs": null
+        },
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "reasoningTokens": null,
+          "estimatedCostUsd": null
+        }
+      },
+      "render": {
+        "status": "succeeded",
+        "runtime": [
+          {
+            "durationSec": 5,
+            "origin": "null",
+            "sandbox": "allow-scripts",
+            "hasBridge": true
+          }
+        ],
+        "capturedFrames": 120,
+        "captureMs": 3982,
+        "encodeMs": 414,
+        "keyframes": [
+          {
+            "path": "B06/keyframe-01.jpg",
+            "bytes": 7486,
+            "sha256": "8d1fac65299b7efda16eeda32efc3c5371270fbfe72c4b21e8fc8314f3053cb5",
+            "timeSec": 0.5416666666666666,
+            "nominalTimeSec": 0.55
+          },
+          {
+            "path": "B06/keyframe-02.jpg",
+            "bytes": 7643,
+            "sha256": "8227e89350d9ac46e734e3211dcc38fe9eacaa4742ed2315801b38a28a720c0f",
+            "timeSec": 0.9583333333333334,
+            "nominalTimeSec": 0.95
+          },
+          {
+            "path": "B06/keyframe-03.jpg",
+            "bytes": 11422,
+            "sha256": "871eb02ffa134b95fa60c7042f9601e4c20bd4397b0746969da25bda51453882",
+            "timeSec": 2.3333333333333335,
+            "nominalTimeSec": 2.35
+          },
+          {
+            "path": "B06/keyframe-04.jpg",
+            "bytes": 11290,
+            "sha256": "c63f35dec164c2e75f752b04e274d181dd02c6bf946a1243850f7b2f02d7d65d",
+            "timeSec": 3.4583333333333335,
+            "nominalTimeSec": 3.45
+          },
+          {
+            "path": "B06/keyframe-05.jpg",
+            "bytes": 10658,
+            "sha256": "2a76a34fb9e3bc291380d62d4e5114b0b84207e2c58a7cab3f5f9329f2a451e6",
+            "timeSec": 4.291666666666667,
+            "nominalTimeSec": 4.3
+          },
+          {
+            "path": "B06/keyframe-06.jpg",
+            "bytes": 10646,
+            "sha256": "2e8d26f0c6818a8baa5a57a049b5a791e541a1f92636d870bdb5f0a7ea24e512",
+            "timeSec": 4.666666666666667,
+            "nominalTimeSec": 4.65
+          }
+        ],
+        "firstFrame": {
+          "path": "B06/first-frame.jpg",
+          "bytes": 7332,
+          "sha256": "0cfc8b7c295cae6a41bb06d57f0ede10fab673a72c53d01ceb99898496a92c79",
+          "timeSec": 0
+        },
+        "video": {
+          "path": "B06/video.mp4",
+          "bytes": 72978,
+          "sha256": "b4145ac3565c421db57b869ea229052c7c805e27a8ea58fef71613efcd7c326b",
+          "probe": {
+            "streams": [
+              {
+                "codec_name": "h264",
+                "codec_type": "video",
+                "width": 960,
+                "height": 540,
+                "r_frame_rate": "24/1",
+                "nb_read_frames": "120",
+                "side_data_list": [
+                  {}
+                ]
+              }
+            ],
+            "format": {
+              "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+              "duration": "5.000000"
+            }
+          }
+        },
+        "exportResponse": {
+          "httpStatus": 201,
+          "dims": "960x540",
+          "verified": "true"
+        },
+        "blockedRequests": [],
+        "browserErrors": []
+      }
+    },
+    {
+      "id": "B03",
+      "exampleId": "minimal-brand",
+      "provenance": {
+        "display": "bundled_cache",
+        "recordedGeneration": "agent",
+        "originalPrompt": null,
+        "generation": "ai"
+      },
+      "generation": {
+        "routeModel": "gpt-6.2-sol",
+        "providerReturnedModel": null,
+        "mode": "standard",
+        "finishReason": "stop",
+        "durationMs": 89566,
+        "stages": [
+          {
+            "stage": "planning",
+            "durationMs": 47530,
+            "skillRefs": [
+              "art-direction",
+              "motion-director"
+            ],
+            "status": "succeeded"
+          },
+          {
+            "stage": "implementing",
+            "durationMs": 42035,
+            "skillRefs": [
+              "motion-design",
+              "motion-engineering"
+            ],
+            "status": "succeeded"
+          }
+        ],
+        "modelCallsInferredFromStages": 2,
+        "degradedStages": [],
+        "hasSpec": true,
+        "resources": {
+          "styleProfileId": "minimal-brand",
+          "skillRefs": [
+            "art-direction",
+            "motion-director",
+            "motion-design",
+            "motion-engineering"
+          ],
+          "knowledgeRefs": [
+            "kb-visual-design",
+            "kb-visual-storytelling",
+            "kb-technical-implementation"
+          ],
+          "caseRefs": [
+            "case-swiss-minimal-narrative",
+            "case-editorial-kinetic-type"
+          ],
+          "primitiveRefs": [
+            "splitTextReveal",
+            "maskReveal",
+            "wipeTransition",
+            "drawSvgPath",
+            "cameraPush",
+            "lightSweep"
+          ]
+        },
+        "technical": {
+          "passed": true,
+          "score": 100,
+          "checks": [
+            {
+              "id": "html-structure",
+              "passed": true,
+              "blocking": true,
+              "detail": "Valid HTML5 document envelope"
+            },
+            {
+              "id": "script-balance",
+              "passed": true,
+              "blocking": true,
+              "detail": "Balanced <script> tags (4)"
+            },
+            {
+              "id": "gsap-timeline",
+              "passed": true,
+              "blocking": true,
+              "detail": "GSAP timeline & Canvloom runtime hook present"
+            },
+            {
+              "id": "sandbox-isolation",
+              "passed": true,
+              "blocking": true,
+              "detail": "No external CDN scripts or runtime network calls"
+            },
+            {
+              "id": "deterministic-clock",
+              "passed": true,
+              "blocking": false,
+              "detail": "No setInterval/setTimeout wall-clock timers"
+            },
+            {
+              "id": "seeded-rng",
+              "passed": true,
+              "blocking": false,
+              "detail": "No unseeded Math.random() calls"
+            },
+            {
+              "id": "spec-contract",
+              "passed": true,
+              "blocking": false,
+              "detail": "MotionSpec v1.0 valid"
+            }
+          ]
+        },
+        "artistic": {
+          "status": "not_evaluated",
+          "score": null,
+          "durationMs": null
+        },
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "reasoningTokens": null,
+          "estimatedCostUsd": null
+        }
+      },
+      "render": {
+        "status": "succeeded",
+        "runtime": [
+          {
+            "durationSec": 8,
+            "origin": "null",
+            "sandbox": "allow-scripts",
+            "hasBridge": true
+          }
+        ],
+        "capturedFrames": 192,
+        "captureMs": 6382,
+        "encodeMs": 568,
+        "keyframes": [
+          {
+            "path": "B03/keyframe-01.jpg",
+            "bytes": 17653,
+            "sha256": "37d5770edc36de354561aa35cf47511fb4c59ee2d15c25b38320e391f1429b34",
+            "timeSec": 0.8333333333333334,
+            "nominalTimeSec": 0.85
+          },
+          {
+            "path": "B03/keyframe-02.jpg",
+            "bytes": 17742,
+            "sha256": "e8b36243e1e323980f27b72af9ae7cad6ea401fba4f201f252cbbb4339ceb5f4",
+            "timeSec": 1.5416666666666667,
+            "nominalTimeSec": 1.55
+          },
+          {
+            "path": "B03/keyframe-03.jpg",
+            "bytes": 20645,
+            "sha256": "8fa8de637b133ead9ac28a66d161ce547d2bd281cab5117c106ce4f1c7c5ce1d",
+            "timeSec": 2.7083333333333335,
+            "nominalTimeSec": 2.7
+          },
+          {
+            "path": "B03/keyframe-04.jpg",
+            "bytes": 22490,
+            "sha256": "bd6499dd0684187875c9260a11744b83ce004c14e1299aafc43e347180ce2ae9",
+            "timeSec": 5.25,
+            "nominalTimeSec": 5.25
+          },
+          {
+            "path": "B03/keyframe-05.jpg",
+            "bytes": 22490,
+            "sha256": "bd6499dd0684187875c9260a11744b83ce004c14e1299aafc43e347180ce2ae9",
+            "timeSec": 6.666666666666667,
+            "nominalTimeSec": 6.65
+          },
+          {
+            "path": "B03/keyframe-06.jpg",
+            "bytes": 27339,
+            "sha256": "9c2b795feb8f54669e49db548a29a72ddfcf9588915983f81825285b2d0d56a0",
+            "timeSec": 7.416666666666667,
+            "nominalTimeSec": 7.4
+          }
+        ],
+        "firstFrame": {
+          "path": "B03/first-frame.jpg",
+          "bytes": 5804,
+          "sha256": "c2ef6a69973d3459e1135ab6b39a3232559719c47a5b852b46345bf9045eeed8",
+          "timeSec": 0
+        },
+        "video": {
+          "path": "B03/video.mp4",
+          "bytes": 84912,
+          "sha256": "3f7acebaa7fe1ae89910a7a59a283ac52cf9ee6189c09445b973e63298631ff6",
+          "probe": {
+            "streams": [
+              {
+                "codec_name": "h264",
+                "codec_type": "video",
+                "width": 960,
+                "height": 540,
+                "r_frame_rate": "24/1",
+                "nb_read_frames": "192",
+                "side_data_list": [
+                  {}
+                ]
+              }
+            ],
+            "format": {
+              "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+              "duration": "8.000000"
+            }
+          }
+        },
+        "exportResponse": {
+          "httpStatus": 201,
+          "dims": "960x540",
+          "verified": "true"
+        },
+        "blockedRequests": [],
+        "browserErrors": []
+      }
+    },
+    {
+      "id": "B07",
+      "exampleId": "pixel-explainer",
+      "provenance": {
+        "display": "bundled_cache",
+        "recordedGeneration": "agent",
+        "originalPrompt": null,
+        "generation": "ai"
+      },
+      "generation": {
+        "routeModel": "gpt-6.2-sol",
+        "providerReturnedModel": null,
+        "mode": "standard",
+        "finishReason": "stop",
+        "durationMs": 89562,
+        "stages": [
+          {
+            "stage": "planning",
+            "durationMs": 40486,
+            "skillRefs": [
+              "art-direction",
+              "motion-director"
+            ],
+            "status": "fallback"
+          },
+          {
+            "stage": "implementing",
+            "durationMs": 49076,
+            "skillRefs": [
+              "motion-design",
+              "motion-engineering"
+            ],
+            "status": "succeeded"
+          }
+        ],
+        "modelCallsInferredFromStages": 2,
+        "degradedStages": [
+          "planning"
+        ],
+        "hasSpec": false,
+        "resources": {
+          "styleProfileId": "pixel-explainer",
+          "skillRefs": [
+            "art-direction",
+            "motion-director",
+            "motion-design",
+            "motion-engineering"
+          ],
+          "knowledgeRefs": [
+            "kb-visual-storytelling",
+            "kb-quality-and-performance",
+            "kb-visual-design"
+          ],
+          "caseRefs": [
+            "case-pixel-retro-explainer",
+            "case-science-diagram-flow"
+          ],
+          "primitiveRefs": [
+            "staggerCards",
+            "barChartGrow",
+            "splitTextReveal",
+            "drawSvgPath",
+            "glowPulse",
+            "wipeTransition"
+          ]
+        },
+        "technical": {
+          "passed": true,
+          "score": 100,
+          "checks": [
+            {
+              "id": "html-structure",
+              "passed": true,
+              "blocking": true,
+              "detail": "Valid HTML5 document envelope"
+            },
+            {
+              "id": "script-balance",
+              "passed": true,
+              "blocking": true,
+              "detail": "Balanced <script> tags (4)"
+            },
+            {
+              "id": "gsap-timeline",
+              "passed": true,
+              "blocking": true,
+              "detail": "GSAP timeline & Canvloom runtime hook present"
+            },
+            {
+              "id": "sandbox-isolation",
+              "passed": true,
+              "blocking": true,
+              "detail": "No external CDN scripts or runtime network calls"
+            },
+            {
+              "id": "deterministic-clock",
+              "passed": true,
+              "blocking": false,
+              "detail": "No setInterval/setTimeout wall-clock timers"
+            },
+            {
+              "id": "seeded-rng",
+              "passed": true,
+              "blocking": false,
+              "detail": "No unseeded Math.random() calls"
+            }
+          ]
+        },
+        "artistic": {
+          "status": "not_evaluated",
+          "score": null,
+          "durationMs": null
+        },
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "reasoningTokens": null,
+          "estimatedCostUsd": null
+        }
+      },
+      "render": {
+        "status": "succeeded",
+        "runtime": [
+          {
+            "durationSec": 8,
+            "origin": "null",
+            "sandbox": "allow-scripts",
+            "hasBridge": true
+          }
+        ],
+        "capturedFrames": 192,
+        "captureMs": 3226,
+        "encodeMs": 1035,
+        "keyframes": [
+          {
+            "path": "B07/keyframe-01.jpg",
+            "bytes": 69820,
+            "sha256": "a3bf35beb3091fed748eb404a881db0bfb8b73f139ea5843cdbf134ff797c948",
+            "timeSec": 1.2083333333333333,
+            "nominalTimeSec": 1.2
+          },
+          {
+            "path": "B07/keyframe-02.jpg",
+            "bytes": 69827,
+            "sha256": "dc6b4881c455778c5f05952fe49e9833fd7182ef6368b725fe19eb4d5fa64503",
+            "timeSec": 3.2083333333333335,
+            "nominalTimeSec": 3.2
+          },
+          {
+            "path": "B07/keyframe-03.jpg",
+            "bytes": 66792,
+            "sha256": "96a75e2a1f9783bf348a3d599e4af82ceb87be0fc1c263b38926ea2a267ab873",
+            "timeSec": 5.208333333333333,
+            "nominalTimeSec": 5.2
+          },
+          {
+            "path": "B07/keyframe-04.jpg",
+            "bytes": 66763,
+            "sha256": "81b9828343704fef2efd8e9112d915e90e77dce3a1a44ed8d3b6b291545bf348",
+            "timeSec": 7.208333333333333,
+            "nominalTimeSec": 7.2
+          }
+        ],
+        "firstFrame": {
+          "path": "B07/first-frame.jpg",
+          "bytes": 46293,
+          "sha256": "9119f4471c826a28f3953768c7c8ffe83b3331f02c5cffd626f9b3c1c312280e",
+          "timeSec": 0
+        },
+        "video": {
+          "path": "B07/video.mp4",
+          "bytes": 158612,
+          "sha256": "a07fc101c35682458c4edb9bbb4ea3a6c2f445d96eb42ab4c17d3cadb851bab0",
+          "probe": {
+            "streams": [
+              {
+                "codec_name": "h264",
+                "codec_type": "video",
+                "width": 960,
+                "height": 540,
+                "r_frame_rate": "24/1",
+                "nb_read_frames": "192",
+                "side_data_list": [
+                  {}
+                ]
+              }
+            ],
+            "format": {
+              "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+              "duration": "8.000000"
+            }
+          }
+        },
+        "exportResponse": {
+          "httpStatus": 201,
+          "dims": "960x540",
+          "verified": "true"
+        },
+        "blockedRequests": [],
+        "browserErrors": []
+      }
+    },
+    {
+      "id": "B08",
+      "exampleId": "app-feature-demo",
+      "provenance": {
+        "display": "bundled_cache",
+        "recordedGeneration": "agent",
+        "originalPrompt": null,
+        "generation": "ai"
+      },
+      "generation": {
+        "routeModel": "gpt-6.2-sol",
+        "providerReturnedModel": null,
+        "mode": "standard",
+        "finishReason": "stop",
+        "durationMs": 131950,
+        "stages": [
+          {
+            "stage": "planning",
+            "durationMs": 69255,
+            "skillRefs": [
+              "art-direction",
+              "motion-director"
+            ],
+            "status": "succeeded"
+          },
+          {
+            "stage": "implementing",
+            "durationMs": 62693,
+            "skillRefs": [
+              "motion-design",
+              "motion-engineering"
+            ],
+            "status": "succeeded"
+          }
+        ],
+        "modelCallsInferredFromStages": 2,
+        "degradedStages": [],
+        "hasSpec": true,
+        "resources": {
+          "styleProfileId": "app-feature-demo",
+          "skillRefs": [
+            "art-direction",
+            "motion-director",
+            "motion-design",
+            "motion-engineering"
+          ],
+          "knowledgeRefs": [
+            "kb-visual-storytelling",
+            "kb-camera-and-space",
+            "kb-visual-design"
+          ],
+          "caseRefs": [
+            "case-app-interactive-walkthrough",
+            "case-card-product-showcase"
+          ],
+          "primitiveRefs": [
+            "staggerCards",
+            "splitTextReveal",
+            "maskReveal",
+            "countUp",
+            "cameraPush",
+            "heroParallax"
+          ]
+        },
+        "technical": {
+          "passed": true,
+          "score": 100,
+          "checks": [
+            {
+              "id": "html-structure",
+              "passed": true,
+              "blocking": true,
+              "detail": "Valid HTML5 document envelope"
+            },
+            {
+              "id": "script-balance",
+              "passed": true,
+              "blocking": true,
+              "detail": "Balanced <script> tags (4)"
+            },
+            {
+              "id": "gsap-timeline",
+              "passed": true,
+              "blocking": true,
+              "detail": "GSAP timeline & Canvloom runtime hook present"
+            },
+            {
+              "id": "sandbox-isolation",
+              "passed": true,
+              "blocking": true,
+              "detail": "No external CDN scripts or runtime network calls"
+            },
+            {
+              "id": "deterministic-clock",
+              "passed": true,
+              "blocking": false,
+              "detail": "No setInterval/setTimeout wall-clock timers"
+            },
+            {
+              "id": "seeded-rng",
+              "passed": true,
+              "blocking": false,
+              "detail": "No unseeded Math.random() calls"
+            },
+            {
+              "id": "spec-contract",
+              "passed": true,
+              "blocking": false,
+              "detail": "MotionSpec v1.0 valid"
+            }
+          ]
+        },
+        "artistic": {
+          "status": "not_evaluated",
+          "score": null,
+          "durationMs": null
+        },
+        "usage": {
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "reasoningTokens": null,
+          "estimatedCostUsd": null
+        }
+      },
+      "render": {
+        "status": "succeeded",
+        "runtime": [
+          {
+            "durationSec": 8,
+            "origin": "null",
+            "sandbox": "allow-scripts",
+            "hasBridge": true
+          }
+        ],
+        "capturedFrames": 192,
+        "captureMs": 6383,
+        "encodeMs": 725,
+        "keyframes": [
+          {
+            "path": "B08/keyframe-01.jpg",
+            "bytes": 36228,
+            "sha256": "72af9226406f27408746e5a7ee20e62cccab19d281f05352c9c4c50c66138853",
+            "timeSec": 0.7083333333333334,
+            "nominalTimeSec": 0.7
+          },
+          {
+            "path": "B08/keyframe-02.jpg",
+            "bytes": 35919,
+            "sha256": "e5870a7629ffce9361a704f1dcabf1472848f8d5b2bb1bfb36e28242fd1fff4f",
+            "timeSec": 1.25,
+            "nominalTimeSec": 1.25
+          },
+          {
+            "path": "B08/keyframe-03.jpg",
+            "bytes": 38407,
+            "sha256": "ee791d0e1e19e778adfd1b771d07804486ee088681c86e73f50e87797c2c4725",
+            "timeSec": 2.4583333333333335,
+            "nominalTimeSec": 2.45
+          },
+          {
+            "path": "B08/keyframe-04.jpg",
+            "bytes": 40233,
+            "sha256": "9305e1d6c16f6f6424983a99d13e7b9c90ad7801a830757dcc862d3c6a9cf76d",
+            "timeSec": 5.208333333333333,
+            "nominalTimeSec": 5.2
+          },
+          {
+            "path": "B08/keyframe-05.jpg",
+            "bytes": 41783,
+            "sha256": "dcfc94c56686db7e20a445bafc0d57e3789b1e5b316b1a3ad8e8df50a16d34d8",
+            "timeSec": 6.75,
+            "nominalTimeSec": 6.75
+          },
+          {
+            "path": "B08/keyframe-06.jpg",
+            "bytes": 40463,
+            "sha256": "5f65802dafb6e30a8b8e8ff47da3f35d3855ece565ec077798207fcfe1b6299c",
+            "timeSec": 7.458333333333333,
+            "nominalTimeSec": 7.45
+          }
+        ],
+        "firstFrame": {
+          "path": "B08/first-frame.jpg",
+          "bytes": 35652,
+          "sha256": "5f5e9a57d113f220b7cc5035ed4a4bc90edbfb43f8149235e541a783b2c0084e",
+          "timeSec": 0
+        },
+        "video": {
+          "path": "B08/video.mp4",
+          "bytes": 149852,
+          "sha256": "33ae88a6aba287ad484dd2ec43f5c6da2b8fcdfa98a6d4e4937125d9015b9d4b",
+          "probe": {
+            "streams": [
+              {
+                "codec_name": "h264",
+                "codec_type": "video",
+                "width": 960,
+                "height": 540,
+                "r_frame_rate": "24/1",
+                "nb_read_frames": "192",
+                "side_data_list": [
+                  {}
+                ]
+              }
+            ],
+            "format": {
+              "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+              "duration": "8.000000"
+            }
+          }
+        },
+        "exportResponse": {
+          "httpStatus": 201,
+          "dims": "960x540",
+          "verified": "true"
+        },
+        "blockedRequests": [],
+        "browserErrors": []
+      }
+    }
+  ],
+  "renderInput": "archived_inline_runtime",
+  "frameCapture": "chromium_screenshot",
+  "sourceArchive": [
+    {
+      "path": "source/examples/manifest.json",
+      "bytes": 1583,
+      "sha256": "0f1c3fa12e14b3640cb6269ad248e2e751366b132a7c0dc3eb271d11c8317ceb"
+    },
+    {
+      "path": "source/gsap.min.js",
+      "bytes": 73357,
+      "sha256": "3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a0a190c1b"
+    },
+    {
+      "path": "source/canvloom-runtime.js",
+      "bytes": 6714,
+      "sha256": "9455d0cab8333655d23ce2c26ded5f4b787e1cbfd7e3aa989645d7654ef6fac4"
+    },
+    {
+      "path": "source/canvloom-primitives.js",
+      "bytes": 8191,
+      "sha256": "5c7f4e7792556fffbb4e76f3ca9d0701b736d36b60e471d8057193eea6f5f5bf"
+    },
+    {
+      "path": "source/examples/generated/card-product-show.html",
+      "bytes": 9003,
+      "sha256": "e420376099dfdd3aebf27942e123625a52b15bbcd84c56ee65174a54e1998e41"
+    },
+    {
+      "path": "source/examples/generated/card-product-show.json",
+      "bytes": 6817,
+      "sha256": "60b74dc5592502960a946d075c37fc61bb04e4e39007f2cbd0adedf011b99f99"
+    },
+    {
+      "path": "source/examples/generated/ink-knowledge.html",
+      "bytes": 8099,
+      "sha256": "6b1f7edce61472fdfd290836d15ad8ebbfa15434c60757799527a31726919c2c"
+    },
+    {
+      "path": "source/examples/generated/ink-knowledge.json",
+      "bytes": 6469,
+      "sha256": "5e2784287f1fc674b69a51dfe6a25f21cc72fb0c4e2b80ca8faac2a2e3567b27"
+    },
+    {
+      "path": "source/examples/generated/black-gold-corp.html",
+      "bytes": 9711,
+      "sha256": "2fbda796a0beadcfd163189ca055b7ec9eada3977f92ddca90d38c34ffa885f8"
+    },
+    {
+      "path": "source/examples/generated/black-gold-corp.json",
+      "bytes": 7606,
+      "sha256": "cf34bd1268c45a7f8dbbf4dd4519d7b149715ec5ffc0aeeb78fe39e886e378aa"
+    },
+    {
+      "path": "source/examples/generated/3d-product-explainer.html",
+      "bytes": 11614,
+      "sha256": "1cac81e6581baff1ff5efd3394fa3d853e1e3400bd6b0a737f7da685ae472af1"
+    },
+    {
+      "path": "source/examples/generated/3d-product-explainer.json",
+      "bytes": 7912,
+      "sha256": "a648874c8f693e17d8cddf711670b6fada03620bd0165bef093fb59e3672c10c"
+    },
+    {
+      "path": "source/examples/generated/logo-sweep-intro.html",
+      "bytes": 7361,
+      "sha256": "65aa5924e0ee54a91ebd298561a8846d0eafe6a8c3a73a1d4ce97d6717fd3c35"
+    },
+    {
+      "path": "source/examples/generated/logo-sweep-intro.json",
+      "bytes": 5161,
+      "sha256": "e69422a45e7e9f3c1ea06e7ca8072487e831b63450c328645a4aa4954da9084c"
+    },
+    {
+      "path": "source/examples/generated/minimal-brand.html",
+      "bytes": 5950,
+      "sha256": "7d7fdbb88d4f2c2d8b72d73a6f57ac4fcbfd9f0f4a2b85833d1f7286dc8a0b45"
+    },
+    {
+      "path": "source/examples/generated/minimal-brand.json",
+      "bytes": 6341,
+      "sha256": "375a3c43baa67e255394dcb90b9053c210a32b7bfa7c37e1bf829a6dcd4e61e3"
+    },
+    {
+      "path": "source/examples/generated/pixel-explainer.html",
+      "bytes": 7219,
+      "sha256": "32b106418e9272c8682b9b21b7e17f8be33247b658ac44ab42ee056151af80b6"
+    },
+    {
+      "path": "source/examples/generated/pixel-explainer.json",
+      "bytes": 2114,
+      "sha256": "b4d18749213c65fc6247d41e14bf7156f02c03ccaa10b8167385b490637f33db"
+    },
+    {
+      "path": "source/examples/generated/app-feature-demo.html",
+      "bytes": 9789,
+      "sha256": "800257a7b6d3fa427677349803d402992ace750af612e9a2fda183e857fd00e5"
+    },
+    {
+      "path": "source/examples/generated/app-feature-demo.json",
+      "bytes": 6906,
+      "sha256": "b5d566ae6e596e562b97ad8d0dc78c1068246cdffd16497ee6f957f3593f6a7f"
+    }
+  ],
+  "environment": {
+    "python": "3.13.17",
+    "playwright": "1.66.0",
+    "chromium": "160.0.8195.19",
+    "platform": "win32",
+    "ffmpeg": "ffmpeg version 9.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+    "profile": "540p24",
+    "capabilities": {
+      "ffmpegAvailable": true,
+      "ffprobeAvailable": true,
+      "maxFps": 30,
+      "supportedProfiles": [
+        "540p24",
+        "1080p30"
+      ]
+    },
+    "canvloomVersion": "0.5.0"
+  }
+}

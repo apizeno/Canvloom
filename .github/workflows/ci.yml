@@ -38,3 +38,10 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck & Build
         run: pnpm build
+
+  motion-q0:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tracked Motion Q0 deliverables
+        run: python3 scripts/test_motion_q0.py

@@ -16,6 +16,11 @@
 *.sqlite
 *.sqlite3
 
+# Motion quality local media and run logs
+*.mp4
+*.webm
+*.log
+
 # Environment & local secrets
 .env
 .env.local

@@ -1,0 +1,122 @@
+# Canvloom Motion Agent 2.5 · Q0 阶段验收
+
+## 结论
+
+**Q0 整体状态为 BLOCKED。**
+
+本轮已完成工作台原样抽帧故障定位和修复。修复后的真实工作台路径已经对八个冻结示例完成关键帧提取与 MP4 导出回归。M8 基线、八个原始示例、D01～D12 核查和评测脚本均已保留。
+
+B01～B03 的九次独立真实模型生成尚未执行，因为当前测试服务没有配置任何供应商或文本模型。人工盲评也尚未收到评分。不能据此宣称 Q0 全部通过。
+
+基线提交为 `95592a3403943779755f6af807ec2935e3f146df`，本地标签 `motion-m8-quality-baseline` 指向该提交。当前修复尚未提交为新的 Git commit，工作树包含本轮 Q0 收尾改动。
+
+## 本轮新增完成事项
+
+### 工作台抽帧故障定位
+
+问题由三个因素共同造成。
+
+1. `motionExporter.ts` 将本地 GSAP、Canvloom Runtime 和 Primitives 改写为父页面绝对 URL。目标 iframe 使用 `sandbox="allow-scripts"`，因此拥有 opaque origin。示例中的 `script-src 'self'` CSP 会拒绝这些父页面脚本，导致 `gsap is not defined`。
+2. 可信运行时使用两次 `requestAnimationFrame` 作为抽帧等待屏障。离屏导出 iframe 在 Chromium 中可能被节流，导致屏障永远不完成。
+3. 用 SVG `foreignObject` 生成截图时，opaque origin 下的图像绘制可能污染 Canvas，随后 `toDataURL()` 抛出 `Tainted canvases may not be exported`。
+
+### 修复内容
+
+- [motionExporter.ts](../../frontend/src/features/motion/motionExporter.ts#L65) 在父页面以 `same-origin` 读取三个仓库内固定脚本，并将脚本内联到 srcdoc。只处理三个受信任路径，其他脚本仍由文档 CSP 拦截。
+- iframe 继续使用 `sandbox="allow-scripts"`，没有增加 `allow-same-origin`，没有开放父页面网络权限。
+- [canvloom-runtime.js](../../frontend/public/motion/canvloom-runtime.js#L43) 为双 `requestAnimationFrame` 屏障增加 120ms 有界回退，避免离屏导出永久等待。
+- 对包含根 SVG 的作品直接序列化 SVG 并嵌入本地 `<style>`，避免 `foreignObject` Canvas 污染。没有根 SVG 的 HTML 场景仍使用原有 foreignObject 路径。[captureSnapshot](../../frontend/public/motion/canvloom-runtime.js#L64)
+- `motion_q0_benchmark.py` 增加当前 runtime 与基线 runtime 的差异记录。历史基线归档仍校验原始三个运行时，工作台回归明确使用当前修复版本。[runner](../../scripts/motion_q0_benchmark.py)
+
+## 工作台真实回归结果
+
+命令如下。
+
+```powershell
+python scripts/motion_q0_benchmark.py archive --allow-runtime-drift --out data/motion-quality/q0-workbench-regression-2
+```
+
+结果为退出码 0，八个示例全部成功。
+
+| 示例 | 关键帧 | iframe bridge | 浏览器错误 | 被拦截请求 | MP4 |
+| --- | ---: | --- | ---: | ---: | --- |
+| B01 3D 产品原理拆解 | 6 | 2 次 ready | 0 | 0 | 960×540, 24fps |
+| B02 墨印知识科普 | 6 | 2 次 ready | 0 | 0 | 960×540, 24fps |
+| B03 极简品牌叙事 | 6 | 2 次 ready | 0 | 0 | 960×540, 24fps |
+| B04 卡片动效产品秀 | 6 | 2 次 ready | 0 | 0 | 960×540, 24fps |
+| B05 黑金企业宣传片 | 6 | 2 次 ready | 0 | 0 | 960×540, 24fps |
+| B06 Logo 扫光片头 | 6 | 2 次 ready | 0 | 0 | 960×540, 24fps |
+| B07 像素动画讲解 | 4 | 2 次 ready | 0 | 0 | 960×540, 24fps |
+| B08 App 交互功能演示 | 6 | 2 次 ready | 0 | 0 | 960×540, 24fps |
+
+- [工作台回归报告](Q0-workbench-regression.json)
+- [工作台回归媒体](../../data/motion-quality/q0-workbench-regression-2/)
+- [更新后的匿名看片包](../../data/motion-quality/q0-blind-review-v2/reviewer/index.html)
+
+B01 的独立真实工作台调用也通过。`captureMotionKeyframes` 返回 6 张关键帧，耗时 865ms。`exportMotionVideo` 返回本地 MP4 资产，耗时 27.678s，规格为 960×540、24fps、8 秒。
+
+## 模型配置状态
+
+本地测试服务检查结果如下。
+
+| 接口 | 实际结果 |
+| --- | --- |
+| `/api/v1/health` | 200，数据库正常，版本 0.5.0 |
+| `/api/v1/providers` | `providers: []` |
+| `/api/v1/models?modality=text` | `models: []` |
+| `/api/v1/motion/capabilities` | FFmpeg 与 FFprobe 可用，支持 540p24 和 1080p30 |
+
+需要在工作台完成以下配置后，才能执行九次真实生成。
+
+1. 打开顶部导航的「供应商」，新增实际可访问的 OpenAI 兼容、Anthropic、Gemini 或本地服务。填写 Base URL 和 API Key，并启用文本 Chat/Responses/Messages/GenerateContent 通道。
+2. 打开「模型路由」，注册一个 `text` 模态模型，并确认模型 ID 是供应商真实返回且支持长文本输出。只有供应商确实提供 `gpt-6.2-sol` 时才使用该 ID。当前仓库没有预置这个供应商或密钥。
+3. 在 Motion Studio 的模型选择中选择「手动」路由和上述文本模型。真实生成会固定使用 Standard、中文、16:9、现有 B01～B03 提示词和各自 8 秒时长。
+4. 需要允许九个生成任务的费用上限。每个 Standard 任务最多包含规划、实现和一次技术恢复，评测 runner 最多发起 9 个生成请求，按当前编排逻辑上游调用理论上限为 27 次。模型价格、输出 Token 和实际账单由供应商决定，仓库无法诚实推算一个美元金额。请在供应商侧设置一个可观测的美元上限，并把该上限告知我后再运行。
+
+VLM 审片不作为本轮九次生成的前置条件。若要同时验证审片，需要另行配置支持图片输入的模型和额外预算。未配置 VLM 时，审片状态必须记录为 `not_evaluated`。
+
+## 测试结果
+
+| 测试 | 实际结果 |
+| --- | --- |
+| `go test ./...` | 退出 0 |
+| `pnpm typecheck` | 退出 0 |
+| `pnpm build` | 退出 0。Vite 保留现有主包超过 500 kB 的提示 |
+| 工作台八示例回归 | 退出 0，8/8 成功 |
+| 工作台关键帧提取 | B01 独立验证通过，6 张。VLM 审片前置采样通过，实际 VLM 请求未执行 |
+| 工作台 MP4 导出 | B01 独立验证通过，960×540、24fps、8 秒 |
+| iframe 安全属性 | 仍为 `sandbox="allow-scripts"`，bridge origin 为 `null` |
+| 浏览器错误和拦截请求 | 工作台八示例均为 0 |
+| 原始基线归档 | 未覆盖，原始 SHA、HTML、元数据和历史媒体仍保留 |
+| 真实模型生成 B01～B03 | 0/9，阻塞于未配置供应商和文本模型 |
+| 人工盲评 | 0 份，等待评审 |
+
+## Q0 任务状态
+
+- [x] Q0-01 提交、版本、依赖和 M8 基线冻结。
+- [x] Q0-02 D01～D12 源码和现有测试核对。
+- [x] Q0-03 八个历史示例原始文件、MotionSpec、技术报告、首帧、关键帧和 MP4 归档。
+- [x] Q0-04 区分历史 Agent 生成、缓存展示和规划回退。
+- [x] Q0-05 固定 B01～B10 评测配置。
+- [x] Q0-06 benchmark runner、归档、关键帧、导出和结果 JSON 已可执行。
+- [ ] Q0-07 B01～B03 各 3 个独立真实模型样本。当前 0/9，等待模型配置和预算授权。
+- [x] Q0-08 匿名看片包和评分表已验证，正式人工评分待提交。
+- [ ] Q0 总体验收。真实生成和人工盲评仍未完成。
+
+## 下一步
+
+模型配置和预算授权完成后，运行以下命令。每次使用新的输出目录，不覆盖冻结资料。
+
+```powershell
+python scripts/motion_q0_benchmark.py live --provider $q0Provider --channel $q0Channel --approved-budget-usd $q0ApprovedUsd --out data/motion-quality/q0-live-20261212
+```
+
+生成结束后，runner 会保存每个请求的 HTTP 结果、HTML、MotionSpec、阶段状态、Token 用量、耗时、失败原因和可取得的费用数据。随后执行：
+
+```powershell
+python scripts/motion_q0_blind_pack.py data/motion-quality/q0-live-20261212/report.json data/motion-quality/q0-blind-review-live --seed 20261212
+```
+
+人工评分应在匿名看片包的 `reviewer/index.html` 中完成，并填写 `reviewer/scores.csv`。播放顺序、完整观看要求、1～5 分锚点、时间点证据、技术缺陷和配对偏好均已写入页面。收回评分表后再解盲汇总。没有评分结果之前，Q0 不能标记为 PASS。
+
+本轮未实施 Q1 的动态预算、复杂度分析或 Agent 创作逻辑改造。

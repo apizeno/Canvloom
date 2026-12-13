@@ -62,27 +62,56 @@ export interface MotionExportOutcome {
   durationSec: number
 }
 
+const TRUSTED_MOTION_SCRIPTS = [
+  '/motion/gsap.min.js',
+  '/motion/canvloom-runtime.js',
+  '/motion/canvloom-primitives.js',
+] as const
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 /**
- * Ensures any motion HTML document includes our trusted runtime script using an absolute URL
- * so it can execute inside a null-origin `sandbox="allow-scripts"` iframe (NO allow-same-origin).
+ * Embeds the three pinned local motion scripts before creating the null-origin
+ * sandbox. A sandboxed srcdoc document has an opaque origin, so a CSP of
+ * `script-src 'self'` rejects a parent-origin script URL. Fetching the scripts
+ * in the trusted parent and embedding their source keeps the iframe at
+ * `sandbox="allow-scripts"` without widening the document's network policy.
  */
-function prepareIsolatedHtml(html: string): string {
+async function prepareIsolatedHtml(html: string): Promise<string> {
   const origin = window.location.origin
   let out = html
-    .replace(/(["'])\/motion\/gsap\.min\.js\1/g, `$1${origin}/motion/gsap.min.js$1`)
-    .replace(
-      /(["'])\/motion\/canvloom-runtime\.js\1/g,
-      `$1${origin}/motion/canvloom-runtime.js$1`,
-    )
-    .replace(
-      /(["'])\/motion\/canvloom-primitives\.js\1/g,
-      `$1${origin}/motion/canvloom-primitives.js$1`,
-    )
     .replace(/(["'])\/api\/v1\/assets\//g, `$1${origin}/api/v1/assets/`)
     .replace(/(["'])\/showcase\//g, `$1${origin}/showcase/`)
-  if (!out.includes('canvloom-runtime.js')) {
-    const tag = `<script src="${origin}/motion/canvloom-runtime.js"></script>`
-    out = out.includes('</head>') ? out.replace('</head>', `${tag}\n</head>`) : `${tag}\n${out}`
+
+  const scripts = await Promise.all(
+    TRUSTED_MOTION_SCRIPTS.map(async (path) => {
+      const response = await fetch(`${origin}${path}`, { credentials: 'same-origin' })
+      if (!response.ok) {
+        throw new Error(`Unable to load trusted motion runtime ${path} (${response.status})`)
+      }
+      return { path, source: await response.text() }
+    }),
+  )
+
+  for (const { path, source } of scripts) {
+    if (/<\/script/i.test(source)) {
+      throw new Error(`Trusted motion runtime contains an unsafe script terminator: ${path}`)
+    }
+    const filename = path.slice(path.lastIndexOf('/') + 1)
+    const scriptTag = new RegExp(
+      `<script\\b[^>]*\\bsrc=["'](?:${escapeRegExp(origin)})?${escapeRegExp(path)}["'][^>]*>\\s*<\\/script>`,
+      'gi',
+    )
+    const inlineTag = `<script data-canvloom-trusted="${filename}">\n${source}\n</script>`
+    if (scriptTag.test(out)) {
+      out = out.replace(scriptTag, inlineTag)
+    } else {
+      out = out.includes('</head>')
+        ? out.replace('</head>', `${inlineTag}\n</head>`)
+        : `${inlineTag}\n${out}`
+    }
   }
   return out
 }
@@ -138,6 +167,7 @@ async function openIsolatedSandbox(
     }
   }
   window.addEventListener('message', onMessage)
+  const isolatedHtml = await prepareIsolatedHtml(html)
 
   const dispose = () => {
     window.removeEventListener('message', onMessage)
@@ -156,7 +186,7 @@ async function openIsolatedSandbox(
         window.clearTimeout(timer)
         resolve()
       }
-      iframe.srcdoc = prepareIsolatedHtml(html)
+      iframe.srcdoc = isolatedHtml
     })
 
     // Ping the trusted runtime bridge inside the null-origin iframe
