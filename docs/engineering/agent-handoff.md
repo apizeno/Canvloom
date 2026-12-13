@@ -29,13 +29,13 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - Motion Agent 2.5 Q0 的工程基础设施已合并，但 Q0 报告仍为 `BLOCKED`。
 - PR #37 的工作台抽帧故障修复已合并，主分支 CI 已通过。
 - E0-E8 工程治理（PR #38）与安全报告通道确认（PR #39）已合并到 main，主分支 CI 已通过。
-- `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B 与 Q0-C（修复多场景抽帧与生命周期清理并纳入 CI `browser-e2e`，完成 B01-B03 九次独立真实模型生成并生成 Q0-D 匿名看片包）。
+- `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B、Q0-C 与 Q0-D（多场景抽帧与生命周期修复并纳入 CI `browser-e2e`，B01-B03 九次独立真实模型生成完成，维护者已完成 9 条成片的人工盲评与解盲汇总，Q0 正式验收状态为 `PASS`，人工可用率 0/9、综合均分 2.78/5.0）。
 - Q1-Q8 和 Style DNA 2.0 尚未实施。
 
 ## Q0 遗留问题
 
-- B01-B03 九次独立真实模型生成已在本地完成（`gpt-6.2-sol` / `openai.responses`，9/9 成片保存于 `data/motion-quality/q0-live-20261213-responses/`，匿名看片包位于 `data/motion-quality/q0-blind-review-live-20261213/reviewer/index.html`）。
-- 人工盲评尚未提交评分表，不能把技术检查分数当作艺术质量结论；Q0 报告继续保持 `BLOCKED`。
+- B01-B03 九次独立真实模型生成已在本地完成（`gpt-6.2-sol` / `openai.responses`，9/9 成片保存于 `data/motion-quality/q0-live-20261213-responses/`，匿名看片包与解盲汇总位于 `data/motion-quality/q0-blind-review-live-20261213/`）。
+- 维护者已完成 9 条成片的人工盲评：技术检查 9/9 为 100 分，但人工可用率 0/9、综合均分 2.78/5.0；Q0 报告已据此更新为 `PASS`（基线建设通过，成片质量亟待 Q1-Q8 强化）。
 - Q0-A 已在 `antigravity/motion-q0-followup` 修复混合 SVG/HTML、纯 HTML/CSS、Canvas 2D 位图、内联图片抽帧以及 RAF 与 iframe 初始化/取消清理问题，并通过 11 项真实 Chromium 行为测试与 8 示例工作台 MP4 内容回归。
 - Q0 报告的验收状态保持 `BLOCKED`，只有真实生成与人工盲评证据齐备后才允许更新。
 - VLM 审片前置流程已可抽帧，但真实 VLM 审片未纳入 Q0 验收。
