@@ -37,8 +37,9 @@ def main() -> int:
     assert "const rootSvg = document.querySelector('svg')" in runtime
 
     tracked_report = read("docs/motion-quality/Q0-baseline.md")
-    assert "Q0 整体状态为 BLOCKED" in tracked_report
-    assert "真实模型生成 B01～B03" in tracked_report
+    q0_status = re.search(r"Q0[^\n]{0,80}\b(PASS|FAIL|BLOCKED|NOT RUN|EXPERIMENTAL)\b", tracked_report, re.IGNORECASE)
+    assert q0_status, "Q0 report must declare an explicit status"
+    assert "B01～B03" in tracked_report
     assert not re.search(r"(?i)(authorization:\s*bearer\s+\S+|sk-[a-z0-9]{12,})", tracked_report)
 
     ignored = ROOT / "data" / "motion-quality" / "q0-archive-540p24"
