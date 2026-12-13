@@ -142,7 +142,7 @@ go test ./...
 cd frontend && pnpm build
 ```
 
-欢迎提交 Issue 与 Pull Request，参与开发前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+欢迎提交 Issue 与 Pull Request，参与开发前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)、[AGENTS.md](AGENTS.md)、[安全政策](SECURITY.md)、[开发状态](docs/development-status.md) 和 [公开路线图](ROADMAP.md)。
 
 ---
 
@@ -255,6 +255,8 @@ cd frontend && pnpm build
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+
+Engineering handoff and Q0 quality reports are tracked in `docs/engineering/` and `docs/motion-quality/`. The repository does not run paid model calls in normal CI. See `scripts/README.md` for the optional browser smoke test and authorized Motion benchmark commands.
 
 ### License
 
