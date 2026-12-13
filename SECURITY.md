@@ -6,7 +6,7 @@ Canvloom handles BYOK credentials, provider requests, user assets, imported proj
 
 ## Reporting
 
-Do not disclose exploit details, API keys, provider credentials, user data, databases, or unsanitized logs in a public Issue or Pull Request. If the repository GitHub page provides **Report a vulnerability**, use that private channel. This repository has not independently verified whether GitHub private vulnerability reporting is enabled, so the availability of that channel is a maintainer-owned setting.
+Do not disclose exploit details, API keys, provider credentials, user data, databases, or unsanitized logs in a public Issue or Pull Request. If the repository GitHub page provides **Report a vulnerability**, use that private channel. GitHub private vulnerability reporting is enabled for this repository. Use the Report a vulnerability button on the repository Security page for the private channel.
 
 If the private GitHub channel is unavailable, contact a repository maintainer through the GitHub profile before sharing sensitive material. Do not send secrets in a public comment.
 
