@@ -51,9 +51,13 @@ def main() -> int:
     for key in re.findall(r'getEnv\("(CANVLOOM_[A-Z0-9_]+)"', config):
         assert key in env_example, f"missing config example: {key}"
 
-    tag = subprocess.check_output(
-        ["git", "rev-parse", "motion-m8-quality-baseline"], cwd=ROOT, text=True
-    ).strip()
+    tag_result = subprocess.run(
+        ["git", "rev-parse", "motion-m8-quality-baseline"], cwd=ROOT,
+        text=True, capture_output=True, check=False,
+    )
+    if tag_result.returncode != 0:
+        raise AssertionError("motion-m8-quality-baseline tag is unavailable in this checkout")
+    tag = tag_result.stdout.strip()
     assert tag == "95592a3403943779755f6af807ec2935e3f146df"
 
     tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
