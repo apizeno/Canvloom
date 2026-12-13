@@ -225,6 +225,46 @@ def main() -> int:
                     }
                     if any(stream.get(key) != value for key, value in expected_stream.items()):
                         raise RuntimeError(f"unexpected MP4 stream: {stream}")
+                    # Verify decoded MP4 frames are non-blank and exhibit real motion across time.
+                    if shutil.which("ffmpeg") is None:
+                        raise RuntimeError("ffmpeg is required to verify decoded MP4 frame content")
+                    frame_start = Path(video_dir) / "frame_start.rgb"
+                    frame_mid = Path(video_dir) / "frame_mid.rgb"
+                    frame_end = Path(video_dir) / "frame_end.rgb"
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-i", str(video_path),
+                         "-vf", "select=eq(n\\,0),scale=160:90", "-vframes", "1",
+                         "-f", "rawvideo", "-pix_fmt", "rgb24", str(frame_start)],
+                        check=True,
+                    )
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-i", str(video_path),
+                         "-vf", "select=eq(n\\,60),scale=160:90", "-vframes", "1",
+                         "-f", "rawvideo", "-pix_fmt", "rgb24", str(frame_mid)],
+                        check=True,
+                    )
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-sseof", "-0.1", "-i", str(video_path),
+                         "-vf", "scale=160:90", "-vframes", "1",
+                         "-f", "rawvideo", "-pix_fmt", "rgb24", str(frame_end)],
+                        check=True,
+                    )
+                    b_start, b_mid, b_end = (
+                        frame_start.read_bytes(), frame_mid.read_bytes(), frame_end.read_bytes()
+                    )
+                    if not b_start or len(b_start) != len(b_mid) or len(b_start) != len(b_end):
+                        raise RuntimeError("decoded MP4 frames have unexpected byte length")
+                    luma = [0.299 * b_mid[i] + 0.587 * b_mid[i + 1] + 0.114 * b_mid[i + 2] for i in range(0, len(b_mid), 3)]
+                    mean_luma = sum(luma) / len(luma)
+                    stddev_luma = (sum((v - mean_luma) ** 2 for v in luma) / len(luma)) ** 0.5
+                    motion_delta = max(
+                        sum(abs(a - b) for a, b in zip(b_start, b_mid)) / len(b_start),
+                        sum(abs(a - b) for a, b in zip(b_start, b_end)) / len(b_start),
+                    )
+                    if stddev_luma < 3.0 or motion_delta < 1.0:
+                        raise RuntimeError(
+                            f"exported MP4 frame content appears blank or static (stddev={stddev_luma:.2f}, delta={motion_delta:.2f})"
+                        )
                 if errors:
                     raise RuntimeError(f"browser errors: {errors}")
                 page.close()

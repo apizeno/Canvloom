@@ -98,3 +98,5 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run browser smoke test
         run: python scripts/e2e_smoke.py
+      - name: Run Motion multi-scene render & lifecycle scenarios
+        run: python scripts/test_motion_render_scenarios.py

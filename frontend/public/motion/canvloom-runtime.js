@@ -61,18 +61,57 @@
     });
   }
 
+  function findStandaloneRootSvg() {
+    const body = document.body;
+    if (!body) return null;
+    const ignored = { SCRIPT: 1, STYLE: 1, LINK: 1, TEMPLATE: 1, NOSCRIPT: 1 };
+    const meaningful = Array.from(body.children || []).filter(function (el) {
+      return !ignored[(el.tagName || '').toUpperCase()];
+    });
+    if (meaningful.length !== 1) return null;
+    const only = meaningful[0];
+    if ((only.tagName || '').toUpperCase() !== 'SVG') return null;
+    if (only.querySelector('canvas')) return null;
+    return only;
+  }
+
+  function inlineCanvasBitmaps(origRoot, cloneRoot) {
+    const origCanvases = Array.from(origRoot.querySelectorAll('canvas'));
+    const cloneCanvases = Array.from(cloneRoot.querySelectorAll('canvas'));
+    const count = Math.min(origCanvases.length, cloneCanvases.length);
+    for (let i = 0; i < count; i++) {
+      const orig = origCanvases[i];
+      const cloned = cloneCanvases[i];
+      if (!orig.width || !orig.height || !cloned.parentNode) continue;
+      try {
+        const dataUrl = orig.toDataURL('image/png');
+        const img = document.createElementNS('http://www.w3.org/1999/xhtml', 'img');
+        for (let a = 0; a < cloned.attributes.length; a++) {
+          const attr = cloned.attributes[a];
+          if (attr.name !== 'width' && attr.name !== 'height') {
+            img.setAttribute(attr.name, attr.value);
+          }
+        }
+        const computed = getComputedStyle(orig);
+        if (!img.style.width && computed.width) img.style.width = computed.width;
+        if (!img.style.height && computed.height) img.style.height = computed.height;
+        if (!img.style.display && computed.display) img.style.display = computed.display;
+        img.setAttribute('src', dataUrl);
+        cloned.parentNode.replaceChild(img, cloned);
+      } catch (e) {}
+    }
+  }
+
   function captureSnapshot(width, height, quality) {
     return new Promise(function (resolve, reject) {
       try {
         const w = Math.max(64, Math.min(1920, width || window.innerWidth || 960));
         const h = Math.max(64, Math.min(1920, height || window.innerHeight || 540));
-        const rootSvg = document.querySelector('svg');
+        const rootSvg = findStandaloneRootSvg();
         let svg;
-        let useBlobURL = false;
         if (rootSvg) {
-          // SVG scenes can be serialized without foreignObject. This keeps the
-          // canvas same-origin-safe inside an opaque sandbox and preserves the
-          // scene's local CSS rules.
+          // Standalone root SVG scenes can be serialized directly while
+          // preserving local CSS rules.
           const clone = rootSvg.cloneNode(true);
           clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
           clone.setAttribute('width', String(w));
@@ -87,25 +126,22 @@
           }
           svg = new XMLSerializer().serializeToString(clone);
         } else {
+          // Full-document capture for HTML/CSS, hybrid HTML+SVG, Canvas 2D, and
+          // image scenes. Inline canvas bitmaps and encode as a data: SVG URI
+          // (never blob:null) so the canvas stays untainted inside an opaque
+          // sandbox="allow-scripts" iframe.
           const clone = document.documentElement.cloneNode(true);
           const scripts = clone.querySelectorAll('script');
           scripts.forEach(function (s) { s.remove(); });
+          inlineCanvasBitmaps(document.documentElement, clone);
           clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
           const serialized = new XMLSerializer().serializeToString(clone);
           svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w +
             '" height="' + h + '"><foreignObject width="100%" height="100%">' +
             serialized + '</foreignObject></svg>';
-          useBlobURL = true;
         }
-        const svgUrl = useBlobURL
-          ? URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
-          : 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
         const img = new Image();
-        const cleanup = function () {
-          if (useBlobURL) {
-            try { URL.revokeObjectURL(svgUrl); } catch (e) {}
-          }
-        };
         img.onload = function () {
           try {
             const canvas = document.createElement('canvas');
@@ -123,10 +159,8 @@
           } catch (err) {
             reject(err);
           }
-          cleanup();
         };
         img.onerror = function () {
-          cleanup();
           reject(new Error('SVG snapshot render failed'));
         };
         img.src = svgUrl;
@@ -142,15 +176,19 @@
       tl.to({}, { duration: DURATION - tl.duration() });
     }
     let playing = true;
+    let disposed = false;
+    let rafId = 0;
     let lastTs = performance.now();
     let currentTime = 0;
 
     function renderAt(t) {
+      if (disposed) return;
       currentTime = Math.max(0, Math.min(DURATION, Number(t) || 0));
       tl.time(currentTime, false);
     }
 
     function tick(now) {
+      if (disposed) return;
       const dt = Math.min(0.1, (now - lastTs) / 1000);
       lastTs = now;
       if (playing) {
@@ -164,7 +202,9 @@
           );
         } catch (e) {}
       }
-      requestAnimationFrame(tick);
+      if (!disposed) {
+        rafId = requestAnimationFrame(tick);
+      }
     }
 
     window.__canvloomMotion = {
@@ -176,6 +216,7 @@
         renderAt(t);
       },
       play: function () {
+        if (disposed) return;
         playing = true;
         lastTs = performance.now();
       },
@@ -183,13 +224,21 @@
         playing = false;
       },
       dispose: function () {
+        disposed = true;
         playing = false;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
         if (tl && typeof tl.kill === 'function') tl.kill();
+        if (window.gsap && window.gsap.ticker && typeof window.gsap.ticker.sleep === 'function') {
+          window.gsap.ticker.sleep();
+        }
       },
     };
 
     renderAt(0);
-    requestAnimationFrame(tick);
+    rafId = requestAnimationFrame(tick);
     return window.__canvloomMotion;
   }
 
@@ -203,6 +252,12 @@
   window.addEventListener('message', function (e) {
     const d = e.data;
     if (!d || typeof d !== 'object') return;
+    if (d.type === 'canvloom-dispose') {
+      if (window.__canvloomMotion && typeof window.__canvloomMotion.dispose === 'function') {
+        window.__canvloomMotion.dispose();
+      }
+      return;
+    }
     if (d.type === 'canvloom-ping') {
       waitReady().then(function () {
         window.parent.postMessage(

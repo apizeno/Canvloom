@@ -348,8 +348,17 @@ def live_sample(context, origin, root, directory, request):
             metadata = response.json()
             write_json(directory / "response.json", metadata)
         else:
-            # Upstream error bodies may contain local/provider details.
+            # Upstream error bodies may contain local/provider details; keep report sanitized,
+            # and print only a redacted diagnostic summary to stderr for troubleshooting.
             http_record["failureReason"] = f"generation API returned HTTP {response.status}"
+            try:
+                err_text = str(response.json().get("error") or "")
+                err_text = re.sub(r"https?://\S+", "<url>", err_text)
+                err_text = re.sub(r"(?i)(bearer\s+\S+|sk-[a-z0-9_-]+)", "<redacted>", err_text)
+                if err_text:
+                    print(f"  [diagnostic] HTTP {response.status}: {err_text[:240]}", file=sys.stderr, flush=True)
+            except Exception:
+                pass
     except (BrowserError, ValueError):
         http_record["failureReason"] = "generation request or response decoding failed"
     http_record["latencyMs"] = round((time.perf_counter() - start) * 1000)
@@ -381,12 +390,16 @@ def live_sample(context, origin, root, directory, request):
 
 def run(args, suite, root):
     commit = suite["baselineCommit"]
-    report = {"schemaVersion": "1.0", "commit": commit, "track": args.track,
-              "checkoutCommit": command("git", "rev-parse", "HEAD").decode().strip(),
-              "startedAtUtc": datetime.now(timezone.utc).isoformat(), "samples": [],
-              "renderInput": "archived_inline_runtime" if args.archive_screenshot else "original_html",
-              "frameCapture": "chromium_screenshot" if args.archive_screenshot else "motion_exporter"}
     report_path = root / "report.json"
+    if args.resume and report_path.exists():
+        report = read_json(report_path)
+        report["resumedAtUtc"] = datetime.now(timezone.utc).isoformat()
+    else:
+        report = {"schemaVersion": "1.0", "commit": commit, "track": args.track,
+                  "checkoutCommit": command("git", "rev-parse", "HEAD").decode().strip(),
+                  "startedAtUtc": datetime.now(timezone.utc).isoformat(), "samples": [],
+                  "renderInput": "archived_inline_runtime" if args.archive_screenshot else "original_html",
+                  "frameCapture": "chromium_screenshot" if args.archive_screenshot else "motion_exporter"}
     if args.track == "archive":
         manifest, report["sourceArchive"] = archive(commit, root)
     write_json(report_path, report)
@@ -450,9 +463,15 @@ def run(args, suite, root):
                         "openai.chat", "openai.responses", "anthropic.messages", "gemini.generate"
                     ) for ch in p["channels"]) for p in providers):
                     raise ValueError("specified enabled text provider and channel were not found")
+                done_ids = {s["id"] for s in report.get("samples", [])}
+                executed = 0
                 for task in suite["tasks"]:
                     for attempt in range(1, task["initialSamples"] + 1):
                         sample_id = f"{task['id']}-{attempt:02d}"
+                        if sample_id in done_ids:
+                            continue
+                        if args.max_samples is not None and executed >= args.max_samples:
+                            break
                         directory = root / sample_id
                         directory.mkdir()
                         print(f"Generating {sample_id}", flush=True)
@@ -463,7 +482,10 @@ def run(args, suite, root):
                                    "channelId": args.channel, "model": suite["model"]}
                         sample = live_sample(context, args.origin, root, directory, request)
                         report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
+                        executed += 1
                         write_json(report_path, report)
+                    if args.max_samples is not None and executed >= args.max_samples:
+                        break
             report["summary"] = {
                 "attempts": len(report["samples"]),
                 "movies": sum(s["render"]["status"] == "succeeded" for s in report["samples"]),
@@ -488,6 +510,10 @@ def main():
     parser.add_argument("--channel")
     parser.add_argument("--approved-budget-usd", type=float,
                         help="authorized cap enforced on the provider account")
+    parser.add_argument("--max-samples", type=int,
+                        help="optional cap on new live samples to execute in this invocation")
+    parser.add_argument("--resume", action="store_true",
+                        help="resume an existing live output directory, skipping already recorded samples")
     args = parser.parse_args()
     origin = urlsplit(args.origin)
     if origin.hostname not in ("127.0.0.1", "localhost", "::1") or origin.scheme != "http" or (
@@ -506,7 +532,11 @@ def main():
         parser.error("--archive-screenshot applies only to archive mode")
     if command("git", "rev-parse", TAG).decode().strip() != suite["baselineCommit"]:
         parser.error(f"{TAG} does not match benchmark configuration")
-    args.out.mkdir(parents=True, exist_ok=False)
+    if args.resume:
+        if args.track != "live" or not (args.out / "report.json").exists():
+            parser.error("--resume requires live track and an existing report.json")
+    else:
+        args.out.mkdir(parents=True, exist_ok=False)
     try:
         return run(args, suite, args.out.resolve())
     except (BrowserError, ValueError, OSError, subprocess.CalledProcessError) as error:
