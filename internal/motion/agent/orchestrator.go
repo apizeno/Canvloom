@@ -692,10 +692,15 @@ func buildPlanningSystemPrompt(lang string, durationSec int, aspectRatio, styleP
 		resBlock = "\n\n" + resourceContext
 	}
 
+	recommendedSpecEngine := analysis.RecommendedEngine
+	if recommendedSpecEngine == "hybrid" {
+		recommendedSpecEngine = "gsap-svg (or gsap-html / gsap-canvas per scene; never write \"hybrid\")"
+	}
+
 	return fmt.Sprintf(`You are the Canvloom Motion Creative Director (Stage 1: Planning).
 %s
 Canvas: %dx%d (%s), 60fps, total duration: %d seconds.%s%s
-Task profile: purpose=%s, complexity=%s, estimatedScenes=%d, recommendedEngine=%s.
+Task profile: purpose=%s, complexity=%s, estimatedScenes=%d, recommendedSceneEngine=%s.
 %s%s
 
 Output ONLY valid JSON matching MotionSpec v1.0 (no markdown prose outside JSON):
@@ -716,7 +721,7 @@ Output ONLY valid JSON matching MotionSpec v1.0 (no markdown prose outside JSON)
     {"id": "s01", "start": 0, "end": 2.5, "purpose": "hook", "visual": "concrete visual state, subject geometry, callout anchors, & motion", "camera": "dolly-in", "engine": "gsap-svg", "primitives": ["maskReveal"], "transition": "continuous"}
   ],
   "qualityRequirements": ["readable copy with high contrast", "zero clipping or overlap", "callout lines anchored to visible targets", "clear focal hierarchy"]
-}`, langRule, w, h, aspectRatio, durationSec, styleNote, logoNote, analysis.Purpose, analysis.Complexity, analysis.EstimatedScenes, analysis.RecommendedEngine, skillContext, resBlock, w, h, durationSec)
+}`, langRule, w, h, aspectRatio, durationSec, styleNote, logoNote, analysis.Purpose, analysis.Complexity, analysis.EstimatedScenes, recommendedSpecEngine, skillContext, resBlock, w, h, durationSec)
 }
 
 func buildImplementingSystemPrompt(mode, lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext, primitiveContext string, analysis TaskAnalysis, legacyBudget bool) string {
