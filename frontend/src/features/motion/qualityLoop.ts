@@ -37,6 +37,12 @@ export interface RunQualityLoopOptions {
     model?: string
   }
   signal?: AbortSignal
+  /**
+   * Optional authoritative stop-intent accessor. When the caller initiates an explicit
+   * user stop ('accept_draft' | 'cancel'), it sets this intent before aborting `signal`
+   * so qualityLoop never fires a competing automatic 'cancel' finalize call.
+   */
+  getStopIntent?: () => 'accept_draft' | 'cancel' | null
   onProgress?: (progress: QualityLoopProgress) => void
 }
 
@@ -48,18 +54,27 @@ export interface RunQualityLoopOptions {
  */
 export async function runMotionQualityLoop(
   opts: RunQualityLoopOptions,
-): Promise<MotionRunFinalizeResponse> {
-  const { runId, locale, signal } = opts
+): Promise<MotionRunFinalizeResponse | null> {
+  const { runId, locale, signal, getStopIntent } = opts
   let currentRevId = opts.initialRevisionId
   let currentHtml = opts.initialHtml
   let currentSha = opts.initialHtmlSha256
   let currentPlan = opts.samplingPlan
   const maxRounds = Math.max(0, opts.maxRepairRounds)
 
+  const handleAbort = async (): Promise<MotionRunFinalizeResponse | null> => {
+    // If an explicit caller stop intent (accept_draft / cancel) is already driving
+    // finalizeMotionRunApi, return null so there is strictly ONE authoritative finalize call.
+    if (getStopIntent?.()) {
+      return null
+    }
+    return await finalizeMotionRunApi(runId, 'cancel')
+  }
+
   try {
     for (let round = 0; round <= maxRounds; round++) {
       if (signal?.aborted) {
-        return await finalizeMotionRunApi(runId, 'cancel')
+        return await handleAbort()
       }
 
       opts.onProgress?.({
@@ -83,7 +98,7 @@ export async function runMotionQualityLoop(
       })
 
       if (signal?.aborted) {
-        return await finalizeMotionRunApi(runId, 'cancel')
+        return await handleAbort()
       }
 
       opts.onProgress?.({
@@ -113,7 +128,7 @@ export async function runMotionQualityLoop(
       }
 
       if (signal?.aborted) {
-        return await finalizeMotionRunApi(runId, 'cancel')
+        return await handleAbort()
       }
 
       opts.onProgress?.({
@@ -147,6 +162,10 @@ export async function runMotionQualityLoop(
       }
     }
 
+    if (signal?.aborted) {
+      return await handleAbort()
+    }
+
     opts.onProgress?.({
       phase: 'finalizing',
       round: maxRounds,
@@ -160,7 +179,7 @@ export async function runMotionQualityLoop(
     return await finalizeMotionRunApi(runId, 'finalize')
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      return await finalizeMotionRunApi(runId, 'cancel')
+      return await handleAbort()
     }
     throw err
   }

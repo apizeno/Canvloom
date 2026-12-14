@@ -193,7 +193,7 @@ def verify_quality_loop_benchmark_integration() -> None:
     def _mock_capture(context, origin, html, metadata, mode="standard"):
         return {
             "status": "succeeded",
-            "frames": [{"index": 1, "timeSec": 0.25, "sceneId": "s01", "event": "opening", "dataUrl": "data:image/jpeg;base64,abc", "width": 768, "height": 432}],
+            "frames": [{"index": 1, "timeSec": 0.25, "sceneId": "s01", "event": "opening", "dataUrl": "data:image/jpeg;base64,YWJj", "width": 768, "height": 432}],
             "blankFrames": 0,
             "durationMs": 50,
         }
@@ -356,6 +356,65 @@ def verify_quality_loop_benchmark_integration() -> None:
             assert res2["pairedComparison"]["draftHtmlSha256"] == res2["pairedComparison"]["finalHtmlSha256"]
             assert res2["generation"]["usage"]["costCompleteness"] == "unknown"
             assert rendered_htmls == ["<html>V0 ONLY</html>"]
+
+            # Case 3: Critique + Repair both consumed tokens, then finalize raises network error ->
+            # latest cumulative RunReport must be preserved (NOT dropped or reverted to draft-only),
+            # completeness flagged incomplete, and evidence frame files saved with SHA-256 (no Base64 in logs).
+            rendered_htmls.clear()
+            s3_dir = root / "case-ql-finalize-neterr"
+            s3_dir.mkdir()
+
+            def _fake_post_finerr(path: str, **kwargs):
+                if path == "/api/v1/motion/generate":
+                    return _FakeResponse(200, {
+                        "status": "succeeded",
+                        "runId": "qrun-3",
+                        "revisionId": "rev-000",
+                        "htmlSha256": "sha-v0",
+                        "html": "<html>V0 DRAFT 3</html>",
+                        "durationSec": 8,
+                        "aspectRatio": "16:9",
+                        "runReport": {"status": "succeeded", "totalCalls": 2, "totalTokens": 2000, "estimatedCostUsd": 0.01},
+                        "qualityLoop": {"runId": "qrun-3", "enabled": True, "maxRepairRounds": 1},
+                    })
+                if path == "/api/v1/motion/runs/qrun-3/critique":
+                    return _FakeResponse(200, {
+                        "status": "degraded",
+                        "shouldRepair": True,
+                        "critique": {"evaluationStatus": "evaluated", "passed": False, "defects": [{"id": "d1", "severity": "critical", "evidence": "overlap"}]},
+                        "runReport": {"status": "degraded", "totalCalls": 3, "totalInputTokens": 2200, "totalOutputTokens": 1300, "totalTokens": 3500, "estimatedCostUsd": 0.018},
+                    })
+                if path == "/api/v1/motion/runs/qrun-3/repair":
+                    return _FakeResponse(200, {
+                        "revisionId": "rev-001",
+                        "htmlSha256": "sha-v1",
+                        "eligible": True,
+                        "shouldRecapture": False,
+                        "html": "<html>V1 REP 3</html>",
+                        "runReport": {"status": "degraded", "totalCalls": 4, "totalInputTokens": 3600, "totalOutputTokens": 2500, "totalTokens": 6100, "estimatedCostUsd": 0.031},
+                    })
+                if path == "/api/v1/motion/runs/qrun-3/finalize":
+                    raise bench.BrowserError("simulated finalize network failure")
+                raise AssertionError(f"unexpected path: {path}")
+
+            res3 = bench.live_sample(
+                _FakeContext(_fake_post_finerr),
+                "http://127.0.0.1:5173",
+                root,
+                s3_dir,
+                req_payload,
+                enable_quality_loop=True,
+            )
+            assert res3["generation"]["totalCalls"] == 4
+            assert res3["generation"]["usage"]["totalTokens"] == 6100
+            assert res3["generation"]["usage"]["estimatedCostUsd"] == 0.031
+            assert res3["generation"]["usage"]["usageCompleteness"] == "incomplete_missing_final_report"
+            assert res3["qualityLoop"]["statsCompleteness"] == "incomplete_finalize_failed"
+            ev_frames = res3["qualityLoop"]["rounds"][0]["evidenceFrames"]
+            assert len(ev_frames) == 1 and ev_frames[0]["revisionId"] == "rev-000" and ev_frames[0]["sha256"]
+            assert (root / ev_frames[0]["path"]).is_file()
+            ql_disk_text = (s3_dir / "quality-loop.json").read_text(encoding="utf-8")
+            assert "data:image/" not in ql_disk_text
     finally:
         bench.render = orig_render
         bench.capture_event_aware = orig_capture

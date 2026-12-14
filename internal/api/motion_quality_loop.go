@@ -624,8 +624,13 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		run.QualityLoopStatus = "degraded_critique_error"
 		run.StopReason = "visual critique upstream error"
 		if run.IsCanceled() || errors.Is(invokeErr, context.Canceled) {
-			run.QualityLoopStatus = "canceled"
-			run.StopReason = "visual critique canceled"
+			if run.StopIntent() == "accept_draft" {
+				run.QualityLoopStatus = "user_accepted_draft"
+				run.StopReason = "user accepted draft during visual critique"
+			} else {
+				run.QualityLoopStatus = "canceled"
+				run.StopReason = "visual critique canceled"
+			}
 		} else if errors.Is(invokeErr, context.DeadlineExceeded) {
 			run.QualityLoopStatus = "degraded_budget"
 			run.StopReason = "visual critique hit run wall-time deadline"
@@ -917,8 +922,13 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		run.QualityLoopStatus = "best_effort_draft"
 		run.StopReason = "targeted repair upstream call failed; rolled back to previous best"
 		if run.IsCanceled() || errors.Is(invokeErr, context.Canceled) {
-			run.QualityLoopStatus = "canceled"
-			run.StopReason = "targeted repair canceled"
+			if run.StopIntent() == "accept_draft" {
+				run.QualityLoopStatus = "user_accepted_draft"
+				run.StopReason = "user accepted draft during targeted repair"
+			} else {
+				run.QualityLoopStatus = "canceled"
+				run.StopReason = "targeted repair canceled"
+			}
 		} else if errors.Is(invokeErr, context.DeadlineExceeded) {
 			run.QualityLoopStatus = "degraded_budget"
 			run.StopReason = "targeted repair hit run wall-time deadline; rolled back to previous best"
@@ -1030,9 +1040,9 @@ func (h *Handlers) FinalizeMotionRun(c *gin.Context) {
 		action = "finalize"
 	}
 
-	// Abort any in-flight critique/repair LLM calls immediately before waiting on run.Lock().
+	// Abort any in-flight critique/repair LLM calls immediately while preserving user stop intent.
 	if action == "cancel" || action == "accept_draft" {
-		run.CancelImmediately()
+		run.CancelWithIntent(action)
 	}
 
 	run.Lock()
@@ -1045,14 +1055,14 @@ func (h *Handlers) FinalizeMotionRun(c *gin.Context) {
 
 	switch action {
 	case "accept_draft":
-		if run.QualityLoopStatus == "pending" || run.QualityLoopStatus == "" {
+		if run.QualityLoopStatus != "passed" && run.QualityLoopStatus != "failed" {
 			run.QualityLoopStatus = "user_accepted_draft"
 			run.StopReason = "user accepted draft before visual critique completed"
 			run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		}
 	case "cancel":
 		run.Canceled = true
-		if run.QualityLoopStatus == "pending" || run.QualityLoopStatus == "" {
+		if run.QualityLoopStatus != "passed" && run.QualityLoopStatus != "failed" && run.QualityLoopStatus != "user_accepted_draft" {
 			run.QualityLoopStatus = "canceled"
 			run.StopReason = "quality loop canceled by user"
 			run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
@@ -1067,18 +1077,20 @@ func (h *Handlers) FinalizeMotionRun(c *gin.Context) {
 	if best == nil || !best.Eligible {
 		code = http.StatusBadGateway
 		payload = gin.H{
-			"runId":      run.RunID,
-			"status":     motionagent.RunStatusFailed,
-			"error":      motionagent.ErrNoEligibleCandidate.Error(),
-			"rolledBack": run.RolledBack,
-			"stopReason": run.StopReason,
-			"runReport":  rep,
+			"runId":             run.RunID,
+			"status":            motionagent.RunStatusFailed,
+			"qualityLoopStatus": "failed",
+			"error":             motionagent.ErrNoEligibleCandidate.Error(),
+			"rolledBack":        run.RolledBack,
+			"stopReason":        run.StopReason,
+			"runReport":         rep,
 		}
 	} else {
 		code = http.StatusOK
 		payload = gin.H{
 			"runId":              run.RunID,
 			"status":             rep.Status,
+			"qualityLoopStatus":  run.QualityLoopStatus,
 			"selectedRevisionId": best.RevisionID,
 			"html":               best.HTML,
 			"htmlSha256":         best.HTMLSHA256,

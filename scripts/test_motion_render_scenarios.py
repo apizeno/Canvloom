@@ -860,6 +860,71 @@ def run_all_checks(out_dir: Path | None = None) -> list[tuple[str, bool, str]]:
                 )
                 record("q2-production-audit-api-no-vision-and-accept-draft", ok_ql_e2e, f"{ql_e2e}")
 
+                # 16. Q2 Single Authoritative Stop Intent (accept_draft never races with auto-cancel)
+                stop_race_res = page.evaluate(
+                    """async ({html}) => {
+                      const provs = await (await fetch('/api/v1/providers')).json();
+                      const prov = provs.providers.find(p => p.name === 'Offline Q2 Test Provider');
+                      const {createManualAuditRunApi, finalizeMotionRunApi} = await import('/src/api/client.ts');
+                      const {runMotionQualityLoop} = await import('/src/features/motion/qualityLoop.ts');
+
+                      const audit = await createManualAuditRunApi({
+                        currentHtml: html,
+                        durationSec: 2,
+                        aspectRatio: '16:9',
+                        mode: 'standard',
+                        routeMode: 'manual',
+                        providerId: prov.id,
+                        channelId: prov.channels[0].id,
+                        model: 'deepseek-chat',
+                      });
+
+                      const ctrl = new AbortController();
+                      let stopIntent = null;
+                      const loopPromise = runMotionQualityLoop({
+                        runId: audit.runId,
+                        initialRevisionId: audit.revisionId,
+                        initialHtml: html,
+                        initialHtmlSha256: audit.htmlSha256,
+                        durationSec: 2,
+                        aspectRatio: '16:9',
+                        samplingPlan: audit.samplingPlan,
+                        mode: 'standard',
+                        maxRepairRounds: 1,
+                        locale: 'en',
+                        signal: ctrl.signal,
+                        getStopIntent: () => stopIntent,
+                        onProgress: (p) => {
+                          if (p.phase === 'capturing' && !stopIntent) {
+                            stopIntent = 'accept_draft';
+                            ctrl.abort();
+                          }
+                        },
+                      });
+
+                      const loopResult = await loopPromise;
+                      const accepted = await finalizeMotionRunApi(audit.runId, 'accept_draft');
+                      const dupCancel = await finalizeMotionRunApi(audit.runId, 'cancel');
+
+                      return {
+                        loopReturnedNullOnCallerStop: loopResult === null,
+                        acceptedStatus: accepted.status,
+                        acceptedQLStatus: accepted.qualityLoopStatus,
+                        dupCancelQLStatus: dupCancel.qualityLoopStatus,
+                        remainingIframes: document.querySelectorAll('iframe').length,
+                      };
+                    }""",
+                    {"html": HYBRID_HTML_MULTI_SVG},
+                )
+                ok_stop_race = (
+                    stop_race_res["loopReturnedNullOnCallerStop"] is True
+                    and stop_race_res["acceptedStatus"] == "degraded"
+                    and stop_race_res["acceptedQLStatus"] == "user_accepted_draft"
+                    and stop_race_res["dupCancelQLStatus"] == "user_accepted_draft"
+                    and stop_race_res["remainingIframes"] == 0
+                )
+                record("q2-accept-draft-no-cancel-race", ok_stop_race, f"{stop_race_res}")
+
                 page.close()
                 browser.close()
         finally:

@@ -204,6 +204,7 @@ export function MotionStudio({
   const [motionErr, setMotionErr] = useState<string | null>(null)
   const qualityLoopAbortRef = useRef<AbortController | null>(null)
   const qualityRunTokenRef = useRef<number>(0)
+  const qualityStopIntentRef = useRef<'accept_draft' | 'cancel' | null>(null)
   const activeQualityRunRef = useRef<{
     runId: string
     revisionId: string
@@ -542,7 +543,9 @@ export function MotionStudio({
     modelForHistory: string | null,
   ) => {
     const token = ++qualityRunTokenRef.current
+    qualityStopIntentRef.current = 'cancel'
     qualityLoopAbortRef.current?.abort()
+    qualityStopIntentRef.current = null
     const qlAbort = new AbortController()
     qualityLoopAbortRef.current = qlAbort
     activeQualityRunRef.current = runMeta
@@ -574,13 +577,14 @@ export function MotionStudio({
         model: routeMode === 'manual' ? modelId.trim() : undefined,
       },
       signal: qlAbort.signal,
+      getStopIntent: () => qualityStopIntentRef.current,
       onProgress: (p) => {
         if (qualityRunTokenRef.current !== token) return
         setCritiqueBanner({ status: 'needs_review', message: p.message })
       },
     })
       .then((finalRes) => {
-        if (qualityRunTokenRef.current !== token) return
+        if (qualityRunTokenRef.current !== token || !finalRes) return
         activeQualityRunRef.current = null
         if (finalRes.critique) {
           setLastAudit({
@@ -690,6 +694,8 @@ export function MotionStudio({
   const handleStopQualityLoop = (action: 'cancel' | 'accept_draft') => {
     const active = activeQualityRunRef.current
     const token = ++qualityRunTokenRef.current
+    // Set single authoritative stop intent BEFORE aborting so qualityLoop.ts never fires a competing cancel!
+    qualityStopIntentRef.current = action
     qualityLoopAbortRef.current?.abort()
     qualityLoopAbortRef.current = null
     activeQualityRunRef.current = null
@@ -698,19 +704,38 @@ export function MotionStudio({
       void finalizeMotionRunApi(active.runId, action)
         .then((res) => {
           if (qualityRunTokenRef.current !== token) return
+          if (res.status === 'failed') {
+            setCritiqueBanner({
+              status: 'failed',
+              message:
+                locale === 'zh'
+                  ? `无法交付候选（状态：failed）：${res.stopReason || '无通过技术/安全硬门槛的候选版本'}`
+                  : `Cannot deliver candidate (status: failed): ${res.stopReason || 'no eligible revision exists'}`,
+            })
+            return
+          }
+          if (res.html && res.html !== active.html) {
+            setAiHtml(res.html)
+          }
+          const qlState = res.qualityLoopStatus || res.status
           setCritiqueBanner({
-            status: res.status === 'failed' ? 'failed' : 'needs_review',
+            status: res.status === 'succeeded' ? 'passed' : 'needs_review',
             message:
-              action === 'accept_draft'
-                ? locale === 'zh'
-                  ? '已跳过后续优化并接受初稿（艺术审片未完成 · user_accepted_draft）'
-                  : 'Skipped further optimization and accepted draft (user_accepted_draft)'
-                : locale === 'zh'
-                  ? '已取消视觉审片任务（canceled）'
-                  : 'Visual critique canceled',
+              locale === 'zh'
+                ? `后端已确认终态（${qlState} · 选定 ${res.selectedRevisionId || 'rev-000'}）：${res.stopReason || ''}`
+                : `Finalized by backend (${qlState} · selected ${res.selectedRevisionId || 'rev-000'}): ${res.stopReason || ''}`,
           })
         })
-        .catch(() => {})
+        .catch((err) => {
+          if (qualityRunTokenRef.current !== token) return
+          setCritiqueBanner({
+            status: 'failed',
+            message:
+              locale === 'zh'
+                ? `终止审片失败（未交付不合格候选）：${(err as Error).message}`
+                : `Failed to finalize run: ${(err as Error).message}`,
+          })
+        })
     }
   }
 

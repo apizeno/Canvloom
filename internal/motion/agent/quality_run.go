@@ -296,11 +296,12 @@ func (s CandidateSelector) ShouldPromoteCandidate(best *CandidateRevision, cand 
 type QualityRun struct {
 	mu sync.Mutex
 
-	// Lock-free cancellation primitives so cancel aborts in-flight LLM calls immediately
-	// without waiting for run.mu to be released by an active call.
+	// Lock-free cancellation primitives so cancel/accept_draft aborts in-flight LLM calls
+	// immediately without waiting for run.mu, while preserving the exact user stop intent.
 	cancelMu   sync.Mutex
 	runCtx     context.Context
 	runCancel  context.CancelFunc
+	stopIntent string // "" | "cancel" | "accept_draft"
 	canceledAt atomic.Bool
 
 	RunID     string
@@ -369,13 +370,32 @@ func (r *QualityRun) InitLifecycle() {
 
 // CancelImmediately cancels any in-flight LLM calls for this run without waiting for run.mu.
 func (r *QualityRun) CancelImmediately() {
+	r.CancelWithIntent("cancel")
+}
+
+// CancelWithIntent aborts in-flight LLM calls immediately while preserving whether the user
+// requested "cancel" or "accept_draft" so terminal status is never misclassified.
+func (r *QualityRun) CancelWithIntent(intent string) {
+	if intent != "accept_draft" {
+		intent = "cancel"
+	}
 	r.canceledAt.Store(true)
 	r.cancelMu.Lock()
+	if r.stopIntent == "" {
+		r.stopIntent = intent
+	}
 	cancel := r.runCancel
 	r.cancelMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+}
+
+// StopIntent returns the recorded lock-free user stop intent ("", "cancel", or "accept_draft").
+func (r *QualityRun) StopIntent() string {
+	r.cancelMu.Lock()
+	defer r.cancelMu.Unlock()
+	return r.stopIntent
 }
 
 // IsCanceled returns true if the run was canceled (lock-free).

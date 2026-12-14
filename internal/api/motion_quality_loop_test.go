@@ -579,4 +579,110 @@ func TestQ2_RollbackOnTruncationRegressionRenderFailedAndNoVision(t *testing.T) 
 			t.Fatalf("expected degraded_budget on cross-API MaxCalls exhaustion, got %+v", cRes)
 		}
 	})
+
+	// Subtest 6: In-flight critique aborted by accept_draft preserves user_accepted_draft (NOT canceled),
+	// and accept_draft on technically failed HTML returns 502 failed (never delivers broken candidate).
+	t.Run("in_flight_accept_draft_preserves_intent_and_rejects_ineligible", func(t *testing.T) {
+		critStarted := make(chan struct{}, 1)
+		critBlocked := make(chan struct{})
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var reqBody struct {
+				Messages []struct {
+					Content any `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			// Detect critique call (contains multipart array content with image).
+			if len(reqBody.Messages) > 1 {
+				if _, isSlice := reqBody.Messages[1].Content.([]any); isSlice {
+					select {
+					case critStarted <- struct{}{}:
+					default:
+					}
+					select {
+					case <-r.Context().Done():
+						return
+					case <-critBlocked:
+					}
+				}
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			chunk, _ := json.Marshal(map[string]any{
+				"id": "c1", "model": "gpt-6.2-sol",
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": v0HTML}, "finish_reason": "stop"}},
+				"usage":   map[string]any{"prompt_tokens": 100, "completion_tokens": 100, "total_tokens": 200},
+			})
+			_, _ = w.Write([]byte("data: " + string(chunk) + "\n\ndata: [DONE]\n\n"))
+		}))
+		defer func() { close(critBlocked); upstream.Close() }()
+
+		router := setupTestRouter(t)
+		pBody, _ := json.Marshal(map[string]any{
+			"name": "P", "baseUrl": upstream.URL, "apiKey": "sk-test",
+			"channels": []map[string]any{{"protocolType": "openai.chat", "baseUrlMode": "root", "extraConfig": map[string]any{"allowPrivateNetwork": true}}},
+		})
+		pr := httptest.NewRecorder()
+		preq := httptest.NewRequest(http.MethodPost, "/api/v1/providers", bytes.NewReader(pBody))
+		preq.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(pr, preq)
+		var prov struct {
+			ID       string `json:"id"`
+			Channels []struct {
+				ID string `json:"id"`
+			} `json:"channels"`
+		}
+		_ = json.Unmarshal(pr.Body.Bytes(), &prov)
+		_ = postJSON(router, "/api/v1/models", map[string]any{
+			"providerId": prov.ID, "channelId": prov.Channels[0].ID, "providerModelId": "gpt-6.2-sol", "displayName": "G", "modality": "text",
+		})
+
+		// Create standalone audit run on valid v0HTML.
+		wAud := postJSON(router, "/api/v1/motion/runs/audit", map[string]any{
+			"currentHtml": v0HTML, "mode": "standard", "durationSec": 8,
+			"routeMode": "manual", "providerId": prov.ID, "channelId": prov.Channels[0].ID, "model": "gpt-6.2-sol",
+		})
+		var aud struct{ RunID, HTMLSHA256 string }
+		_ = json.Unmarshal(wAud.Body.Bytes(), &aud)
+
+		// Start critique in background; wait until it reaches upstream; then immediately send accept_draft!
+		critDone := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			critDone <- postJSON(router, "/api/v1/motion/runs/"+aud.RunID+"/critique", map[string]any{
+				"revisionId": "rev-000", "htmlSha256": aud.HTMLSHA256, "capture": makeTestCapture("succeeded"),
+			})
+		}()
+		<-critStarted
+
+		wAcc := postJSON(router, "/api/v1/motion/runs/"+aud.RunID+"/finalize", map[string]any{"action": "accept_draft"})
+		<-critDone
+		if wAcc.Code != http.StatusOK {
+			t.Fatalf("expected 200 on accept_draft, got %d: %s", wAcc.Code, wAcc.Body.String())
+		}
+		var accRes struct {
+			Status            string `json:"status"`
+			QualityLoopStatus string `json:"qualityLoopStatus"`
+		}
+		_ = json.Unmarshal(wAcc.Body.Bytes(), &accRes)
+		if accRes.Status != "degraded" || accRes.QualityLoopStatus != "user_accepted_draft" {
+			t.Fatalf("expected user_accepted_draft (NOT canceled), got %+v", accRes)
+		}
+
+		// Subsequent cancel must replay identical user_accepted_draft terminal state.
+		wCan := postJSON(router, "/api/v1/motion/runs/"+aud.RunID+"/finalize", map[string]any{"action": "cancel"})
+		if wCan.Code != http.StatusOK || wCan.Body.String() != wAcc.Body.String() {
+			t.Fatalf("expected repeated cancel to replay identical user_accepted_draft snapshot, got %d %s", wCan.Code, wCan.Body.String())
+		}
+
+		// accept_draft on technically broken HTML MUST return 502 failed (never deliver broken candidate).
+		wBadAud := postJSON(router, "/api/v1/motion/runs/audit", map[string]any{
+			"currentHtml": "<!doctype html><html><body>no timeline</body></html>", "mode": "standard", "durationSec": 8,
+			"routeMode": "manual", "providerId": prov.ID, "channelId": prov.Channels[0].ID, "model": "gpt-6.2-sol",
+		})
+		var badAud struct{ RunID string }
+		_ = json.Unmarshal(wBadAud.Body.Bytes(), &badAud)
+		wBadAcc := postJSON(router, "/api/v1/motion/runs/"+badAud.RunID+"/finalize", map[string]any{"action": "accept_draft"})
+		if wBadAcc.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502 when accept_draft has no technically valid candidate, got %d: %s", wBadAcc.Code, wBadAcc.Body.String())
+		}
+	})
 }

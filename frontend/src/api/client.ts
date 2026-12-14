@@ -1031,6 +1031,7 @@ export interface MotionRunRepairResponse {
 export interface MotionRunFinalizeResponse {
   runId: string
   status: 'succeeded' | 'degraded' | 'failed'
+  qualityLoopStatus?: string
   selectedRevisionId?: string
   html?: string
   htmlSha256?: string

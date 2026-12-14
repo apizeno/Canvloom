@@ -436,7 +436,7 @@ def capture_event_aware(context, origin, html, metadata, mode="standard"):
         page.close()
 
 
-def apply_run_report_usage(generation_rec, run_report):
+def apply_run_report_usage(generation_rec, run_report, report_complete=True):
     """Maps cumulative RunReport calls/tokens/cost into generation stats without forging unknowns."""
     if not isinstance(run_report, dict):
         return
@@ -460,21 +460,65 @@ def apply_run_report_usage(generation_rec, run_report):
     unk_usage = int(run_report.get("unknownUsageCalls") or 0)
     unk_pricing = int(run_report.get("unknownPricingCalls") or 0)
     cost_status = run_report.get("costEnforcementStatus") or ""
-    if usage.get("estimatedCostUsd") is None:
-        usage["costCompleteness"] = "unknown"
-    elif unk_usage > 0:
-        usage["costCompleteness"] = "partial_unknown_usage"
-    elif unk_pricing > 0 or "partial_unknown_pricing" in cost_status:
-        usage["costCompleteness"] = "partial_unknown_pricing"
+    if not report_complete:
+        usage["usageCompleteness"] = "incomplete_missing_final_report"
+        usage["costCompleteness"] = "incomplete_missing_final_report" if usage.get("estimatedCostUsd") is not None else "unknown"
     else:
-        usage["costCompleteness"] = "complete"
+        usage["usageCompleteness"] = "partial_unknown_usage" if unk_usage > 0 else "complete"
+        if usage.get("estimatedCostUsd") is None:
+            usage["costCompleteness"] = "unknown"
+        elif unk_usage > 0:
+            usage["costCompleteness"] = "partial_unknown_usage"
+        elif unk_pricing > 0 or "partial_unknown_pricing" in cost_status:
+            usage["costCompleteness"] = "partial_unknown_pricing"
+        else:
+            usage["costCompleteness"] = "complete"
     usage["unknownUsageCalls"] = unk_usage
     usage["unknownPricingCalls"] = unk_pricing
-    usage["source"] = "authoritative_run_report"
+    usage["source"] = "authoritative_run_report" if report_complete else "latest_known_pre_finalize_run_report"
 
 
-def run_quality_loop_for_sample(context, origin, directory, metadata, mode="standard"):
-    """Drives the unified production Q2 QualityLoop APIs with resilient error capture and rich evidence."""
+def save_critique_evidence_frames(root, directory, rnd, revision_id, html_sha256, frames):
+    """Writes actual rendered screenshots sent to VisualCritic as standalone evidence files (never Base64 in logs)."""
+    evidence = []
+    if not frames:
+        return evidence
+    out_dir = directory / "critique-frames" / f"round-{rnd:02d}-{revision_id}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for idx, frame in enumerate(frames, start=1):
+        f_idx = int(frame.get("index") or idx)
+        data_url = frame.get("dataUrl") or ""
+        ext = "jpg"
+        raw_bytes = None
+        if isinstance(data_url, str) and ";base64," in data_url:
+            header, b64 = data_url.split(";base64,", 1)
+            if "image/png" in header:
+                ext = "png"
+            elif "image/webp" in header:
+                ext = "webp"
+            try:
+                raw_bytes = base64.b64decode(b64)
+            except Exception:
+                raw_bytes = None
+        rec = {
+            "index": f_idx,
+            "timeSec": frame.get("timeSec"),
+            "sceneId": frame.get("sceneId"),
+            "event": frame.get("event"),
+            "revisionId": revision_id,
+            "htmlSha256": html_sha256,
+            "isBlank": bool(frame.get("isBlank")),
+        }
+        if raw_bytes:
+            path = out_dir / f"frame-{f_idx:02d}.{ext}"
+            path.write_bytes(raw_bytes)
+            rec.update(artifact(root, path))
+        evidence.append(rec)
+    return evidence
+
+
+def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode="standard"):
+    """Drives the unified production Q2 QualityLoop APIs with resilient error capture, evidence frames, and cumulative RunReport preservation."""
     api = context.request
     run_id = metadata.get("runId")
     ql_meta = metadata.get("qualityLoop") or {}
@@ -491,11 +535,12 @@ def run_quality_loop_for_sample(context, origin, directory, metadata, mode="stan
     }
     current_rev = metadata.get("revisionId") or "rev-000"
     current_html = metadata.get("html") or ""
-    current_sha = metadata.get("htmlSha256")
+    current_sha = metadata.get("htmlSha256") or hashlib.sha256(current_html.encode("utf-8")).hexdigest()
     current_plan = metadata.get("samplingPlan")
     max_rounds = int(ql_meta.get("maxRepairRounds") or 0)
     round_logs = []
     loop_error = None
+    latest_run_report = metadata.get("runReport") if isinstance(metadata.get("runReport"), dict) else None
 
     for rnd in range(max_rounds + 1):
         cap_t0 = time.perf_counter()
@@ -503,6 +548,10 @@ def run_quality_loop_for_sample(context, origin, directory, metadata, mode="stan
             **metadata, "samplingPlan": current_plan
         }, mode=mode)
         timings["captureMs"] += round((time.perf_counter() - cap_t0) * 1000)
+
+        evidence_frames = save_critique_evidence_frames(
+            root, directory, rnd, current_rev, current_sha, cap.get("frames") or []
+        )
 
         crit_t0 = time.perf_counter()
         crit_status = None
@@ -535,13 +584,18 @@ def run_quality_loop_for_sample(context, origin, directory, metadata, mode="stan
         else:
             timings["reverifyMs"] += crit_elapsed
 
+        if isinstance(crit_body.get("runReport"), dict):
+            latest_run_report = sanitize_diagnostic_value(crit_body["runReport"])
+
         crit_obj = crit_body.get("critique") if isinstance(crit_body.get("critique"), dict) else {}
         defects = sanitize_diagnostic_value(crit_obj.get("defects") or [])
         round_entry = {
             "round": rnd,
             "revisionId": current_rev,
+            "htmlSha256": current_sha,
             "captureStatus": cap.get("status"),
             "capturedFrames": len(cap.get("frames") or []),
+            "evidenceFrames": evidence_frames,
             "sampledTimestamps": [f.get("timeSec") for f in (cap.get("frames") or []) if f.get("timeSec") is not None],
             "sampledScenes": cap.get("sampledScenes") or [],
             "uncoveredScenes": cap.get("uncoveredScenes") or [],
@@ -588,6 +642,9 @@ def run_quality_loop_for_sample(context, origin, directory, metadata, mode="stan
             rep_body = {"eligible": False, "stopReason": loop_error}
         timings["repairMs"] += round((time.perf_counter() - rep_t0) * 1000)
 
+        if isinstance(rep_body.get("runReport"), dict):
+            latest_run_report = sanitize_diagnostic_value(rep_body["runReport"])
+
         round_entry["repairHttpStatus"] = rep_status
         round_entry["repairRevisionId"] = rep_body.get("revisionId")
         round_entry["repairEligible"] = bool(rep_body.get("eligible"))
@@ -598,7 +655,7 @@ def run_quality_loop_for_sample(context, origin, directory, metadata, mode="stan
             break
         current_rev = rep_body["revisionId"]
         current_html = rep_body["html"]
-        current_sha = rep_body.get("htmlSha256")
+        current_sha = rep_body.get("htmlSha256") or hashlib.sha256(current_html.encode("utf-8")).hexdigest()
         if rep_body.get("samplingPlan"):
             current_plan = rep_body["samplingPlan"]
 
@@ -622,11 +679,16 @@ def run_quality_loop_for_sample(context, origin, directory, metadata, mode="stan
         loop_error = sanitize_diagnostic_text(f"finalize request failed: {err}")[:240]
         fin_body = {"status": "failed", "stopReason": loop_error}
 
+    final_report_complete = bool(fin_ok and isinstance(fin_body.get("runReport"), dict))
+    effective_run_report = sanitize_diagnostic_value(fin_body["runReport"]) if final_report_complete else latest_run_report
+
     timings["qualityLoopTotalMs"] = round((time.perf_counter() - ql_start) * 1000)
     ql_summary = {
         "runId": run_id,
         "finalizeHttpStatus": fin_status,
         "status": fin_body.get("status") or "failed",
+        "qualityLoopStatus": fin_body.get("qualityLoopStatus"),
+        "statsCompleteness": "complete" if final_report_complete else "incomplete_finalize_failed",
         "selectedRevisionId": fin_body.get("selectedRevisionId"),
         "rolledBack": bool(fin_body.get("rolledBack")),
         "selectionReason": sanitize_diagnostic_text(fin_body.get("selectionReason") or "") or None,
@@ -634,10 +696,10 @@ def run_quality_loop_for_sample(context, origin, directory, metadata, mode="stan
         "timingsMs": timings,
         "rounds": round_logs,
     }
-    if fin_body.get("runReport"):
-        ql_summary["runReport"] = sanitize_diagnostic_value(fin_body["runReport"])
+    if effective_run_report is not None:
+        ql_summary["runReport"] = effective_run_report
     write_json(directory / "quality-loop.json", ql_summary)
-    return ql_summary, fin_ok, fin_body
+    return ql_summary, fin_ok, fin_body, final_report_complete
 
 
 def live_sample(context, origin, root, directory, request, enable_quality_loop=False):
@@ -713,14 +775,17 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
             # Preserve immutable initial draft for Q2 paired blind review (draft vs final).
             (directory / "draft.html").write_text(draft_html, encoding="utf-8")
             result["artifacts"]["draftHtml"] = artifact(root, directory / "draft.html")
-            ql_outcome = run_quality_loop_for_sample(context, origin, directory, metadata, mode=request.get("mode", "standard"))
+            ql_outcome = run_quality_loop_for_sample(context, origin, root, directory, metadata, mode=request.get("mode", "standard"))
             if ql_outcome is not None:
-                ql_summary, fin_ok, fin_body = ql_outcome
+                ql_summary, fin_ok, fin_body, final_report_complete = ql_outcome
                 result["qualityLoop"] = ql_summary
                 result["artifacts"]["qualityLoop"] = artifact(root, directory / "quality-loop.json")
                 timings.update(ql_summary.get("timingsMs") or {})
                 if ql_summary.get("runReport"):
-                    apply_run_report_usage(result["generation"], ql_summary["runReport"])
+                    apply_run_report_usage(result["generation"], ql_summary["runReport"], report_complete=final_report_complete)
+                elif not final_report_complete:
+                    result["generation"]["usage"]["usageCompleteness"] = "incomplete_missing_final_report"
+                    result["generation"]["usage"]["costCompleteness"] = "incomplete_missing_final_report"
                 result["generation"]["status"] = ql_summary.get("status") or result["generation"].get("status")
                 if not fin_ok or ql_summary.get("status") == "failed" or not fin_body.get("html"):
                     result["render"] = {
@@ -785,12 +850,30 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
 def run(args, suite, root):
     commit = suite["baselineCommit"]
     report_path = root / "report.json"
+    checkout_sha = command("git", "rev-parse", "HEAD").decode().strip()
+    run_config = {
+        "checkoutCommit": checkout_sha,
+        "model": suite["model"],
+        "mode": suite["mode"],
+        "qualityLoopEnabled": bool(args.quality_loop and not args.disable_quality_loop),
+        "providerId": args.provider,
+        "channelId": args.channel,
+    }
     if args.resume and report_path.exists():
         report = read_json(report_path)
+        prev_cfg = report.get("runConfig")
+        if args.track == "live" and isinstance(prev_cfg, dict):
+            mismatches = [
+                f"{k}: {prev_cfg.get(k)!r} -> {v!r}"
+                for k, v in run_config.items()
+                if prev_cfg.get(k) != v
+            ]
+            if mismatches:
+                raise ValueError("resume configuration drift detected: " + "; ".join(mismatches))
         report["resumedAtUtc"] = datetime.now(timezone.utc).isoformat()
     else:
         report = {"schemaVersion": "1.0", "commit": commit, "track": args.track,
-                  "checkoutCommit": command("git", "rev-parse", "HEAD").decode().strip(),
+                  "checkoutCommit": checkout_sha, "runConfig": run_config,
                   "startedAtUtc": datetime.now(timezone.utc).isoformat(), "samples": [],
                   "renderInput": "archived_inline_runtime" if args.archive_screenshot else "original_html",
                   "frameCapture": "chromium_screenshot" if args.archive_screenshot else "motion_exporter"}
@@ -858,16 +941,21 @@ def run(args, suite, root):
                     ) for ch in p["channels"]) for p in providers):
                     raise ValueError("specified enabled text provider and channel were not found")
                 done_ids = {s["id"] for s in report.get("samples", [])}
+                target_ids = None
+                if args.sample_ids:
+                    target_ids = {s.strip() for s in args.sample_ids.split(",") if s.strip()}
                 executed = 0
                 for task in suite["tasks"]:
                     for attempt in range(1, task["initialSamples"] + 1):
                         sample_id = f"{task['id']}-{attempt:02d}"
                         if sample_id in done_ids:
                             continue
+                        if target_ids is not None and sample_id not in target_ids:
+                            continue
                         if args.max_samples is not None and executed >= args.max_samples:
                             break
                         directory = root / sample_id
-                        directory.mkdir()
+                        directory.mkdir(exist_ok=True)
                         print(f"Generating {sample_id}", flush=True)
                         request = {"prompt": task["prompt"], "durationSec": task["durationSec"],
                                    "aspectRatio": suite["aspectRatio"], "language": suite["language"],
@@ -879,9 +967,20 @@ def run(args, suite, root):
                             sample = live_sample(context, args.origin, root, directory, request,
                                                  enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop))
                         except Exception as sample_err:
-                            # Isolate per-sample failures so a single attempt never loses the 9-sample report.
+                            # Isolate per-sample failures while preserving any already-persisted usage/diagnostics on disk.
+                            recovered_gen = task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]})
+                            ql_path = directory / "quality-loop.json"
+                            resp_path = directory / "response.json"
+                            if ql_path.exists():
+                                ql_disk = read_json(ql_path)
+                                if isinstance(ql_disk.get("runReport"), dict):
+                                    apply_run_report_usage(recovered_gen, ql_disk["runReport"], report_complete=False)
+                            elif resp_path.exists():
+                                resp_disk = read_json(resp_path)
+                                if isinstance(resp_disk.get("runReport"), dict):
+                                    apply_run_report_usage(recovered_gen, resp_disk["runReport"], report_complete=False)
                             sample = {
-                                "generation": task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]}),
+                                "generation": recovered_gen,
                                 "http": {"generateRequests": 1, "failureReason": sanitize_diagnostic_text(str(sample_err))[:240]},
                                 "render": {"status": "not_run", "failureReason": "sample execution raised exception"},
                             }
@@ -936,6 +1035,8 @@ def main():
                         help="authorized cap enforced on the provider account")
     parser.add_argument("--max-samples", type=int,
                         help="optional cap on new live samples to execute in this invocation")
+    parser.add_argument("--sample-ids",
+                        help="comma-separated sample IDs to run in this batch (e.g. B01-01,B02-01,B03-01)")
     parser.add_argument("--resume", action="store_true",
                         help="resume an existing live output directory, skipping already recorded samples")
     parser.add_argument("--quality-loop", action="store_true",
