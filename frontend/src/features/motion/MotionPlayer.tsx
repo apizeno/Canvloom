@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import {
   Check,
@@ -57,6 +58,7 @@ interface MotionPlayerProps {
   onCancelCritique?: () => void
   onAcceptDraft?: () => void
   sourceKind?: 'preset' | 'ai'
+  leadingSlot?: ReactNode
 }
 
 export function MotionPlayer({
@@ -82,6 +84,7 @@ export function MotionPlayer({
   onCancelCritique,
   onAcceptDraft,
   sourceKind = 'preset',
+  leadingSlot,
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -263,6 +266,7 @@ export function MotionPlayer({
         className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-card)] px-3 sm:px-4"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          {leadingSlot}
           {showSourceBadge && (
             <span
               className={`shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${

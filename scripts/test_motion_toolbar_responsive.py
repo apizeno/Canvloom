@@ -26,6 +26,7 @@ VIEWPORTS = [
     ("vp-1920", 1920, 1080),
     ("vp-1440", 1440, 900),
     ("vp-1280", 1280, 720),
+    ("vp-1280-short", 1280, 600),
     ("vp-1024", 1024, 768),
     ("vp-768", 768, 720),
 ]
@@ -85,6 +86,14 @@ def inspect_toolbar(page) -> dict:
         return {
             found: true,
             tier: bar.getAttribute('data-toolbar-tier'),
+            workspaceTier: document.querySelector('[data-testid="motion-workspace"]')?.getAttribute('data-workspace-tier') || null,
+            panelOpen: document.querySelector('[data-testid="motion-settings-panel"]')?.getAttribute('data-panel-open') || null,
+            iframeVisible: (() => {
+                const f = document.querySelector('iframe');
+                if (!f) return false;
+                const r = f.getBoundingClientRect();
+                return r.width >= 200 && r.height >= 100 && r.top >= 0 && r.left >= 0 && r.right <= window.innerWidth + 2 && r.bottom <= window.innerHeight + 2;
+            })(),
             barWidth: Math.round(barRect.width),
             barScrollWidth: bar.scrollWidth,
             barClientWidth: bar.clientWidth,
@@ -142,11 +151,40 @@ def run_suite(origin: str, screenshot_dir: Path | None) -> dict:
                         metrics = inspect_toolbar(page)
                         more_info = check_more_menu(page)
                         if screenshot_dir and locale == "zh" and name.startswith("vp-"):
-                            page.screenshot(path=str(screenshot_dir / f"after-{w}x{h}.png"))
+                            page.screenshot(path=str(screenshot_dir / f"after-workspace-{w}x{h}.png"))
+                        # Verify collapse/expand state preservation on 768 (narrow drawer) and 1280 (desktop collapse)
+                        if locale == "zh" and name in ("vp-768", "vp-1280"):
+                            if name == "vp-768":
+                                page.locator('[data-testid="motion-settings-expand-btn"]').click()
+                                page.wait_for_timeout(250)
+                                ta = page.locator('[data-testid="motion-settings-panel"] textarea').first
+                                ta.fill("KEEP_PROMPT_NARROW_768")
+                                if screenshot_dir:
+                                    page.screenshot(path=str(screenshot_dir / "after-workspace-768x720-drawer-open.png"))
+                                page.locator('[data-testid="motion-settings-collapse-btn"]').click()
+                                page.wait_for_timeout(250)
+                                page.locator('[data-testid="motion-settings-expand-btn"]').click()
+                                page.wait_for_timeout(250)
+                                if ta.input_value() != "KEEP_PROMPT_NARROW_768":
+                                    case_errs.append("prompt lost after narrow drawer close/reopen")
+                                page.locator('[data-testid="motion-settings-collapse-btn"]').click()
+                            else:
+                                ta = page.locator('[data-testid="motion-settings-panel"] textarea').first
+                                ta.fill("KEEP_PROMPT_DESKTOP_1280")
+                                page.locator('[data-testid="motion-settings-collapse-btn"]').click()
+                                page.wait_for_timeout(200)
+                                page.locator('[data-testid="motion-settings-expand-btn"]').click()
+                                page.wait_for_timeout(200)
+                                if ta.input_value() != "KEEP_PROMPT_DESKTOP_1280":
+                                    case_errs.append("prompt lost after desktop sidebar collapse/expand")
                         case_errs = []
                         if not metrics.get("found"):
                             case_errs.append("motion-toolbar not found")
                         else:
+                            if not metrics.get("iframeVisible"):
+                                case_errs.append(f"preview canvas iframe not visible in viewport (workspaceTier={metrics.get('workspaceTier')}, panelOpen={metrics.get('panelOpen')})")
+                            if metrics.get("workspaceTier") == "narrow" and metrics.get("panelOpen") != "false":
+                                case_errs.append("narrow workspace must default to canvas-first (panel closed)")
                             if metrics["horizontalOverflow"]:
                                 case_errs.append(f"toolbar horizontal overflow ({metrics['barScrollWidth']} > {metrics['barClientWidth']})")
                             if not metrics["titleTooltip"]:

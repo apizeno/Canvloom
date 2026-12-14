@@ -12,6 +12,8 @@ import {
   Link2,
   Loader2,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   Ratio,
   RefreshCw,
   RotateCcw,
@@ -97,6 +99,45 @@ export function MotionStudio({
   const queryClient = useQueryClient()
   const logoInputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLElement>(null)
+  const workspaceRef = useRef<HTMLDivElement>(null)
+  const [workspaceWidth, setWorkspaceWidth] = useState(1440)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [narrowDrawerOpen, setNarrowDrawerOpen] = useState(false)
+
+  useEffect(() => {
+    const el = workspaceRef.current
+    if (!el) return
+    const update = () => {
+      const w = el.getBoundingClientRect().width
+      if (w > 0) setWorkspaceWidth(Math.round(w))
+    }
+    update()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(update)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
+  const workspaceTier: 'wide' | 'medium' | 'narrow' =
+    workspaceWidth >= 1200 ? 'wide' : workspaceWidth >= 900 ? 'medium' : 'narrow'
+
+  useEffect(() => {
+    if (workspaceTier !== 'narrow' && narrowDrawerOpen) {
+      setNarrowDrawerOpen(false)
+    }
+  }, [workspaceTier, narrowDrawerOpen])
+
+  useEffect(() => {
+    if (!narrowDrawerOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNarrowDrawerOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [narrowDrawerOpen])
 
   const assetsQuery = useQuery({
     queryKey: ['assets'],
@@ -807,52 +848,104 @@ export function MotionStudio({
         : 'AUTO'
       : modelId.trim() || t('motion.modelBtn')
 
+  const isNarrowWorkspace = workspaceTier === 'narrow'
+  const showSidebarPanel = isNarrowWorkspace ? narrowDrawerOpen : !sidebarCollapsed
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--cv-bg)] lg:flex-row">
-      {/* Left: Canvloom Motion Director & Inspector Rail */}
+    <div
+      ref={workspaceRef}
+      data-testid="motion-workspace"
+      data-workspace-tier={workspaceTier}
+      className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-[var(--cv-bg)]"
+    >
+      {/* Backdrop for narrow overlay drawer */}
+      {isNarrowWorkspace && narrowDrawerOpen && (
+        <div
+          data-testid="motion-drawer-backdrop"
+          onClick={() => setNarrowDrawerOpen(false)}
+          className="absolute inset-0 z-20 bg-black/55 backdrop-blur-[1px] transition-opacity"
+        />
+      )}
+
+      {/* Left: Canvloom Motion Director & Inspector Rail (stays mounted so collapse/expand never loses state) */}
       <aside
         ref={railRef}
-        className="flex w-full shrink-0 flex-col border-b border-[var(--cv-border)] bg-[var(--cv-card)] lg:w-[348px] lg:border-b-0 lg:border-r"
+        data-testid="motion-settings-panel"
+        data-panel-open={showSidebarPanel ? 'true' : 'false'}
+        aria-hidden={!showSidebarPanel}
+        className={
+          isNarrowWorkspace
+            ? `absolute inset-y-0 left-0 z-30 flex h-full w-[min(340px,88vw)] flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)] shadow-2xl transition-transform duration-200 ${
+                narrowDrawerOpen
+                  ? 'translate-x-0'
+                  : '-translate-x-full pointer-events-none'
+              }`
+            : showSidebarPanel
+              ? `flex h-full min-h-0 shrink-0 flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)] ${
+                  workspaceTier === 'wide' ? 'w-[348px]' : 'w-[300px]'
+                }`
+              : 'hidden'
+        }
       >
         {/* Rail Brand Header */}
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--cv-border)] px-4">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[var(--cv-accent)]" />
-            <span className="text-xs font-bold tracking-tight text-[var(--cv-text)]">
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] px-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
+            <span className="truncate text-xs font-bold tracking-tight text-[var(--cv-text)]">
               Canvloom Motion
             </span>
           </div>
-          {aiVersion > 0 ? (
-            <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {aiVersion > 0 ? (
+              <div className="flex items-center gap-1.5">
+                <span className="whitespace-nowrap rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
+                  {t('motion.aiBadge')} v{aiVersion}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiHtml(null)
+                    setAiSpec(null)
+                    setAiSkillRefs([])
+                    setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
+                    setAiStages([])
+                    setLastAudit(null)
+                    setCritiqueBanner(null)
+                    setVersionHistory([])
+                    setTargetScene(null)
+                    setAiVersion(0)
+                    setAiModelUsed(null)
+                  }}
+                  title={t('motion.resetPreset')}
+                  className="rounded p-0.5 text-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              </div>
+            ) : (
               <span className="rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
-                {t('motion.aiBadge')} v{aiVersion}
+                Beta
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAiHtml(null)
-                  setAiSpec(null)
-                  setAiSkillRefs([])
-                  setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
-                  setAiStages([])
-                  setLastAudit(null)
-                  setCritiqueBanner(null)
-                  setVersionHistory([])
-                  setTargetScene(null)
-                  setAiVersion(0)
-                  setAiModelUsed(null)
-                }}
-                title={t('motion.resetPreset')}
-                className="rounded p-0.5 text-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
-              >
-                <RotateCcw className="h-3 w-3" />
-              </button>
-            </div>
-          ) : (
-            <span className="rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
-              Beta
-            </span>
-          )}
+            )}
+            <button
+              type="button"
+              data-testid="motion-settings-collapse-btn"
+              title={t('motion.collapsePanel')}
+              aria-label={t('motion.collapsePanel')}
+              onClick={() =>
+                isNarrowWorkspace
+                  ? setNarrowDrawerOpen(false)
+                  : setSidebarCollapsed(true)
+              }
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+            >
+              {isNarrowWorkspace ? (
+                <X className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <PanelLeftClose className="h-3.5 w-3.5 shrink-0" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Inspector Controls */}
@@ -1839,7 +1932,7 @@ export function MotionStudio({
               ))}
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid max-h-[224px] grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
               {visiblePresets.map((preset) => {
                 const selected = selectedPresetId === preset.id
                 return (
@@ -1971,6 +2064,25 @@ export function MotionStudio({
       <MotionPlayer
         html={activeHtml}
         durationSec={scene.durationSec}
+        leadingSlot={
+          !showSidebarPanel ? (
+            <button
+              type="button"
+              data-testid="motion-settings-expand-btn"
+              title={t('motion.expandPanel')}
+              aria-label={t('motion.expandPanel')}
+              onClick={() =>
+                isNarrowWorkspace
+                  ? setNarrowDrawerOpen(true)
+                  : setSidebarCollapsed(false)
+              }
+              className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+            >
+              <PanelLeftOpen className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+              <span className="hidden sm:inline">{t('motion.settingsPanel')}</span>
+            </button>
+          ) : undefined
+        }
         aspectRatio={scene.aspectRatio}
         title={scene.title}
         sourceKind={aiHtml ? 'ai' : 'preset'}
