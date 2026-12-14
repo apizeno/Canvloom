@@ -14,7 +14,12 @@ from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Error as BrowserError, sync_playwright
+try:
+    from playwright.sync_api import Error as BrowserError, sync_playwright
+except ImportError:
+    class BrowserError(Exception):
+        pass
+    sync_playwright = None
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITE = ROOT / "docs/benchmarks/motion_q0.json"
@@ -294,6 +299,48 @@ def render(context, origin, root, directory, html, metadata, archived=False, scr
     return result
 
 
+REDACT_URL_RE = re.compile(r"https?://\S+")
+REDACT_SECRET_RE = re.compile(r"(?i)(authorization:\s*bearer\s+\S+|bearer\s+\S+|sk-[a-z0-9_-]+|(?:api[_-]?key|token|secret)\s*[:=]\s*\S+)")
+
+
+def sanitize_diagnostic_text(text):
+    cleaned = REDACT_URL_RE.sub("<url>", str(text or ""))
+    cleaned = REDACT_SECRET_RE.sub("<redacted>", cleaned)
+    return cleaned
+
+
+def sanitize_diagnostic_value(value):
+    if isinstance(value, str):
+        return sanitize_diagnostic_text(value)
+    if isinstance(value, list):
+        return [sanitize_diagnostic_value(item) for item in value]
+    if isinstance(value, dict):
+        return {str(k): sanitize_diagnostic_value(v) for k, v in value.items()}
+    return value
+
+
+def extract_failure_diagnostics(payload):
+    """Whitelist and sanitize structured failure fields from a non-2xx API JSON body."""
+    diag = {"status": "failed"}
+    if not isinstance(payload, dict):
+        return diag
+    raw_status = payload.get("status")
+    if isinstance(raw_status, str) and raw_status.strip() and raw_status.strip().lower() != "succeeded":
+        diag["status"] = raw_status.strip()
+    for key in ("planningStatus", "finishReason"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            diag[key] = sanitize_diagnostic_text(val.strip())
+    for key in ("runReport", "technicalReport"):
+        val = payload.get(key)
+        if isinstance(val, dict):
+            diag[key] = sanitize_diagnostic_value(val)
+    raw_err = payload.get("error")
+    if isinstance(raw_err, str) and raw_err.strip():
+        diag["errorSummary"] = sanitize_diagnostic_text(raw_err.strip())[:240]
+    return diag
+
+
 def task_record(metadata):
     stages = metadata.get("stages") or []
     run_report = metadata.get("runReport")
@@ -318,10 +365,21 @@ def task_record(metadata):
         rec["status"] = run_report.get("status")
     if metadata.get("planningStatus"):
         rec["planningStatus"] = metadata.get("planningStatus")
-    if run_report:
+    if metadata.get("errorSummary"):
+        rec["errorSummary"] = metadata.get("errorSummary")
+    if isinstance(run_report, dict):
         rec["runReport"] = run_report
-        if run_report.get("totalReasoningTokens") is not None:
-            rec["usage"]["reasoningTokens"] = run_report.get("totalReasoningTokens")
+        if not rec["providerReturnedModel"] and run_report.get("providerReturnedModel"):
+            rec["providerReturnedModel"] = run_report.get("providerReturnedModel")
+        for report_key, usage_key in (
+            ("totalInputTokens", "inputTokens"),
+            ("totalOutputTokens", "outputTokens"),
+            ("totalTokens", "totalTokens"),
+            ("totalReasoningTokens", "reasoningTokens"),
+            ("estimatedCostUsd", "estimatedCostUsd"),
+        ):
+            if run_report.get(report_key) is not None:
+                rec["usage"][usage_key] = run_report.get(report_key)
     return rec
 
 
@@ -353,27 +411,35 @@ def live_sample(context, origin, root, directory, request):
     start = time.perf_counter()
     metadata = {}
     http_record = {}
+    request_succeeded = False
+    failure_diag_written = False
     try:
         response = api.post("/api/v1/motion/generate", data=request, timeout=600_000,
                             max_redirects=0)
         http_record["httpStatus"] = response.status
         if response.ok:
             metadata = response.json()
+            if not isinstance(metadata, dict):
+                raise ValueError("generation response JSON is not an object")
             write_json(directory / "response.json", metadata)
+            request_succeeded = True
         else:
-            # Upstream error bodies may contain local/provider details; keep report sanitized,
-            # and print only a redacted diagnostic summary to stderr for troubleshooting.
+            # Upstream error bodies may contain local/provider details; keep only whitelisted
+            # sanitized structured diagnostic fields, and never persist raw error payloads.
             http_record["failureReason"] = f"generation API returned HTTP {response.status}"
+            raw_payload = None
             try:
-                err_text = str(response.json().get("error") or "")
-                err_text = re.sub(r"https?://\S+", "<url>", err_text)
-                err_text = re.sub(r"(?i)(bearer\s+\S+|sk-[a-z0-9_-]+)", "<redacted>", err_text)
-                if err_text:
-                    print(f"  [diagnostic] HTTP {response.status}: {err_text[:240]}", file=sys.stderr, flush=True)
+                raw_payload = response.json()
             except Exception:
-                pass
+                raw_payload = None
+            metadata = extract_failure_diagnostics(raw_payload)
+            write_json(directory / "failure-diagnostics.json", metadata)
+            failure_diag_written = True
+            if metadata.get("errorSummary"):
+                print(f"  [diagnostic] HTTP {response.status}: {metadata['errorSummary']}", file=sys.stderr, flush=True)
     except (BrowserError, ValueError):
         http_record["failureReason"] = "generation request or response decoding failed"
+        metadata = {"status": "failed"}
     http_record["latencyMs"] = round((time.perf_counter() - start) * 1000)
     write_json(directory / "http.json", http_record)
     result = {
@@ -384,11 +450,16 @@ def live_sample(context, origin, root, directory, request):
             for key, name in (("request", "request.json"), ("http", "http.json"))
         },
     }
+    if failure_diag_written:
+        result["artifacts"]["failureDiagnostics"] = artifact(root, directory / "failure-diagnostics.json")
     if prior is not None:
         usage = collect_usage(api, request, prior)
         if usage:
+            existing_reasoning = result["generation"]["usage"].get("reasoningTokens")
+            if usage.get("reasoningTokens") is None and existing_reasoning is not None:
+                usage["reasoningTokens"] = existing_reasoning
             result["generation"]["usage"] = usage
-    if metadata.get("html"):
+    if request_succeeded and metadata.get("html") and result["generation"].get("status") != "failed":
         (directory / "source.html").write_text(metadata["html"], encoding="utf-8")
         write_json(directory / "motion-spec.json", metadata.get("spec"))
         result["artifacts"].update({
@@ -397,7 +468,10 @@ def live_sample(context, origin, root, directory, request):
         })
         result["render"] = render(context, origin, root, directory, metadata["html"], metadata)
     else:
-        result["render"] = {"status": "not_run", "failureReason": "generation produced no HTML"}
+        result["render"] = {
+            "status": "not_run",
+            "failureReason": http_record.get("failureReason") or "generation produced no renderable HTML",
+        }
     return result
 
 
