@@ -240,3 +240,56 @@ func TestQ2_ParseVisualCritiqueNeverForgesMissingScoresAndEnforcesAuthoritativeP
 		t.Fatalf("expected strict JSON schema with additionalProperties=false, got %#v", schema)
 	}
 }
+
+func TestParseVisualCritique_ScoreScaleDriftNeverAutoMultiplies(t *testing.T) {
+	techPass := TechnicalReport{Passed: true, Score: 100}
+
+	// Real-world drift case: model outputs 0-10 scores (e.g. 6,7,6,4,6,6,7) despite 0-100 prompt.
+	lowScaleRaw := `{
+		"scoreScale": "0-100",
+		"passed": false,
+		"summary": "Text overlaps in multiple scenes",
+		"dimensions": {"visualBeauty":6,"creativity":7,"motion":6,"visualDetail":4,"rhythm":6,"intent":6,"consistency":7},
+		"defects": [{"id":"d1","category":"vlm_visual_defect","type":"text_overlap","severity":"critical","sceneId":"s04","timeRange":[6.9,7.75],"evidenceFrames":[7,8],"confidence":"high","evidence":"Overlap","suggestion":"Fix","repairScope":"scene"}],
+		"reviewLimitations": []
+	}`
+	rep, err := ParseVisualCritique(lowScaleRaw, techPass, "zh", DefaultVisualPassThreshold, false, []float64{6.9, 7.75})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rep.ProtocolVersion != VisualCritiqueProtocolVersion {
+		t.Fatalf("expected protocolVersion=%q, got %q", VisualCritiqueProtocolVersion, rep.ProtocolVersion)
+	}
+	if rep.ScoreScale != ScoreScaleAmbiguousLow {
+		t.Fatalf("expected ScoreScale=%q for <=10 scores, got %q", ScoreScaleAmbiguousLow, rep.ScoreScale)
+	}
+	if rep.ArtisticScore == nil || *rep.ArtisticScore > 10.0 {
+		t.Fatalf("MUST NOT auto-multiply <=10 scores by 10; expected raw score <=10, got %v", rep.ArtisticScore)
+	}
+	if rep.Passed {
+		t.Fatalf("ambiguous_low_scale report must never pass")
+	}
+	if len(rep.Defects) != 1 || rep.Defects[0].Severity != "critical" {
+		t.Fatalf("expected structured defects preserved intact, got %+v", rep.Defects)
+	}
+
+	// Valid 0-100 report with nullable motion/rhythm keeps nullable dimensions and verified 0-100 scale.
+	validPartial := `{
+		"scoreScale": "0-100",
+		"passed": false,
+		"summary": "Partial coverage",
+		"dimensions": {"visualBeauty":61,"creativity":65,"motion":null,"visualDetail":46,"rhythm":null,"intent":71,"consistency":78},
+		"defects": [],
+		"reviewLimitations": []
+	}`
+	rep2, err := ParseVisualCritique(validPartial, techPass, "zh", DefaultVisualPassThreshold, false, []float64{1.0, 2.0})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if rep2.ScoreScale != ScoreScale0To100 {
+		t.Fatalf("expected verified 0-100 scale, got %q", rep2.ScoreScale)
+	}
+	if rep2.Dimensions.Motion != nil || rep2.Dimensions.Rhythm != nil || rep2.ArtisticScore != nil {
+		t.Fatalf("expected nullable dimensions and nil ArtisticScore preserved, got %+v", rep2.Dimensions)
+	}
+}

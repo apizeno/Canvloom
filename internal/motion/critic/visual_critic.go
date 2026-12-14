@@ -18,8 +18,13 @@ import (
 )
 
 const (
-	VisualCritiqueSchemaVersion = "2.0"
-	DefaultVisualPassThreshold  = 82.0
+	VisualCritiqueSchemaVersion   = "2.0"
+	VisualCritiqueProtocolVersion = "2.1"
+	DefaultVisualPassThreshold    = 82.0
+
+	ScoreScale0To100       = "0-100"
+	ScoreScaleAmbiguousLow = "ambiguous_low_scale"
+	ScoreScaleUnknown      = "unknown"
 
 	MaxFramesStandard      = 8
 	MaxFramesPro           = 12
@@ -127,7 +132,9 @@ type CritiqueDiagnostics struct {
 // VisualCritiqueReport is the Q2 backend-authoritative visual critique record.
 type VisualCritiqueReport struct {
 	SchemaVersion     string               `json:"schemaVersion"`
-	EvaluationStatus  string               `json:"evaluationStatus"` // evaluated | partial | not_evaluated | failed
+	ProtocolVersion   string               `json:"protocolVersion,omitempty"`
+	ScoreScale        string               `json:"scoreScale,omitempty"` // 0-100 | ambiguous_low_scale | unknown
+	EvaluationStatus  string               `json:"evaluationStatus"`     // evaluated | partial | not_evaluated | failed
 	Technical         TechnicalReport      `json:"technical"`
 	Coverage          []string             `json:"coverage"`
 	MissingDimensions []string             `json:"missingDimensions,omitempty"`
@@ -153,10 +160,11 @@ func VisualCritiqueJSONSchema() map[string]any {
 	return map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
-		"required":             []string{"passed", "summary", "dimensions", "defects", "reviewLimitations"},
+		"required":             []string{"scoreScale", "passed", "summary", "dimensions", "defects", "reviewLimitations"},
 		"properties": map[string]any{
-			"passed":  map[string]any{"type": "boolean"},
-			"summary": map[string]any{"type": "string"},
+			"scoreScale": map[string]any{"type": "string", "enum": []string{ScoreScale0To100}},
+			"passed":     map[string]any{"type": "boolean"},
+			"summary":    map[string]any{"type": "string"},
 			"dimensions": map[string]any{
 				"type":                 "object",
 				"additionalProperties": false,
@@ -601,6 +609,7 @@ func ComputeArtisticScore(d ArtisticDimensions) (*float64, []string, []string) {
 }
 
 type rawVisualCritique struct {
+	ScoreScale string `json:"scoreScale"`
 	Passed     *bool  `json:"passed"`
 	Summary    string `json:"summary"`
 	Dimensions *struct {
@@ -691,6 +700,8 @@ func ParseVisualCritique(
 	if truncated {
 		return &VisualCritiqueReport{
 			SchemaVersion:     VisualCritiqueSchemaVersion,
+			ProtocolVersion:   VisualCritiqueProtocolVersion,
+			ScoreScale:        ScoreScaleUnknown,
 			EvaluationStatus:  "failed",
 			Technical:         tech,
 			Coverage:          []string{},
@@ -753,6 +764,7 @@ func ParseVisualCritique(
 	}
 
 	score, coverage, missing := ComputeArtisticScore(dims)
+	scoreScale := detectScoreScale(parsed.ScoreScale, dims)
 
 	rawDefects := parsed.Defects
 	if len(rawDefects) == 0 && len(parsed.Issues) > 0 {
@@ -848,13 +860,26 @@ func ParseVisualCritique(
 
 	// Backend-authoritative Passed: never trust model self-reported passed=true
 	// when technical hard-gate failed, capture/evaluation is partial/incomplete,
-	// score is below threshold, or any critical / major objective visual defect exists.
-	passed := tech.Passed && evalStatus == "evaluated" && !partialCapture && score != nil && *score >= passThreshold && !hasBlockingDefect
+	// score scale is ambiguous/non-0-100, score is below threshold, or any blocking visual defect exists.
+	passed := tech.Passed && evalStatus == "evaluated" && !partialCapture && scoreScale == ScoreScale0To100 && score != nil && *score >= passThreshold && !hasBlockingDefect
 	if parsed.Passed != nil && !*parsed.Passed {
 		passed = false
 	}
 
 	limitations := defaultVisualLimitations(lang, parsed.ReviewLimitations)
+	if scoreScale == ScoreScaleAmbiguousLow {
+		if lang == "en" {
+			limitations = append(limitations, "All non-null artistic dimension scores are <= 10 (ambiguous_low_scale); raw scores are preserved without auto-scaling and excluded from cross-revision artistic score comparison.")
+		} else {
+			limitations = append(limitations, "全部非空艺术维度得分均 <= 10（疑似 0-10 尺度漂移，标记为 ambiguous_low_scale）；系统保留原始分数且不做自动乘 10，并禁止该分数直接参与跨版本艺术分比较。")
+		}
+	} else if scoreScale == ScoreScaleUnknown {
+		if lang == "en" {
+			limitations = append(limitations, "Score scale could not be verified as 0-100; excluded from cross-revision artistic score comparison.")
+		} else {
+			limitations = append(limitations, "未能确认评分尺度为 0-100 百分制，禁止该分数直接参与跨版本艺术分比较。")
+		}
+	}
 	if partialCapture {
 		if lang == "en" {
 			limitations = append(limitations, fmt.Sprintf("Incomplete capture coverage (captureStatus=%s, uncoveredScenes=%v); cannot be marked as full visual pass.", pctx.CaptureStatus, pctx.UncoveredScenes))
@@ -880,6 +905,8 @@ func ParseVisualCritique(
 
 	return &VisualCritiqueReport{
 		SchemaVersion:     VisualCritiqueSchemaVersion,
+		ProtocolVersion:   VisualCritiqueProtocolVersion,
+		ScoreScale:        scoreScale,
 		EvaluationStatus:  evalStatus,
 		Technical:         tech,
 		Coverage:          coverage,
@@ -894,6 +921,41 @@ func ParseVisualCritique(
 		SampledFrameCount: len(sampledTimestamps),
 		SampledTimestamps: append([]float64(nil), sampledTimestamps...),
 	}, nil
+}
+
+// detectScoreScale determines whether artistic scores reliably conform to the 0-100 scale.
+// It NEVER multiplies low scores by 10; ambiguous <=10 scores are preserved as-is and flagged
+// so CandidateSelector cannot treat scale drift as real quality improvement.
+func detectScoreScale(declared string, dims ArtisticDimensions) string {
+	vals := []*float64{
+		dims.VisualBeauty, dims.Creativity, dims.Motion,
+		dims.VisualDetail, dims.Rhythm, dims.Intent, dims.Consistency,
+	}
+	nonNull := 0
+	maxVal := -1.0
+	for _, v := range vals {
+		if v == nil || math.IsNaN(*v) {
+			continue
+		}
+		nonNull++
+		if *v > maxVal {
+			maxVal = *v
+		}
+	}
+	if nonNull == 0 {
+		return ScoreScaleUnknown
+	}
+	normDecl := strings.ToLower(strings.TrimSpace(declared))
+	if normDecl != "" && normDecl != ScoreScale0To100 && normDecl != "0_100" && normDecl != "percent" {
+		if strings.Contains(normDecl, "10") && !strings.Contains(normDecl, "100") {
+			return ScoreScaleAmbiguousLow
+		}
+		return ScoreScaleUnknown
+	}
+	if maxVal <= 10.0 {
+		return ScoreScaleAmbiguousLow
+	}
+	return ScoreScale0To100
 }
 
 func defaultVisualLimitations(lang string, existing []string) []string {
@@ -948,7 +1010,12 @@ Check specifically for:
 5. Deviation from the user's brief or missing key narrative beats.
 6. Pacing or motion continuity issues observable across the frame sequence.
 
-Scoring rules (0-100, nullable):
+Scoring rules (STRICT 0-100 integer scale, nullable — NEVER use a 0-10 scale):
+- Set "scoreScale": "0-100". Every non-null dimension MUST be a 0-100 score (NOT 0-10):
+  - 90-100: Broadcast-ready polish, clean layout, strong hierarchy and craft.
+  - 82-89: Passes quality bar; minor polish opportunities only, zero blocking defects.
+  - 60-81: Usable draft with noticeable visual/layout/contrast flaws needing targeted repair.
+  - 0-59: Severe overlaps, broken layout, unreadable text, or major intent deviation.
 - visualBeauty (20%%), creativity (15%%), motion (20%%), visualDetail (10%%), rhythm (15%%), intent (15%%), consistency (5%%).
 - If a dimension CANNOT be reliably judged from the available frames, set it to null — NEVER guess or inflate missing dimensions.
 - Technical correctness is checked independently; do NOT include a technical score in dimensions.
@@ -958,6 +1025,7 @@ Scoring rules (0-100, nullable):
 %s
 Return ONLY valid JSON matching this schema (no prose outside JSON):
 {
+  "scoreScale": "0-100",
   "passed": false,
   "summary": "concise 1-sentence verdict",
   "dimensions": {

@@ -517,9 +517,9 @@ def save_critique_evidence_frames(root, directory, rnd, revision_id, html_sha256
     return evidence
 
 
-def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode="standard"):
+def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode="standard", api_request=None):
     """Drives the unified production Q2 QualityLoop APIs with resilient error capture, evidence frames, and cumulative RunReport preservation."""
-    api = context.request
+    api = api_request if api_request is not None else context.request
     run_id = metadata.get("runId")
     ql_meta = metadata.get("qualityLoop") or {}
     if not run_id or not ql_meta.get("enabled"):
@@ -702,9 +702,9 @@ def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode
     return ql_summary, fin_ok, fin_body, final_report_complete
 
 
-def live_sample(context, origin, root, directory, request, enable_quality_loop=False):
+def live_sample(context, origin, root, directory, request, enable_quality_loop=False, api_request=None):
     sample_start = time.perf_counter()
-    api = context.request
+    api = api_request if api_request is not None else context.request
     response = api.get("/api/v1/usage")
     prior = {row["id"] for row in response.json().get("records", [])} if response.ok else None
     write_json(directory / "request.json", request)
@@ -775,7 +775,7 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
             # Preserve immutable initial draft for Q2 paired blind review (draft vs final).
             (directory / "draft.html").write_text(draft_html, encoding="utf-8")
             result["artifacts"]["draftHtml"] = artifact(root, directory / "draft.html")
-            ql_outcome = run_quality_loop_for_sample(context, origin, root, directory, metadata, mode=request.get("mode", "standard"))
+            ql_outcome = run_quality_loop_for_sample(context, origin, root, directory, metadata, mode=request.get("mode", "standard"), api_request=api)
             if ql_outcome is not None:
                 ql_summary, fin_ok, fin_body, final_report_complete = ql_outcome
                 result["qualityLoop"] = ql_summary
@@ -847,6 +847,130 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
     return result
 
 
+def check_vite_capture_module(context, render_origin):
+    """Verify the Vite render origin serves /src/features/motion/motionExporter.ts cleanly."""
+    page = context.new_page()
+    try:
+        page.goto(render_origin, wait_until="domcontentloaded", timeout=30_000)
+        ok = page.evaluate("""async () => {
+            const mod = await import('/src/features/motion/motionExporter.ts');
+            return Boolean(mod && typeof mod.planAdaptiveKeyframeTimestamps === 'function');
+        }""")
+        return bool(ok), ""
+    except (BrowserError, ValueError) as exc:
+        return False, sanitize_diagnostic_text(str(exc))[:240]
+    finally:
+        page.close()
+
+
+def run_environment_preflight(context, api_request, render_origin, api_base, root,
+                              draft_html_path=None, repaired_html_path=None, spec_path=None):
+    """Zero-paid-call preflight verifying Vite TS dynamic module loading, Go backend API
+    separation, Chromium capture/MP4 export, and comparable timestamps before any paid run."""
+    checks = {
+        "renderOrigin": render_origin,
+        "apiBase": api_base,
+        "viteCaptureModuleOk": False,
+        "backendApiHealthOk": False,
+        "qualityLoopAuditEndpointOk": False,
+        "paidModelCalls": 0,
+    }
+    mod_ok, mod_err = check_vite_capture_module(context, render_origin)
+    checks["viteCaptureModuleOk"] = mod_ok
+    if not mod_ok:
+        checks["viteCaptureModuleError"] = mod_err or "captureEventAwareFrames not exported by /src/utils/motionCapture.ts"
+        return False, checks
+
+    health_resp = api_request.get("/api/v1/health")
+    checks["backendApiHealthOk"] = bool(health_resp.ok)
+    if not health_resp.ok:
+        checks["backendApiHealthError"] = f"HTTP {health_resp.status}"
+        return False, checks
+
+    # Verify /api/v1/motion/runs/audit -> /finalize round-trip with 0 paid calls.
+    probe_html = "<!doctype html><html><head><title>Preflight</title></head><body><div>OK</div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>"
+    spec_data = None
+    if spec_path and Path(spec_path).exists():
+        spec_data = read_json(Path(spec_path))
+    if draft_html_path and Path(draft_html_path).exists():
+        probe_html = Path(draft_html_path).read_text(encoding="utf-8")
+
+    aud_resp = api_request.post("/api/v1/motion/runs/audit", data={
+        "currentHtml": probe_html,
+        "prompt": "preflight zero-cost check",
+        "spec": spec_data,
+        "aspectRatio": "16:9",
+        "durationSec": 8,
+        "language": "zh",
+        "mode": "standard",
+        "routeMode": "auto",
+        "budget": {"maxCalls": 1, "maxWallTimeSeconds": 60},
+    }, timeout=30_000)
+    try:
+        aud_data = aud_resp.json()
+    except Exception:
+        aud_data = None
+    # Note: if no provider is configured in a clean CI env, audit may return 400 (route resolution);
+    # when a provider IS configured, audit returns 200 with runId & samplingPlan and we finalize immediately (0 LLM calls).
+    sampling_plan = None
+    if aud_resp.ok and isinstance(aud_data, dict) and aud_data.get("runId"):
+        checks["qualityLoopAuditEndpointOk"] = True
+        sampling_plan = aud_data.get("samplingPlan")
+        fin_resp = api_request.post(f"/api/v1/motion/runs/{aud_data['runId']}/finalize",
+                                    data={"action": "finalize"}, timeout=30_000)
+        checks["qualityLoopFinalizeEndpointOk"] = bool(fin_resp.ok)
+    else:
+        checks["qualityLoopAuditEndpointOk"] = False
+        checks["qualityLoopAuditError"] = f"HTTP {aud_resp.status}: {sanitize_diagnostic_text(str((aud_data or {}).get('error', '')))[:160]}"
+        return False, checks
+
+    # Optional full Chromium capture + MP4 export check on paired draft & repaired HTML.
+    if draft_html_path and Path(draft_html_path).exists():
+        meta = {
+            "durationSec": 8,
+            "aspectRatio": "16:9",
+            "spec": spec_data,
+            "samplingPlan": sampling_plan,
+            "technicalReport": {"passed": True, "score": 100},
+        }
+        d_html = Path(draft_html_path).read_text(encoding="utf-8")
+        d_cap = capture_event_aware(context, render_origin, d_html, meta, mode="standard")
+        d_dir = root / "preflight-draft"
+        d_dir.mkdir(parents=True, exist_ok=True)
+        d_ren = render(context, render_origin, root, d_dir, d_html, meta)
+        d_ts = [round(float(f.get("timeSec", 0.0)), 2) for f in d_cap.get("frames", [])]
+        checks["draftCapture"] = {
+            "status": d_cap.get("status"),
+            "frames": len(d_cap.get("frames", [])),
+            "blankFrames": d_cap.get("blankFrames"),
+            "timestamps": d_ts,
+        }
+        checks["draftRenderStatus"] = d_ren.get("status")
+        if d_cap.get("status") not in ("succeeded", "partial") or not d_ts or d_ren.get("status") != "succeeded":
+            return False, checks
+
+        if repaired_html_path and Path(repaired_html_path).exists():
+            r_html = Path(repaired_html_path).read_text(encoding="utf-8")
+            r_cap = capture_event_aware(context, render_origin, r_html, meta, mode="standard")
+            r_dir = root / "preflight-repaired"
+            r_dir.mkdir(parents=True, exist_ok=True)
+            r_ren = render(context, render_origin, root, r_dir, r_html, meta)
+            r_ts = [round(float(f.get("timeSec", 0.0)), 2) for f in r_cap.get("frames", [])]
+            comparable = len(d_ts) == len(r_ts) and all(abs(a - b) <= 0.1 for a, b in zip(d_ts, r_ts))
+            checks["repairedCapture"] = {
+                "status": r_cap.get("status"),
+                "frames": len(r_cap.get("frames", [])),
+                "blankFrames": r_cap.get("blankFrames"),
+                "timestamps": r_ts,
+            }
+            checks["repairedRenderStatus"] = r_ren.get("status")
+            checks["timestampsComparable"] = comparable
+            if r_cap.get("status") not in ("succeeded", "partial") or not comparable or r_ren.get("status") != "succeeded":
+                return False, checks
+
+    return True, checks
+
+
 def run(args, suite, root):
     commit = suite["baselineCommit"]
     report_path = root / "report.json"
@@ -881,12 +1005,14 @@ def run(args, suite, root):
         manifest, report["sourceArchive"] = archive(commit, root)
     write_json(report_path, report)
 
+    api_base = getattr(args, "api_base", None) or args.origin
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
         context = browser.new_context(base_url=args.origin, service_workers="block",
                                       viewport={"width": 960, "height": 540})
+        api_ctx = playwright.request.new_context(base_url=api_base) if api_base != args.origin else None
         with context:
-            api = context.request
+            api = api_ctx if api_ctx is not None else context.request
             capabilities = api.get("/api/v1/motion/capabilities")
             if not capabilities.ok or not capabilities.json().get("ffmpegAvailable"):
                 raise ValueError("Canvloom MP4 export unavailable")
@@ -896,10 +1022,12 @@ def run(args, suite, root):
                 "ffmpeg": command("ffmpeg", "-version").decode().splitlines()[0],
                 "profile": "540p24", "capabilities": capabilities.json(),
                 "canvloomVersion": api.get("/api/v1/health").json()["version"],
+                "renderOrigin": args.origin,
+                "apiBase": api_base,
             }
             runtime_matches = {}
             for name in RUNTIME_FILES:
-                response = api.get("/motion/" + name)
+                response = context.request.get("/motion/" + name)
                 matches = response.ok and response.body().replace(b"\r\n", b"\n") == git_blob(
                     commit, PUBLIC + name
                 )
@@ -908,6 +1036,21 @@ def run(args, suite, root):
                     raise ValueError(f"served runtime differs from baseline: {name}")
             report["environment"] = {**report.get("environment", {}),
                                      "baselineRuntimeMatch": runtime_matches}
+            if args.track == "preflight":
+                ok, pf = run_environment_preflight(
+                    context, api, args.origin, api_base, root,
+                    draft_html_path=getattr(args, "draft_html", None),
+                    repaired_html_path=getattr(args, "repaired_html", None),
+                    spec_path=getattr(args, "spec_json", None),
+                )
+                report["preflight"] = pf
+                report["summary"] = {"preflightPassed": ok, "paidModelCalls": 0}
+                write_json(report_path, report)
+                if api_ctx is not None:
+                    api_ctx.dispose()
+                browser.close()
+                print(report_path)
+                return 0 if ok else 1
             if args.track == "archive":
                 tasks = {item.get("exampleId"): item for item in suite["tasks"]}
                 for example in manifest["examples"]:
@@ -933,6 +1076,12 @@ def run(args, suite, root):
                     report["samples"].append(result)
                     write_json(report_path, report)
             else:
+                if args.quality_loop and not args.disable_quality_loop:
+                    pf_ok, pf_checks = run_environment_preflight(context, api, args.origin, api_base, root)
+                    report["preflight"] = pf_checks
+                    if not pf_ok:
+                        write_json(report_path, report)
+                        raise ValueError(f"QualityLoop environment preflight failed before any paid call: {pf_checks}")
                 report["authorizedCostCeilingUsd"] = args.approved_budget_usd
                 providers = api.get("/api/v1/providers").json()["providers"]
                 if not any(p["id"] == args.provider and p["enabled"] and any(
@@ -965,7 +1114,8 @@ def run(args, suite, root):
                                    "disableQualityLoop": bool(args.disable_quality_loop)}
                         try:
                             sample = live_sample(context, args.origin, root, directory, request,
-                                                 enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop))
+                                                 enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
+                                                 api_request=api)
                         except Exception as sample_err:
                             # Isolate per-sample failures while preserving any already-persisted usage/diagnostics on disk.
                             recovered_gen = task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]})
@@ -1014,6 +1164,8 @@ def run(args, suite, root):
                     "localStopRules": "per-run BudgetTracker (MaxCalls/MaxWallTimeSeconds/post-call MaxCostUSD) + provider-side account ceiling",
                 }
             write_json(report_path, report)
+        if api_ctx is not None:
+            api_ctx.dispose()
         browser.close()
     print(report_path)
     return 0 if all(s["render"]["status"] == "succeeded" for s in report["samples"]) else 1
@@ -1021,9 +1173,15 @@ def run(args, suite, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("track", choices=["archive", "live"])
+    parser.add_argument("track", choices=["archive", "live", "preflight"])
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--origin", default="http://127.0.0.1:5173")
+    parser.add_argument("--origin", default="http://127.0.0.1:5173",
+                        help="Vite frontend render origin serving /src/utils/motionCapture.ts")
+    parser.add_argument("--api-base", default=None,
+                        help="Optional Go backend API base URL (defaults to --origin via Vite proxy)")
+    parser.add_argument("--draft-html", type=Path, help="Preflight draft HTML path")
+    parser.add_argument("--repaired-html", type=Path, help="Preflight repaired HTML path")
+    parser.add_argument("--spec-json", type=Path, help="Preflight MotionSpec JSON path")
     parser.add_argument("--task", help="render one bundled task during diagnostics")
     parser.add_argument("--archive-screenshot", action="store_true",
                         help="capture bundled examples with the pinned runtime using Chromium screenshots")
@@ -1049,6 +1207,12 @@ def main():
         origin.path or origin.query or origin.fragment or origin.username
     ):
         parser.error("--origin must be a loopback Vite origin")
+    if args.api_base:
+        ab = urlsplit(args.api_base)
+        if ab.hostname not in ("127.0.0.1", "localhost", "::1") or ab.scheme != "http" or (
+            ab.path or ab.query or ab.fragment or ab.username
+        ):
+            parser.error("--api-base must be a loopback http URL")
     if args.track == "live" and not (args.provider and args.channel and
                                     0 < (args.approved_budget_usd or 0) < float("inf")):
         parser.error("live requires --provider, --channel and a positive provider-side budget cap")

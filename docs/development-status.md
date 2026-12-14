@@ -3,10 +3,10 @@
 - Current branch: `antigravity/motion-q2-quality-loop`
 - Base main commit: `f9dd401` (PR #41 Q1 merged)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — Q2 QualityLoop Engineering Implementation Completed (offline verification passed; Draft PR awaiting independent review & separate live evaluation budget authorization)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 IN PROGRESS (engineering complete, live benchmark pending authorization)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — Q2 QualityLoop Engineering Hardening & Formal 9-Sample Evaluation Readiness Completed (Probe A+B & B02-01 single-sample human blind review passed; zero-cost preflight, scoring contract & timeout attribution hardened; awaiting independent review & formal 3+6 live evaluation authorization)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 IN PROGRESS (engineering & preflight ready, formal 9-sample live acceptance pending authorization)
 - Status: Q0 PASS / Q1 PASS / Q2 IN PROGRESS
-- Last verified at: 2026-12-13 America/Los_Angeles
+- Last verified at: 2026-12-14 America/Los_Angeles
 
 ## Baselines and protected history
 

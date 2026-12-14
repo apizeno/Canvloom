@@ -124,6 +124,59 @@ func writeCachedOrStore(c *gin.Context, run *motionagent.QualityRun, cacheKey, r
 	c.Data(statusCode, "application/json; charset=utf-8", b)
 }
 
+// classifyQualityLoopInvokeError attributes LLM call failures without guessing:
+// distinguishes user cancel/accept_draft, QualityRun total wall-time deadline,
+// per-channel request timeout, upstream gateway timeout (HTTP 504/524),
+// unsupported structured output, and otherwise leaves attribution as upstream_error.
+func classifyQualityLoopInvokeError(run *motionagent.QualityRun, stage string, invokeErr error) (category, qlStatus, stopReason string) {
+	isRepair := stage == "targeted repair"
+	defaultQLStatus := "degraded_critique_error"
+	if isRepair {
+		defaultQLStatus = "best_effort_draft"
+	}
+	if run.IsCanceled() || errors.Is(invokeErr, context.Canceled) {
+		if run.StopIntent() == "accept_draft" {
+			return "canceled", "user_accepted_draft", "user accepted draft during " + stage
+		}
+		return "canceled", "canceled", stage + " canceled by user"
+	}
+	if errors.Is(invokeErr, context.DeadlineExceeded) {
+		if !run.Deadline.IsZero() && !time.Now().Before(run.Deadline) {
+			if isRepair {
+				return "run_wall_time_timeout", "degraded_budget", "targeted repair hit QualityRun total wall-time deadline; rolled back to previous best"
+			}
+			return "run_wall_time_timeout", "degraded_budget", "visual critique hit QualityRun total wall-time deadline"
+		}
+		if isRepair {
+			return "channel_timeout", "best_effort_draft", "targeted repair hit per-channel request timeout; rolled back to previous best"
+		}
+		return "channel_timeout", "degraded_critique_error", "visual critique hit per-channel request timeout"
+	}
+	var upErr *protocol.UpstreamError
+	if errors.As(invokeErr, &upErr) && (upErr.StatusCode == http.StatusGatewayTimeout || upErr.StatusCode == 524) {
+		if isRepair {
+			return "upstream_gateway_timeout", "best_effort_draft", fmt.Sprintf("targeted repair hit upstream gateway timeout (HTTP %d); rolled back to previous best", upErr.StatusCode)
+		}
+		return "upstream_gateway_timeout", "degraded_critique_error", fmt.Sprintf("visual critique hit upstream gateway timeout (HTTP %d)", upErr.StatusCode)
+	}
+	if invokeErr != nil {
+		errLower := strings.ToLower(invokeErr.Error())
+		if strings.Contains(errLower, "524") || strings.Contains(errLower, "504") || strings.Contains(errLower, "gateway timeout") {
+			if isRepair {
+				return "upstream_gateway_timeout", "best_effort_draft", "targeted repair hit upstream gateway timeout; rolled back to previous best"
+			}
+			return "upstream_gateway_timeout", "degraded_critique_error", "visual critique hit upstream gateway timeout"
+		}
+		if !isRepair && (strings.Contains(errLower, "text.format") || strings.Contains(errLower, "json_schema") || strings.Contains(errLower, "response_format")) {
+			return "unsupported_structured_output", "degraded_critique_error", "visual critique upstream error (unsupported_structured_output)"
+		}
+	}
+	if isRepair {
+		return "upstream_error", defaultQLStatus, "targeted repair upstream call failed; rolled back to previous best"
+	}
+	return "upstream_error", defaultQLStatus, "visual critique upstream error (upstream_error)"
+}
+
 func recordStageUsage(
 	stage string,
 	attempt int,
@@ -649,12 +702,9 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	if invokeErr != nil || res == nil {
 		run.Tracker.ReconcileWithPricing(resv, nil, critInPrice, critOutPrice, nil)
 		diag := baseDiag()
-		diag.FailureCategory = "upstream_error"
+		failCat, qlStatus, stopWhy := classifyQualityLoopInvokeError(run, "visual critique", invokeErr)
+		diag.FailureCategory = failCat
 		if invokeErr != nil {
-			errLower := strings.ToLower(invokeErr.Error())
-			if strings.Contains(errLower, "text.format") || strings.Contains(errLower, "json_schema") || strings.Contains(errLower, "response_format") {
-				diag.FailureCategory = "unsupported_structured_output"
-			}
 			diag.SanitizedSnippet = critic.SanitizeSnippet(invokeErr.Error(), 240)
 		}
 		run.StageReports = append(run.StageReports, recordStageUsage("visual-critique", rev.Round+1, maxTok, "failed", nil, elapsedMs, "", false, diag.FailureCategory))
@@ -663,23 +713,13 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
 			Status: motionagent.RunStatusFailed, DurationMs: elapsedMs,
 		})
-		run.QualityLoopStatus = "degraded_critique_error"
-		run.StopReason = "visual critique upstream error (" + diag.FailureCategory + ")"
-		if run.IsCanceled() || errors.Is(invokeErr, context.Canceled) {
-			if run.StopIntent() == "accept_draft" {
-				run.QualityLoopStatus = "user_accepted_draft"
-				run.StopReason = "user accepted draft during visual critique"
-			} else {
-				run.QualityLoopStatus = "canceled"
-				run.StopReason = "visual critique canceled"
-			}
-		} else if errors.Is(invokeErr, context.DeadlineExceeded) {
-			run.QualityLoopStatus = "degraded_budget"
-			run.StopReason = "visual critique hit run wall-time deadline"
-		}
+		run.QualityLoopStatus = qlStatus
+		run.StopReason = stopWhy
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		failedReport := &critic.VisualCritiqueReport{
 			SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+			ProtocolVersion:   critic.VisualCritiqueProtocolVersion,
+			ScoreScale:        critic.ScoreScaleUnknown,
 			EvaluationStatus:  "failed",
 			Technical:         rev.Technical,
 			Coverage:          []string{},
@@ -1051,21 +1091,10 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		run.Tracker.ReconcileWithPricing(resv, nil, repInPrice, repOutPrice, nil)
 		run.RoundsCompleted = nextRound
 		run.RolledBack = true
-		run.QualityLoopStatus = "best_effort_draft"
-		run.StopReason = "targeted repair upstream call failed; rolled back to previous best"
-		if run.IsCanceled() || errors.Is(invokeErr, context.Canceled) {
-			if run.StopIntent() == "accept_draft" {
-				run.QualityLoopStatus = "user_accepted_draft"
-				run.StopReason = "user accepted draft during targeted repair"
-			} else {
-				run.QualityLoopStatus = "canceled"
-				run.StopReason = "targeted repair canceled"
-			}
-		} else if errors.Is(invokeErr, context.DeadlineExceeded) {
-			run.QualityLoopStatus = "degraded_budget"
-			run.StopReason = "targeted repair hit run wall-time deadline; rolled back to previous best"
-		}
-		run.StageReports = append(run.StageReports, recordStageUsage("visual-repair", nextRound, maxTok, "failed", nil, elapsedMs, "", false, run.StopReason))
+		failCat, qlStatus, stopWhy := classifyQualityLoopInvokeError(run, "targeted repair", invokeErr)
+		run.QualityLoopStatus = qlStatus
+		run.StopReason = stopWhy
+		run.StageReports = append(run.StageReports, recordStageUsage("visual-repair", nextRound, maxTok, "failed", nil, elapsedMs, "", false, failCat+": "+run.StopReason))
 		h.usage.Log(c.Request.Context(), usage.Input{
 			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
 			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,

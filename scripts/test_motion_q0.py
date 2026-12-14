@@ -420,6 +420,69 @@ def verify_quality_loop_benchmark_integration() -> None:
         bench.capture_event_aware = orig_capture
 
 
+def verify_environment_preflight() -> None:
+    """Offline test ensuring preflight blocks non-Vite origins before any paid call
+    and verifies separate renderOrigin vs apiBase routing with zero paid calls."""
+    import motion_q0_benchmark as bench
+
+    orig_check = bench.check_vite_capture_module
+    try:
+        # 1. Non-Vite origin fails immediately with 0 paid calls and never calls backend API.
+        bench.check_vite_capture_module = lambda ctx, origin: (False, "Failed to fetch dynamically imported module")
+        api_called = []
+
+        class _FailIfCalledAPI:
+            def get(self, path, **kw):
+                api_called.append(("GET", path))
+                return _FakeResponse(200, {})
+
+            def post(self, path, **kw):
+                api_called.append(("POST", path))
+                return _FakeResponse(200, {})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, checks = bench.run_environment_preflight(
+                None, _FailIfCalledAPI(), "http://127.0.0.1:8080", "http://127.0.0.1:8080", Path(tmp)
+            )
+            assert ok is False
+            assert checks["viteCaptureModuleOk"] is False
+            assert checks["paidModelCalls"] == 0
+            assert api_called == [], f"backend API should not be called after Vite module check fails: {api_called}"
+
+        # 2. Valid Vite origin + separate Go API passes audit/finalize round-trip with 0 paid calls.
+        bench.check_vite_capture_module = lambda ctx, origin: (True, "")
+        calls = []
+
+        class _OkAPI:
+            def get(self, path, **kw):
+                calls.append(("GET", path))
+                return _FakeResponse(200, {"status": "ok", "version": "0.5.0"})
+
+            def post(self, path, **kw):
+                calls.append(("POST", path))
+                if path == "/api/v1/motion/runs/audit":
+                    return _FakeResponse(200, {"runId": "qrun-pf", "samplingPlan": {"plannedFrames": []}})
+                if path == "/api/v1/motion/runs/qrun-pf/finalize":
+                    return _FakeResponse(200, {"status": "degraded"})
+                raise AssertionError(f"unexpected path: {path}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ok, checks = bench.run_environment_preflight(
+                None, _OkAPI(), "http://127.0.0.1:5173", "http://127.0.0.1:8080", Path(tmp)
+            )
+            assert ok is True
+            assert checks["renderOrigin"] == "http://127.0.0.1:5173"
+            assert checks["apiBase"] == "http://127.0.0.1:8080"
+            assert checks["viteCaptureModuleOk"] is True
+            assert checks["qualityLoopAuditEndpointOk"] is True
+            assert checks["qualityLoopFinalizeEndpointOk"] is True
+            assert checks["paidModelCalls"] == 0
+            assert ("POST", "/api/v1/motion/runs/audit") in calls
+            assert ("POST", "/api/v1/motion/runs/qrun-pf/finalize") in calls
+    finally:
+        bench.check_vite_capture_module = orig_check
+
+
 def read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
@@ -456,6 +519,7 @@ def main() -> int:
     assert not ignored.exists() or not any(path.is_relative_to(ROOT / ".git") for path in ignored.rglob("*"))
     verify_live_sample_failure_diagnostics()
     verify_quality_loop_benchmark_integration()
+    verify_environment_preflight()
     print("Motion Q0 tracked-deliverable checks: OK")
     return 0
 

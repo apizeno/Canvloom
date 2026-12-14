@@ -2,16 +2,23 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
+	"github.com/apizeno/Canvloom/internal/protocol"
 )
 
 func setupQ2MockEnv(t *testing.T, handler func(model string, callIdx int) mockChatResp) (http.Handler, string, string) {
@@ -788,4 +795,40 @@ func TestQ2_RollbackOnTruncationRegressionRenderFailedAndNoVision(t *testing.T) 
 			t.Fatalf("expected unsupported_structured_output diagnostics, got %+v", r3)
 		}
 	})
+}
+
+func TestClassifyQualityLoopInvokeError_TimeoutAndCancelAttribution(t *testing.T) {
+	// 1. Per-channel timeout when QualityRun total wall-time deadline still has time remaining.
+	runFuture := &motionagent.QualityRun{Deadline: time.Now().Add(10 * time.Minute)}
+	cat, qlStatus, why := classifyQualityLoopInvokeError(runFuture, "targeted repair", context.DeadlineExceeded)
+	if cat != "channel_timeout" || qlStatus != "best_effort_draft" || !strings.Contains(why, "per-channel") {
+		t.Fatalf("expected channel_timeout when run deadline not reached, got cat=%q status=%q why=%q", cat, qlStatus, why)
+	}
+
+	// 2. QualityRun total wall-time deadline exceeded.
+	runExpired := &motionagent.QualityRun{Deadline: time.Now().Add(-1 * time.Second)}
+	cat, qlStatus, why = classifyQualityLoopInvokeError(runExpired, "targeted repair", context.DeadlineExceeded)
+	if cat != "run_wall_time_timeout" || qlStatus != "degraded_budget" || !strings.Contains(why, "total wall-time") {
+		t.Fatalf("expected run_wall_time_timeout when run deadline expired, got cat=%q status=%q why=%q", cat, qlStatus, why)
+	}
+
+	// 3. Upstream gateway timeout (Cloudflare 524 / HTTP 504).
+	cat, qlStatus, why = classifyQualityLoopInvokeError(runFuture, "visual critique", &protocol.UpstreamError{StatusCode: 524, Code: "upstream_server_error", Message: "524 timeout"})
+	if cat != "upstream_gateway_timeout" || qlStatus != "degraded_critique_error" || !strings.Contains(why, "524") {
+		t.Fatalf("expected upstream_gateway_timeout for HTTP 524, got cat=%q status=%q why=%q", cat, qlStatus, why)
+	}
+
+	// 4. User cancel vs accept_draft.
+	runCancel := &motionagent.QualityRun{}
+	runCancel.CancelWithIntent("accept_draft")
+	cat, qlStatus, _ = classifyQualityLoopInvokeError(runCancel, "visual critique", context.Canceled)
+	if cat != "canceled" || qlStatus != "user_accepted_draft" {
+		t.Fatalf("expected user_accepted_draft on accept_draft cancel, got cat=%q status=%q", cat, qlStatus)
+	}
+
+	// 5. Unattributable error stays upstream_error (unknown attribution).
+	cat, _, _ = classifyQualityLoopInvokeError(runFuture, "visual critique", errors.New("connection reset by peer"))
+	if cat != "upstream_error" {
+		t.Fatalf("expected unknown/generic failure to stay upstream_error, got %q", cat)
+	}
 }

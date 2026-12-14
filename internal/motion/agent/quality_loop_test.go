@@ -269,3 +269,81 @@ func TestQ2_QualityRunStoreCapacityAndTTLEviction(t *testing.T) {
 		t.Fatalf("expected %s to expire after TTL, got err=%v", id3, err)
 	}
 }
+
+func TestCandidateSelector_ScoreScaleDriftCannotCauseFalseImprovement(t *testing.T) {
+	sel := CandidateSelector{}
+	score6 := 6.0
+	score72 := 72.0
+	tech := critic.TechnicalReport{Passed: true, Score: 100}
+	ts := []float64{1.0, 2.5, 4.7, 7.75}
+	cov := []string{"visualBeauty", "creativity", "motion", "visualDetail", "rhythm", "intent", "consistency"}
+
+	// Same defect count (0 critical, 0 major), but baseline drifted to 0-10 scale (6.0) and candidate is 0-100 (72.0).
+	// CandidateSelector MUST NOT promote candidate based on illusory 6.0 -> 72.0 score jump!
+	best := CandidateRevision{
+		RevisionID: "rev-000", HTML: "<html>v0</html>", Technical: tech, RenderStatus: "succeeded", Eligible: true,
+		Critique: &critic.VisualCritiqueReport{
+			SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+			ProtocolVersion:   critic.VisualCritiqueProtocolVersion,
+			ScoreScale:        critic.ScoreScaleAmbiguousLow,
+			EvaluationStatus:  "evaluated",
+			Model:             "gpt-6.2-sol",
+			Coverage:          cov,
+			ArtisticScore:     &score6,
+			SampledFrameCount: 4,
+			SampledTimestamps: ts,
+		},
+	}
+	candSameDefects := CandidateRevision{
+		RevisionID: "rev-001", HTML: "<html>v1</html>", Technical: tech, RenderStatus: "succeeded", Eligible: true,
+		Critique: &critic.VisualCritiqueReport{
+			SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+			ProtocolVersion:   critic.VisualCritiqueProtocolVersion,
+			ScoreScale:        critic.ScoreScale0To100,
+			EvaluationStatus:  "evaluated",
+			Model:             "gpt-6.2-sol",
+			Coverage:          cov,
+			ArtisticScore:     &score72,
+			SampledFrameCount: 4,
+			SampledTimestamps: ts,
+		},
+	}
+	if promote, why := sel.ShouldPromoteCandidate(&best, candSameDefects); promote {
+		t.Fatalf("expected scale-mismatched score jump (6.0 -> 72.0) to be rejected, got promote=true (%s)", why)
+	}
+
+	// However, severe-defect-first strategy MUST remain intact: if baseline had 1 critical defect and candidate eliminated it, promote!
+	bestWithCrit := best
+	bestWithCrit.Critique = &critic.VisualCritiqueReport{
+		SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+		ProtocolVersion:   critic.VisualCritiqueProtocolVersion,
+		ScoreScale:        critic.ScoreScaleAmbiguousLow,
+		EvaluationStatus:  "evaluated",
+		Model:             "gpt-6.2-sol",
+		Coverage:          cov,
+		ArtisticScore:     &score6,
+		SampledFrameCount: 4,
+		SampledTimestamps: ts,
+		Defects:           []critic.VisualDefect{{ID: "d1", Category: "vlm_visual_defect", Type: "text_overlap", Severity: "critical", TimeRange: [2]float64{6.9, 7.75}}},
+	}
+	if promote, why := sel.ShouldPromoteCandidate(&bestWithCrit, candSameDefects); !promote {
+		t.Fatalf("expected critical defect elimination to still promote under defect-first strategy, got promote=false (%s)", why)
+	}
+
+	// Protocol version mismatch must be rejected as incomparable.
+	candProtoMismatch := candSameDefects
+	candProtoMismatch.Critique = &critic.VisualCritiqueReport{
+		SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+		ProtocolVersion:   "2.0",
+		ScoreScale:        critic.ScoreScale0To100,
+		EvaluationStatus:  "evaluated",
+		Model:             "gpt-6.2-sol",
+		Coverage:          cov,
+		ArtisticScore:     &score72,
+		SampledFrameCount: 4,
+		SampledTimestamps: ts,
+	}
+	if promote, why := sel.ShouldPromoteCandidate(&best, candProtoMismatch); promote {
+		t.Fatalf("expected protocol mismatch (2.1 -> 2.0) to be rejected, got promote=true (%s)", why)
+	}
+}

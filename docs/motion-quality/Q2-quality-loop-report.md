@@ -117,3 +117,47 @@
 - **探针 B（实际审片探针，1～2 次调用）**：**零重新生成**，直接复用 Batch 1 `B01-01` 已落盘的 8 张截图、MotionSpec 与原始需求调用 `VisualCritic`（`max_output_tokens = 2048`），验证能否返回合法结构化缺陷报告且证据与真实截图一致（若因 `text.format` 报错或拒答，立刻凭脱敏 `CritiqueDiagnostics` 定位并停止）。
 - **费用与停止规则**：总计 ≤ 3 次调用、预计费用约 **\$0.15 ～ \$0.60**；执行前须由维护者在 `api-zeno` 侧确认小额独立限额或余额上限生效；任意一步出现拒答/无法读图/`unsupported_structured_output` 立即停止并报告。探针 A+B 全部通过后，再另行申请复用已有初稿进行 1 次完整手动 `QualityLoop`（审片→修复→复验）验证。
 
+## 6. 探针验证、`B02-01` 人工盲评解盲与正式评测前收尾
+
+### 6.1 探针 A+B 与 `B02-01` 单样本定向修复（独立探针实验已正式结束）
+
+- **探针 A + B（`data/motion-quality/q2-probe-20261214/`，2 次调用，8,082 tokens）**：
+  - 探针 A 对随机合成图 8/8 字段 100% 精准识别且严格满足 `json_schema`；探针 B 对 Batch 1 `B01-01` 8 帧截图输出合法结构化缺陷报告且 3/3 缺陷与真实截图一致，证实 `gpt-6.2-sol` / `openai.responses` 具备真实视觉理解与结构化输出能力。
+- **`B02-01` 独立修复探针与传输链路定位**：
+  - 首次尝试在旧网关路由 126.3s 处触发 Cloudflare HTTP 524；经零付费 `httptest` 线缆抓包证实 `CritiqueMotionRun` 与 `RepairMotionRun` 均已发出 `stream: true` + `Accept: text/event-stream`，问题属上游代理超时而非 Canvloom 协议层缺陷。
+  - 维护者切换至 `apiway.top` 通道并将通道 `timeout_ms` 调至 `360000` 后，最终复测（`data/motion-quality/q2-repair-probe-final-20261214/`，2 次调用，24,045 tokens：审片 147.2s / 12,298 tokens + 定向修复 153.4s / 11,747 tokens）成功产出 `rev-001`（`technical = 100`，`eligible = true`，仅局部修改 `+48/-29` 行）。
+  - 在线重抽帧因独立脚本指向静态 Go 端口（`127.0.0.1:8080`）而非 Vite 渲染端口（`127.0.0.1:5173`）报错 `capture_failed`，在线模型复验未执行，`CandidateSelector` 安全保留 `rev-000`。随后对同一 `rev-001` 零模型调用离线 Chromium 渲染成片并构建匿名配对盲评包。
+- **`B02-01` 人工配对盲评解盲证据（已冻结于 `data/motion-quality/q2-repair-probe-final-20261214/human-blind-review-result.json`）**：
+  - 维护者在全部 5 项单样本检查维度均选择 **Candidate A**；解盲映射确认 **`Candidate A = rev-001`（定向修复版）**、**`Candidate B = rev-000`（原始初稿）**。
+  - 冻结产物哈希：
+    - `rev-000` 初稿：HTML `6e11ecad069121cef0ea7f55449a46cb137a87f4726315deffd0fe4a821bd629`（后端规范化 `1c617ee8555de834499ce34f93332164080a4664b8f3658294d37e1c7dce2dad`），MP4 `d839e9a7e7c35a1c101cafa8b27000f40601b2ca26822b1eb62d1d0db8410ebc`。
+    - `rev-001` 修复版：HTML `25b179ba455cad8334618b5660cb339e5d5267b1bd030e1cf604c532b085a810`（后端规范化 `b432cb9fd98695da213c60f36f5bb8a940251ed20c9c38ec4c079f3813179bef`），MP4 `e51c245548242932038c2ac0b7fe5c8e39270b393d674b8499c731b4fd139b80`，差异 `+48/-29` 行。
+  - **严格状态边界（不得混淆）**：
+    - 真实定向修复成功：`PASS`（单样本 `B02-01`）
+    - 单样本人工质量改善通过：`PASS`（5 项评价维度均选择修复版，属 **1 条独立样本**，不得描述为 5 条样本通过或严格人工可用率 100%）
+    - 在线模型复验完成：`NOT RUN`（待正式批次验证）
+    - 正式九样本质量验收：`NOT RUN`（待维护者另行授权执行）
+
+### 6.2 评测前最终工程收尾（零付费改动，PR #42 内）
+
+1. **评测环境预检与前后端地址分离（`scripts/motion_q0_benchmark.py` + `scripts/test_motion_q0.py`）**：
+   - 新增 `--api-base` 显式区分 Go 后端 API 地址与 `--origin` Vite 前端渲染源；新增 `preflight` 轨道及 `live --quality-loop` 启动前自动预检（验证 `/src/features/motion/motionExporter.ts` 动态导入、`/api/v1/health`、`/api/v1/motion/runs/audit` -> `/finalize` 零付费连通，预检失败立即退出且 0 付费调用）。
+   - 已使用真实 `B02-01` 初稿与修复版执行零付费预检（`--origin http://127.0.0.1:5173 --api-base http://127.0.0.1:8080`）：双版本 8/8 帧无空白、时间点完全一致（`timestampsComparable = true`）、MP4 均导出成功、`paidModelCalls = 0`；负向测试（`--origin http://127.0.0.1:8080`）返回退出码 1 且 0 付费调用。
+2. **`VisualCritic` 评分契约加固（`internal/motion/critic/visual_critic.go` + `internal/motion/agent/quality_run.go`）**：
+   - 新增 `VisualCritiqueProtocolVersion = "2.1"` 与 `ScoreScale`（`0-100` / `ambiguous_low_scale` / `unknown`），在提示词与严格 JSON Schema 中显式声明百分制锚点（90–100 / 82–89 / 60–81 / 0–59），严禁将 `<= 10` 分自动乘以 10，保留原始低分、可空维度与结构化缺陷；不修改 82 分门槛与严重缺陷优先策略。
+   - `CandidateSelector` 新增 `ProtocolVersion` 一致性校验与 `hasComparableScoreScale`：当任一侧为 `ambiguous_low_scale` / `unknown` 时禁止凭借艺术分数值差晋升（防 0–10 -> 0–100 尺度漂移造成虚假质量提升），同时保留严重/重大缺陷消除的优先晋升逻辑。
+3. **超时诊断最小归因修复（`internal/api/motion_quality_loop.go`）**：
+   - 新增 `classifyQualityLoopInvokeError`，在不改动预算算法、默认超时与无自动重试的前提下，区分单次通道超时（`channel_timeout`）、任务总墙钟超时（`run_wall_time_timeout`）、用户取消/接受初稿（`canceled` / `user_accepted_draft`）与上游网关超时（`upstream_gateway_timeout`，HTTP 504/524），无法归因时保留 `upstream_error`。
+
+### 6.3 正式九样本（3+6）评测锁定方案（本轮不启动付费调用）
+
+- **锁定配置**：本轮收尾最新 Commit、`apiway.top` 通道（`prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d` / `chan_c85d0eee-33c0-4032-a453-0343d4b21c55`，`timeout_ms = 360000`）、`gpt-6.2-sol`、`openai.responses`、`Standard` 模式、最多 1 轮视觉修复、每轮最多 8 帧、原始 B01～B03、16:9 / 8 秒 / 中文 / 无外部素材。
+- **预算核对**：`Standard` 模式启用 `QualityLoop` 时，`BudgetPlanner` 授予 `maxCalls = 6`（规划 1～2 + 实现 1 + 首轮审片 1 + 定向修复 1 + 复验 1 = 5～6 次，不会因初稿耗尽复验额度），单阶段输出上限规划 `4096/6144`、实现 `14336/20480`、审片 `3072`、修复 `14336/16384`，独立输出目录 `data/motion-quality/q2-formal-live-20261214/`。
+- **分批执行（先 3 后 6，第一批优先包含 `B02-01` 验证完整生产闭环，不再额外增加探针）**：
+  - 启动前先跑零付费 `preflight`；通过后经维护者单独预算授权再执行：
+  - 第一批（3 条）：`--sample-ids B02-01,B01-01,B03-01`
+  - 第二批（6 条，`--resume`）：`--sample-ids B01-02,B01-03,B02-02,B02-03,B03-02,B03-03`
+- **更新后的实测校准估算**（基于 Batch 1 初稿 ~22k tokens + 本轮 `B02-01` 审片 ~12.3k + 修复 ~11.7k + 复验预估 ~12k）：
+  - **单条触发修复完整闭环（5 次调用）**：约 **55,000 ～ 65,000 tokens**，耗时约 **8 ～ 12 分钟**（未触发修复 3 次调用约 34,000 tokens / ~4.5 分钟）。
+  - **第一批（3 条，9～15 次调用）**：约 **140k ～ 195k tokens**，墙钟约 **25 ～ 35 分钟**；具体 USD 费用需结合 `apiway.top` 实际单价核定（建议第一批授权上限按供应商单价核算后单独确认，预估区间约 **\$2.0 ～ \$6.0**）。
+  - **完整九样本（9 条，27～45 次调用）**：约 **420k ～ 585k tokens**，墙钟约 **75 ～ 105 分钟**；预估区间约 **\$6.0 ～ \$18.0**（以第一批实测账单校准后再授权第二批）。

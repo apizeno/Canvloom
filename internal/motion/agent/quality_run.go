@@ -161,6 +161,9 @@ func hasComparableEvaluation(base, cand *critic.VisualCritiqueReport) (bool, str
 	if base.SchemaVersion != cand.SchemaVersion {
 		return false, "evaluation schema mismatch"
 	}
+	if base.ProtocolVersion != "" && cand.ProtocolVersion != "" && base.ProtocolVersion != cand.ProtocolVersion {
+		return false, fmt.Sprintf("evaluation protocol mismatch (%s -> %s)", base.ProtocolVersion, cand.ProtocolVersion)
+	}
 	if base.Model != "" && cand.Model != "" && base.Model != cand.Model {
 		return false, fmt.Sprintf("evaluation model changed (%s -> %s)", base.Model, cand.Model)
 	}
@@ -275,13 +278,20 @@ func (s CandidateSelector) ShouldPromoteCandidate(best *CandidateRevision, cand 
 		return false, "repair regressed from passed to failed; rolling back"
 	}
 
-	// Compare authoritative artistic scores when both have full coverage.
+	// Compare authoritative artistic scores ONLY when both have full coverage and verified comparable 0-100 scale.
 	if best.Critique.ArtisticScore != nil && cand.Critique.ArtisticScore != nil {
-		if *cand.Critique.ArtisticScore > *best.Critique.ArtisticScore {
-			return true, fmt.Sprintf("repair improved artistic score (%.1f -> %.1f)", *best.Critique.ArtisticScore, *cand.Critique.ArtisticScore)
-		}
-		if *cand.Critique.ArtisticScore < *best.Critique.ArtisticScore {
-			return false, fmt.Sprintf("repair regressed artistic score (%.1f -> %.1f); rolling back", *best.Critique.ArtisticScore, *cand.Critique.ArtisticScore)
+		if ok, why := hasComparableScoreScale(best.Critique, cand.Critique); ok {
+			if *cand.Critique.ArtisticScore > *best.Critique.ArtisticScore {
+				return true, fmt.Sprintf("repair improved artistic score (%.1f -> %.1f)", *best.Critique.ArtisticScore, *cand.Critique.ArtisticScore)
+			}
+			if *cand.Critique.ArtisticScore < *best.Critique.ArtisticScore {
+				return false, fmt.Sprintf("repair regressed artistic score (%.1f -> %.1f); rolling back", *best.Critique.ArtisticScore, *cand.Critique.ArtisticScore)
+			}
+		} else {
+			if cMajAll < bMajAll {
+				return true, fmt.Sprintf("repair reduced total major defects (%d -> %d)", bMajAll, cMajAll)
+			}
+			return false, fmt.Sprintf("artistic scores excluded from comparison (%s); keeping best revision", why)
 		}
 	}
 
@@ -289,6 +299,38 @@ func (s CandidateSelector) ShouldPromoteCandidate(best *CandidateRevision, cand 
 		return true, fmt.Sprintf("repair reduced total major defects (%d -> %d)", bMajAll, cMajAll)
 	}
 	return false, "no measurable visual improvement over previous best; keeping best revision"
+}
+
+// hasComparableScoreScale ensures artistic score comparison never treats 0-10 vs 0-100 scale drift
+// or unverified score scales as real quality improvement.
+func hasComparableScoreScale(base, cand *critic.VisualCritiqueReport) (bool, string) {
+	if base == nil || cand == nil {
+		return false, "missing critique report"
+	}
+	bs := base.ScoreScale
+	cs := cand.ScoreScale
+	// Legacy reports without ProtocolVersion/ScoreScale default to 0-100 ONLY if not ambiguous <=10.
+	if bs == "" && base.ArtisticScore != nil {
+		if *base.ArtisticScore <= 10.0 {
+			bs = critic.ScoreScaleAmbiguousLow
+		} else {
+			bs = critic.ScoreScale0To100
+		}
+	}
+	if cs == "" && cand.ArtisticScore != nil {
+		if *cand.ArtisticScore <= 10.0 {
+			cs = critic.ScoreScaleAmbiguousLow
+		} else {
+			cs = critic.ScoreScale0To100
+		}
+	}
+	if bs != critic.ScoreScale0To100 {
+		return false, fmt.Sprintf("baseline score scale %q is not verified 0-100", bs)
+	}
+	if cs != critic.ScoreScale0To100 {
+		return false, fmt.Sprintf("candidate score scale %q is not verified 0-100", cs)
+	}
+	return true, ""
 }
 
 // QualityRun is the server-authoritative state container for one motion generation
