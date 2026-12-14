@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q0-followup`
-- Base main commit: `6f044eed2a49caab43ae8f2ed9db27662eb1f58f`
+- Current branch: `antigravity/motion-q1-budget-planner`
+- Base main commit: `c95877c`
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — Q0 Closeout (Q0-A / Q0-B / Q0-C / Q0-D completed)
-- Active milestone: Q0 PASS (baseline evidence complete; human usability 0/9, ready for maintainer review of PR #40 and Q1 authorization)
-- Status: Q0 PASS (baseline established; M8 film quality requires Q1-Q8 overhaul)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — Q1 Completed (awaiting PR review/merge before Q2)
+- Active milestone: Q1 PASS (TaskAnalysis, ModelCapabilities, dynamic BudgetPlanner, planning retries, RunReport, and Q0 vs Q1 18-clip mixed blind review completed)
+- Status: Q0 PASS / Q1 PASS (Q2 awaiting maintainer authorization)
 - Last verified at: 2026-12-13 America/Los_Angeles
 
 ## Baselines and protected history
@@ -54,9 +54,8 @@ Q0 is now `PASS` in `docs/motion-quality/Q0-baseline.md` (meaning the reproducib
 
 ## Next approved order
 
-1. Maintainer merges PR #40 into `main`.
-2. Based on updated `main`, create `antigravity/motion-q1-budget-planner` and implement Q1-01 to Q1-11 per `Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md`.
-3. After Q1 unit/integration verification and separate budget authorization, run 9 live generations under identical model/prompt/render settings and perform mixed anonymous blind review against the frozen Q0 control group (`docs/motion-quality/Q0-live-baseline-index.json`).
+1. Maintainer reviews and merges the Q1 PR (`antigravity/motion-q1-budget-planner`).
+2. After maintainer authorization, create a new branch from updated `main` to implement **Q2** (automatic visual critique QualityLoop, scene/event-aware sampling, targeted repair, re-verification, and best-version rollback) to directly address the overlap/clipping defects confirmed in Q0 and Q1 blind reviews.
 
 ## Handoff notes
 

@@ -125,7 +125,17 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	ensureMotionTimeout(decision)
+	analysis := motionagent.AnalyzeTask(motionagent.GenerateInput{
+		Prompt:      prompt,
+		StylePreset: strings.TrimSpace(body.StylePreset),
+		AspectRatio: ratio,
+		DurationSec: dur,
+		LogoURL:     strings.TrimSpace(body.LogoURL),
+		Language:    lang,
+		Mode:        body.Mode,
+		ModelID:     decision.ProviderModelID,
+	})
+	ensureMotionTimeoutForTask(decision, body.Mode, analysis.Complexity)
 
 	var budgetReq *motionagent.BudgetRequest
 	if body.Budget != nil {
@@ -353,6 +363,20 @@ Mandatory Deterministic Timeline Protocol (MUST include verbatim logic in <scrip
 func ensureMotionTimeout(d *router.Decision) {
 	if d != nil && d.ChannelConfig.TimeoutMs < 180000 {
 		d.ChannelConfig.TimeoutMs = 180000
+	}
+}
+
+func ensureMotionTimeoutForTask(d *router.Decision, mode, complexity string) {
+	ensureMotionTimeout(d)
+	if d == nil {
+		return
+	}
+	floorMs := 180000
+	if strings.EqualFold(strings.TrimSpace(mode), "pro") || strings.EqualFold(strings.TrimSpace(complexity), "high") {
+		floorMs = 300000
+	}
+	if d.ChannelConfig.TimeoutMs < floorMs {
+		d.ChannelConfig.TimeoutMs = floorMs
 	}
 }
 
