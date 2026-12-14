@@ -436,74 +436,165 @@ def capture_event_aware(context, origin, html, metadata, mode="standard"):
         page.close()
 
 
+def apply_run_report_usage(generation_rec, run_report):
+    """Maps cumulative RunReport calls/tokens/cost into generation stats without forging unknowns."""
+    if not isinstance(run_report, dict):
+        return
+    generation_rec["runReport"] = run_report
+    if run_report.get("totalCalls") is not None:
+        generation_rec["totalCalls"] = run_report.get("totalCalls")
+    usage = generation_rec.setdefault("usage", {
+        "inputTokens": None, "outputTokens": None, "totalTokens": None,
+        "reasoningTokens": None, "estimatedCostUsd": None,
+    })
+    for report_key, usage_key in (
+        ("totalInputTokens", "inputTokens"),
+        ("totalOutputTokens", "outputTokens"),
+        ("totalTokens", "totalTokens"),
+        ("totalReasoningTokens", "reasoningTokens"),
+        ("estimatedCostUsd", "estimatedCostUsd"),
+    ):
+        if run_report.get(report_key) is not None:
+            usage[usage_key] = run_report.get(report_key)
+
+    unk_usage = int(run_report.get("unknownUsageCalls") or 0)
+    unk_pricing = int(run_report.get("unknownPricingCalls") or 0)
+    cost_status = run_report.get("costEnforcementStatus") or ""
+    if usage.get("estimatedCostUsd") is None:
+        usage["costCompleteness"] = "unknown"
+    elif unk_usage > 0:
+        usage["costCompleteness"] = "partial_unknown_usage"
+    elif unk_pricing > 0 or "partial_unknown_pricing" in cost_status:
+        usage["costCompleteness"] = "partial_unknown_pricing"
+    else:
+        usage["costCompleteness"] = "complete"
+    usage["unknownUsageCalls"] = unk_usage
+    usage["unknownPricingCalls"] = unk_pricing
+    usage["source"] = "authoritative_run_report"
+
+
 def run_quality_loop_for_sample(context, origin, directory, metadata, mode="standard"):
-    """Drives the unified production Q2 QualityLoop APIs for a generated draft."""
+    """Drives the unified production Q2 QualityLoop APIs with resilient error capture and rich evidence."""
     api = context.request
     run_id = metadata.get("runId")
     ql_meta = metadata.get("qualityLoop") or {}
     if not run_id or not ql_meta.get("enabled"):
         return None
 
+    ql_start = time.perf_counter()
+    timings = {
+        "captureMs": 0,
+        "critiqueMs": 0,
+        "repairMs": 0,
+        "reverifyMs": 0,
+        "qualityLoopTotalMs": 0,
+    }
     current_rev = metadata.get("revisionId") or "rev-000"
     current_html = metadata.get("html") or ""
     current_sha = metadata.get("htmlSha256")
     current_plan = metadata.get("samplingPlan")
     max_rounds = int(ql_meta.get("maxRepairRounds") or 0)
     round_logs = []
+    loop_error = None
 
     for rnd in range(max_rounds + 1):
+        cap_t0 = time.perf_counter()
         cap = capture_event_aware(context, origin, current_html, {
             **metadata, "samplingPlan": current_plan
         }, mode=mode)
-        crit_resp = api.post(
-            f"/api/v1/motion/runs/{run_id}/critique",
-            data={
-                "revisionId": current_rev,
-                "htmlSha256": current_sha,
-                "idempotencyKey": f"bench-crit-r{rnd}",
-                "capture": cap,
-            },
-            timeout=600_000,
-            max_redirects=0,
-        )
+        timings["captureMs"] += round((time.perf_counter() - cap_t0) * 1000)
+
+        crit_t0 = time.perf_counter()
+        crit_status = None
+        crit_ok = False
         crit_body = {}
         try:
-            crit_body = crit_resp.json()
-        except Exception:
-            crit_body = {"status": "failed"}
-        round_logs.append({
+            crit_resp = api.post(
+                f"/api/v1/motion/runs/{run_id}/critique",
+                data={
+                    "revisionId": current_rev,
+                    "htmlSha256": current_sha,
+                    "idempotencyKey": f"bench-crit-r{rnd}",
+                    "capture": cap,
+                },
+                timeout=600_000,
+                max_redirects=0,
+            )
+            crit_status = crit_resp.status
+            crit_ok = crit_resp.ok
+            try:
+                crit_body = crit_resp.json()
+            except Exception:
+                crit_body = {"status": "failed", "stopReason": f"non-JSON critique response (HTTP {crit_status})"}
+        except (BrowserError, ValueError, OSError) as err:
+            loop_error = sanitize_diagnostic_text(f"critique request failed: {err}")[:240]
+            crit_body = {"status": "failed", "stopReason": loop_error}
+        crit_elapsed = round((time.perf_counter() - crit_t0) * 1000)
+        if rnd == 0:
+            timings["critiqueMs"] += crit_elapsed
+        else:
+            timings["reverifyMs"] += crit_elapsed
+
+        crit_obj = crit_body.get("critique") if isinstance(crit_body.get("critique"), dict) else {}
+        defects = sanitize_diagnostic_value(crit_obj.get("defects") or [])
+        round_entry = {
             "round": rnd,
             "revisionId": current_rev,
             "captureStatus": cap.get("status"),
             "capturedFrames": len(cap.get("frames") or []),
+            "sampledTimestamps": [f.get("timeSec") for f in (cap.get("frames") or []) if f.get("timeSec") is not None],
+            "sampledScenes": cap.get("sampledScenes") or [],
+            "uncoveredScenes": cap.get("uncoveredScenes") or [],
             "blankFrames": cap.get("blankFrames", 0),
-            "critiqueHttpStatus": crit_resp.status,
-            "critiqueStatus": (crit_body.get("critique") or {}).get("evaluationStatus"),
+            "critiqueHttpStatus": crit_status,
+            "evaluationStatus": crit_obj.get("evaluationStatus"),
+            "artisticScore": crit_obj.get("artisticScore"),
+            "coverage": crit_obj.get("coverage") or [],
+            "missingDimensions": crit_obj.get("missingDimensions") or [],
+            "defects": defects,
             "shouldRepair": bool(crit_body.get("shouldRepair")),
+            "promoted": crit_body.get("promoted"),
             "rolledBack": bool(crit_body.get("rolledBack")),
-            "stopReason": crit_body.get("stopReason"),
-        })
-        if not crit_resp.ok or not crit_body.get("shouldRepair") or rnd >= max_rounds:
+            "selectionReason": sanitize_diagnostic_text(crit_body.get("selectionReason") or "") or None,
+            "stopReason": sanitize_diagnostic_text(crit_body.get("stopReason") or "") or None,
+        }
+        round_logs.append(round_entry)
+
+        if not crit_ok or not crit_body.get("shouldRepair") or rnd >= max_rounds:
             break
 
-        rep_resp = api.post(
-            f"/api/v1/motion/runs/{run_id}/repair",
-            data={
-                "parentRevisionId": current_rev,
-                "idempotencyKey": f"bench-rep-r{rnd + 1}",
-            },
-            timeout=600_000,
-            max_redirects=0,
-        )
+        rep_t0 = time.perf_counter()
+        rep_status = None
+        rep_ok = False
         rep_body = {}
         try:
-            rep_body = rep_resp.json()
-        except Exception:
-            rep_body = {"eligible": False}
-        round_logs[-1]["repairHttpStatus"] = rep_resp.status
-        round_logs[-1]["repairRevisionId"] = rep_body.get("revisionId")
-        round_logs[-1]["repairEligible"] = bool(rep_body.get("eligible"))
-        if not rep_resp.ok or not rep_body.get("eligible") or not rep_body.get("shouldRecapture") or not rep_body.get("html"):
+            rep_resp = api.post(
+                f"/api/v1/motion/runs/{run_id}/repair",
+                data={
+                    "parentRevisionId": current_rev,
+                    "idempotencyKey": f"bench-rep-r{rnd + 1}",
+                },
+                timeout=600_000,
+                max_redirects=0,
+            )
+            rep_status = rep_resp.status
+            rep_ok = rep_resp.ok
+            try:
+                rep_body = rep_resp.json()
+            except Exception:
+                rep_body = {"eligible": False, "stopReason": f"non-JSON repair response (HTTP {rep_status})"}
+        except (BrowserError, ValueError, OSError) as err:
+            loop_error = sanitize_diagnostic_text(f"repair request failed: {err}")[:240]
+            rep_body = {"eligible": False, "stopReason": loop_error}
+        timings["repairMs"] += round((time.perf_counter() - rep_t0) * 1000)
+
+        round_entry["repairHttpStatus"] = rep_status
+        round_entry["repairRevisionId"] = rep_body.get("revisionId")
+        round_entry["repairEligible"] = bool(rep_body.get("eligible"))
+        round_entry["repairTruncated"] = bool(rep_body.get("truncated"))
+        if rep_body.get("stopReason"):
+            round_entry["repairStopReason"] = sanitize_diagnostic_text(rep_body["stopReason"])
+        if not rep_ok or not rep_body.get("eligible") or not rep_body.get("shouldRecapture") or not rep_body.get("html"):
             break
         current_rev = rep_body["revisionId"]
         current_html = rep_body["html"]
@@ -511,35 +602,46 @@ def run_quality_loop_for_sample(context, origin, directory, metadata, mode="stan
         if rep_body.get("samplingPlan"):
             current_plan = rep_body["samplingPlan"]
 
-    fin_resp = api.post(
-        f"/api/v1/motion/runs/{run_id}/finalize",
-        data={"action": "finalize"},
-        timeout=60_000,
-        max_redirects=0,
-    )
+    fin_status = None
+    fin_ok = False
     fin_body = {}
     try:
-        fin_body = fin_resp.json()
-    except Exception:
-        fin_body = {"status": "failed"}
+        fin_resp = api.post(
+            f"/api/v1/motion/runs/{run_id}/finalize",
+            data={"action": "finalize"},
+            timeout=60_000,
+            max_redirects=0,
+        )
+        fin_status = fin_resp.status
+        fin_ok = fin_resp.ok
+        try:
+            fin_body = fin_resp.json()
+        except Exception:
+            fin_body = {"status": "failed", "stopReason": f"non-JSON finalize response (HTTP {fin_status})"}
+    except (BrowserError, ValueError, OSError) as err:
+        loop_error = sanitize_diagnostic_text(f"finalize request failed: {err}")[:240]
+        fin_body = {"status": "failed", "stopReason": loop_error}
 
+    timings["qualityLoopTotalMs"] = round((time.perf_counter() - ql_start) * 1000)
     ql_summary = {
         "runId": run_id,
-        "finalizeHttpStatus": fin_resp.status,
+        "finalizeHttpStatus": fin_status,
         "status": fin_body.get("status") or "failed",
         "selectedRevisionId": fin_body.get("selectedRevisionId"),
         "rolledBack": bool(fin_body.get("rolledBack")),
-        "selectionReason": fin_body.get("selectionReason"),
-        "stopReason": fin_body.get("stopReason"),
+        "selectionReason": sanitize_diagnostic_text(fin_body.get("selectionReason") or "") or None,
+        "stopReason": sanitize_diagnostic_text(fin_body.get("stopReason") or loop_error or "") or None,
+        "timingsMs": timings,
         "rounds": round_logs,
     }
     if fin_body.get("runReport"):
         ql_summary["runReport"] = sanitize_diagnostic_value(fin_body["runReport"])
     write_json(directory / "quality-loop.json", ql_summary)
-    return ql_summary, fin_resp.ok, fin_body
+    return ql_summary, fin_ok, fin_body
 
 
 def live_sample(context, origin, root, directory, request, enable_quality_loop=False):
+    sample_start = time.perf_counter()
     api = context.request
     response = api.get("/api/v1/usage")
     prior = {row["id"] for row in response.json().get("records", [])} if response.ok else None
@@ -560,8 +662,6 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
             write_json(directory / "response.json", metadata)
             request_succeeded = True
         else:
-            # Upstream error bodies may contain local/provider details; keep only whitelisted
-            # sanitized structured diagnostic fields, and never persist raw error payloads.
             http_record["failureReason"] = f"generation API returned HTTP {response.status}"
             raw_payload = None
             try:
@@ -573,14 +673,22 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
             failure_diag_written = True
             if metadata.get("errorSummary"):
                 print(f"  [diagnostic] HTTP {response.status}: {metadata['errorSummary']}", file=sys.stderr, flush=True)
-    except (BrowserError, ValueError):
+    except (BrowserError, ValueError, OSError):
         http_record["failureReason"] = "generation request or response decoding failed"
         metadata = {"status": "failed"}
-    http_record["latencyMs"] = round((time.perf_counter() - start) * 1000)
+    initial_gen_ms = round((time.perf_counter() - start) * 1000)
+    http_record["latencyMs"] = initial_gen_ms
     write_json(directory / "http.json", http_record)
+    timings = {
+        "initialGenerateMs": initial_gen_ms,
+        "draftExportMs": None,
+        "finalExportMs": None,
+        "sampleTotalMs": None,
+    }
     result = {
         "generation": task_record(metadata),
         "http": {**http_record, "generateRequests": 1},
+        "timingsMs": timings,
         "artifacts": {
             key: artifact(root, directory / name)
             for key, name in (("request", "request.json"), ("http", "http.json"))
@@ -588,34 +696,73 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
     }
     if failure_diag_written:
         result["artifacts"]["failureDiagnostics"] = artifact(root, directory / "failure-diagnostics.json")
-    if prior is not None:
+    if isinstance(metadata.get("runReport"), dict):
+        apply_run_report_usage(result["generation"], metadata["runReport"])
+    elif prior is not None:
         usage = collect_usage(api, request, prior)
         if usage:
             existing_reasoning = result["generation"]["usage"].get("reasoningTokens")
             if usage.get("reasoningTokens") is None and existing_reasoning is not None:
                 usage["reasoningTokens"] = existing_reasoning
             result["generation"]["usage"] = usage
+
     if request_succeeded and metadata.get("html") and result["generation"].get("status") != "failed":
-        final_html = metadata["html"]
+        draft_html = metadata["html"]
+        final_html = draft_html
         if enable_quality_loop and metadata.get("runId") and (metadata.get("qualityLoop") or {}).get("enabled"):
             # Preserve immutable initial draft for Q2 paired blind review (draft vs final).
-            (directory / "draft.html").write_text(metadata["html"], encoding="utf-8")
+            (directory / "draft.html").write_text(draft_html, encoding="utf-8")
             result["artifacts"]["draftHtml"] = artifact(root, directory / "draft.html")
             ql_outcome = run_quality_loop_for_sample(context, origin, directory, metadata, mode=request.get("mode", "standard"))
             if ql_outcome is not None:
                 ql_summary, fin_ok, fin_body = ql_outcome
                 result["qualityLoop"] = ql_summary
                 result["artifacts"]["qualityLoop"] = artifact(root, directory / "quality-loop.json")
+                timings.update(ql_summary.get("timingsMs") or {})
                 if ql_summary.get("runReport"):
-                    result["generation"]["runReport"] = ql_summary["runReport"]
+                    apply_run_report_usage(result["generation"], ql_summary["runReport"])
                 result["generation"]["status"] = ql_summary.get("status") or result["generation"].get("status")
                 if not fin_ok or ql_summary.get("status") == "failed" or not fin_body.get("html"):
                     result["render"] = {
                         "status": "not_run",
                         "failureReason": ql_summary.get("stopReason") or "quality loop finalized with no eligible candidate",
                     }
+                    timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
                     return result
                 final_html = fin_body["html"]
+
+            # Render independent real MP4 for draft (zero extra LLM calls) and compare hashes honestly.
+            draft_dir = directory / "draft"
+            draft_dir.mkdir(exist_ok=True)
+            t_draft = time.perf_counter()
+            draft_render = render(context, origin, root, draft_dir, draft_html, metadata)
+            timings["draftExportMs"] = round((time.perf_counter() - t_draft) * 1000)
+            result["draftRender"] = draft_render
+
+            draft_sha = hashlib.sha256(draft_html.encode("utf-8")).hexdigest()
+            final_sha = hashlib.sha256(final_html.encode("utf-8")).hexdigest()
+            identical = (draft_sha == final_sha)
+            result["pairedComparison"] = {
+                "draftHtmlSha256": draft_sha,
+                "finalHtmlSha256": final_sha,
+                "draftAndFinalIdentical": identical,
+            }
+            (directory / "source.html").write_text(final_html, encoding="utf-8")
+            write_json(directory / "motion-spec.json", metadata.get("spec"))
+            result["artifacts"].update({
+                key: artifact(root, directory / name) for key, name in (
+                    ("response", "response.json"), ("html", "source.html"), ("spec", "motion-spec.json"))
+            })
+            if identical:
+                # Explicitly reuse identical artifact without fabricating separate improvement.
+                result["render"] = draft_render
+                timings["finalExportMs"] = 0
+            else:
+                t_final = time.perf_counter()
+                result["render"] = render(context, origin, root, directory, final_html, metadata)
+                timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+            timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
+            return result
 
         (directory / "source.html").write_text(final_html, encoding="utf-8")
         write_json(directory / "motion-spec.json", metadata.get("spec"))
@@ -623,12 +770,15 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
             key: artifact(root, directory / name) for key, name in (
                 ("response", "response.json"), ("html", "source.html"), ("spec", "motion-spec.json"))
         })
+        t_final = time.perf_counter()
         result["render"] = render(context, origin, root, directory, final_html, metadata)
+        timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
     else:
         result["render"] = {
             "status": "not_run",
             "failureReason": http_record.get("failureReason") or "generation produced no renderable HTML",
         }
+    timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
     return result
 
 
@@ -725,17 +875,45 @@ def run(args, suite, root):
                                    "routeMode": "manual", "providerId": args.provider,
                                    "channelId": args.channel, "model": suite["model"],
                                    "disableQualityLoop": bool(args.disable_quality_loop)}
-                        sample = live_sample(context, args.origin, root, directory, request,
-                                             enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop))
+                        try:
+                            sample = live_sample(context, args.origin, root, directory, request,
+                                                 enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop))
+                        except Exception as sample_err:
+                            # Isolate per-sample failures so a single attempt never loses the 9-sample report.
+                            sample = {
+                                "generation": task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]}),
+                                "http": {"generateRequests": 1, "failureReason": sanitize_diagnostic_text(str(sample_err))[:240]},
+                                "render": {"status": "not_run", "failureReason": "sample execution raised exception"},
+                            }
                         report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
                         executed += 1
                         write_json(report_path, report)
                     if args.max_samples is not None and executed >= args.max_samples:
                         break
+            known_costs = [
+                s["generation"]["usage"]["estimatedCostUsd"]
+                for s in report["samples"]
+                if isinstance((s.get("generation") or {}).get("usage"), dict)
+                and s["generation"]["usage"].get("estimatedCostUsd") is not None
+            ]
+            has_unknown_cost = any(
+                (s.get("generation") or {}).get("usage", {}).get("costCompleteness") in (None, "unknown", "partial_unknown_usage", "partial_unknown_pricing")
+                for s in report["samples"]
+            )
             report["summary"] = {
                 "attempts": len(report["samples"]),
                 "movies": sum(s["render"]["status"] == "succeeded" for s in report["samples"]),
+                "succeeded": sum((s.get("generation") or {}).get("status") == "succeeded" for s in report["samples"]),
+                "degraded": sum((s.get("generation") or {}).get("status") == "degraded" for s in report["samples"]),
+                "failed": sum((s.get("generation") or {}).get("status") == "failed" for s in report["samples"]),
             }
+            if args.track == "live":
+                report["budgetSummary"] = {
+                    "authorizedProviderCeilingUsd": args.approved_budget_usd,
+                    "knownCumulativeCostUsd": round(sum(known_costs), 6) if known_costs else None,
+                    "hasUnknownCostSamples": has_unknown_cost,
+                    "localStopRules": "per-run BudgetTracker (MaxCalls/MaxWallTimeSeconds/post-call MaxCostUSD) + provider-side account ceiling",
+                }
             write_json(report_path, report)
         browser.close()
     print(report_path)

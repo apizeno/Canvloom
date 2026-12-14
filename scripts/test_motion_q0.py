@@ -231,12 +231,25 @@ def verify_quality_loop_benchmark_integration() -> None:
                         return _FakeResponse(200, {
                             "status": "degraded",
                             "shouldRepair": True,
-                            "critique": {"evaluationStatus": "evaluated", "passed": False},
+                            "critique": {
+                                "evaluationStatus": "evaluated",
+                                "passed": False,
+                                "artisticScore": 74.0,
+                                "coverage": ["visualBeauty", "creativity", "motion", "visualDetail", "rhythm", "intent", "consistency"],
+                                "defects": [{"id": "d1", "type": "text_overlap", "severity": "critical", "evidence": "overlap at 2.0s"}],
+                            },
                         })
                     return _FakeResponse(200, {
                         "status": "succeeded",
                         "shouldRepair": False,
-                        "critique": {"evaluationStatus": "evaluated", "passed": True},
+                        "promoted": True,
+                        "critique": {
+                            "evaluationStatus": "evaluated",
+                            "passed": True,
+                            "artisticScore": 89.5,
+                            "coverage": ["visualBeauty", "creativity", "motion", "visualDetail", "rhythm", "intent", "consistency"],
+                            "defects": [],
+                        },
                     })
                 if path == "/api/v1/motion/runs/qrun-1/repair":
                     return _FakeResponse(200, {
@@ -252,7 +265,18 @@ def verify_quality_loop_benchmark_integration() -> None:
                         "selectedRevisionId": "rev-001",
                         "rolledBack": False,
                         "html": "<html>V1 REPAIRED</html>",
-                        "runReport": {"status": "succeeded", "totalCalls": 5},
+                        "runReport": {
+                            "status": "succeeded",
+                            "totalCalls": 5,
+                            "totalInputTokens": 4200,
+                            "totalOutputTokens": 3100,
+                            "totalTokens": 7300,
+                            "totalReasoningTokens": 450,
+                            "estimatedCostUsd": 0.042,
+                            "unknownUsageCalls": 0,
+                            "unknownPricingCalls": 1,
+                            "costEnforcementStatus": "post_call_partial_unknown_pricing",
+                        },
                     })
                 raise AssertionError(f"unexpected path: {path}")
 
@@ -265,12 +289,73 @@ def verify_quality_loop_benchmark_integration() -> None:
                 enable_quality_loop=True,
             )
             assert res["generation"]["status"] == "succeeded"
+            assert res["generation"]["totalCalls"] == 5
+            assert res["generation"]["usage"]["totalTokens"] == 7300
+            assert res["generation"]["usage"]["reasoningTokens"] == 450
+            assert res["generation"]["usage"]["estimatedCostUsd"] == 0.042
+            assert res["generation"]["usage"]["costCompleteness"] == "partial_unknown_pricing"
             assert res["qualityLoop"]["selectedRevisionId"] == "rev-001"
             assert len(res["qualityLoop"]["rounds"]) == 2
+            assert len(res["qualityLoop"]["rounds"][0]["defects"]) == 1
+            assert res["pairedComparison"]["draftAndFinalIdentical"] is False
+            assert res["draftRender"]["status"] == "succeeded"
+            assert res["timingsMs"]["initialGenerateMs"] is not None
+            assert res["timingsMs"]["draftExportMs"] is not None
+            assert res["timingsMs"]["finalExportMs"] is not None
             assert (s_dir / "draft.html").read_text(encoding="utf-8") == "<html>V0 DRAFT</html>"
             assert (s_dir / "source.html").read_text(encoding="utf-8") == "<html>V1 REPAIRED</html>"
             assert (s_dir / "quality-loop.json").is_file()
-            assert rendered_htmls == ["<html>V1 REPAIRED</html>"]
+            # Both draft and final rendered independently (no extra LLM calls).
+            assert rendered_htmls == ["<html>V0 DRAFT</html>", "<html>V1 REPAIRED</html>"]
+
+            # Case 2: Repair network error -> resilient rollback to identical draft (single render, identical hash recorded).
+            rendered_htmls.clear()
+            s2_dir = root / "case-ql-repair-neterr"
+            s2_dir.mkdir()
+
+            def _fake_post_neterr(path: str, **kwargs):
+                if path == "/api/v1/motion/generate":
+                    return _FakeResponse(200, {
+                        "status": "succeeded",
+                        "runId": "qrun-2",
+                        "revisionId": "rev-000",
+                        "htmlSha256": "sha-v0",
+                        "html": "<html>V0 ONLY</html>",
+                        "durationSec": 8,
+                        "aspectRatio": "16:9",
+                        "qualityLoop": {"runId": "qrun-2", "enabled": True, "maxRepairRounds": 1},
+                    })
+                if path == "/api/v1/motion/runs/qrun-2/critique":
+                    return _FakeResponse(200, {
+                        "status": "degraded",
+                        "shouldRepair": True,
+                        "critique": {"evaluationStatus": "evaluated", "passed": False, "defects": [{"id": "d1", "severity": "critical", "evidence": "clip"}]},
+                    })
+                if path == "/api/v1/motion/runs/qrun-2/repair":
+                    raise bench.BrowserError("simulated repair timeout")
+                if path == "/api/v1/motion/runs/qrun-2/finalize":
+                    return _FakeResponse(200, {
+                        "status": "degraded",
+                        "selectedRevisionId": "rev-000",
+                        "rolledBack": True,
+                        "html": "<html>V0 ONLY</html>",
+                        "runReport": {"status": "degraded", "totalCalls": 3, "unknownUsageCalls": 1},
+                    })
+                raise AssertionError(f"unexpected path: {path}")
+
+            res2 = bench.live_sample(
+                _FakeContext(_fake_post_neterr),
+                "http://127.0.0.1:5173",
+                root,
+                s2_dir,
+                req_payload,
+                enable_quality_loop=True,
+            )
+            assert res2["generation"]["status"] == "degraded"
+            assert res2["pairedComparison"]["draftAndFinalIdentical"] is True
+            assert res2["pairedComparison"]["draftHtmlSha256"] == res2["pairedComparison"]["finalHtmlSha256"]
+            assert res2["generation"]["usage"]["costCompleteness"] == "unknown"
+            assert rendered_htmls == ["<html>V0 ONLY</html>"]
     finally:
         bench.render = orig_render
         bench.capture_event_aware = orig_capture

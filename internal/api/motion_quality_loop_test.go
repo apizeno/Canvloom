@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -100,7 +103,11 @@ func setupQ2MockEnv(t *testing.T, handler func(model string, callIdx int) mockCh
 }
 
 func makeTestCapture(status string) map[string]any {
-	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte("fake-jpeg-frame-bytes"))
+	im := image.NewRGBA(image.Rect(0, 0, 160, 90))
+	im.Set(10, 10, color.RGBA{R: 50, G: 180, B: 240, A: 255})
+	var buf bytes.Buffer
+	_ = jpeg.Encode(&buf, im, &jpeg.Options{Quality: 80})
+	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 	if status == "render_failed" || status == "capture_failed" {
 		return map[string]any{
 			"status":        status,
@@ -111,9 +118,9 @@ func makeTestCapture(status string) map[string]any {
 	return map[string]any{
 		"status": status,
 		"frames": []map[string]any{
-			{"index": 1, "timeSec": 0.25, "sceneId": "s01", "event": "opening", "dataUrl": img, "width": 768, "height": 432},
-			{"index": 2, "timeSec": 4.0, "sceneId": "s01", "event": "scene_mid", "dataUrl": img, "width": 768, "height": 432},
-			{"index": 3, "timeSec": 7.75, "sceneId": "s01", "event": "ending", "dataUrl": img, "width": 768, "height": 432},
+			{"index": 1, "timeSec": 0.25, "sceneId": "s01", "event": "opening", "dataUrl": img, "width": 160, "height": 90},
+			{"index": 2, "timeSec": 4.0, "sceneId": "s01", "event": "scene_mid", "dataUrl": img, "width": 160, "height": 90},
+			{"index": 3, "timeSec": 7.75, "sceneId": "s01", "event": "ending", "dataUrl": img, "width": 160, "height": 90},
 		},
 	}
 }
@@ -218,6 +225,27 @@ func TestQ2_CrossAPIBudgetMultiModelPricingIdempotencyAndSuccessLoop(t *testing.
 		t.Fatalf("expected exactly 3 upstream calls after concurrent idempotent critique, got %d", upstreamCalls.Load())
 	}
 
+	// Reusing the SAME idempotencyKey with a DIFFERENT payload must be rejected with 409 Conflict!
+	conflictPayload := map[string]any{
+		"revisionId":     "rev-000",
+		"htmlSha256":     genRes.HTMLSHA256,
+		"idempotencyKey": "crit-0",
+		"capture":        makeTestCapture("capture_failed"),
+	}
+	if wConf := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/critique", conflictPayload); wConf.Code != http.StatusConflict {
+		t.Fatalf("expected 409 when reusing idempotencyKey with different payload, got %d", wConf.Code)
+	}
+
+	// Attempting to re-critique already-evaluated rev-000 with a new key must be rejected with 409 Conflict!
+	if wDup := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/critique", map[string]any{
+		"revisionId":     "rev-000",
+		"htmlSha256":     genRes.HTMLSHA256,
+		"idempotencyKey": "crit-0-new",
+		"capture":        makeTestCapture("succeeded"),
+	}); wDup.Code != http.StatusConflict {
+		t.Fatalf("expected 409 when re-critiquing already evaluated rev-000, got %d", wDup.Code)
+	}
+
 	// 3. Repair rev-000 -> rev-001
 	wRep := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/repair", map[string]any{
 		"parentRevisionId": "rev-000",
@@ -281,6 +309,41 @@ func TestQ2_CrossAPIBudgetMultiModelPricingIdempotencyAndSuccessLoop(t *testing.
 	}
 	if finRes.RunReport.EstimatedCostUSD == nil || *finRes.RunReport.EstimatedCostUSD < 0.0624 || *finRes.RunReport.EstimatedCostUSD > 0.0626 {
 		t.Fatalf("expected multi-model cumulative cost $0.0625, got %v", finRes.RunReport.EstimatedCostUSD)
+	}
+
+	// Repeated finalize must be idempotent and return identical terminal state without extra calls.
+	wFin2 := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/finalize", map[string]any{"action": "finalize"})
+	if wFin2.Code != http.StatusOK || wFin2.Body.String() != wFin.Body.String() {
+		t.Fatalf("expected idempotent finalize replay, got %d", wFin2.Code)
+	}
+	if upstreamCalls.Load() != 5 {
+		t.Fatalf("repeated finalize must not invoke LLM; got %d calls", upstreamCalls.Load())
+	}
+
+	// Standalone manual audit run (/api/v1/motion/runs/audit) creates an independent bounded run.
+	wAudit := postJSON(router, "/api/v1/motion/runs/audit", map[string]any{
+		"currentHtml": v1HTML,
+		"prompt":      "Manual audit test",
+		"mode":        "fast",
+		"durationSec": 8,
+		"routeMode":   "manual",
+		"providerId":  provID,
+		"channelId":   chanID,
+		"model":       "gpt-6.2-sol",
+	})
+	if wAudit.Code != http.StatusOK {
+		t.Fatalf("create manual audit run failed: %d %s", wAudit.Code, wAudit.Body.String())
+	}
+	var auditRes struct {
+		RunID       string `json:"runId"`
+		Source      string `json:"source"`
+		QualityLoop struct {
+			MaxRepairRounds int `json:"maxRepairRounds"`
+		} `json:"qualityLoop"`
+	}
+	_ = json.Unmarshal(wAudit.Body.Bytes(), &auditRes)
+	if auditRes.RunID == "" || auditRes.Source != "manual_audit" || auditRes.QualityLoop.MaxRepairRounds != 0 {
+		t.Fatalf("unexpected manual audit run response: %+v", auditRes)
 	}
 }
 

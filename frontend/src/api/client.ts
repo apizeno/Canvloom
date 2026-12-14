@@ -1176,6 +1176,40 @@ export async function critiqueMotionApi(params: {
   })
 }
 
+export interface MotionManualAuditCreateResponse {
+  runId: string
+  source: 'manual_audit'
+  revisionId: string
+  htmlSha256: string
+  technicalReport: MotionTechReport
+  samplingPlan: MotionSamplingPlan
+  qualityLoop: MotionQualityLoopInfo
+}
+
+export async function createManualAuditRunApi(
+  params: {
+    currentHtml: string
+    prompt?: string
+    spec?: MotionSpec | null
+    aspectRatio?: string
+    durationSec?: number
+    language?: 'zh' | 'en'
+    mode?: MotionMode
+    routeMode?: RouteMode
+    providerId?: string
+    channelId?: string
+    model?: string
+    visionEnabled?: boolean
+  },
+  signal?: AbortSignal,
+): Promise<MotionManualAuditCreateResponse> {
+  return apiJson<MotionManualAuditCreateResponse>('/api/v1/motion/runs/audit', {
+    method: 'POST',
+    body: JSON.stringify(params),
+    signal,
+  })
+}
+
 export async function critiqueMotionRunApi(
   runId: string,
   params: {

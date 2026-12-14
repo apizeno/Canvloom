@@ -12,6 +12,7 @@ import (
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
+	"github.com/apizeno/Canvloom/internal/motion/spec"
 	"github.com/apizeno/Canvloom/internal/protocol"
 	"github.com/apizeno/Canvloom/internal/router"
 	"github.com/apizeno/Canvloom/internal/usage"
@@ -26,6 +27,22 @@ type critiqueRouteReq struct {
 	VisionEnabled            *bool    `json:"visionEnabled,omitempty"`
 	InputPricePerMillionUSD  *float64 `json:"inputPricePerMillionUsd,omitempty"`
 	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
+}
+
+type motionRunAuditCreateReq struct {
+	CurrentHTML   string           `json:"currentHtml"`
+	Prompt        string           `json:"prompt,omitempty"`
+	Spec          *spec.MotionSpec `json:"spec,omitempty"`
+	AspectRatio   string           `json:"aspectRatio,omitempty"`
+	DurationSec   int              `json:"durationSec,omitempty"`
+	Language      string           `json:"language,omitempty"`
+	Mode          string           `json:"mode,omitempty"`
+	RouteMode     string           `json:"routeMode,omitempty"`
+	ProviderID    string           `json:"providerId,omitempty"`
+	ChannelID     string           `json:"channelId,omitempty"`
+	Model         string           `json:"model,omitempty"`
+	VisionEnabled *bool            `json:"visionEnabled,omitempty"`
+	Budget        *motionBudgetReq `json:"budget,omitempty"`
 }
 
 type motionRunCritiqueReq struct {
@@ -66,17 +83,42 @@ func (h *Handlers) lookupModelPricing(ctx context.Context, providerID, channelID
 	return nil, nil
 }
 
-func buildRunCallContext(parent context.Context, deadline time.Time) (context.Context, context.CancelFunc) {
-	if deadline.IsZero() {
-		return parent, func() {}
-	}
-	return context.WithDeadline(parent, deadline)
+func hashRequestPayload(v any) string {
+	b, _ := json.Marshal(v)
+	return motionagent.HashHTML(string(b))
 }
 
-func writeCachedOrStore(c *gin.Context, run *motionagent.QualityRun, cacheKey string, statusCode int, payload any) {
+func checkIdempotencyReplay(c *gin.Context, run *motionagent.QualityRun, cacheKey, reqHash string) bool {
+	if cacheKey == "" {
+		return false
+	}
+	cached, ok := run.IdempotencyCache[cacheKey]
+	if !ok {
+		return false
+	}
+	if cached.RequestHash != "" && reqHash != "" && cached.RequestHash != reqHash {
+		c.JSON(http.StatusConflict, gin.H{
+			"status": motionagent.RunStatusFailed,
+			"error":  motionagent.ErrIdempotencyConflict.Error(),
+		})
+		return true
+	}
+	code := cached.StatusCode
+	if code == 0 {
+		code = http.StatusOK
+	}
+	c.Data(code, "application/json; charset=utf-8", cached.Body)
+	return true
+}
+
+func writeCachedOrStore(c *gin.Context, run *motionagent.QualityRun, cacheKey, reqHash string, statusCode int, payload any) {
 	b, err := json.Marshal(payload)
 	if err == nil && cacheKey != "" {
-		run.IdempotencyCache[cacheKey] = b
+		run.IdempotencyCache[cacheKey] = motionagent.CachedHTTPResponse{
+			StatusCode:  statusCode,
+			RequestHash: reqHash,
+			Body:        b,
+		}
 	}
 	c.Data(statusCode, "application/json; charset=utf-8", b)
 }
@@ -120,7 +162,164 @@ func recordStageUsage(
 	return rep
 }
 
-// CritiqueMotionRun executes authoritative Q2 visual critique for a specific revision of a QualityRun,
+// CreateManualAuditRun creates a distinct, explicitly bounded QualityRun for manual VLM critique
+// on Fast-mode outputs, historical works, or already-finalized runs — never extending or resetting
+// any prior generation run's budget.
+func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
+	var body motionRunAuditCreateReq
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": "invalid request body"})
+		return
+	}
+	html := strings.TrimSpace(body.CurrentHTML)
+	if html == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": "currentHtml is required"})
+		return
+	}
+	dur := clampMotionDuration(body.DurationSec)
+	ratio := strings.TrimSpace(body.AspectRatio)
+	if ratio == "" {
+		ratio = "16:9"
+	}
+	lang := strings.ToLower(strings.TrimSpace(body.Language))
+	if lang != "en" {
+		lang = "zh"
+	}
+	mode := strings.ToLower(strings.TrimSpace(body.Mode))
+	if mode != "fast" && mode != "pro" {
+		mode = "standard"
+	}
+
+	decision, err := h.routing.Resolve(c.Request.Context(), router.Request{
+		Modality:   "text",
+		RouteMode:  body.RouteMode,
+		ProviderID: body.ProviderID,
+		ChannelID:  body.ChannelID,
+		ModelID:    body.Model,
+	})
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": err.Error()})
+		return
+	}
+
+	var capOverride *motionagent.ModelCapabilities
+	if body.VisionEnabled != nil {
+		capOverride = &motionagent.ModelCapabilities{VisionEnabled: body.VisionEnabled}
+	}
+	caps := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, capOverride)
+	inP, outP := h.lookupModelPricing(c.Request.Context(), decision.ProviderID, decision.ChannelID, decision.ProviderModelID)
+
+	maxRepairRounds := motionagent.MaxRepairRoundsForMode(mode, false)
+	// Fast manual audit allows 1 critique pass with 0 repair rounds; standard allows 1 repair; pro allows 2.
+	maxAuditCalls := 1 + 2*maxRepairRounds
+	budReq := motionagent.BudgetRequest{
+		Mode:                     mode,
+		Complexity:               "medium",
+		DurationSeconds:          dur,
+		MaxCalls:                 maxAuditCalls,
+		InputPricePerMillionUSD:  inP,
+		OutputPricePerMillionUSD: outP,
+	}
+	if body.Budget != nil {
+		if body.Budget.MaxCalls > 0 && body.Budget.MaxCalls < budReq.MaxCalls {
+			budReq.MaxCalls = body.Budget.MaxCalls
+		}
+		budReq.MaxTotalTokens = body.Budget.MaxTotalTokens
+		budReq.MaxWallTimeSeconds = body.Budget.MaxWallTimeSeconds
+		budReq.MaxCostUSD = body.Budget.MaxCostUSD
+		if body.Budget.InputPricePerMillionUSD != nil {
+			budReq.InputPricePerMillionUSD = body.Budget.InputPricePerMillionUSD
+			inP = body.Budget.InputPricePerMillionUSD
+		}
+		if body.Budget.OutputPricePerMillionUSD != nil {
+			budReq.OutputPricePerMillionUSD = body.Budget.OutputPricePerMillionUSD
+			outP = body.Budget.OutputPricePerMillionUSD
+		}
+	}
+
+	plan := (motionagent.BudgetPlanner{}).Resolve(budReq, caps)
+	if plan.Critique.MaxOutputTokens <= 0 {
+		plan.Critique.MaxOutputTokens = 3072
+		plan.Critique.MaxAttempts = 1
+	}
+	tracker := motionagent.NewBudgetTracker(plan)
+
+	var deadline time.Time
+	if plan.MaxWallTimeSeconds > 0 {
+		deadline = time.Now().Add(time.Duration(plan.MaxWallTimeSeconds) * time.Second)
+	}
+
+	tech := critic.RunTechnicalCheck(html, body.Spec)
+	htmlSHA := motionagent.HashHTML(html)
+	samplingPlan := critic.BuildSamplingPlan(dur, body.Spec, mode)
+
+	rev0 := motionagent.CandidateRevision{
+		RevisionID:   "rev-000",
+		Round:        0,
+		HTML:         html,
+		HTMLSHA256:   htmlSHA,
+		Truncated:    false,
+		Technical:    tech,
+		RenderStatus: "not_rendered",
+		Eligible:     tech.Passed,
+	}
+
+	selectedID := ""
+	selReason := "initial HTML failed Layer 1 technical hard-gate"
+	if rev0.Eligible {
+		selectedID = "rev-000"
+		selReason = "standalone manual audit draft (pending visual critique)"
+	}
+
+	run := &motionagent.QualityRun{
+		Source:             "manual_audit",
+		Deadline:           deadline,
+		Prompt:             strings.TrimSpace(body.Prompt),
+		AspectRatio:        ratio,
+		DurationSec:        dur,
+		Language:           lang,
+		Mode:               mode,
+		Spec:               body.Spec,
+		GenProviderID:      decision.ProviderID,
+		GenChannelID:       decision.ChannelID,
+		GenModelID:         decision.ProviderModelID,
+		GenProtocolType:    decision.ProtocolType,
+		GenRouteMode:       decision.RouteMode,
+		GenCapabilities:    caps,
+		GenInputPrice:      inP,
+		GenOutputPrice:     outP,
+		SamplingPlan:       samplingPlan,
+		MaxRepairRounds:    maxRepairRounds,
+		Enabled:            true,
+		Tracker:            tracker,
+		BaseReport:         motionagent.RunReport{SchemaVersion: "1.0", DynamicBudgetEnabled: plan.DynamicEnabled, Capabilities: caps, BudgetPlan: plan, PlanningStatus: "skipped_manual_audit"},
+		Revisions:          []motionagent.CandidateRevision{rev0},
+		ActiveRevisionID:   "rev-000",
+		SelectedRevisionID: selectedID,
+		SelectionReason:    selReason,
+		QualityLoopStatus:  "pending",
+	}
+	runID := h.qualityRuns.Create(run)
+
+	c.JSON(http.StatusOK, gin.H{
+		"runId":           runID,
+		"source":          "manual_audit",
+		"revisionId":      "rev-000",
+		"htmlSha256":      htmlSHA,
+		"technicalReport": tech,
+		"samplingPlan":    samplingPlan,
+		"qualityLoop": gin.H{
+			"runId":                runID,
+			"enabled":              true,
+			"autoCritiqueEligible": caps.SupportsVision,
+			"visionCapable":        caps.SupportsVision,
+			"maxRepairRounds":      maxRepairRounds,
+			"status":               "pending",
+		},
+	})
+}
+
+// CritiqueMotionRun executes authoritative Q2 visual critique for the active revision of a QualityRun,
 // sharing the run's BudgetTracker, wall-time deadline, idempotency cache, and CandidateSelector.
 func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	runID := strings.TrimSpace(c.Param("runId"))
@@ -135,19 +334,25 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": "invalid request body"})
 		return
 	}
+	reqHash := hashRequestPayload(body)
 
 	run.Lock()
 	defer run.Unlock()
 
+	revID := strings.TrimSpace(body.RevisionID)
+	cacheKey := ""
 	if body.IdempotencyKey != "" {
-		cacheKey := fmt.Sprintf("critique:%s:%s", strings.TrimSpace(body.RevisionID), strings.TrimSpace(body.IdempotencyKey))
-		if cached, ok := run.IdempotencyCache[cacheKey]; ok {
-			c.Data(http.StatusOK, "application/json; charset=utf-8", cached)
+		cacheKey = fmt.Sprintf("critique:%s:%s", revID, strings.TrimSpace(body.IdempotencyKey))
+		if checkIdempotencyReplay(c, run, cacheKey, reqHash) {
 			return
 		}
 	}
 
-	if run.Canceled {
+	if !run.Enabled {
+		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrQualityLoopDisabled.Error(), "runReport": run.BuildRunReportLocked()})
+		return
+	}
+	if run.IsCanceled() || run.Canceled {
 		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRunCanceled.Error(), "runReport": run.BuildRunReportLocked()})
 		return
 	}
@@ -156,23 +361,19 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		return
 	}
 
-	revID := strings.TrimSpace(body.RevisionID)
-	if revID == "" {
-		revID = run.ActiveRevisionID
+	// Strict binding: RevisionID and HTMLSHA256 MUST be provided and match the active pending revision.
+	if revID == "" || strings.TrimSpace(body.HTMLSHA256) == "" || revID != run.ActiveRevisionID {
+		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRevisionMismatch.Error()})
+		return
 	}
 	rev := run.FindRevision(revID)
-	if rev == nil {
+	if rev == nil || strings.TrimSpace(body.HTMLSHA256) != rev.HTMLSHA256 {
 		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRevisionMismatch.Error()})
 		return
 	}
-	if strings.TrimSpace(body.HTMLSHA256) != "" && strings.TrimSpace(body.HTMLSHA256) != rev.HTMLSHA256 {
-		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRevisionMismatch.Error()})
+	if rev.Critique != nil {
+		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRevisionAlreadyRated.Error()})
 		return
-	}
-
-	cacheKey := ""
-	if body.IdempotencyKey != "" {
-		cacheKey = fmt.Sprintf("critique:%s:%s", rev.RevisionID, strings.TrimSpace(body.IdempotencyKey))
 	}
 
 	if body.Capture == nil {
@@ -205,7 +406,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		if rep.Status == motionagent.RunStatusFailed {
 			code = http.StatusBadGateway
 		}
-		writeCachedOrStore(c, run, cacheKey, code, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, code, gin.H{
 			"runId":              run.RunID,
 			"revisionId":         rev.RevisionID,
 			"status":             rep.Status,
@@ -228,7 +429,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		}
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId":              run.RunID,
 			"revisionId":         rev.RevisionID,
 			"status":             rep.Status,
@@ -243,7 +444,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		return
 	}
 
-	images, valErr := critic.ValidateAndDecodeCapture(body.Capture, run.Mode)
+	images, valErr := critic.ValidateAndDecodeCapture(body.Capture, run.Mode, run.DurationSec)
 	if valErr != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": valErr.Error()})
 		return
@@ -259,7 +460,6 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	}
 	var critCapOverride *motionagent.ModelCapabilities
 	var critInPrice, critOutPrice *float64
-	sameAsGen := true
 
 	if body.CritiqueRoute != nil && (body.CritiqueRoute.Model != "" || body.CritiqueRoute.ProviderID != "" || body.CritiqueRoute.RouteMode != "" || body.CritiqueRoute.VisionEnabled != nil) {
 		if body.CritiqueRoute.RouteMode != "" {
@@ -267,15 +467,12 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		}
 		if body.CritiqueRoute.ProviderID != "" {
 			critRoute.ProviderID = body.CritiqueRoute.ProviderID
-			sameAsGen = false
 		}
 		if body.CritiqueRoute.ChannelID != "" {
 			critRoute.ChannelID = body.CritiqueRoute.ChannelID
-			sameAsGen = false
 		}
 		if body.CritiqueRoute.Model != "" {
 			critRoute.ModelID = body.CritiqueRoute.Model
-			sameAsGen = body.CritiqueRoute.Model == run.GenModelID && critRoute.ProviderID == run.GenProviderID && critRoute.ChannelID == run.GenChannelID
 		}
 		if body.CritiqueRoute.VisionEnabled != nil {
 			critCapOverride = &motionagent.ModelCapabilities{VisionEnabled: body.CritiqueRoute.VisionEnabled}
@@ -283,7 +480,6 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		critInPrice = body.CritiqueRoute.InputPricePerMillionUSD
 		critOutPrice = body.CritiqueRoute.OutputPricePerMillionUSD
 	} else if !run.GenCapabilities.SupportsVision {
-		// Propagate explicit vision-disabled setting from GenerateMotion.
 		dis := false
 		critCapOverride = &motionagent.ModelCapabilities{VisionEnabled: &dis}
 	}
@@ -294,7 +490,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		run.StopReason = "unable to resolve visual critique model route"
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
 			"shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"stopReason": run.StopReason, "runReport": rep,
@@ -303,7 +499,10 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	}
 	ensureMotionTimeout(decision)
 
-	// Multi-model pricing isolation (P0): NEVER apply generator pricing to a different critic model!
+	// Multi-model pricing isolation (P0): verify ACTUAL resolved model identity before reusing generator pricing!
+	sameResolvedModel := decision.ProviderID == run.GenProviderID &&
+		decision.ChannelID == run.GenChannelID &&
+		decision.ProviderModelID == run.GenModelID
 	if critInPrice == nil || critOutPrice == nil {
 		dbIn, dbOut := h.lookupModelPricing(c.Request.Context(), decision.ProviderID, decision.ChannelID, decision.ProviderModelID)
 		if critInPrice == nil {
@@ -313,7 +512,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			critOutPrice = dbOut
 		}
 	}
-	if sameAsGen && decision.ProviderModelID == run.GenModelID && decision.ProviderID == run.GenProviderID && decision.ChannelID == run.GenChannelID {
+	if sameResolvedModel {
 		if critInPrice == nil {
 			critInPrice = run.GenInputPrice
 		}
@@ -344,7 +543,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		run.StopReason = "selected model does not support vision input"
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId":              run.RunID,
 			"revisionId":         rev.RevisionID,
 			"status":             rep.Status,
@@ -373,7 +572,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		run.StopReason = budErr.Error()
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, budErr.Error())
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId":              run.RunID,
 			"revisionId":         rev.RevisionID,
 			"status":             rep.Status,
@@ -399,7 +598,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		run.Spec, rev.Technical, body.Capture, priorDefects,
 	)
 
-	callCtx, cancelCall := buildRunCallContext(c.Request.Context(), run.Deadline)
+	callCtx, cancelCall := run.DeriveCallContext(c.Request.Context())
 	defer cancelCall()
 
 	maxTok := resv.GrantedOutputTokens
@@ -424,13 +623,16 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		})
 		run.QualityLoopStatus = "degraded_critique_error"
 		run.StopReason = "visual critique upstream error"
-		if errors.Is(invokeErr, context.DeadlineExceeded) {
+		if run.IsCanceled() || errors.Is(invokeErr, context.Canceled) {
+			run.QualityLoopStatus = "canceled"
+			run.StopReason = "visual critique canceled"
+		} else if errors.Is(invokeErr, context.DeadlineExceeded) {
 			run.QualityLoopStatus = "degraded_budget"
 			run.StopReason = "visual critique hit run wall-time deadline"
 		}
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
 			"shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
@@ -445,11 +647,29 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	}
 	truncated := protocol.IsTruncatedFinishReason(res.FinishReason)
 	timestamps := make([]float64, 0, len(body.Capture.Frames))
+	validFrameIDs := make(map[int]bool, len(body.Capture.Frames))
 	for _, f := range body.Capture.Frames {
 		timestamps = append(timestamps, f.TimeSec)
+		validFrameIDs[f.Index] = true
+	}
+	var validSceneIDs map[string]bool
+	if run.Spec != nil && len(run.Spec.Scenes) > 0 {
+		validSceneIDs = make(map[string]bool, len(run.Spec.Scenes))
+		for _, sc := range run.Spec.Scenes {
+			validSceneIDs[sc.ID] = true
+		}
 	}
 
-	visReport, parseErr := critic.ParseVisualCritique(res.Text, rev.Technical, run.Language, critic.DefaultVisualPassThreshold, truncated, timestamps)
+	visReport, parseErr := critic.ParseVisualCritique(
+		res.Text, rev.Technical, run.Language, critic.DefaultVisualPassThreshold, truncated, timestamps,
+		critic.ParseVisualCritiqueContext{
+			CaptureStatus:   capStatus,
+			ValidFrameIDs:   validFrameIDs,
+			ValidSceneIDs:   validSceneIDs,
+			UncoveredScenes: body.Capture.UncoveredScenes,
+			DurationSec:     run.DurationSec,
+		},
+	)
 	if parseErr != nil {
 		run.StageReports = append(run.StageReports, recordStageUsage("visual-critique", rev.Round+1, maxTok, "failed", res.Usage, elapsedMs, res.FinishReason, truncated, parseErr.Error()))
 		h.usage.Log(c.Request.Context(), usage.Input{
@@ -467,7 +687,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		run.StopReason = critic.SanitizeDiagnosticText(parseErr.Error())
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
 			"critique": visReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
@@ -501,6 +721,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		repairPlan.ShouldRepair &&
 		run.RoundsCompleted < run.MaxRepairRounds &&
 		!snap.Exhausted &&
+		!run.IsCanceled() &&
 		(run.Deadline.IsZero() || time.Now().Before(run.Deadline))
 
 	switch {
@@ -525,7 +746,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	}
 
 	rep := run.BuildRunReportLocked()
-	writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+	writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 		"runId":              run.RunID,
 		"revisionId":         rev.RevisionID,
 		"status":             rep.Status,
@@ -541,8 +762,8 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	})
 }
 
-// RepairMotionRun executes a bounded, targeted Q2 visual repair pass against a previously critiqued revision,
-// sharing the run's BudgetTracker, enforcing Layer 1 technical hard-gates, and storing an immutable revision.
+// RepairMotionRun executes a bounded, targeted Q2 visual repair pass against the active critiqued revision,
+// sharing the run's BudgetTracker, enforcing actual routed model pricing and Layer 1 technical hard-gates.
 func (h *Handlers) RepairMotionRun(c *gin.Context) {
 	runID := strings.TrimSpace(c.Param("runId"))
 	run, err := h.qualityRuns.Get(runID)
@@ -556,24 +777,25 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": "invalid request body"})
 		return
 	}
+	reqHash := hashRequestPayload(body)
 
 	run.Lock()
 	defer run.Unlock()
 
 	parentID := strings.TrimSpace(body.ParentRevisionID)
-	if parentID == "" {
-		parentID = run.SelectedRevisionID
-	}
 	cacheKey := ""
 	if body.IdempotencyKey != "" {
 		cacheKey = fmt.Sprintf("repair:%s:%s", parentID, strings.TrimSpace(body.IdempotencyKey))
-		if cached, ok := run.IdempotencyCache[cacheKey]; ok {
-			c.Data(http.StatusOK, "application/json; charset=utf-8", cached)
+		if checkIdempotencyReplay(c, run, cacheKey, reqHash) {
 			return
 		}
 	}
 
-	if run.Canceled {
+	if !run.Enabled {
+		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrQualityLoopDisabled.Error(), "runReport": run.BuildRunReportLocked()})
+		return
+	}
+	if run.IsCanceled() || run.Canceled {
 		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRunCanceled.Error(), "runReport": run.BuildRunReportLocked()})
 		return
 	}
@@ -582,6 +804,10 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		return
 	}
 
+	if parentID == "" || parentID != run.ActiveRevisionID {
+		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRevisionMismatch.Error()})
+		return
+	}
 	parent := run.FindRevision(parentID)
 	if parent == nil {
 		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRevisionMismatch.Error()})
@@ -591,7 +817,7 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		run.QualityLoopStatus = "best_effort_draft"
 		run.StopReason = motionagent.ErrRepairRoundLimitHit.Error()
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "eligible": false, "shouldRecapture": false,
 			"selectedRevisionId": run.SelectedRevisionID, "rolledBack": run.RolledBack,
 			"stopReason": run.StopReason, "status": rep.Status, "runReport": rep,
@@ -600,28 +826,10 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 	}
 	if parent.RepairPlan == nil || !parent.RepairPlan.ShouldRepair {
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "eligible": false, "shouldRecapture": false,
 			"selectedRevisionId": run.SelectedRevisionID, "rolledBack": run.RolledBack,
 			"stopReason": "parent revision has no actionable repair plan", "status": rep.Status, "runReport": rep,
-		})
-		return
-	}
-
-	repairTokens := run.Tracker.Plan().Repair.MaxOutputTokens
-	if repairTokens <= 0 {
-		repairTokens = 14336
-	}
-	resv, budErr := run.Tracker.Reserve("visual-repair", repairTokens)
-	if budErr != nil {
-		run.QualityLoopStatus = "degraded_budget"
-		run.StopReason = budErr.Error()
-		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, budErr.Error())
-		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
-			"runId": run.RunID, "eligible": false, "shouldRecapture": false,
-			"selectedRevisionId": run.SelectedRevisionID, "rolledBack": run.RolledBack,
-			"stopReason": run.StopReason, "status": rep.Status, "runReport": rep,
 		})
 		return
 	}
@@ -634,11 +842,10 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		ModelID:    run.GenModelID,
 	})
 	if err != nil {
-		run.Tracker.ReconcileWithPricing(resv, nil, run.GenInputPrice, run.GenOutputPrice, nil)
 		run.QualityLoopStatus = "best_effort_draft"
 		run.StopReason = "unable to resolve repair model route"
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "eligible": false, "shouldRecapture": false,
 			"selectedRevisionId": run.SelectedRevisionID, "rolledBack": run.RolledBack,
 			"stopReason": run.StopReason, "status": rep.Status, "runReport": rep,
@@ -647,12 +854,45 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 	}
 	ensureMotionTimeoutForTask(decision, run.Mode, run.BaseReport.TaskAnalysis.Complexity)
 
+	// Verify actual resolved model identity for repair pricing & capabilities (never blindly reuse old pricing).
+	repInPrice, repOutPrice := h.lookupModelPricing(c.Request.Context(), decision.ProviderID, decision.ChannelID, decision.ProviderModelID)
+	if decision.ProviderID == run.GenProviderID && decision.ChannelID == run.GenChannelID && decision.ProviderModelID == run.GenModelID {
+		if repInPrice == nil {
+			repInPrice = run.GenInputPrice
+		}
+		if repOutPrice == nil {
+			repOutPrice = run.GenOutputPrice
+		}
+	}
+	repCaps := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, nil)
+
+	repairTokens := run.Tracker.Plan().Repair.MaxOutputTokens
+	if repairTokens <= 0 {
+		repairTokens = 14336
+	}
+	if repCaps.MaxOutputTokens > 0 && repairTokens > repCaps.MaxOutputTokens {
+		repairTokens = repCaps.MaxOutputTokens
+	}
+	resv, budErr := run.Tracker.Reserve("visual-repair", repairTokens)
+	if budErr != nil {
+		run.QualityLoopStatus = "degraded_budget"
+		run.StopReason = budErr.Error()
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, budErr.Error())
+		rep := run.BuildRunReportLocked()
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+			"runId": run.RunID, "eligible": false, "shouldRecapture": false,
+			"selectedRevisionId": run.SelectedRevisionID, "rolledBack": run.RolledBack,
+			"stopReason": run.StopReason, "status": rep.Status, "runReport": rep,
+		})
+		return
+	}
+
 	sysPrompt, userPrompt := (motionagent.RepairPlanner{}).BuildTargetedRepairPrompts(
 		run.Language, run.Prompt, run.AspectRatio, run.DurationSec,
 		parent.HTML, run.Spec, *parent.RepairPlan,
 	)
 
-	callCtx, cancelCall := buildRunCallContext(c.Request.Context(), run.Deadline)
+	callCtx, cancelCall := run.DeriveCallContext(c.Request.Context())
 	defer cancelCall()
 
 	maxTok := resv.GrantedOutputTokens
@@ -671,12 +911,15 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 	revID := fmt.Sprintf("rev-%03d", len(run.Revisions))
 
 	if invokeErr != nil || res == nil {
-		run.Tracker.ReconcileWithPricing(resv, nil, run.GenInputPrice, run.GenOutputPrice, nil)
+		run.Tracker.ReconcileWithPricing(resv, nil, repInPrice, repOutPrice, nil)
 		run.RoundsCompleted = nextRound
 		run.RolledBack = true
 		run.QualityLoopStatus = "best_effort_draft"
 		run.StopReason = "targeted repair upstream call failed; rolled back to previous best"
-		if errors.Is(invokeErr, context.DeadlineExceeded) {
+		if run.IsCanceled() || errors.Is(invokeErr, context.Canceled) {
+			run.QualityLoopStatus = "canceled"
+			run.StopReason = "targeted repair canceled"
+		} else if errors.Is(invokeErr, context.DeadlineExceeded) {
 			run.QualityLoopStatus = "degraded_budget"
 			run.StopReason = "targeted repair hit run wall-time deadline; rolled back to previous best"
 		}
@@ -687,7 +930,7 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 			Status: motionagent.RunStatusFailed, DurationMs: elapsedMs,
 		})
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, http.StatusOK, gin.H{
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": revID, "eligible": false, "shouldRecapture": false,
 			"selectedRevisionId": run.SelectedRevisionID, "rolledBack": run.RolledBack,
 			"stopReason": run.StopReason, "status": rep.Status, "runReport": rep,
@@ -695,7 +938,7 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		return
 	}
 
-	run.Tracker.ReconcileWithPricing(resv, res.Usage, run.GenInputPrice, run.GenOutputPrice, nil)
+	run.Tracker.ReconcileWithPricing(resv, res.Usage, repInPrice, repOutPrice, nil)
 	var pt, ct, tt int
 	if res.Usage != nil {
 		pt, ct, tt = res.Usage.PromptTokens, res.Usage.CompletionTokens, res.Usage.TotalTokens
@@ -765,11 +1008,13 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		resp["html"] = repairedHTML
 		resp["htmlSha256"] = newRev.HTMLSHA256
 	}
-	writeCachedOrStore(c, run, cacheKey, http.StatusOK, resp)
+	writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, resp)
 }
 
 // FinalizeMotionRun seals a QualityRun (finalize, accept_draft, or cancel) and returns
 // the server-authoritative best eligible candidate revision and complete RunReport.
+// Calling cancel aborts any in-flight LLM call immediately without waiting for run.mu.
+// Repeated finalize calls are idempotent and return the stable terminal snapshot.
 func (h *Handlers) FinalizeMotionRun(c *gin.Context) {
 	runID := strings.TrimSpace(c.Param("runId"))
 	run, err := h.qualityRuns.Get(runID)
@@ -785,8 +1030,18 @@ func (h *Handlers) FinalizeMotionRun(c *gin.Context) {
 		action = "finalize"
 	}
 
+	// Abort any in-flight critique/repair LLM calls immediately before waiting on run.Lock().
+	if action == "cancel" || action == "accept_draft" {
+		run.CancelImmediately()
+	}
+
 	run.Lock()
 	defer run.Unlock()
+
+	if run.Finalized && run.FinalResp != nil {
+		c.Data(run.FinalResp.StatusCode, "application/json; charset=utf-8", run.FinalResp.Body)
+		return
+	}
 
 	switch action {
 	case "accept_draft":
@@ -807,31 +1062,37 @@ func (h *Handlers) FinalizeMotionRun(c *gin.Context) {
 
 	rep := run.BuildRunReportLocked()
 	best := run.SelectedRevision()
+	var code int
+	var payload gin.H
 	if best == nil || !best.Eligible {
-		c.JSON(http.StatusBadGateway, gin.H{
+		code = http.StatusBadGateway
+		payload = gin.H{
 			"runId":      run.RunID,
 			"status":     motionagent.RunStatusFailed,
 			"error":      motionagent.ErrNoEligibleCandidate.Error(),
 			"rolledBack": run.RolledBack,
 			"stopReason": run.StopReason,
 			"runReport":  rep,
-		})
-		return
+		}
+	} else {
+		code = http.StatusOK
+		payload = gin.H{
+			"runId":              run.RunID,
+			"status":             rep.Status,
+			"selectedRevisionId": best.RevisionID,
+			"html":               best.HTML,
+			"htmlSha256":         best.HTMLSHA256,
+			"technicalReport":    best.Technical,
+			"critique":           best.Critique,
+			"rolledBack":         run.RolledBack,
+			"selectionReason":    run.SelectionReason,
+			"stopReason":         run.StopReason,
+			"runReport":          rep,
+		}
 	}
-
-	c.JSON(http.StatusOK, gin.H{
-		"runId":              run.RunID,
-		"status":             rep.Status,
-		"selectedRevisionId": best.RevisionID,
-		"html":               best.HTML,
-		"htmlSha256":         best.HTMLSHA256,
-		"technicalReport":    best.Technical,
-		"critique":           best.Critique,
-		"rolledBack":         run.RolledBack,
-		"selectionReason":    run.SelectionReason,
-		"stopReason":         run.StopReason,
-		"runReport":          rep,
-	})
+	b, _ := json.Marshal(payload)
+	run.FinalResp = &motionagent.CachedHTTPResponse{StatusCode: code, Body: b}
+	c.Data(code, "application/json; charset=utf-8", b)
 }
 
 func appendUniqueReason(dst []string, item string) []string {

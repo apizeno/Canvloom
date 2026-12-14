@@ -1,9 +1,14 @@
 package critic
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
 	"regexp"
 	"strings"
@@ -293,9 +298,10 @@ func isHighMotionScene(sc spec.Scene) bool {
 	return false
 }
 
-// ValidateAndDecodeCapture validates frame count, pixel dimensions, decoded size, and base64 payload limits,
-// populating protocol.ImageInput slices while stripping DataURLs from stored FrameSample metadata.
-func ValidateAndDecodeCapture(capture *RenderCaptureResult, mode string) ([]protocol.ImageInput, error) {
+// ValidateAndDecodeCapture validates frame count, index uniqueness, timestamp bounds,
+// actual decoded image format & pixel dimensions (never trusting client-declared Width/Height),
+// decoded byte size, and base64 payload limits, while stripping DataURLs from stored metadata.
+func ValidateAndDecodeCapture(capture *RenderCaptureResult, mode string, durationSec int) ([]protocol.ImageInput, error) {
 	if capture == nil {
 		return nil, fmt.Errorf("capture result is required")
 	}
@@ -306,8 +312,13 @@ func ValidateAndDecodeCapture(capture *RenderCaptureResult, mode string) ([]prot
 	if len(capture.Frames) > maxFrames {
 		return nil, fmt.Errorf("capture frame count (%d) exceeds mode limit (%d)", len(capture.Frames), maxFrames)
 	}
+	maxTs := float64(durationSec) + 0.5
+	if durationSec <= 0 {
+		maxTs = 365.0
+	}
 
 	images := make([]protocol.ImageInput, 0, len(capture.Frames))
+	seenIndices := make(map[int]bool, len(capture.Frames))
 	totalDecoded := 0
 	totalB64 := 0
 
@@ -316,31 +327,28 @@ func ValidateAndDecodeCapture(capture *RenderCaptureResult, mode string) ([]prot
 		if f.Index <= 0 {
 			f.Index = i + 1
 		}
-		if f.Width > MaxFramePixelDimension || f.Height > MaxFramePixelDimension {
-			return nil, fmt.Errorf("frame %d dimensions (%dx%d) exceed max %dpx", f.Index, f.Width, f.Height, MaxFramePixelDimension)
+		if seenIndices[f.Index] {
+			return nil, fmt.Errorf("duplicate frame index %d in capture", f.Index)
 		}
+		seenIndices[f.Index] = true
+		if math.IsNaN(f.TimeSec) || f.TimeSec < 0 || f.TimeSec > maxTs {
+			return nil, fmt.Errorf("frame %d timestamp %.2fs out of valid range [0, %.2f]", f.Index, f.TimeSec, maxTs)
+		}
+
 		rawB64 := strings.TrimSpace(f.Base64)
-		mime := strings.TrimSpace(f.MimeType)
+		declaredMime := strings.TrimSpace(f.MimeType)
 		if rawB64 == "" && strings.TrimSpace(f.DataURL) != "" {
 			m, b64, err := parseImageDataURL(f.DataURL)
 			if err != nil {
 				return nil, fmt.Errorf("frame %d invalid dataUrl: %w", f.Index, err)
 			}
-			mime = m
+			declaredMime = m
 			rawB64 = b64
 		}
 		// Always strip DataURL from metadata so it never leaks into reports/logs.
 		f.DataURL = ""
 		if rawB64 == "" {
 			return nil, fmt.Errorf("frame %d missing image payload", f.Index)
-		}
-		if mime == "" {
-			mime = "image/jpeg"
-		}
-		switch mime {
-		case "image/jpeg", "image/png", "image/webp":
-		default:
-			return nil, fmt.Errorf("frame %d unsupported mimeType %q", f.Index, mime)
 		}
 		totalB64 += len(rawB64)
 		if totalB64 > MaxTotalBase64Bytes {
@@ -357,23 +365,77 @@ func ValidateAndDecodeCapture(capture *RenderCaptureResult, mode string) ([]prot
 		if totalDecoded > MaxTotalDecodedBytes {
 			return nil, fmt.Errorf("total decoded image payload exceeds limit (%d bytes)", MaxTotalDecodedBytes)
 		}
-		f.MimeType = mime
+
+		// Verify actual image format and pixel dimensions from decoded bytes (do not trust client Width/Height).
+		actualMime, actualW, actualH, dimErr := inspectEncodedImage(decoded)
+		if dimErr != nil {
+			return nil, fmt.Errorf("frame %d invalid or unsupported image content: %w", f.Index, dimErr)
+		}
+		if actualW <= 0 || actualH <= 0 || actualW > MaxFramePixelDimension || actualH > MaxFramePixelDimension {
+			return nil, fmt.Errorf("frame %d decoded dimensions (%dx%d) out of bounds (max %dpx)", f.Index, actualW, actualH, MaxFramePixelDimension)
+		}
+		if declaredMime != "" && declaredMime != actualMime {
+			return nil, fmt.Errorf("frame %d declared mimeType %q does not match actual content %q", f.Index, declaredMime, actualMime)
+		}
+
+		f.MimeType = actualMime
+		f.Width = actualW
+		f.Height = actualH
 		f.Base64 = rawB64
 		f.ByteSize = len(decoded)
 
 		ext := "jpg"
-		if mime == "image/png" {
+		if actualMime == "image/png" {
 			ext = "png"
-		} else if mime == "image/webp" {
+		} else if actualMime == "image/webp" {
 			ext = "webp"
 		}
 		images = append(images, protocol.ImageInput{
-			MimeType: mime,
+			MimeType: actualMime,
 			Base64:   rawB64,
 			FileName: fmt.Sprintf("frame_%02d_%.2fs.%s", f.Index, f.TimeSec, ext),
 		})
 	}
 	return images, nil
+}
+
+// inspectEncodedImage decodes real image format and pixel dimensions from raw bytes (JPEG, PNG, WebP).
+func inspectEncodedImage(data []byte) (mime string, width, height int, err error) {
+	cfg, format, decErr := image.DecodeConfig(bytes.NewReader(data))
+	if decErr == nil {
+		switch format {
+		case "jpeg":
+			return "image/jpeg", cfg.Width, cfg.Height, nil
+		case "png":
+			return "image/png", cfg.Width, cfg.Height, nil
+		default:
+			return "", 0, 0, fmt.Errorf("unsupported image format %q", format)
+		}
+	}
+	// Minimal RIFF/WEBP header inspection (VP8 / VP8L / VP8X).
+	if len(data) >= 30 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		chunk := string(data[12:16])
+		switch chunk {
+		case "VP8X":
+			w := 1 + int(data[24]) | (int(data[25]) << 8) | (int(data[26]) << 16)
+			h := 1 + int(data[27]) | (int(data[28]) << 8) | (int(data[29]) << 16)
+			return "image/webp", w, h, nil
+		case "VP8 ":
+			if len(data) >= 30 && data[23] == 0x9d && data[24] == 0x01 && data[25] == 0x2a {
+				w := int(binary.LittleEndian.Uint16(data[26:28]) & 0x3fff)
+				h := int(binary.LittleEndian.Uint16(data[28:30]) & 0x3fff)
+				return "image/webp", w, h, nil
+			}
+		case "VP8L":
+			if len(data) >= 25 && data[20] == 0x2f {
+				bits := binary.LittleEndian.Uint32(data[21:25])
+				w := int(bits&0x3fff) + 1
+				h := int((bits>>14)&0x3fff) + 1
+				return "image/webp", w, h, nil
+			}
+		}
+	}
+	return "", 0, 0, decErr
 }
 
 func parseImageDataURL(dataURL string) (string, string, error) {
@@ -468,9 +530,37 @@ func clampPtr(v *float64) *float64 {
 	return &c
 }
 
+// IsBlockingVisualDefect returns true for critical defects and major objective visual defects
+// (e.g. text overlap, clipping, occlusion, unexpected blank, contrast, intent mismatch, transition glitch)
+// that MUST block Passed even when overall artistic score is high.
+func IsBlockingVisualDefect(d VisualDefect) bool {
+	if d.Severity == "critical" {
+		return true
+	}
+	if d.Severity == "major" && d.Category != "subjective_aesthetic" {
+		switch strings.ToLower(strings.TrimSpace(d.Type)) {
+		case "text_overlap", "text_clipping", "element_occlusion", "unexpected_blank", "contrast", "intent_mismatch", "scene_transition", "layout-clipping", "intent-mismatch":
+			return true
+		default:
+			// Treat any major vlm_visual_defect as blocking unless explicitly subjective_aesthetic.
+			return d.Category == "vlm_visual_defect"
+		}
+	}
+	return false
+}
+
+// ParseVisualCritiqueContext carries optional capture metadata for strict evidence validation.
+type ParseVisualCritiqueContext struct {
+	CaptureStatus   string
+	ValidFrameIDs   map[int]bool
+	ValidSceneIDs   map[string]bool
+	UncoveredScenes []string
+	DurationSec     int
+}
+
 // ParseVisualCritique parses VLM JSON output with strict separation of technical hard-gate
 // and artistic evaluation, nullable dimensions (no forged scores), backend-authoritative Passed,
-// and sanitized diagnostic text.
+// blocking major visual defects, partial-capture reflection, and sanitized diagnostic text.
 func ParseVisualCritique(
 	raw string,
 	tech TechnicalReport,
@@ -478,7 +568,12 @@ func ParseVisualCritique(
 	passThreshold float64,
 	truncated bool,
 	sampledTimestamps []float64,
+	ctxOpt ...ParseVisualCritiqueContext,
 ) (*VisualCritiqueReport, error) {
+	var pctx ParseVisualCritiqueContext
+	if len(ctxOpt) > 0 {
+		pctx = ctxOpt[0]
+	}
 	if passThreshold <= 0 {
 		passThreshold = DefaultVisualPassThreshold
 	}
@@ -543,7 +638,11 @@ func ParseVisualCritique(
 		rawDefects = parsed.Issues
 	}
 	defects := make([]VisualDefect, 0, len(rawDefects))
-	hasCritical := false
+	hasBlockingDefect := false
+	maxDur := float64(pctx.DurationSec)
+	if maxDur <= 0 {
+		maxDur = 360
+	}
 	for i, d := range rawDefects {
 		id := strings.TrimSpace(d.ID)
 		if id == "" {
@@ -557,9 +656,6 @@ func ParseVisualCritique(
 		if sev != "critical" && sev != "major" && sev != "minor" {
 			sev = "major"
 		}
-		if sev == "critical" {
-			hasCritical = true
-		}
 		conf := strings.ToLower(strings.TrimSpace(d.Confidence))
 		if conf != "high" && conf != "medium" && conf != "low" {
 			conf = "medium"
@@ -569,37 +665,81 @@ func ParseVisualCritique(
 			scope = "scene"
 		}
 		tr := d.TimeRange
+		if tr[0] < 0 {
+			tr[0] = 0
+		}
+		if tr[0] > maxDur {
+			tr[0] = maxDur
+		}
 		if tr[1] < tr[0] {
 			tr[1] = tr[0]
 		}
-		defects = append(defects, VisualDefect{
+		if tr[1] > maxDur {
+			tr[1] = maxDur
+		}
+		// Validate EvidenceFrames against actually captured frame indices.
+		var validEvidence []int
+		if len(pctx.ValidFrameIDs) > 0 {
+			for _, fid := range d.EvidenceFrames {
+				if pctx.ValidFrameIDs[fid] {
+					validEvidence = append(validEvidence, fid)
+				}
+			}
+			if len(d.EvidenceFrames) > 0 && len(validEvidence) == 0 {
+				conf = "low"
+			}
+		} else {
+			validEvidence = d.EvidenceFrames
+		}
+		sceneID := SanitizeDiagnosticText(d.SceneID)
+		if len(pctx.ValidSceneIDs) > 0 && sceneID != "" && !pctx.ValidSceneIDs[sceneID] {
+			sceneID = ""
+		}
+
+		vd := VisualDefect{
 			ID:             id,
 			Category:       cat,
 			Type:           SanitizeDiagnosticText(d.Type),
 			Severity:       sev,
-			SceneID:        SanitizeDiagnosticText(d.SceneID),
+			SceneID:        sceneID,
 			TimeRange:      tr,
-			EvidenceFrames: d.EvidenceFrames,
+			EvidenceFrames: validEvidence,
 			ElementHint:    SanitizeDiagnosticText(d.ElementHint),
 			Confidence:     conf,
 			Evidence:       SanitizeDiagnosticText(d.Evidence),
 			Suggestion:     SanitizeDiagnosticText(d.Suggestion),
 			RepairScope:    scope,
-		})
+		}
+		if IsBlockingVisualDefect(vd) {
+			hasBlockingDefect = true
+		}
+		defects = append(defects, vd)
 	}
+
+	partialCapture := strings.EqualFold(strings.TrimSpace(pctx.CaptureStatus), "partial") || len(pctx.UncoveredScenes) > 0
 
 	evalStatus := "evaluated"
 	if len(coverage) == 0 {
 		evalStatus = "failed"
-	} else if len(missing) > 0 {
+	} else if len(missing) > 0 || partialCapture {
 		evalStatus = "partial"
 	}
 
 	// Backend-authoritative Passed: never trust model self-reported passed=true
-	// when technical hard-gate failed, evaluation is incomplete, score is below threshold, or critical defect exists.
-	passed := tech.Passed && evalStatus == "evaluated" && score != nil && *score >= passThreshold && !hasCritical
+	// when technical hard-gate failed, capture/evaluation is partial/incomplete,
+	// score is below threshold, or any critical / major objective visual defect exists.
+	passed := tech.Passed && evalStatus == "evaluated" && !partialCapture && score != nil && *score >= passThreshold && !hasBlockingDefect
 	if parsed.Passed != nil && !*parsed.Passed {
 		passed = false
+	}
+
+	limitations := defaultVisualLimitations(lang, parsed.ReviewLimitations)
+	if partialCapture {
+		if lang == "en" {
+			limitations = append(limitations, fmt.Sprintf("Incomplete capture coverage (captureStatus=%s, uncoveredScenes=%v); cannot be marked as full visual pass.", pctx.CaptureStatus, pctx.UncoveredScenes))
+		} else {
+			limitations = append(limitations, fmt.Sprintf("抽帧覆盖不完整（captureStatus=%s，未覆盖场景=%v），本次评价为部分覆盖，不能判定为完整通过。", pctx.CaptureStatus, pctx.UncoveredScenes))
+		}
 	}
 
 	summary := SanitizeDiagnosticText(parsed.Summary)
@@ -610,9 +750,9 @@ func ParseVisualCritique(
 				summary = "Technical hard-gate and visual critique passed."
 			}
 		} else {
-			summary = "视觉审片发现需定向修复的问题或存在未评估维度"
+			summary = "视觉审片发现需定向修复的问题或存在未完整评估项"
 			if lang == "en" {
-				summary = "Visual critique found defects requiring repair or had incomplete evaluation."
+				summary = "Visual critique found blocking defects or had incomplete coverage/evaluation."
 			}
 		}
 	}
@@ -628,7 +768,7 @@ func ParseVisualCritique(
 		Passed:            passed,
 		Defects:           defects,
 		Summary:           summary,
-		ReviewLimitations: defaultVisualLimitations(lang, parsed.ReviewLimitations),
+		ReviewLimitations: limitations,
 		Truncated:         false,
 		SampledFrameCount: len(sampledTimestamps),
 		SampledTimestamps: append([]float64(nil), sampledTimestamps...),

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/apizeno/Canvloom/internal/motion/critic"
@@ -17,13 +19,24 @@ import (
 )
 
 var (
-	ErrRunNotFound         = errors.New("quality run not found or expired")
-	ErrRunCanceled         = errors.New("quality run canceled")
-	ErrRunFinalized        = errors.New("quality run already finalized")
-	ErrRevisionMismatch    = errors.New("revisionId or htmlSha256 does not match authoritative run state")
-	ErrNoEligibleCandidate = errors.New("no technically valid, non-truncated, renderable candidate revision exists")
-	ErrRepairRoundLimitHit = errors.New("maximum visual repair rounds reached")
+	ErrRunNotFound          = errors.New("quality run not found or expired")
+	ErrRunCanceled          = errors.New("quality run canceled")
+	ErrRunFinalized         = errors.New("quality run already finalized")
+	ErrQualityLoopDisabled  = errors.New("quality loop is disabled for this run")
+	ErrRevisionMismatch     = errors.New("revisionId or htmlSha256 does not match authoritative active revision")
+	ErrRevisionAlreadyRated = errors.New("revision has already been critiqued")
+	ErrIdempotencyConflict  = errors.New("idempotency key reused with different request payload")
+	ErrNoEligibleCandidate  = errors.New("no technically valid, non-truncated, renderable candidate revision exists")
+	ErrRepairRoundLimitHit  = errors.New("maximum visual repair rounds reached")
 )
+
+// CachedHTTPResponse preserves both the original HTTP status code and request digest
+// for strict idempotency replay and conflict detection.
+type CachedHTTPResponse struct {
+	StatusCode  int
+	RequestHash string
+	Body        []byte
+}
 
 const (
 	defaultMaxActiveRuns = 128
@@ -181,8 +194,26 @@ func hasComparableEvaluation(base, cand *critic.VisualCritiqueReport) (bool, str
 				}
 			}
 		}
-		if overlapping == 0 {
-			return false, "no overlapping sampled timestamps between baseline and repair"
+		minOverlap := (len(base.SampledTimestamps) + 1) / 2
+		if overlapping < minOverlap {
+			return false, fmt.Sprintf("insufficient shared sampled timestamps (%d/%d matched)", overlapping, len(base.SampledTimestamps))
+		}
+		for _, d := range base.Defects {
+			if !critic.IsBlockingVisualDefect(d) {
+				continue
+			}
+			if d.TimeRange[0] > 0 || d.TimeRange[1] > 0 {
+				covered := false
+				for _, ct := range cand.SampledTimestamps {
+					if ct >= d.TimeRange[0]-0.5 && ct <= d.TimeRange[1]+0.5 {
+						covered = true
+						break
+					}
+				}
+				if !covered {
+					return false, fmt.Sprintf("prior blocking defect %s time range [%.2f, %.2f] was not re-sampled", d.ID, d.TimeRange[0], d.TimeRange[1])
+				}
+			}
 		}
 	}
 	return true, ""
@@ -218,20 +249,19 @@ func (s CandidateSelector) ShouldPromoteCandidate(best *CandidateRevision, cand 
 	bCrit, bMajVis, bIntent, bMajAll := countDefects(best.Critique)
 	cCrit, cMajVis, cIntent, cMajAll := countDefects(cand.Critique)
 
-	// Reject any repair that introduces new critical defects or new intent mismatch.
+	// Reject any repair that introduces new critical defects, new intent mismatch,
+	// or new major objective visual defects (cannot be masked by higher scores on other dimensions).
 	if cCrit > bCrit {
 		return false, fmt.Sprintf("repair introduced critical visual defects (%d -> %d); rolling back", bCrit, cCrit)
 	}
 	if cIntent > bIntent {
 		return false, fmt.Sprintf("repair introduced user intent deviation (%d -> %d); rolling back", bIntent, cIntent)
 	}
+	if cMajVis > bMajVis {
+		return false, fmt.Sprintf("repair introduced major visual defects (%d -> %d); rolling back", bMajVis, cMajVis)
+	}
 	if cCrit < bCrit {
 		return true, fmt.Sprintf("repair reduced critical visual defects (%d -> %d)", bCrit, cCrit)
-	}
-
-	// Equal critical count: check major deterministic visual defects.
-	if cMajVis > bMajVis {
-		return false, fmt.Sprintf("repair increased major visual defects (%d -> %d); rolling back", bMajVis, cMajVis)
 	}
 	if cMajVis < bMajVis {
 		return true, fmt.Sprintf("repair reduced major visual defects (%d -> %d)", bMajVis, cMajVis)
@@ -266,12 +296,21 @@ func (s CandidateSelector) ShouldPromoteCandidate(best *CandidateRevision, cand 
 type QualityRun struct {
 	mu sync.Mutex
 
+	// Lock-free cancellation primitives so cancel aborts in-flight LLM calls immediately
+	// without waiting for run.mu to be released by an active call.
+	cancelMu   sync.Mutex
+	runCtx     context.Context
+	runCancel  context.CancelFunc
+	canceledAt atomic.Bool
+
 	RunID     string
+	Source    string // generate | manual_audit
 	CreatedAt time.Time
 	ExpiresAt time.Time
 	Deadline  time.Time // non-zero when MaxWallTimeSeconds > 0
 	Canceled  bool
 	Finalized bool
+	FinalResp *CachedHTTPResponse
 
 	// Original generation context
 	Prompt          string
@@ -311,7 +350,62 @@ type QualityRun struct {
 	QualityLoopStatus  string
 
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
-	IdempotencyCache map[string][]byte
+	IdempotencyCache map[string]CachedHTTPResponse
+}
+
+// InitLifecycle initializes the run-scoped cancellable context (bounded by Deadline if set).
+func (r *QualityRun) InitLifecycle() {
+	r.cancelMu.Lock()
+	defer r.cancelMu.Unlock()
+	if r.runCtx != nil {
+		return
+	}
+	if !r.Deadline.IsZero() {
+		r.runCtx, r.runCancel = context.WithDeadline(context.Background(), r.Deadline)
+	} else {
+		r.runCtx, r.runCancel = context.WithCancel(context.Background())
+	}
+}
+
+// CancelImmediately cancels any in-flight LLM calls for this run without waiting for run.mu.
+func (r *QualityRun) CancelImmediately() {
+	r.canceledAt.Store(true)
+	r.cancelMu.Lock()
+	cancel := r.runCancel
+	r.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// IsCanceled returns true if the run was canceled (lock-free).
+func (r *QualityRun) IsCanceled() bool {
+	return r.canceledAt.Load()
+}
+
+// DeriveCallContext returns a child context that cancels when EITHER parent OR the run itself
+// is canceled or hits its Deadline.
+func (r *QualityRun) DeriveCallContext(parent context.Context) (context.Context, context.CancelFunc) {
+	r.InitLifecycle()
+	r.cancelMu.Lock()
+	rctx := r.runCtx
+	r.cancelMu.Unlock()
+
+	ctx, cancel := context.WithCancel(parent)
+	if !r.Deadline.IsZero() {
+		var dlCancel context.CancelFunc
+		ctx, dlCancel = context.WithDeadline(ctx, r.Deadline)
+		orig := cancel
+		cancel = func() {
+			dlCancel()
+			orig()
+		}
+	}
+	stop := context.AfterFunc(rctx, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
 
 // Lock acquires the per-run mutex (enforcing concurrency mutual exclusion across HTTP calls).
@@ -552,8 +646,9 @@ func (s *QualityRunStore) Create(run *QualityRun) string {
 		run.ExpiresAt = now.Add(s.ttl)
 	}
 	if run.IdempotencyCache == nil {
-		run.IdempotencyCache = make(map[string][]byte)
+		run.IdempotencyCache = make(map[string]CachedHTTPResponse)
 	}
+	run.InitLifecycle()
 	s.runs[run.RunID] = run
 	s.order = append(s.order, run.RunID)
 	s.evictLocked(now)

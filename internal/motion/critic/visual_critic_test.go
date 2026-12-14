@@ -1,12 +1,27 @@
 package critic
 
 import (
+	"bytes"
 	"encoding/base64"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"strings"
 	"testing"
 
 	"github.com/apizeno/Canvloom/internal/motion/spec"
 )
+
+func makeRealJPEGDataURL(t *testing.T, w, h int) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	img.Set(0, 0, color.RGBA{R: 20, G: 120, B: 220, A: 255})
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 80}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+}
 
 func TestQ2_BuildSamplingPlanRespectsModeCapsAndSceneEvents(t *testing.T) {
 	sp := &spec.MotionSpec{
@@ -42,37 +57,69 @@ func TestQ2_BuildSamplingPlanRespectsModeCapsAndSceneEvents(t *testing.T) {
 }
 
 func TestQ2_ValidateAndDecodeCaptureEnforcesLimitsAndStripsDataURL(t *testing.T) {
-	smallJPEG := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte("fake-jpeg-bytes"))
+	smallJPEG := makeRealJPEGDataURL(t, 320, 180)
+	// Client claims fake 768x432 -> backend must overwrite with actual decoded 320x180!
 	capRes := &RenderCaptureResult{
 		Status: "succeeded",
 		Frames: []FrameSample{
 			{Index: 1, TimeSec: 0.25, SceneID: "s01", Event: "opening", DataURL: smallJPEG, Width: 768, Height: 432},
 		},
 	}
-	imgs, err := ValidateAndDecodeCapture(capRes, "standard")
+	imgs, err := ValidateAndDecodeCapture(capRes, "standard", 8)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(imgs) != 1 || capRes.Frames[0].DataURL != "" || capRes.Frames[0].ByteSize != len("fake-jpeg-bytes") {
-		t.Fatalf("expected decoded image and stripped DataURL, got imgs=%d frame=%+v", len(imgs), capRes.Frames[0])
+	if len(imgs) != 1 || capRes.Frames[0].DataURL != "" || capRes.Frames[0].Width != 320 || capRes.Frames[0].Height != 180 {
+		t.Fatalf("expected actual decoded 320x180 and stripped DataURL, got imgs=%d frame=%+v", len(imgs), capRes.Frames[0])
+	}
+
+	// Garbage non-image bytes claiming to be JPEG must fail real header inspection.
+	garbage := &RenderCaptureResult{
+		Status: "succeeded",
+		Frames: []FrameSample{{Index: 1, TimeSec: 0.5, DataURL: "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte("not-a-real-jpeg"))}},
+	}
+	if _, err := ValidateAndDecodeCapture(garbage, "standard", 8); err == nil {
+		t.Fatalf("expected error on non-image bytes claiming image/jpeg")
+	}
+
+	// Duplicate frame indices must fail.
+	dupIdx := &RenderCaptureResult{
+		Status: "succeeded",
+		Frames: []FrameSample{
+			{Index: 1, TimeSec: 0.5, DataURL: smallJPEG},
+			{Index: 1, TimeSec: 1.5, DataURL: smallJPEG},
+		},
+	}
+	if _, err := ValidateAndDecodeCapture(dupIdx, "standard", 8); err == nil {
+		t.Fatalf("expected error on duplicate frame index")
+	}
+
+	// Out-of-range timestamp (> durationSec+0.5) must fail.
+	badTs := &RenderCaptureResult{
+		Status: "succeeded",
+		Frames: []FrameSample{{Index: 1, TimeSec: 12.0, DataURL: smallJPEG}},
+	}
+	if _, err := ValidateAndDecodeCapture(badTs, "standard", 8); err == nil {
+		t.Fatalf("expected error on out-of-range timestamp")
 	}
 
 	// Exceeding standard frame cap (9 > 8) must fail.
 	tooMany := &RenderCaptureResult{Status: "succeeded", Frames: make([]FrameSample, MaxFramesStandard+1)}
 	for i := range tooMany.Frames {
-		tooMany.Frames[i] = FrameSample{DataURL: smallJPEG, Width: 640, Height: 360}
+		tooMany.Frames[i] = FrameSample{Index: i + 1, TimeSec: float64(i) * 0.5, DataURL: smallJPEG}
 	}
-	if _, err := ValidateAndDecodeCapture(tooMany, "standard"); err == nil {
+	if _, err := ValidateAndDecodeCapture(tooMany, "standard", 8); err == nil {
 		t.Fatalf("expected error when frame count exceeds standard max %d", MaxFramesStandard)
 	}
 
-	// Exceeding pixel dimension cap must fail.
+	// Actual oversized decoded image (>1920px) must fail even if client declares small Width/Height!
+	oversizedJPEG := makeRealJPEGDataURL(t, MaxFramePixelDimension+2, 64)
 	tooWide := &RenderCaptureResult{
 		Status: "succeeded",
-		Frames: []FrameSample{{DataURL: smallJPEG, Width: MaxFramePixelDimension + 1, Height: 1080}},
+		Frames: []FrameSample{{Index: 1, TimeSec: 0.5, DataURL: oversizedJPEG, Width: 320, Height: 180}},
 	}
-	if _, err := ValidateAndDecodeCapture(tooWide, "pro"); err == nil {
-		t.Fatalf("expected error when frame width exceeds %d", MaxFramePixelDimension)
+	if _, err := ValidateAndDecodeCapture(tooWide, "pro", 8); err == nil {
+		t.Fatalf("expected error when actual decoded image width exceeds %d", MaxFramePixelDimension)
 	}
 }
 
@@ -128,7 +175,38 @@ func TestQ2_ParseVisualCritiqueNeverForgesMissingScoresAndEnforcesAuthoritativeP
 		t.Fatalf("expected clean evaluated pass with score 90.0, got %+v", repClean)
 	}
 
-	// 5. Truncated output must return error and evaluationStatus=failed.
+	// 5. Major objective visual defect (text_overlap) MUST block Passed even when score=90!
+	majorOverlapRaw := `{"passed":true,"summary":"Mostly great","dimensions":{"visualBeauty":90,"creativity":90,"motion":90,"visualDetail":90,"rhythm":90,"intent":90,"consistency":90},"defects":[{"id":"d-maj","category":"vlm_visual_defect","type":"text_overlap","severity":"major","sceneId":"s01","timeRange":[1.0,2.5],"evidenceFrames":[2,99],"confidence":"high","evidence":"Subtitle collides with icon","suggestion":"Shift subtitle down","repairScope":"scene"}]}`
+	repMaj, err := ParseVisualCritique(majorOverlapRaw, techPass, "en", DefaultVisualPassThreshold, false, ts, ParseVisualCritiqueContext{
+		CaptureStatus: "succeeded",
+		ValidFrameIDs: map[int]bool{1: true, 2: true, 3: true, 4: true},
+		DurationSec:   8,
+	})
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if repMaj.Passed {
+		t.Fatalf("expected major text_overlap defect to block Passed even with artistic score 90")
+	}
+	if len(repMaj.Defects[0].EvidenceFrames) != 1 || repMaj.Defects[0].EvidenceFrames[0] != 2 {
+		t.Fatalf("expected invalid frame index 99 to be filtered out, got %v", repMaj.Defects[0].EvidenceFrames)
+	}
+
+	// 6. Partial capture status MUST force EvaluationStatus=partial and Passed=false!
+	repPartialCap, err := ParseVisualCritique(cleanRaw, techPass, "en", DefaultVisualPassThreshold, false, ts, ParseVisualCritiqueContext{
+		CaptureStatus:   "partial",
+		UncoveredScenes: []string{"s03"},
+		DurationSec:     8,
+	})
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if repPartialCap.EvaluationStatus != "partial" || repPartialCap.Passed {
+		t.Fatalf("expected partial capture to force EvaluationStatus=partial & Passed=false, got status=%q passed=%v",
+			repPartialCap.EvaluationStatus, repPartialCap.Passed)
+	}
+
+	// 7. Truncated output must return error and evaluationStatus=failed.
 	repTrunc, err := ParseVisualCritique(`{"passed":true`, techPass, "en", DefaultVisualPassThreshold, true, ts)
 	if err == nil || repTrunc == nil || repTrunc.EvaluationStatus != "failed" || repTrunc.Passed || !repTrunc.Truncated {
 		t.Fatalf("expected failed truncated critique, got rep=%+v err=%v", repTrunc, err)

@@ -49,10 +49,12 @@ interface MotionPlayerProps {
   onSendToCanvas?: () => void
   critiquing?: boolean
   critiqueBanner?: {
-    status: 'passed' | 'repaired' | 'needs_review'
+    status: 'passed' | 'repaired' | 'needs_review' | 'failed'
     message: string
   } | null
   onRunCritique?: () => void
+  onCancelCritique?: () => void
+  onAcceptDraft?: () => void
   sourceKind?: 'preset' | 'ai'
 }
 
@@ -76,6 +78,8 @@ export function MotionPlayer({
   critiquing = false,
   critiqueBanner = null,
   onRunCritique,
+  onCancelCritique,
+  onAcceptDraft,
   sourceKind = 'preset',
 }: MotionPlayerProps) {
   const t = useT()
@@ -386,7 +390,7 @@ export function MotionPlayer({
       {(exportError || exportedResult || critiqueBanner) && (
         <div
           className={`flex items-center justify-between gap-2 border-b border-[var(--cv-border)] px-4 py-1.5 text-[11px] ${
-            exportError
+            exportError || (!exportedResult && critiqueBanner?.status === 'failed')
               ? 'bg-rose-500/10 text-rose-500'
               : !exportedResult && critiqueBanner?.status === 'needs_review'
                 ? 'bg-amber-500/10 text-amber-500'
@@ -404,16 +408,38 @@ export function MotionPlayer({
                   })`
                 : critiqueBanner?.message}
           </span>
-          {exportedResult && (
-            <a
-              href={exportedResult.downloadUrl}
-              download={exportedResult.fileName}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--cv-accent)] px-2 py-0.5 font-semibold text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]"
-            >
-              <Download className="h-3 w-3" />
-              <span>{exportedResult.fileName}</span>
-            </a>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {critiquing && onAcceptDraft && (
+              <button
+                type="button"
+                data-testid="motion-accept-draft-btn"
+                onClick={onAcceptDraft}
+                className="rounded-md border border-current/30 px-2 py-0.5 font-medium hover:bg-current/10"
+              >
+                {t('motion.acceptDraft')}
+              </button>
+            )}
+            {critiquing && onCancelCritique && (
+              <button
+                type="button"
+                data-testid="motion-cancel-critique-btn"
+                onClick={onCancelCritique}
+                className="rounded-md border border-current/30 px-2 py-0.5 font-medium hover:bg-current/10"
+              >
+                {t('motion.cancelCritique')}
+              </button>
+            )}
+            {exportedResult && (
+              <a
+                href={exportedResult.downloadUrl}
+                download={exportedResult.fileName}
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--cv-accent)] px-2 py-0.5 font-semibold text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]"
+              >
+                <Download className="h-3 w-3" />
+                <span>{exportedResult.fileName}</span>
+              </a>
+            )}
+          </div>
         </div>
       )}
 

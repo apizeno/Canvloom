@@ -24,7 +24,20 @@
 
 ---
 
-## 2. 离线自动化测试与回归结果（零付费调用）
+## 2. 第一轮独立代码审查修复记录（PR #42）
+
+针对独立技术顾问对 `e92189a` 的四组审查意见，已在原 PR #42 内完成最小范围修复：
+
+| 审查分组 | 问题与根因 | 实际修复位置 | 回归测试与验证 |
+| --- | --- | --- | --- |
+| 1. P0 前端审片路径与异步生命周期 | `MotionStudio.tsx` 的 `onRunCritique` 仍走旧 `runBoundedAuditLoop` + `critiqueMotionApi` 且含 `res.passed ? 88 : 65` 默认补分；缺少可操作的取消/跳过接受初稿控件及旧任务回调隔离。 | `internal/api/motion_quality_loop.go`（新增独立有界 `POST /api/v1/motion/runs/audit`）、`internal/api/router.go`、`frontend/src/api/client.ts`、`frontend/src/features/motion/MotionStudio.tsx`、`frontend/src/features/motion/MotionPlayer.tsx`、`frontend/src/i18n/index.ts` | 彻底移除旧循环与 88/65 补分；手动与自动审片统一走 `startUnifiedQualityLoop` -> 后端权威状态机；以 `qualityRunTokenRef` 隔离旧任务回调；在 `MotionPlayer` 审片横幅中提供真实可点击「跳过优化·接受初稿 / 取消」按钮；`render_failed` 明确显示失败；无视觉能力走后端真实产出 `degraded_no_vision` / `not_evaluated`；由 `test_motion_render_scenarios.py` 场景 15 在真实 Chromium + Go 后端验证通过。 |
+| 2. P0 评测 runner 与配对盲评证据链 | `motion_q0_benchmark.py` 未把最终 `RunReport` 累计统计映射到顶层 `generation`，未独立渲染初稿与最终版双成片，缺少分阶段耗时、丰富缺陷证据、异常捕获与预算区分。 | `scripts/motion_q0_benchmark.py`、`scripts/test_motion_q0.py` | 新增 `apply_run_report_usage()` 映射累计调用/Token/费用并显式标注 `costCompleteness`（`complete` / `partial_unknown_usage` / `partial_unknown_pricing` / `unknown`）；记录分阶段 `timingsMs`；初稿与最终版独立导出真实 MP4（零额外模型调用）且在回退相同时记录 `draftAndFinalIdentical=true` 与一致 SHA-256；每轮保留脱敏缺陷列表/采样时间戳/覆盖场景/回退依据；所有阶段异常捕获且单样本失败不丢失整份报告；区分 `authorizedProviderCeilingUsd` 与 `knownCumulativeCostUsd`；由 `test_motion_q0.py` 离线模拟回归验证通过。 |
+| 3. P1 视觉通过条件与证据真实性 | 重大客观视觉缺陷（如 `major text_overlap`）可能被高分掩盖；`partial` 抽帧未阻断完整通过；仅信客户端 `Width`/`Height`；复验可比性未校验原缺陷时间窗覆盖。 | `internal/motion/critic/visual_critic.go`、`internal/motion/agent/quality_run.go`、`internal/motion/critic/visual_critic_test.go` | 新增 `IsBlockingVisualDefect()` 阻断 `critical` 与 `major` 客观视觉缺陷；`partial` 抽帧或未覆盖场景强制 `evaluationStatus=partial` 与 `Passed=false`；`ValidateAndDecodeCapture()` 从实际图片字节解码校验 JPEG/PNG/WebP 格式与真实像素尺寸并校验帧索引唯一性与时间戳范围；过滤无效 `EvidenceFrames`；`hasComparableEvaluation()` 要求覆盖半数以上基准时间戳且覆盖全部原有阻断缺陷时间窗。 |
+| 4. P1 `QualityRun` 状态转换、幂等与实时取消 | 需强制当前待处理 `RevisionID` + `HTMLSHA256` 绑定、防历史重评、幂等保留状态码并拒绝同键异载荷、锁外立即取消在途调用、自动路由换模型按实际单价结算。 | `internal/motion/agent/quality_run.go`、`internal/api/motion_quality_loop.go`、`internal/api/motion_quality_loop_test.go` | 强制匹配 `ActiveRevisionID` + `HTMLSHA256` 且拒绝已评价版本重评与禁用态调用（409）；`CachedHTTPResponse` 保留原状态码与请求摘要（同键异载荷 409）；`CancelImmediately()` 在获取互斥锁前通过 `runCtx` 立即中断在途调用；`FinalizeMotionRun` 终态幂等缓存；`RepairMotionRun` 校验实际解析模型身份并查其真实单价。 |
+
+---
+
+## 3. 离线自动化测试与回归结果（零付费调用）
 
 | 检查项 | 命令 | 结果 |
 | --- | --- | --- |
@@ -33,7 +46,7 @@
 | 前端类型检查与生产构建 | `cd frontend && pnpm typecheck && pnpm build` | **PASS（exit 0）** |
 | Q0/Q2 离线交付物与 runner 模拟回归 | `python scripts/test_motion_q0.py` | **PASS（exit 0）** |
 | 工程规范检查 | `python scripts/test_engineering_readiness.py` | **PASS（exit 0）** |
-| 真实 Chromium 14 场景渲染与安全回归 | `python scripts/test_motion_render_scenarios.py` | **PASS（14/14）** |
+| 真实 Chromium 15 场景渲染、CSP 安全与生产 API 回归 | `python scripts/test_motion_render_scenarios.py` | **PASS（15/15）** |
 | 真实浏览器端到端冒烟测试 | `python scripts/e2e_smoke.py` | **PASS（exit 0）** |
 
 > **说明**：本轮未执行任何真实付费模型调用；所有视觉审片与修复闭环测试均基于本地 `httptest` 模拟桩与真实 Chromium 离线渲染完成，**绝不将模拟测试结果视为真实视觉质量提升的证据**。

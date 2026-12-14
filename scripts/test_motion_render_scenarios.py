@@ -764,6 +764,102 @@ def run_all_checks(out_dir: Path | None = None) -> list[tuple[str, bool, str]]:
                 )
                 record("q2-csp-blocks-external-network", ok_sec, f"{sec_res} external_requests={external_requests}")
 
+                # 15. Q2 Production QualityLoop API E2E (browser capture -> /runs/audit -> /critique no-vision -> /finalize)
+                # Exercises the real Go backend + real Chromium captureEventAwareKeyframes with zero paid calls.
+                ql_e2e = page.evaluate(
+                    """async ({html}) => {
+                      // Register a local dummy non-vision model so routing resolves cleanly without external calls.
+                      const provResp = await fetch('/api/v1/providers', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                          name: 'Offline Q2 Test Provider',
+                          baseUrl: 'http://127.0.0.1:1',
+                          apiKey: 'sk-offline-test',
+                          channels: [{ protocolType: 'openai.chat', baseUrlMode: 'root' }],
+                        }),
+                      });
+                      const prov = await provResp.json();
+                      await fetch('/api/v1/models', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                          providerId: prov.id,
+                          channelId: prov.channels[0].id,
+                          providerModelId: 'deepseek-chat',
+                          displayName: 'DeepSeek Offline',
+                          modality: 'text',
+                        }),
+                      });
+
+                      const {createManualAuditRunApi, finalizeMotionRunApi} = await import('/src/api/client.ts');
+                      const {runMotionQualityLoop} = await import('/src/features/motion/qualityLoop.ts');
+
+                      const audit = await createManualAuditRunApi({
+                        currentHtml: html,
+                        prompt: 'Offline E2E audit',
+                        durationSec: 2,
+                        aspectRatio: '16:9',
+                        language: 'en',
+                        mode: 'standard',
+                        routeMode: 'manual',
+                        providerId: prov.id,
+                        channelId: prov.channels[0].id,
+                        model: 'deepseek-chat',
+                      });
+
+                      const finalRes = await runMotionQualityLoop({
+                        runId: audit.runId,
+                        initialRevisionId: audit.revisionId,
+                        initialHtml: html,
+                        initialHtmlSha256: audit.htmlSha256,
+                        durationSec: 2,
+                        aspectRatio: '16:9',
+                        samplingPlan: audit.samplingPlan,
+                        mode: 'standard',
+                        maxRepairRounds: audit.qualityLoop.maxRepairRounds,
+                        locale: 'en',
+                        critiqueRoute: {
+                          routeMode: 'manual',
+                          providerId: prov.id,
+                          channelId: prov.channels[0].id,
+                          model: 'deepseek-chat',
+                        },
+                      });
+
+                      // Also verify accept_draft on a second audit run.
+                      const audit2 = await createManualAuditRunApi({
+                        currentHtml: html,
+                        durationSec: 2,
+                        aspectRatio: '16:9',
+                        mode: 'standard',
+                        routeMode: 'manual',
+                        providerId: prov.id,
+                        channelId: prov.channels[0].id,
+                        model: 'deepseek-chat',
+                      });
+                      const accepted = await finalizeMotionRunApi(audit2.runId, 'accept_draft');
+
+                      return {
+                        auditSource: audit.source,
+                        finalStatus: finalRes.status,
+                        evalStatus: finalRes.critique?.evaluationStatus,
+                        acceptedStatus: accepted.status,
+                        acceptedReason: accepted.stopReason,
+                        remainingIframes: document.querySelectorAll('iframe').length,
+                      };
+                    }""",
+                    {"html": HYBRID_HTML_MULTI_SVG},
+                )
+                ok_ql_e2e = (
+                    ql_e2e["auditSource"] == "manual_audit"
+                    and ql_e2e["finalStatus"] == "degraded"
+                    and ql_e2e["evalStatus"] == "not_evaluated"
+                    and ql_e2e["acceptedStatus"] == "degraded"
+                    and ql_e2e["remainingIframes"] == 0
+                )
+                record("q2-production-audit-api-no-vision-and-accept-draft", ok_ql_e2e, f"{ql_e2e}")
+
                 page.close()
                 browser.close()
         finally:

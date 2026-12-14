@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react'
 import {
-  critiqueMotionApi,
+  createManualAuditRunApi,
   fetchProviderModels,
   finalizeMotionRunApi,
   generateMotionApi,
@@ -44,7 +44,6 @@ import {
 import { useI18nStore, useT } from '../../i18n'
 import { filterModelsByModality } from '../models/modalityFilter'
 import {
-  captureMotionKeyframes,
   exportMotionVideo,
   type MotionExportOutcome,
   type MotionExportProfile,
@@ -119,7 +118,7 @@ export function MotionStudio({
   const [lastAudit, setLastAudit] = useState<MotionCritiqueResult | null>(null)
   const [auditExpanded, setAuditExpanded] = useState(true)
   const [critiqueBanner, setCritiqueBanner] = useState<{
-    status: 'passed' | 'repaired' | 'needs_review'
+    status: 'passed' | 'repaired' | 'needs_review' | 'failed'
     message: string
   } | null>(null)
 
@@ -204,6 +203,7 @@ export function MotionStudio({
   const [refineInput, setRefineInput] = useState('')
   const [motionErr, setMotionErr] = useState<string | null>(null)
   const qualityLoopAbortRef = useRef<AbortController | null>(null)
+  const qualityRunTokenRef = useRef<number>(0)
   const activeQualityRunRef = useRef<{
     runId: string
     revisionId: string
@@ -432,8 +432,11 @@ export function MotionStudio({
       trimmed ||
       (locale === 'zh' ? activePreset.promptZh : activePreset.promptEn)
     genAbortRef.current?.abort()
+    qualityRunTokenRef.current += 1
     qualityLoopAbortRef.current?.abort()
+    qualityLoopAbortRef.current = null
     activeQualityRunRef.current = null
+    setCritiquing(false)
     const controller = new AbortController()
     genAbortRef.current = controller
     setGenerating(true)
@@ -500,130 +503,7 @@ export function MotionStudio({
           aspectRatio: (res.aspectRatio as MotionAspectRatio) || scene.aspectRatio,
           spec: res.spec ?? null,
         }
-        activeQualityRunRef.current = runMeta
-        if (res.qualityLoop.autoCritiqueEligible) {
-          setCritiqueBanner({
-            status: 'needs_review',
-            message:
-              locale === 'zh'
-                ? '初稿已生成（尚未完成艺术审片）· 正在启动 Q2 自动视觉审片…'
-                : 'Draft ready (artistic critique pending) · Starting automatic visual audit…',
-          })
-          const qlAbort = new AbortController()
-          qualityLoopAbortRef.current = qlAbort
-          setCritiquing(true)
-          void runMotionQualityLoop({
-            runId: runMeta.runId,
-            initialRevisionId: runMeta.revisionId,
-            initialHtml: runMeta.html,
-            initialHtmlSha256: runMeta.htmlSha256,
-            durationSec: runMeta.durationSec,
-            aspectRatio: runMeta.aspectRatio,
-            spec: runMeta.spec,
-            samplingPlan: runMeta.samplingPlan,
-            mode: runMeta.mode,
-            maxRepairRounds: runMeta.maxRepairRounds,
-            locale,
-            critiqueRoute: {
-              routeMode,
-              providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
-              channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
-              model: routeMode === 'manual' ? modelId.trim() : undefined,
-            },
-            signal: qlAbort.signal,
-            onProgress: (p) => {
-              setCritiqueBanner({ status: 'needs_review', message: p.message })
-            },
-          })
-            .then((finalRes) => {
-              activeQualityRunRef.current = null
-              if (finalRes.critique) {
-                setLastAudit({
-                  status: finalRes.critique.passed ? 'passed' : 'needs_review',
-                  passed: finalRes.critique.passed,
-                  technicalPass: finalRes.critique.technical?.passed,
-                  score: finalRes.critique.artisticScore ?? undefined,
-                  summary: finalRes.critique.summary,
-                  issues: finalRes.critique.defects.map((d) => d.evidence),
-                  reviewLimitations: finalRes.critique.reviewLimitations,
-                  model: finalRes.critique.model,
-                  routeMode: finalRes.critique.routeMode,
-                })
-              }
-              const scoreText =
-                typeof finalRes.critique?.artisticScore === 'number'
-                  ? ` (${finalRes.critique.artisticScore.toFixed(1)})`
-                  : ''
-              if (finalRes.html && finalRes.html !== res.html) {
-                setAiHtml(finalRes.html)
-                setAiVersion(2)
-                setVersionHistory((prev) => [
-                  ...prev,
-                  {
-                    version: prev.length + 1,
-                    label: `v${prev.length + 1} · q2-${finalRes.selectedRevisionId || 'repaired'}`,
-                    html: finalRes.html!,
-                    spec: res.spec ?? null,
-                    model: res.model || null,
-                  },
-                ])
-                setCritiqueBanner({
-                  status: finalRes.status === 'succeeded' ? 'repaired' : 'needs_review',
-                  message:
-                    locale === 'zh'
-                      ? `Q2 自动定向修复完成${scoreText}：${finalRes.critique?.summary || finalRes.selectionReason || ''}`
-                      : `Q2 targeted repair completed${scoreText}: ${finalRes.critique?.summary || finalRes.selectionReason || ''}`,
-                })
-              } else if (finalRes.rolledBack) {
-                setCritiqueBanner({
-                  status: 'needs_review',
-                  message:
-                    locale === 'zh'
-                      ? `修复候选未优于初稿，已回退保留最佳版本${scoreText}（${finalRes.selectionReason || finalRes.stopReason || ''}）`
-                      : `Repair did not improve over draft; rolled back to best revision${scoreText} (${finalRes.selectionReason || finalRes.stopReason || ''})`,
-                })
-              } else if (finalRes.status === 'succeeded' && finalRes.critique?.passed) {
-                setCritiqueBanner({
-                  status: 'passed',
-                  message: `${finalRes.critique.summary || t('motion.vlmPassed')}${scoreText}`,
-                })
-              } else {
-                setCritiqueBanner({
-                  status: 'needs_review',
-                  message:
-                    locale === 'zh'
-                      ? `交付为技术合格草稿（状态：${finalRes.status}）${scoreText}：${finalRes.stopReason || finalRes.critique?.summary || '艺术审片未完全达标'}`
-                      : `Delivered technically valid draft (status: ${finalRes.status})${scoreText}: ${finalRes.stopReason || finalRes.critique?.summary || 'artistic target not fully met'}`,
-                })
-              }
-            })
-            .catch((qlErr) => {
-              if ((qlErr as Error).name !== 'AbortError') {
-                setCritiqueBanner({
-                  status: 'needs_review',
-                  message:
-                    locale === 'zh'
-                      ? `自动视觉审片中断（已保留技术合格初稿）：${(qlErr as Error).message}`
-                      : `Automatic visual critique interrupted (technically valid draft kept): ${(qlErr as Error).message}`,
-                })
-              }
-            })
-            .finally(() => {
-              if (qualityLoopAbortRef.current === qlAbort) {
-                qualityLoopAbortRef.current = null
-              }
-              setCritiquing(false)
-            })
-        } else {
-          void finalizeMotionRunApi(res.runId, 'finalize').catch(() => {})
-          setCritiqueBanner({
-            status: 'needs_review',
-            message:
-              locale === 'zh'
-                ? '初稿已生成（当前模型不支持视觉输入，艺术质量未评估 · not_evaluated）'
-                : 'Draft ready (selected model lacks vision input; artistic quality not_evaluated)',
-          })
-        }
+        startUnifiedQualityLoop(runMeta, res.spec ?? null, res.model || null)
       } else {
         setCritiqueBanner({
           status: 'needs_review',
@@ -642,6 +522,195 @@ export function MotionStudio({
         genAbortRef.current = null
       }
       setGenerating(false)
+    }
+  }
+
+  const startUnifiedQualityLoop = (
+    runMeta: {
+      runId: string
+      revisionId: string
+      html: string
+      htmlSha256?: string
+      samplingPlan?: MotionSamplingPlan | null
+      maxRepairRounds: number
+      mode: MotionMode
+      durationSec: number
+      aspectRatio: MotionAspectRatio
+      spec?: MotionSpec | null
+    },
+    specForHistory: MotionSpec | null,
+    modelForHistory: string | null,
+  ) => {
+    const token = ++qualityRunTokenRef.current
+    qualityLoopAbortRef.current?.abort()
+    const qlAbort = new AbortController()
+    qualityLoopAbortRef.current = qlAbort
+    activeQualityRunRef.current = runMeta
+    setCritiquing(true)
+    setCritiqueBanner({
+      status: 'needs_review',
+      message:
+        locale === 'zh'
+          ? '初稿尚未完成艺术审片 · 正在启动 Q2 后端权威视觉审片…'
+          : 'Draft pending artistic critique · Starting authoritative visual audit…',
+    })
+
+    void runMotionQualityLoop({
+      runId: runMeta.runId,
+      initialRevisionId: runMeta.revisionId,
+      initialHtml: runMeta.html,
+      initialHtmlSha256: runMeta.htmlSha256,
+      durationSec: runMeta.durationSec,
+      aspectRatio: runMeta.aspectRatio,
+      spec: runMeta.spec,
+      samplingPlan: runMeta.samplingPlan,
+      mode: runMeta.mode,
+      maxRepairRounds: runMeta.maxRepairRounds,
+      locale,
+      critiqueRoute: {
+        routeMode,
+        providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+        channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+        model: routeMode === 'manual' ? modelId.trim() : undefined,
+      },
+      signal: qlAbort.signal,
+      onProgress: (p) => {
+        if (qualityRunTokenRef.current !== token) return
+        setCritiqueBanner({ status: 'needs_review', message: p.message })
+      },
+    })
+      .then((finalRes) => {
+        if (qualityRunTokenRef.current !== token) return
+        activeQualityRunRef.current = null
+        if (finalRes.critique) {
+          setLastAudit({
+            status: finalRes.critique.passed ? 'passed' : 'needs_review',
+            passed: finalRes.critique.passed,
+            technicalPass: finalRes.critique.technical?.passed,
+            score: finalRes.critique.artisticScore ?? undefined,
+            summary: finalRes.critique.summary,
+            issues: finalRes.critique.defects.map((d) => d.evidence),
+            reviewLimitations: finalRes.critique.reviewLimitations,
+            model: finalRes.critique.model,
+            routeMode: finalRes.critique.routeMode,
+          })
+        }
+        const scoreText =
+          typeof finalRes.critique?.artisticScore === 'number'
+            ? ` (${finalRes.critique.artisticScore.toFixed(1)})`
+            : ''
+
+        if (finalRes.status === 'failed') {
+          setCritiqueBanner({
+            status: 'failed',
+            message:
+              locale === 'zh'
+                ? `视觉质量闭环失败（无合格可交付候选）：${finalRes.stopReason || '浏览器渲染或技术门禁失败'}`
+                : `Quality loop failed (no eligible deliverable): ${finalRes.stopReason || 'render or technical hard-gate failed'}`,
+          })
+          return
+        }
+
+        if (finalRes.html && finalRes.html !== runMeta.html) {
+          setAiHtml(finalRes.html)
+          setVersionHistory((prev) => {
+            const nextVer = prev.length + 1
+            setAiVersion(nextVer)
+            return [
+              ...prev,
+              {
+                version: nextVer,
+                label: `v${nextVer} · q2-${finalRes.selectedRevisionId || 'repaired'}`,
+                html: finalRes.html!,
+                spec: specForHistory,
+                model: modelForHistory,
+              },
+            ]
+          })
+          setCritiqueBanner({
+            status: finalRes.status === 'succeeded' ? 'repaired' : 'needs_review',
+            message:
+              locale === 'zh'
+                ? `Q2 定向修复完成${scoreText}：${finalRes.critique?.summary || finalRes.selectionReason || ''}`
+                : `Q2 targeted repair completed${scoreText}: ${finalRes.critique?.summary || finalRes.selectionReason || ''}`,
+          })
+        } else if (finalRes.rolledBack) {
+          setCritiqueBanner({
+            status: 'needs_review',
+            message:
+              locale === 'zh'
+                ? `修复候选未优于初稿，已回退保留最佳版本${scoreText}（${finalRes.selectionReason || finalRes.stopReason || ''}）`
+                : `Repair did not improve over draft; rolled back to best revision${scoreText} (${finalRes.selectionReason || finalRes.stopReason || ''})`,
+          })
+        } else if (finalRes.status === 'succeeded' && finalRes.critique?.passed) {
+          setCritiqueBanner({
+            status: 'passed',
+            message: `${finalRes.critique.summary || t('motion.vlmPassed')}${scoreText}`,
+          })
+        } else if (finalRes.critique?.evaluationStatus === 'not_evaluated') {
+          setCritiqueBanner({
+            status: 'needs_review',
+            message:
+              locale === 'zh'
+                ? `艺术质量未评估（not_evaluated · degraded_no_vision）：${finalRes.stopReason || finalRes.critique.summary}`
+                : `Artistic quality not_evaluated (degraded_no_vision): ${finalRes.stopReason || finalRes.critique.summary}`,
+          })
+        } else {
+          setCritiqueBanner({
+            status: 'needs_review',
+            message:
+              locale === 'zh'
+                ? `交付为技术合格草稿（状态：${finalRes.status}）${scoreText}：${finalRes.stopReason || finalRes.critique?.summary || '艺术审片未完全达标'}`
+                : `Delivered technically valid draft (status: ${finalRes.status})${scoreText}: ${finalRes.stopReason || finalRes.critique?.summary || 'artistic target not fully met'}`,
+          })
+        }
+      })
+      .catch((qlErr) => {
+        if (qualityRunTokenRef.current !== token) return
+        activeQualityRunRef.current = null
+        if ((qlErr as Error).name !== 'AbortError') {
+          setCritiqueBanner({
+            status: 'failed',
+            message:
+              locale === 'zh'
+                ? `视觉审片异常中断：${(qlErr as Error).message}`
+                : `Visual critique failed: ${(qlErr as Error).message}`,
+          })
+        }
+      })
+      .finally(() => {
+        if (qualityRunTokenRef.current !== token) return
+        if (qualityLoopAbortRef.current === qlAbort) {
+          qualityLoopAbortRef.current = null
+        }
+        setCritiquing(false)
+      })
+  }
+
+  const handleStopQualityLoop = (action: 'cancel' | 'accept_draft') => {
+    const active = activeQualityRunRef.current
+    const token = ++qualityRunTokenRef.current
+    qualityLoopAbortRef.current?.abort()
+    qualityLoopAbortRef.current = null
+    activeQualityRunRef.current = null
+    setCritiquing(false)
+    if (active) {
+      void finalizeMotionRunApi(active.runId, action)
+        .then((res) => {
+          if (qualityRunTokenRef.current !== token) return
+          setCritiqueBanner({
+            status: res.status === 'failed' ? 'failed' : 'needs_review',
+            message:
+              action === 'accept_draft'
+                ? locale === 'zh'
+                  ? '已跳过后续优化并接受初稿（艺术审片未完成 · user_accepted_draft）'
+                  : 'Skipped further optimization and accepted draft (user_accepted_draft)'
+                : locale === 'zh'
+                  ? '已取消视觉审片任务（canceled）'
+                  : 'Visual critique canceled',
+          })
+        })
+        .catch(() => {})
     }
   }
 
@@ -1898,6 +1967,8 @@ export function MotionStudio({
         exportError={exportErr}
         critiquing={critiquing}
         critiqueBanner={critiqueBanner}
+        onCancelCritique={() => handleStopQualityLoop('cancel')}
+        onAcceptDraft={() => handleStopQualityLoop('accept_draft')}
         onRunCritique={() => {
           if (critiquing) return
           setExportErr(null)
@@ -1905,130 +1976,49 @@ export function MotionStudio({
           if (!canUseRealAI) {
             setExportErr(
               locale === 'zh'
-                ? '请先配置并选择支持视觉的模型（如 GPT-4o / Claude / Gemini）后再运行 VLM 审片。'
-                : 'Configure and select a vision-capable model (GPT-4o / Claude / Gemini) before running VLM Audit.',
+                ? '请先配置并选择模型后再运行 VLM 审片。'
+                : 'Configure and select a model before running VLM Audit.',
             )
             return
           }
+          const token = ++qualityRunTokenRef.current
           setCritiquing(true)
-          const runBoundedAuditLoop = async () => {
-            const maxRepairs =
-              motionMode === 'pro' ? 2 : motionMode === 'standard' ? 1 : 0
-            let workingHtml = activeHtml
-            let bestHtml = activeHtml
-            let bestScore = -1
-            let bestAudit: MotionCritiqueResult | null = null
-            let appliedRepair = false
-            let rolledBack = false
-
-            for (let round = 0; round <= maxRepairs; round++) {
-              const captured = await captureMotionKeyframes({
-                html: workingHtml,
-                durationSec: scene.durationSec,
-                aspectRatio: scene.aspectRatio,
-                spec: aiSpec,
-              })
-              const res = await critiqueMotionApi({
-                currentHtml: workingHtml,
-                keyframes: captured.map((f) => f.dataUrl),
-                timestamps: captured.map((f) => f.timeSec),
-                prompt: prompt.trim() || undefined,
-                spec: aiSpec,
-                aspectRatio: scene.aspectRatio,
-                durationSec: scene.durationSec,
-                language: locale,
-                routeMode,
-                providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
-                channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
-                model: routeMode === 'manual' ? modelId.trim() : undefined,
-              })
-
-              const curScore = typeof res.score === 'number' ? res.score : res.passed ? 88 : 65
-              const curTechOK = res.technicalPass !== false
-
-              if (round === 0) {
-                bestScore = curScore
-                bestAudit = res
-                bestHtml = workingHtml
-              } else {
-                // Compare against best safe candidate; roll back if quality regressed
-                const improved =
-                  curTechOK && (res.passed || curScore >= bestScore)
-                if (improved) {
-                  bestScore = curScore
-                  bestAudit = res
-                  bestHtml = workingHtml
-                } else {
-                  rolledBack = true
-                  break
-                }
-              }
-
-              if (res.passed) {
-                break
-              }
-              if (round < maxRepairs && res.fixedHtml) {
-                workingHtml = res.fixedHtml
-                appliedRepair = true
-                continue
-              }
-              break
-            }
-
-            if (!bestAudit) return
-            setLastAudit(bestAudit)
-            const scoreBadge =
-              typeof bestAudit.score === 'number'
-                ? ` (${bestAudit.score.toFixed(1)})`
-                : ''
-
-            if (appliedRepair && !rolledBack && bestHtml !== activeHtml) {
-              const nextVer = aiVersion + 1
-              setAiHtml(bestHtml)
-              setAiVersion(nextVer)
-              setAiModelUsed(bestAudit.model || aiModelUsed)
-              setVersionHistory((prev) => [
-                ...prev,
+          void createManualAuditRunApi({
+            currentHtml: activeHtml,
+            prompt: prompt.trim() || undefined,
+            spec: aiSpec,
+            aspectRatio: scene.aspectRatio,
+            durationSec: scene.durationSec,
+            language: locale,
+            mode: motionMode,
+            routeMode,
+            providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+            channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+            model: routeMode === 'manual' ? modelId.trim() : undefined,
+          })
+            .then((auditRun) => {
+              if (qualityRunTokenRef.current !== token) return
+              startUnifiedQualityLoop(
                 {
-                  version: nextVer,
-                  label: `v${nextVer} · audit`,
-                  html: bestHtml,
+                  runId: auditRun.runId,
+                  revisionId: auditRun.revisionId,
+                  html: activeHtml,
+                  htmlSha256: auditRun.htmlSha256,
+                  samplingPlan: auditRun.samplingPlan,
+                  maxRepairRounds: auditRun.qualityLoop.maxRepairRounds,
+                  mode: motionMode,
+                  durationSec: scene.durationSec,
+                  aspectRatio: scene.aspectRatio,
                   spec: aiSpec,
-                  model: bestAudit.model || aiModelUsed,
                 },
-              ])
-              setCritiqueBanner({
-                status: bestAudit.passed ? 'repaired' : 'needs_review',
-                message: `${bestAudit.passed ? t('motion.vlmFixed') : t('motion.vlmNeedsReview')}${scoreBadge}: ${bestAudit.summary}`,
-              })
-            } else if (rolledBack) {
-              setCritiqueBanner({
-                status: 'needs_review',
-                message: `${t('motion.auditRolledBack')}${scoreBadge}`,
-              })
-            } else if (bestAudit.passed) {
-              setCritiqueBanner({
-                status: 'passed',
-                message: `${bestAudit.summary || t('motion.vlmPassed')}${scoreBadge}`,
-              })
-            } else {
-              const detail =
-                bestAudit.issues && bestAudit.issues.length > 0
-                  ? ` (${bestAudit.issues.slice(0, 2).join('; ')})`
-                  : ''
-              setCritiqueBanner({
-                status: 'needs_review',
-                message: `${t('motion.vlmNeedsReview')}${scoreBadge}: ${bestAudit.summary}${detail}`,
-              })
-            }
-          }
-
-          void runBoundedAuditLoop()
-            .catch((err) => {
-              setExportErr((err as Error).message)
+                aiSpec,
+                aiModelUsed,
+              )
             })
-            .finally(() => {
+            .catch((err) => {
+              if (qualityRunTokenRef.current !== token) return
               setCritiquing(false)
+              setExportErr((err as Error).message)
             })
         }}
         onExportMp4={() => {
