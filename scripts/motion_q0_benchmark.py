@@ -312,6 +312,10 @@ def task_record(metadata):
         "usage": {"inputTokens": None, "outputTokens": None, "totalTokens": None,
                   "reasoningTokens": None, "estimatedCostUsd": None},
     }
+    if metadata.get("status"):
+        rec["status"] = metadata.get("status")
+    elif isinstance(run_report, dict) and run_report.get("status"):
+        rec["status"] = run_report.get("status")
     if metadata.get("planningStatus"):
         rec["planningStatus"] = metadata.get("planningStatus")
     if run_report:

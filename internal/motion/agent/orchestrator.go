@@ -60,10 +60,18 @@ type StageExecutionReport struct {
 	Note                string `json:"note,omitempty"`
 }
 
+// Run status constants distinguish clean success, degraded deliverables, and hard failures.
+const (
+	RunStatusSucceeded = "succeeded"
+	RunStatusDegraded  = "degraded"
+	RunStatusFailed    = "failed"
+)
+
 // RunReport provides a sanitized, structured summary of Q1 task analysis, resolved
 // capabilities, dynamic budget allocation, per-stage execution, and degradation state (Q1-11).
 type RunReport struct {
 	SchemaVersion             string                 `json:"schemaVersion"`
+	Status                    string                 `json:"status"` // succeeded | degraded | failed
 	DynamicBudgetEnabled      bool                   `json:"dynamicBudgetEnabled"`
 	TaskAnalysis              TaskAnalysis           `json:"taskAnalysis"`
 	Capabilities              ModelCapabilities      `json:"capabilities"`
@@ -78,6 +86,8 @@ type RunReport struct {
 	TotalReasoningTokens      *int                   `json:"totalReasoningTokens,omitempty"`
 	EstimatedCostUSD          *float64               `json:"estimatedCostUsd,omitempty"`
 	CostEnforcementStatus     string                 `json:"costEnforcementStatus"`
+	CostLimitExceeded         bool                   `json:"costLimitExceeded"`
+	CostOvershootUSD          *float64               `json:"costOvershootUsd,omitempty"`
 	TokenCapEnforcementStatus string                 `json:"tokenCapEnforcementStatus"`
 	ProviderReturnedModel     string                 `json:"providerReturnedModel,omitempty"`
 	Truncated                 bool                   `json:"truncated"`
@@ -88,6 +98,7 @@ type RunReport struct {
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
 type GenerateOutput struct {
+	Status                string           `json:"status"` // succeeded | degraded | failed
 	HTML                  string           `json:"html"`
 	Spec                  *spec.MotionSpec `json:"spec,omitempty"`
 	SkillRefs             []string         `json:"skillRefs"`
@@ -262,7 +273,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				report.PlanningStatus = "planning_failed"
 				out.PlanningStatus = "planning_failed"
 				report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("planning canceled: %v", jobCtx.Err()))
-				finalizeRunReport(report, tracker, false, false)
+				finalizeRunReport(report, tracker, false, false, true)
+				out.Status = report.Status
 				out.RunReport = report
 				return out, fmt.Errorf("motion planning canceled: %w", jobCtx.Err())
 			}
@@ -273,7 +285,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				if attempt == 1 {
 					report.PlanningStatus = "planning_failed"
 					out.PlanningStatus = "planning_failed"
-					finalizeRunReport(report, tracker, false, false)
+					finalizeRunReport(report, tracker, false, false, true)
+					out.Status = report.Status
 					out.RunReport = report
 					return out, fmt.Errorf("motion planning stage blocked by budget: %w", budErr)
 				}
@@ -317,7 +330,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 					report.PlanningStatus = "planning_failed"
 					out.PlanningStatus = "planning_failed"
 					report.DegradedReasons = appendUnique(report.DegradedReasons, "planning stage failed")
-					finalizeRunReport(report, tracker, false, false)
+					finalizeRunReport(report, tracker, false, false, true)
+					out.Status = report.Status
 					out.RunReport = report
 					return out, fmt.Errorf("motion planning stage failed: %w", err)
 				}
@@ -411,7 +425,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 	if jobCtx.Err() != nil {
 		report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("implementing canceled: %v", jobCtx.Err()))
-		finalizeRunReport(report, tracker, false, false)
+		finalizeRunReport(report, tracker, false, false, true)
+		out.Status = report.Status
 		out.RunReport = report
 		return out, fmt.Errorf("motion implementation canceled: %w", jobCtx.Err())
 	}
@@ -419,7 +434,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	implResv, budErr := tracker.Reserve("implementing", plan.Implementing.MaxOutputTokens)
 	if budErr != nil {
 		report.DegradedReasons = appendUnique(report.DegradedReasons, budErr.Error())
-		finalizeRunReport(report, tracker, false, false)
+		finalizeRunReport(report, tracker, false, false, true)
+		out.Status = report.Status
 		out.RunReport = report
 		return out, fmt.Errorf("motion implementation stage blocked by budget: %w", budErr)
 	}
@@ -446,7 +462,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			DurationMs:          implElapsed, Note: "upstream call error",
 		})
 		report.DegradedReasons = appendUnique(report.DegradedReasons, "implementing stage failed")
-		finalizeRunReport(report, tracker, false, false)
+		finalizeRunReport(report, tracker, false, false, true)
+		out.Status = report.Status
 		out.RunReport = report
 		return out, fmt.Errorf("motion implementation stage failed: %w", err)
 	}
@@ -464,7 +481,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		implStageRep.Note = "empty HTML response"
 		report.StageReports = append(report.StageReports, implStageRep)
 		report.DegradedReasons = appendUnique(report.DegradedReasons, "model returned empty motion HTML")
-		finalizeRunReport(report, tracker, implTruncated, false)
+		finalizeRunReport(report, tracker, implTruncated, false, true)
+		out.Status = report.Status
 		out.RunReport = report
 		return out, fmt.Errorf("model returned empty motion HTML")
 	}
@@ -574,18 +592,26 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	if finalTruncated {
-		report.DegradedReasons = append(report.DegradedReasons, fmt.Sprintf("final HTML output remained truncated (finish_reason=%s)", out.FinishReason))
+		report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("final HTML output remained truncated (finish_reason=%s)", out.FinishReason))
 	}
 	if !finalTech.Passed {
-		report.DegradedReasons = append(report.DegradedReasons, fmt.Sprintf("final HTML failed technical check (score=%.0f)", finalTech.Score))
+		report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("final HTML failed technical check (score=%.0f)", finalTech.Score))
 	}
 
-	finalizeRunReport(report, tracker, finalTruncated, finalTech.Passed)
+	hardFailed := finalTruncated || !finalTech.Passed
+	finalizeRunReport(report, tracker, finalTruncated, finalTech.Passed, hardFailed)
+	out.Status = report.Status
 	out.RunReport = report
 
-	// Q1-03: Never report a truncated HTML output that fails blocking checks as a clean success.
+	// Q1-03: Never report truncated/incomplete HTML or technical hard-gate failures as normal success.
 	if finalTruncated && !finalTech.Passed {
 		return out, fmt.Errorf("motion HTML truncated (finish_reason=%s) and failed technical verification", out.FinishReason)
+	}
+	if finalTruncated {
+		return out, fmt.Errorf("motion HTML output was truncated/incomplete (finish_reason=%s)", out.FinishReason)
+	}
+	if !finalTech.Passed {
+		return out, fmt.Errorf("motion HTML failed technical hard-gate verification (score=%.0f)", finalTech.Score)
 	}
 
 	return out, nil
@@ -657,7 +683,7 @@ func makeStageReport(stage string, attempt, planned int, u *protocol.Usage, elap
 	return rep
 }
 
-func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, techPassed bool) {
+func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, techPassed, hardFailed bool) {
 	snap := tracker.Snapshot()
 	report.TotalCalls = snap.CallsStarted
 	report.UnknownUsageCalls = snap.UnknownUsageCalls
@@ -675,6 +701,11 @@ func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, tec
 	}
 	report.EstimatedCostUSD = snap.KnownCostUSD
 	report.CostEnforcementStatus = report.BudgetPlan.CostEnforcementStatus
+	if report.CostEnforcementStatus == "post_call_enforced" && snap.UnknownUsageCalls > 0 {
+		report.CostEnforcementStatus = "post_call_partial_unknown_usage"
+	}
+	report.CostLimitExceeded = snap.CostLimitExceeded
+	report.CostOvershootUSD = snap.CostOvershootUSD
 	if report.BudgetPlan.TotalTokenCap <= 0 {
 		report.TokenCapEnforcementStatus = "not_configured"
 	} else if snap.UnknownUsageCalls > 0 {
@@ -687,6 +718,19 @@ func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, tec
 	report.BudgetExhausted = snap.Exhausted
 	if snap.Exhausted && snap.ExhaustedReason != "" {
 		report.DegradedReasons = appendUnique(report.DegradedReasons, snap.ExhaustedReason)
+	}
+
+	switch {
+	case hardFailed || truncated || !techPassed || report.PlanningStatus == "planning_failed":
+		report.Status = RunStatusFailed
+	case report.PlanningStatus == "planning_degraded" ||
+		report.BudgetExhausted ||
+		report.CostLimitExceeded ||
+		report.BudgetPlan.CapabilityConstrained ||
+		len(report.DegradedReasons) > 0:
+		report.Status = RunStatusDegraded
+	default:
+		report.Status = RunStatusSucceeded
 	}
 }
 

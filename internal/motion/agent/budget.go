@@ -56,7 +56,7 @@ type BudgetPlan struct {
 	MaxCostUSD               *float64    `json:"maxCostUsd,omitempty"`
 	InputPricePerMillionUSD  *float64    `json:"inputPricePerMillionUsd,omitempty"`
 	OutputPricePerMillionUSD *float64    `json:"outputPricePerMillionUsd,omitempty"`
-	CostEnforcementStatus    string      `json:"costEnforcementStatus"` // enforced | unenforced_unknown_pricing | not_configured
+	CostEnforcementStatus    string      `json:"costEnforcementStatus"` // post_call_enforced | post_call_partial_unknown_usage | unenforced_unknown_pricing | not_configured
 	TokenCapEnforcementMode  string      `json:"tokenCapEnforcementMode"`
 	CapabilityConstrained    bool        `json:"capabilityConstrained"`
 	ConstraintNotes          []string    `json:"constraintNotes,omitempty"`
@@ -274,9 +274,9 @@ func resolveCostEnforcementStatus(req BudgetRequest) (string, string) {
 	}
 	if req.InputPricePerMillionUSD != nil && req.OutputPricePerMillionUSD != nil &&
 		*req.InputPricePerMillionUSD >= 0 && *req.OutputPricePerMillionUSD >= 0 {
-		return "enforced", ""
+		return "post_call_enforced", ""
 	}
-	return "unenforced_unknown_pricing", "maxCostUsd was provided without model token pricing; local cost hard-cap cannot be enforced (enforce cap on provider side)"
+	return "unenforced_unknown_pricing", "maxCostUsd was provided without model token pricing; local post-call cost cap cannot be enforced (enforce true hard cap on provider side)"
 }
 
 // BudgetReservation represents an atomic in-flight budget hold.
@@ -300,6 +300,8 @@ type BudgetTracker struct {
 	usedReasoningTokens int
 	unknownUsageCalls   int
 	knownCostUSD        *float64
+	costLimitExceeded   bool
+	costOvershootUSD    *float64
 	exhausted           bool
 	exhaustedReason     string
 }
@@ -406,6 +408,16 @@ func (t *BudgetTracker) Reconcile(res BudgetReservation, actual *protocol.Usage,
 		} else {
 			*t.knownCostUSD += *actualCostUSD
 		}
+		if t.plan.MaxCostUSD != nil && *t.plan.MaxCostUSD > 0 && *t.knownCostUSD > *t.plan.MaxCostUSD {
+			t.costLimitExceeded = true
+			overshoot := *t.knownCostUSD - *t.plan.MaxCostUSD
+			t.costOvershootUSD = &overshoot
+			t.exhausted = true
+			t.exhaustedReason = fmt.Sprintf(
+				"post-call settled cost ($%.4f) exceeded maxCostUsd ($%.4f) after %s (overshoot $%.4f)",
+				*t.knownCostUSD, *t.plan.MaxCostUSD, res.Stage, overshoot,
+			)
+		}
 	}
 }
 
@@ -418,6 +430,8 @@ type BudgetSnapshot struct {
 	UsedReasoningTokens int
 	UnknownUsageCalls   int
 	KnownCostUSD        *float64
+	CostLimitExceeded   bool
+	CostOvershootUSD    *float64
 	Exhausted           bool
 	ExhaustedReason     string
 }
@@ -430,6 +444,11 @@ func (t *BudgetTracker) Snapshot() BudgetSnapshot {
 		v := *t.knownCostUSD
 		costCopy = &v
 	}
+	var overshootCopy *float64
+	if t.costOvershootUSD != nil {
+		v := *t.costOvershootUSD
+		overshootCopy = &v
+	}
 	return BudgetSnapshot{
 		CallsStarted:        t.callsStarted,
 		UsedInputTokens:     t.usedInputTokens,
@@ -438,6 +457,8 @@ func (t *BudgetTracker) Snapshot() BudgetSnapshot {
 		UsedReasoningTokens: t.usedReasoningTokens,
 		UnknownUsageCalls:   t.unknownUsageCalls,
 		KnownCostUSD:        costCopy,
+		CostLimitExceeded:   t.costLimitExceeded,
+		CostOvershootUSD:    overshootCopy,
 		Exhausted:           t.exhausted,
 		ExhaustedReason:     t.exhaustedReason,
 	}

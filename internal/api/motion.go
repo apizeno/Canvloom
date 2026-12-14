@@ -176,9 +176,12 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		usageIn := usage.Input{
 			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
 			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
-			Status: "failed", DurationMs: durationMs,
+			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
 		}
-		errBody := gin.H{"error": err.Error()}
+		errBody := gin.H{
+			"status": motionagent.RunStatusFailed,
+			"error":  err.Error(),
+		}
 		if orchOut != nil {
 			usageIn.PromptTokens = orchOut.PromptTokens
 			usageIn.CompletionTokens = orchOut.CompTokens
@@ -195,16 +198,42 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		return
 	}
 
+	techReport := critic.RunTechnicalCheck(orchOut.HTML, orchOut.Spec)
+	runStatus := orchOut.Status
+	if runStatus == "" {
+		runStatus = motionagent.RunStatusSucceeded
+	}
+	if !techReport.Passed || protocol.IsTruncatedFinishReason(orchOut.FinishReason) {
+		runStatus = motionagent.RunStatusFailed
+		if orchOut.RunReport != nil {
+			orchOut.RunReport.Status = motionagent.RunStatusFailed
+			orchOut.RunReport.TechnicalPassed = techReport.Passed
+		}
+		h.usage.Log(c.Request.Context(), usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
+			PromptTokens: orchOut.PromptTokens, CompletionTokens: orchOut.CompTokens, TotalTokens: orchOut.TotalTokens,
+		})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"status":          motionagent.RunStatusFailed,
+			"error":           "motion HTML failed technical hard-gate or was incomplete",
+			"technicalReport": techReport,
+			"planningStatus":  orchOut.PlanningStatus,
+			"runReport":       orchOut.RunReport,
+		})
+		return
+	}
+
 	h.usage.Log(c.Request.Context(), usage.Input{
 		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
 		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
-		Status: "succeeded", DurationMs: durationMs,
+		Status: runStatus, DurationMs: durationMs,
 		PromptTokens: orchOut.PromptTokens, CompletionTokens: orchOut.CompTokens, TotalTokens: orchOut.TotalTokens,
 	})
 
-	techReport := critic.RunTechnicalCheck(orchOut.HTML, orchOut.Spec)
-
 	c.JSON(http.StatusOK, gin.H{
+		"status":                runStatus,
 		"html":                  orchOut.HTML,
 		"spec":                  orchOut.Spec,
 		"skillRefs":             orchOut.SkillRefs,
@@ -304,20 +333,46 @@ func (h *Handlers) RefineMotion(c *gin.Context) {
 	if res.Usage != nil {
 		pt, ct, tt = res.Usage.PromptTokens, res.Usage.CompletionTokens, res.Usage.TotalTokens
 	}
-	h.usage.Log(c.Request.Context(), usage.Input{
-		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
-		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
-		Status: "succeeded", DurationMs: durationMs,
-		PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
-	})
 
 	html := normalizeMotionHTML(res.Text)
 	if html == "" {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "model returned empty refined HTML"})
+		h.usage.Log(c.Request.Context(), usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
+			PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+		})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"status": motionagent.RunStatusFailed,
+			"error":  "model returned empty refined HTML",
+		})
 		return
 	}
 	techReport := critic.RunTechnicalCheck(html, body.Spec)
+	if protocol.IsTruncatedFinishReason(res.FinishReason) || !techReport.Passed {
+		h.usage.Log(c.Request.Context(), usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
+			PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+		})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"status":          motionagent.RunStatusFailed,
+			"error":           "refined motion HTML was truncated or failed technical hard-gate verification",
+			"technicalReport": techReport,
+			"finishReason":    res.FinishReason,
+		})
+		return
+	}
+
+	h.usage.Log(c.Request.Context(), usage.Input{
+		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+		Status: motionagent.RunStatusSucceeded, DurationMs: durationMs,
+		PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+	})
 	c.JSON(http.StatusOK, gin.H{
+		"status":          motionagent.RunStatusSucceeded,
 		"html":            html,
 		"sceneId":         strings.TrimSpace(body.SceneID),
 		"technicalReport": techReport,

@@ -137,6 +137,9 @@ func TestQ1_PlanningRetryRepairsInvalidJSONWithErrorFeedback(t *testing.T) {
 	if out.PlanningStatus != "planning_repaired" {
 		t.Fatalf("expected planning_repaired, got %q", out.PlanningStatus)
 	}
+	if out.Status != RunStatusSucceeded || out.RunReport == nil || out.RunReport.Status != RunStatusSucceeded {
+		t.Fatalf("expected clean repaired run to have status=succeeded, got out.Status=%q report=%+v", out.Status, out.RunReport)
+	}
 	if !strings.Contains(retryPromptSeen, "PLANNING RETRY") || !strings.Contains(retryPromptSeen, "at least one scene is required") {
 		t.Fatalf("expected retry prompt to include prior validation error, got %q", retryPromptSeen)
 	}
@@ -183,6 +186,9 @@ func TestQ1_PlanningExhaustedMarksDegradedNeverInfiniteRetry(t *testing.T) {
 	if out.PlanningStatus != "planning_degraded" {
 		t.Fatalf("expected planning_degraded, got %q", out.PlanningStatus)
 	}
+	if out.Status != RunStatusDegraded || out.RunReport == nil || out.RunReport.Status != RunStatusDegraded {
+		t.Fatalf("expected planning_degraded run to report status=degraded, got out.Status=%q report=%+v", out.Status, out.RunReport)
+	}
 	if out.RunReport == nil || out.RunReport.UnknownUsageCalls != 3 || out.RunReport.TotalTokens != nil {
 		t.Fatalf("expected unknown usage to remain nil (not forged 0), got %+v", out.RunReport)
 	}
@@ -215,8 +221,8 @@ func TestQ1_TruncatedOutputNeverReportedAsCleanSuccess(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error when final HTML remains truncated and fails technical verification")
 	}
-	if out == nil || out.RunReport == nil || !out.RunReport.Truncated || out.RunReport.TechnicalPassed {
-		t.Fatalf("expected RunReport to explicitly record truncated & failed technical state, got %+v", out)
+	if out == nil || out.RunReport == nil || !out.RunReport.Truncated || out.RunReport.TechnicalPassed || out.Status != RunStatusFailed || out.RunReport.Status != RunStatusFailed {
+		t.Fatalf("expected RunReport to explicitly record failed/truncated state, got %+v", out)
 	}
 }
 
@@ -319,11 +325,73 @@ func TestQ1_MaxCostUSDEnforcedWhenPricingKnownAndFlaggedWhenUnknown(t *testing.T
 	if calls != 1 {
 		t.Fatalf("expected implementing call to be blocked after planning exceeded cost cap, got %d calls", calls)
 	}
-	if out == nil || out.RunReport == nil || out.RunReport.CostEnforcementStatus != "enforced" || out.RunReport.EstimatedCostUSD == nil || !out.RunReport.BudgetExhausted {
-		t.Fatalf("expected preserved RunReport with enforced cost cap and estimatedCostUsd, got %+v", out)
+	if out == nil || out.RunReport == nil || out.RunReport.CostEnforcementStatus != "post_call_enforced" || out.RunReport.EstimatedCostUSD == nil || !out.RunReport.BudgetExhausted || !out.RunReport.CostLimitExceeded || out.RunReport.CostOvershootUSD == nil || *out.RunReport.CostOvershootUSD <= 0 || out.Status != RunStatusFailed {
+		t.Fatalf("expected preserved failed RunReport with post_call_enforced cost cap and overshoot, got %+v", out)
 	}
 
-	// 2. Without pricing, cost hard-cap cannot be enforced and MUST be explicitly flagged.
+	// 2. Final-call overshoot: single fast-mode call succeeds technically, but post-call settled cost
+	// exceeds MaxCostUSD even though Reserve() is never called again. Must record CostLimitExceeded,
+	// CostOvershootUSD, BudgetExhausted, and status=degraded (never clean succeeded).
+	outFinalOvershoot, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "fast",
+		ModelID:     "gpt-6.2-sol",
+		Budget: &BudgetRequest{
+			MaxCostUSD:               &maxCost,
+			InputPricePerMillionUSD:  &inPrice,
+			OutputPricePerMillionUSD: &outPrice,
+		},
+	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		return &protocol.ChatResult{
+			Text:         "<!doctype html><html><head><title>OK</title></head><body><div>OK</div><script>const tl = gsap.timeline({paused:true}); window.CanvloomMotion.registerTimeline(tl, 8);</script></body></html>",
+			FinishReason: "stop",
+			Usage: &protocol.Usage{
+				PromptTokens:     1000,
+				CompletionTokens: 1000, // $0.020 > $0.005 -> overshoot $0.015
+				TotalTokens:      2000,
+			},
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("expected deliverable on final-call cost overshoot, got err=%v", err)
+	}
+	if outFinalOvershoot.Status != RunStatusDegraded || outFinalOvershoot.RunReport == nil || outFinalOvershoot.RunReport.Status != RunStatusDegraded {
+		t.Fatalf("expected final-call cost overshoot to be marked degraded, got status=%q report=%+v", outFinalOvershoot.Status, outFinalOvershoot.RunReport)
+	}
+	if outFinalOvershoot.RunReport.CostEnforcementStatus != "post_call_enforced" || !outFinalOvershoot.RunReport.CostLimitExceeded || !outFinalOvershoot.RunReport.BudgetExhausted {
+		t.Fatalf("expected CostLimitExceeded & BudgetExhausted on final-call overshoot, got %+v", outFinalOvershoot.RunReport)
+	}
+	if outFinalOvershoot.RunReport.CostOvershootUSD == nil || *outFinalOvershoot.RunReport.CostOvershootUSD < 0.0149 || *outFinalOvershoot.RunReport.CostOvershootUSD > 0.0151 {
+		t.Fatalf("expected CostOvershootUSD ~= 0.015, got %v", outFinalOvershoot.RunReport.CostOvershootUSD)
+	}
+
+	// 3. Pricing known but upstream omits usage -> must flag post_call_partial_unknown_usage.
+	outUnknownCostUsage, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "fast",
+		ModelID:     "gpt-6.2-sol",
+		Budget: &BudgetRequest{
+			MaxCostUSD:               &maxCost,
+			InputPricePerMillionUSD:  &inPrice,
+			OutputPricePerMillionUSD: &outPrice,
+		},
+	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		return &protocol.ChatResult{
+			Text:         "<!doctype html><html><head><title>OK</title></head><body><div>OK</div><script>const tl = gsap.timeline({paused:true}); window.CanvloomMotion.registerTimeline(tl, 8);</script></body></html>",
+			FinishReason: "stop",
+			Usage:        nil,
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if outUnknownCostUsage.RunReport == nil || outUnknownCostUsage.RunReport.CostEnforcementStatus != "post_call_partial_unknown_usage" {
+		t.Fatalf("expected post_call_partial_unknown_usage, got %+v", outUnknownCostUsage.RunReport)
+	}
+
+	// 4. Without pricing, post-call cost cap cannot be enforced and MUST be explicitly flagged.
 	planUnknown := (BudgetPlanner{}).Resolve(BudgetRequest{
 		Mode:       "standard",
 		Complexity: "medium",
@@ -431,11 +499,12 @@ func TestQ1_FailurePathsPreserveRunReportAndTechnicalHardGate(t *testing.T) {
 	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
 		return nil, errors.New("simulated upstream 503")
 	})
-	if err == nil || outPlanErr == nil || outPlanErr.RunReport == nil || outPlanErr.RunReport.PlanningStatus != "planning_failed" {
-		t.Fatalf("expected RunReport preserved on planning failure, got out=%+v err=%v", outPlanErr, err)
+	if err == nil || outPlanErr == nil || outPlanErr.RunReport == nil || outPlanErr.RunReport.PlanningStatus != "planning_failed" || outPlanErr.Status != RunStatusFailed || outPlanErr.RunReport.Status != RunStatusFailed {
+		t.Fatalf("expected RunReport preserved with status=failed on planning failure, got out=%+v err=%v", outPlanErr, err)
 	}
 
-	// 2. Non-truncated HTML that fails blocking technical checks (missing registerTimeline) must set TechnicalPassed=false.
+	// 2. Non-truncated HTML that fails blocking technical checks (missing registerTimeline)
+	// MUST return an error and status=failed (never counted as normal success).
 	outTechFail, err := orch.Generate(context.Background(), GenerateInput{
 		Prompt:      "Brand motion",
 		DurationSec: 8,
@@ -448,10 +517,31 @@ func TestQ1_FailurePathsPreserveRunReportAndTechnicalHardGate(t *testing.T) {
 			Usage:        &protocol.Usage{PromptTokens: 100, CompletionTokens: 50, TotalTokens: 150},
 		}, nil
 	})
-	if err != nil {
-		t.Fatalf("unexpected error in fast mode non-truncated technical failure: %v", err)
+	if err == nil {
+		t.Fatalf("expected error when non-truncated HTML fails technical hard-gate")
 	}
-	if outTechFail.RunReport == nil || outTechFail.RunReport.TechnicalPassed || len(outTechFail.RunReport.DegradedReasons) == 0 {
-		t.Fatalf("expected TechnicalPassed=false and DegradedReasons recorded, got %+v", outTechFail.RunReport)
+	if outTechFail == nil || outTechFail.RunReport == nil || outTechFail.Status != RunStatusFailed || outTechFail.RunReport.Status != RunStatusFailed || outTechFail.RunReport.TechnicalPassed || len(outTechFail.RunReport.DegradedReasons) == 0 {
+		t.Fatalf("expected status=failed, TechnicalPassed=false and DegradedReasons recorded, got out=%+v", outTechFail)
+	}
+
+	// 3. Truncated/incomplete HTML that still contains registerTimeline (passing technical regex checks)
+	// MUST STILL return an error and status=failed (never counted as normal success).
+	outTruncButTechPass, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "fast",
+		ModelID:     "gpt-6.2-sol",
+	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		return &protocol.ChatResult{
+			Text:         "<!doctype html><html><head><title>Cut</title></head><body><div>OK</div><script>const tl = gsap.timeline({paused:true}); window.CanvloomMotion.registerTimeline(tl, 8);</script></body></html>",
+			FinishReason: "length",
+			Usage:        &protocol.Usage{PromptTokens: 100, CompletionTokens: 8192, TotalTokens: 8292},
+		}, nil
+	})
+	if err == nil {
+		t.Fatalf("expected error when finish_reason=length indicates incomplete/truncated output")
+	}
+	if outTruncButTechPass == nil || outTruncButTechPass.RunReport == nil || outTruncButTechPass.Status != RunStatusFailed || outTruncButTechPass.RunReport.Status != RunStatusFailed || !outTruncButTechPass.RunReport.Truncated {
+		t.Fatalf("expected status=failed and Truncated=true on incomplete output, got out=%+v", outTruncButTechPass)
 	}
 }
