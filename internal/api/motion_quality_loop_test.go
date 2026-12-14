@@ -685,4 +685,107 @@ func TestQ2_RollbackOnTruncationRegressionRenderFailedAndNoVision(t *testing.T) 
 			t.Fatalf("expected 502 when accept_draft has no technically valid candidate, got %d: %s", wBadAcc.Code, wBadAcc.Body.String())
 		}
 	})
+
+	// Subtest 7: Real openai.responses request capture verifies instructions + input_image + text.format,
+	// and tests structured pass, natural-language failure diagnostics, refusal, and unsupported text.format.
+	t.Run("responses_structured_output_and_failure_diagnostics", func(t *testing.T) {
+		var mode atomic.Int32
+		var capturedReq map[string]any
+		var mu sync.Mutex
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			capturedReq = body
+			mu.Unlock()
+			switch mode.Load() {
+			case 1: // Pure natural language markdown (like Batch 1 failure)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"**视觉审片结果** 整体不错，但存在遮挡\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"usage\":{\"input_tokens\":5000,\"output_tokens\":200,\"total_tokens\":5200}}}\n\ndata: [DONE]\n\n"))
+			case 2: // Explicit refusal
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"type\":\"response.refusal.delta\",\"delta\":\"I cannot evaluate these images.\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"usage\":{\"input_tokens\":5000,\"output_tokens\":20,\"total_tokens\":5020}}}\n\ndata: [DONE]\n\n"))
+			case 3: // Upstream rejects text.format json_schema with HTTP 400
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"unsupported parameter: text.format json_schema is not supported"}}`))
+			default: // Valid structured JSON with critical defect -> enters RepairPlanner (shouldRepair=true)
+				w.Header().Set("Content-Type", "text/event-stream")
+				ev, _ := json.Marshal(map[string]any{"type": "response.output_text.delta", "delta": critFail})
+				_, _ = w.Write([]byte("data: " + string(ev) + "\n\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"gpt-6.2-sol\",\"status\":\"completed\",\"usage\":{\"input_tokens\":5000,\"output_tokens\":300,\"total_tokens\":5300}}}\n\ndata: [DONE]\n\n"))
+			}
+		}))
+		defer upstream.Close()
+
+		router := setupTestRouter(t)
+		pBody, _ := json.Marshal(map[string]any{
+			"name": "RespProv", "baseUrl": upstream.URL, "apiKey": "sk-resp-secret-key",
+			"channels": []map[string]any{{"protocolType": "openai.responses", "baseUrlMode": "root", "extraConfig": map[string]any{"allowPrivateNetwork": true}}},
+		})
+		pr := httptest.NewRecorder()
+		preq := httptest.NewRequest(http.MethodPost, "/api/v1/providers", bytes.NewReader(pBody))
+		preq.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(pr, preq)
+		var prov struct {
+			ID       string `json:"id"`
+			Channels []struct {
+				ID string `json:"id"`
+			} `json:"channels"`
+		}
+		_ = json.Unmarshal(pr.Body.Bytes(), &prov)
+		_ = postJSON(router, "/api/v1/models", map[string]any{
+			"providerId": prov.ID, "channelId": prov.Channels[0].ID, "providerModelId": "gpt-6.2-sol", "displayName": "G", "modality": "text",
+		})
+
+		runCase := func(m int32) map[string]any {
+			mode.Store(m)
+			wAud := postJSON(router, "/api/v1/motion/runs/audit", map[string]any{
+				"currentHtml": v0HTML, "mode": "standard", "durationSec": 8,
+				"routeMode": "manual", "providerId": prov.ID, "channelId": prov.Channels[0].ID, "model": "gpt-6.2-sol",
+			})
+			var aud struct{ RunID, HTMLSHA256 string }
+			_ = json.Unmarshal(wAud.Body.Bytes(), &aud)
+			wCrit := postJSON(router, "/api/v1/motion/runs/"+aud.RunID+"/critique", map[string]any{
+				"revisionId": "rev-000", "htmlSha256": aud.HTMLSHA256, "capture": makeTestCapture("succeeded"),
+			})
+			var out map[string]any
+			_ = json.Unmarshal(wCrit.Body.Bytes(), &out)
+			return out
+		}
+
+		// Case 0: Valid structured JSON -> enters RepairPlanner & outgoing request has instructions + input_image + text.format!
+		r0 := runCase(0)
+		if r0["shouldRepair"] != true {
+			t.Fatalf("expected valid structured critique with critical defect to enter RepairPlanner (shouldRepair=true), got %+v", r0)
+		}
+		mu.Lock()
+		reqSnap := capturedReq
+		mu.Unlock()
+		if reqSnap["instructions"] == nil || reqSnap["text"] == nil {
+			t.Fatalf("expected instructions and text.format in outgoing /v1/responses body, got keys %v", reqSnap)
+		}
+
+		// Case 1: Plain markdown prose -> degraded with invalid_json & sanitizedSnippet (never raw secret)
+		r1 := runCase(1)
+		crit1, _ := r1["critique"].(map[string]any)
+		diag1, _ := crit1["diagnostics"].(map[string]any)
+		if r1["shouldRepair"] != false || diag1["failureCategory"] != "invalid_json" || diag1["structuredOutputMode"] != "json_schema" || diag1["sanitizedSnippet"] == "" {
+			t.Fatalf("expected invalid_json diagnostics on prose output, got %+v", r1)
+		}
+
+		// Case 2: Refusal -> degraded with refusal category
+		r2 := runCase(2)
+		crit2, _ := r2["critique"].(map[string]any)
+		diag2, _ := crit2["diagnostics"].(map[string]any)
+		if r2["shouldRepair"] != false || diag2["failureCategory"] != "refusal" {
+			t.Fatalf("expected refusal diagnostics, got %+v", r2)
+		}
+
+		// Case 3: Unsupported text.format -> degraded with unsupported_structured_output
+		r3 := runCase(3)
+		crit3, _ := r3["critique"].(map[string]any)
+		diag3, _ := crit3["diagnostics"].(map[string]any)
+		if r3["shouldRepair"] != false || diag3["failureCategory"] != "unsupported_structured_output" {
+			t.Fatalf("expected unsupported_structured_output diagnostics, got %+v", r3)
+		}
+	})
 }

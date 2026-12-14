@@ -14,6 +14,7 @@ import (
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
 	"github.com/apizeno/Canvloom/internal/protocol"
+	"github.com/apizeno/Canvloom/internal/protocol/adapters/openai"
 	"github.com/apizeno/Canvloom/internal/router"
 	"github.com/apizeno/Canvloom/internal/usage"
 	"github.com/gin-gonic/gin"
@@ -601,11 +602,43 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	callCtx, cancelCall := run.DeriveCallContext(c.Request.Context())
 	defer cancelCall()
 
+	// Build protocol-level structured output config only for protocols that enforce it (OpenAI Responses).
+	// Never pretend structured output enforcement occurred on protocols where it is prompt-only.
+	var respFormat *protocol.ResponseFormat
+	structMode := "prompt_only"
+	structApplied := false
+	if decision.ProtocolType == openai.ProtocolResponses {
+		respFormat = &protocol.ResponseFormat{
+			Type:   "json_schema",
+			Name:   "canvloom_visual_critique",
+			Schema: critic.VisualCritiqueJSONSchema(),
+			Strict: true,
+		}
+		structMode = "json_schema"
+		structApplied = true
+	}
+
+	frameDims := make([]string, 0, len(body.Capture.Frames))
+	for _, f := range body.Capture.Frames {
+		frameDims = append(frameDims, fmt.Sprintf("%dx%d", f.Width, f.Height))
+	}
+	baseDiag := func() *critic.CritiqueDiagnostics {
+		return &critic.CritiqueDiagnostics{
+			ProtocolType:            decision.ProtocolType,
+			ModelID:                 decision.ProviderModelID,
+			FrameCount:              len(images),
+			FrameDimensions:         frameDims,
+			StructuredOutputMode:    structMode,
+			StructuredOutputApplied: structApplied,
+		}
+	}
+
 	maxTok := resv.GrantedOutputTokens
 	start := time.Now()
 	res, invokeErr := h.invokeTextProtocol(callCtx, decision, protocol.ChatRequest{
-		Model:     decision.ProviderModelID,
-		MaxTokens: &maxTok,
+		Model:          decision.ProviderModelID,
+		MaxTokens:      &maxTok,
+		ResponseFormat: respFormat,
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: sysPrompt},
 			{Role: "user", Content: userPrompt, Images: images},
@@ -615,14 +648,23 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 
 	if invokeErr != nil || res == nil {
 		run.Tracker.ReconcileWithPricing(resv, nil, critInPrice, critOutPrice, nil)
-		run.StageReports = append(run.StageReports, recordStageUsage("visual-critique", rev.Round+1, maxTok, "failed", nil, elapsedMs, "", false, "upstream visual critique error"))
+		diag := baseDiag()
+		diag.FailureCategory = "upstream_error"
+		if invokeErr != nil {
+			errLower := strings.ToLower(invokeErr.Error())
+			if strings.Contains(errLower, "text.format") || strings.Contains(errLower, "json_schema") || strings.Contains(errLower, "response_format") {
+				diag.FailureCategory = "unsupported_structured_output"
+			}
+			diag.SanitizedSnippet = critic.SanitizeSnippet(invokeErr.Error(), 240)
+		}
+		run.StageReports = append(run.StageReports, recordStageUsage("visual-critique", rev.Round+1, maxTok, "failed", nil, elapsedMs, "", false, diag.FailureCategory))
 		h.usage.Log(c.Request.Context(), usage.Input{
 			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
 			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
 			Status: motionagent.RunStatusFailed, DurationMs: elapsedMs,
 		})
 		run.QualityLoopStatus = "degraded_critique_error"
-		run.StopReason = "visual critique upstream error"
+		run.StopReason = "visual critique upstream error (" + diag.FailureCategory + ")"
 		if run.IsCanceled() || errors.Is(invokeErr, context.Canceled) {
 			if run.StopIntent() == "accept_draft" {
 				run.QualityLoopStatus = "user_accepted_draft"
@@ -636,10 +678,25 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			run.StopReason = "visual critique hit run wall-time deadline"
 		}
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
+		failedReport := &critic.VisualCritiqueReport{
+			SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+			EvaluationStatus:  "failed",
+			Technical:         rev.Technical,
+			Coverage:          []string{},
+			ArtisticScore:     nil,
+			Passed:            false,
+			Defects:           []critic.VisualDefect{},
+			Summary:           run.StopReason,
+			Model:             decision.ProviderModelID,
+			RouteMode:         decision.RouteMode,
+			SampledFrameCount: len(images),
+			Diagnostics:       diag,
+		}
+		rev.Critique = failedReport
 		rep := run.BuildRunReportLocked()
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
-			"shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
+			"critique": failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
 		})
 		return
@@ -651,6 +708,55 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		pt, ct, tt = res.Usage.PromptTokens, res.Usage.CompletionTokens, res.Usage.TotalTokens
 	}
 	truncated := protocol.IsTruncatedFinishReason(res.FinishReason)
+	diag := baseDiag()
+	diag.ResponseContentTypes = res.ContentTypes
+	diag.FinishReason = res.FinishReason
+	diag.ResponseCharCount = len(res.Text) + len(res.Refusal)
+
+	// Explicitly detect model refusal or inability to view images before JSON parsing.
+	if failCat, failWhy := critic.DetectImageInabilityOrRefusal(res.Text, res.Refusal); failCat != "" {
+		diag.FailureCategory = failCat
+		snippetSrc := res.Refusal
+		if snippetSrc == "" {
+			snippetSrc = res.Text
+		}
+		diag.SanitizedSnippet = critic.SanitizeSnippet(snippetSrc, 240)
+		run.StageReports = append(run.StageReports, recordStageUsage("visual-critique", rev.Round+1, maxTok, "failed", res.Usage, elapsedMs, res.FinishReason, truncated, failCat))
+		h.usage.Log(c.Request.Context(), usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: motionagent.RunStatusFailed, DurationMs: elapsedMs,
+			PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+		})
+		failedReport := &critic.VisualCritiqueReport{
+			SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+			EvaluationStatus:  "failed",
+			Technical:         rev.Technical,
+			Coverage:          []string{},
+			ArtisticScore:     nil,
+			Passed:            false,
+			Defects:           []critic.VisualDefect{},
+			Summary:           failWhy,
+			Model:             decision.ProviderModelID,
+			RouteMode:         decision.RouteMode,
+			Usage:             res.Usage,
+			Truncated:         truncated,
+			SampledFrameCount: len(images),
+			Diagnostics:       diag,
+		}
+		rev.Critique = failedReport
+		run.QualityLoopStatus = "degraded_critique_error"
+		run.StopReason = failWhy
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
+		rep := run.BuildRunReportLocked()
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
+			"critique": failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
+			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
+		})
+		return
+	}
+
 	timestamps := make([]float64, 0, len(body.Capture.Frames))
 	validFrameIDs := make(map[int]bool, len(body.Capture.Frames))
 	for _, f := range body.Capture.Frames {
@@ -676,6 +782,16 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		},
 	)
 	if parseErr != nil {
+		if truncated {
+			diag.FailureCategory = "truncated"
+		} else if strings.Contains(parseErr.Error(), "schema mismatch") {
+			diag.FailureCategory = "schema_mismatch"
+		} else if strings.Contains(parseErr.Error(), "cannot_access_images") {
+			diag.FailureCategory = "cannot_access_images"
+		} else {
+			diag.FailureCategory = "invalid_json"
+		}
+		diag.SanitizedSnippet = critic.SanitizeSnippet(res.Text, 240)
 		run.StageReports = append(run.StageReports, recordStageUsage("visual-critique", rev.Round+1, maxTok, "failed", res.Usage, elapsedMs, res.FinishReason, truncated, parseErr.Error()))
 		h.usage.Log(c.Request.Context(), usage.Input{
 			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
@@ -683,11 +799,26 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			Status: motionagent.RunStatusFailed, DurationMs: elapsedMs,
 			PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
 		})
-		if visReport != nil {
-			visReport.Model = decision.ProviderModelID
-			visReport.RouteMode = decision.RouteMode
-			rev.Critique = visReport
+		if visReport == nil {
+			visReport = &critic.VisualCritiqueReport{
+				SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+				EvaluationStatus:  "failed",
+				Technical:         rev.Technical,
+				Coverage:          []string{},
+				ArtisticScore:     nil,
+				Passed:            false,
+				Defects:           []critic.VisualDefect{},
+				Summary:           critic.SanitizeDiagnosticText(parseErr.Error()),
+				Truncated:         truncated,
+				SampledFrameCount: len(images),
+				SampledTimestamps: timestamps,
+			}
 		}
+		visReport.Model = decision.ProviderModelID
+		visReport.RouteMode = decision.RouteMode
+		visReport.Usage = res.Usage
+		visReport.Diagnostics = diag
+		rev.Critique = visReport
 		run.QualityLoopStatus = "degraded_critique_error"
 		run.StopReason = critic.SanitizeDiagnosticText(parseErr.Error())
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
@@ -703,6 +834,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	visReport.Model = decision.ProviderModelID
 	visReport.RouteMode = decision.RouteMode
 	visReport.Usage = res.Usage
+	visReport.Diagnostics = diag
 	rev.Critique = visReport
 
 	usageStatus := motionagent.RunStatusSucceeded

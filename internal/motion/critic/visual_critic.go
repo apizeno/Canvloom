@@ -108,25 +108,136 @@ type VisualDefect struct {
 	RepairScope    string     `json:"repairScope"` // param | scene | global
 }
 
+// CritiqueDiagnostics captures safe, redacted protocol & parsing diagnostics for VisualCritic calls.
+// Never contains API keys, full image Base64, raw request bodies, or unredacted upstream errors.
+type CritiqueDiagnostics struct {
+	ProtocolType            string   `json:"protocolType"`
+	ModelID                 string   `json:"modelId"`
+	FrameCount              int      `json:"frameCount"`
+	FrameDimensions         []string `json:"frameDimensions,omitempty"`
+	StructuredOutputMode    string   `json:"structuredOutputMode"` // json_schema | json_object | prompt_only
+	StructuredOutputApplied bool     `json:"structuredOutputApplied"`
+	ResponseContentTypes    []string `json:"responseContentTypes,omitempty"`
+	FinishReason            string   `json:"finishReason,omitempty"`
+	ResponseCharCount       int      `json:"responseCharCount"`
+	SanitizedSnippet        string   `json:"sanitizedSnippet,omitempty"`
+	FailureCategory         string   `json:"failureCategory,omitempty"` // refusal | cannot_access_images | truncated | invalid_json | schema_mismatch | unsupported_structured_output | upstream_error
+}
+
 // VisualCritiqueReport is the Q2 backend-authoritative visual critique record.
 type VisualCritiqueReport struct {
-	SchemaVersion     string             `json:"schemaVersion"`
-	EvaluationStatus  string             `json:"evaluationStatus"` // evaluated | partial | not_evaluated | failed
-	Technical         TechnicalReport    `json:"technical"`
-	Coverage          []string           `json:"coverage"`
-	MissingDimensions []string           `json:"missingDimensions,omitempty"`
-	Dimensions        ArtisticDimensions `json:"dimensions"`
-	ArtisticScore     *float64           `json:"artisticScore"` // nil when any artistic dimension is missing
-	Passed            bool               `json:"passed"`
-	Defects           []VisualDefect     `json:"defects"`
-	Summary           string             `json:"summary"`
-	ReviewLimitations []string           `json:"reviewLimitations"`
-	Model             string             `json:"model,omitempty"`
-	RouteMode         string             `json:"routeMode,omitempty"`
-	Usage             *protocol.Usage    `json:"usage,omitempty"`
-	Truncated         bool               `json:"truncated"`
-	SampledFrameCount int                `json:"sampledFrameCount"`
-	SampledTimestamps []float64          `json:"sampledTimestamps,omitempty"`
+	SchemaVersion     string               `json:"schemaVersion"`
+	EvaluationStatus  string               `json:"evaluationStatus"` // evaluated | partial | not_evaluated | failed
+	Technical         TechnicalReport      `json:"technical"`
+	Coverage          []string             `json:"coverage"`
+	MissingDimensions []string             `json:"missingDimensions,omitempty"`
+	Dimensions        ArtisticDimensions   `json:"dimensions"`
+	ArtisticScore     *float64             `json:"artisticScore"` // nil when any artistic dimension is missing
+	Passed            bool                 `json:"passed"`
+	Defects           []VisualDefect       `json:"defects"`
+	Summary           string               `json:"summary"`
+	ReviewLimitations []string             `json:"reviewLimitations"`
+	Model             string               `json:"model,omitempty"`
+	RouteMode         string               `json:"routeMode,omitempty"`
+	Usage             *protocol.Usage      `json:"usage,omitempty"`
+	Truncated         bool                 `json:"truncated"`
+	SampledFrameCount int                  `json:"sampledFrameCount"`
+	SampledTimestamps []float64            `json:"sampledTimestamps,omitempty"`
+	Diagnostics       *CritiqueDiagnostics `json:"diagnostics,omitempty"`
+}
+
+// VisualCritiqueJSONSchema returns a strict JSON Schema for OpenAI Responses text.format
+// structured outputs, allowing nullable artistic dimensions so unverifiable scores stay null.
+func VisualCritiqueJSONSchema() map[string]any {
+	nullableNum := map[string]any{"type": []string{"number", "null"}}
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"required":             []string{"passed", "summary", "dimensions", "defects", "reviewLimitations"},
+		"properties": map[string]any{
+			"passed":  map[string]any{"type": "boolean"},
+			"summary": map[string]any{"type": "string"},
+			"dimensions": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []string{"visualBeauty", "creativity", "motion", "visualDetail", "rhythm", "intent", "consistency"},
+				"properties": map[string]any{
+					"visualBeauty": nullableNum,
+					"creativity":   nullableNum,
+					"motion":       nullableNum,
+					"visualDetail": nullableNum,
+					"rhythm":       nullableNum,
+					"intent":       nullableNum,
+					"consistency":  nullableNum,
+				},
+			},
+			"defects": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type":                 "object",
+					"additionalProperties": false,
+					"required": []string{
+						"id", "category", "type", "severity", "sceneId",
+						"timeRange", "evidenceFrames", "elementHint", "confidence",
+						"evidence", "suggestion", "repairScope",
+					},
+					"properties": map[string]any{
+						"id":             map[string]any{"type": "string"},
+						"category":       map[string]any{"type": "string", "enum": []string{"vlm_visual_defect", "subjective_aesthetic"}},
+						"type":           map[string]any{"type": "string"},
+						"severity":       map[string]any{"type": "string", "enum": []string{"critical", "major", "minor"}},
+						"sceneId":        map[string]any{"type": "string"},
+						"timeRange":      map[string]any{"type": "array", "items": map[string]any{"type": "number"}},
+						"evidenceFrames": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+						"elementHint":    map[string]any{"type": "string"},
+						"confidence":     map[string]any{"type": "string", "enum": []string{"high", "medium", "low"}},
+						"evidence":       map[string]any{"type": "string"},
+						"suggestion":     map[string]any{"type": "string"},
+						"repairScope":    map[string]any{"type": "string", "enum": []string{"param", "scene", "global"}},
+					},
+				},
+			},
+			"reviewLimitations": map[string]any{
+				"type":  "array",
+				"items": map[string]any{"type": "string"},
+			},
+		},
+	}
+}
+
+// DetectImageInabilityOrRefusal detects explicit model refusals or statements that images
+// could not be viewed/accessed, preventing image-blind outputs from being treated as valid critiques.
+func DetectImageInabilityOrRefusal(text, refusal string) (category, reason string) {
+	if strings.TrimSpace(refusal) != "" {
+		return "refusal", "model returned explicit refusal: " + SanitizeSnippet(refusal, 160)
+	}
+	lower := strings.ToLower(text)
+	inabilityPatterns := []string{
+		"cannot see the image", "can't see the image", "unable to view", "cannot view the image",
+		"cannot access image", "unable to see the image", "no image provided", "no images attached",
+		"do not have access to the image", "don't have vision", "cannot inspect the screenshot",
+		"无法查看图片", "看不到图片", "无法访问图片", "未提供图片", "无法识别图片", "无法直接查看截图", "看不到截图",
+	}
+	for _, pat := range inabilityPatterns {
+		if strings.Contains(lower, pat) {
+			return "cannot_access_images", fmt.Sprintf("model reported inability to access/view images (%s)", pat)
+		}
+	}
+	return "", ""
+}
+
+// SanitizeSnippet redacts sensitive tokens/URLs/scripts and truncates to maxRunes safely.
+func SanitizeSnippet(s string, maxRunes int) string {
+	clean := SanitizeDiagnosticText(s)
+	clean = strings.Join(strings.Fields(clean), " ")
+	if maxRunes <= 0 {
+		maxRunes = 240
+	}
+	runes := []rune(clean)
+	if len(runes) <= maxRunes {
+		return clean
+	}
+	return string(runes[:maxRunes]) + "..."
 }
 
 // BuildSamplingPlan computes a deterministic scene- and event-aware sampling plan
@@ -610,6 +721,16 @@ func ParseVisualCritique(
 		return nil, fmt.Errorf("invalid visual critique JSON: %w", err)
 	}
 
+	if parsed.Dimensions == nil {
+		return nil, fmt.Errorf("schema mismatch: missing dimensions object in visual critique JSON")
+	}
+
+	// Reject even syntactically valid JSON if the model stated in summary/limitations that it could not see images.
+	combinedText := parsed.Summary + " " + strings.Join(parsed.ReviewLimitations, " ")
+	if cat, why := DetectImageInabilityOrRefusal(combinedText, ""); cat != "" {
+		return nil, fmt.Errorf("%s: %s", cat, why)
+	}
+
 	var dims ArtisticDimensions
 	if parsed.Dimensions != nil {
 		vb := parsed.Dimensions.VisualBeauty
@@ -835,9 +956,9 @@ Scoring rules (0-100, nullable):
 - Only fill elementHint when the element is clearly identifiable; otherwise leave it empty.
 
 %s
-Return ONLY valid JSON:
+Return ONLY valid JSON matching this schema (no prose outside JSON):
 {
-  "passed": true or false,
+  "passed": false,
   "summary": "concise 1-sentence verdict",
   "dimensions": {
     "visualBeauty": 82,

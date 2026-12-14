@@ -211,4 +211,32 @@ func TestQ2_ParseVisualCritiqueNeverForgesMissingScoresAndEnforcesAuthoritativeP
 	if err == nil || repTrunc == nil || repTrunc.EvaluationStatus != "failed" || repTrunc.Passed || !repTrunc.Truncated {
 		t.Fatalf("expected failed truncated critique, got rep=%+v err=%v", repTrunc, err)
 	}
+
+	// 8. Markdown-fenced valid JSON still parses cleanly.
+	fenced := "```json\n" + cleanRaw + "\n```"
+	repFenced, err := ParseVisualCritique(fenced, techPass, "en", DefaultVisualPassThreshold, false, ts)
+	if err != nil || !repFenced.Passed || repFenced.ArtisticScore == nil || *repFenced.ArtisticScore != 90.0 {
+		t.Fatalf("expected markdown-fenced valid JSON to parse cleanly, got rep=%+v err=%v", repFenced, err)
+	}
+
+	// 9. Image-blind valid JSON MUST be rejected (cannot turn inability to view images into valid score/zero defects).
+	blindJSON := `{"passed":true,"summary":"抱歉，我无法查看图片，只能根据代码猜测没有问题","dimensions":{"visualBeauty":90,"creativity":90,"motion":90,"visualDetail":90,"rhythm":90,"intent":90,"consistency":90},"defects":[],"reviewLimitations":[]}`
+	if _, err := ParseVisualCritique(blindJSON, techPass, "zh", DefaultVisualPassThreshold, false, ts); err == nil || !strings.Contains(err.Error(), "cannot_access_images") {
+		t.Fatalf("expected image-blind valid JSON to be rejected with cannot_access_images, got err=%v", err)
+	}
+
+	// 10. Schema mismatch (missing dimensions object) must fail.
+	if _, err := ParseVisualCritique(`{"passed":true,"summary":"ok","defects":[]}`, techPass, "en", DefaultVisualPassThreshold, false, ts); err == nil || !strings.Contains(err.Error(), "schema mismatch") {
+		t.Fatalf("expected schema mismatch error when dimensions object is omitted, got err=%v", err)
+	}
+
+	// 11. Prompt example must be valid JSON (no "true or false" syntax) and strict schema must be well-formed.
+	sysPrompt, _ := BuildVisualCritiquePrompts("zh", "test", "16:9", 8, nil, techPass, nil, nil)
+	if strings.Contains(sysPrompt, "true or false") {
+		t.Fatalf("BuildVisualCritiquePrompts must not contain invalid JSON 'true or false'")
+	}
+	schema := VisualCritiqueJSONSchema()
+	if schema["additionalProperties"] != false {
+		t.Fatalf("expected strict JSON schema with additionalProperties=false, got %#v", schema)
+	}
 }

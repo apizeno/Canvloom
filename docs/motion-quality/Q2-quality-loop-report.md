@@ -84,4 +84,36 @@
 
 1. **Q2 初稿 vs Q2 最终版匿名配对盲评**：直接利用每条样本独立导出的 `draft/video.mp4` 与 `video.mp4`（回退相同时明确记录 `draftAndFinalIdentical=true` 与一致 SHA-256），量化实际修复改善/持平/退化数、修复成功率与回退率。
 2. **Q2 最终版 vs Q1 冻结对照组混合盲评**：对比重大视觉缺陷率（Q1 为 6/7）、人工技术通过率、严格人工可用率（Q1 为 0/9）及累计调用次数、Token、已知成本与分阶段耗时。
-3. **诚实口径**：保留全部 9 次尝试（含失败、截断、未知用量与未评价样本），VLM 自评分仅作内部排序与诊断，最终质量结论以维护者人工盲评为准。
+## 5. Q2 Batch 1 — Production Integration Failure Cohort 与生产故障修复
+
+### 5.1 历史批次定性与证据保护
+
+- **批次标识**：**Q2 Batch 1 — Production Integration Failure Cohort**（目录 `data/motion-quality/q2-live-20261214/`，盲评包 `data/motion-quality/q2-batch1-blind-review-20261214/`，完整保留未删除、未覆盖）。
+- **实测结果**：Commit `4116100bc59df3e437aa5bfd43d4b49837d95fd5` 上执行 `B01-01`、`B02-01`、`B03-01`（`gpt-6.2-sol` / `openai.responses`，`standard` + `--quality-loop`），3/3 初稿规划/实现/MP4 导出成功（960×540 24fps 8s）、24 张审片证据帧完整落盘，但 **3/3 `visual-critique` 均因返回非 JSON 触发 `degraded_critique_error`**（0 次实际视觉修复，均安全降级保留初稿，未伪造分数）。
+
+### 5.2 零付费根因调查结论（区分已证实事实与未验证假设）
+
+- **已证实事实（源码与落盘产物直接核验）**：
+  1. `ResponsesAdapter` 已正确提取 `system` 消息至顶层 `instructions`，并按时间顺序将 8 张 JPEG 截图序列化为 `input_image`（`data:image/jpeg;base64,...`）。
+  2. `protocol.ChatRequest` 与 `openAIResponsesRequest` **缺少协议层结构化输出配置（`text.format`）**，此前完全依赖提示词要求 JSON。
+  3. `BuildVisualCritiquePrompts` 示例中存在非合法 JSON 语法 `"passed": true or false`。
+  4. `ResponsesAdapter` 的 SSE 解析仅处理 `response.output_text.delta`，未提取 `response.refusal.delta` / `refusal` 内容块类型。
+  5. Batch 1 失败时的原始非 JSON 响应正文未保存（仅记录了 `json.Unmarshal` 首字符错误 `'æ'` / `'*'`），**诚实记录为无法事后恢复，不虚构原文**。
+- **未验证假设（需待授权探针验证）**：
+  - `gpt-6.2-sol` 在 `api-zeno` 的 `openai.responses` 通道下，是否真正读取了 `input_image` 仅因缺少 `text.format` 而输出 Markdown/中文正文，还是网关/模型对多图返回了无法查看图片的拒答正文（不凭 `inputTokens` 增加或 HTTP 200 提前下结论）。
+
+### 5.3 最小范围修复（PR #42 内）
+
+- `internal/protocol/types.go` & `internal/protocol/adapters/openai/responses.go`：新增通用 `ResponseFormat`（`json_schema` / `json_object`）与 `ChatResult.Refusal` / `ContentTypes`；`ResponsesAdapter` 映射 `text.format` 并提取 `response.refusal.delta` 及 `response.output` 内容类型；其他协议保持原样兼容（诚实标记 `structuredOutputApplied: false`）。
+- `internal/motion/critic/visual_critic.go`：修正提示词 JSON 示例；新增严格 `VisualCritiqueJSONSchema()`（可空 7 维评分、`additionalProperties: false`）；新增 `DetectImageInabilityOrRefusal()` 与 `CritiqueDiagnostics`（记录协议/模型/帧数与尺寸/结构化模式/响应类型/字符数/脱敏 ≤240 字符摘要/失败分类，零密钥零 Base64），确保即使返回合法 JSON 但声称无法看图也一律拒判为 `cannot_access_images` 失败。
+- `internal/api/motion_quality_loop.go`：`CritiqueMotionRun` 在 `openai.responses` 下启用 `json_schema` 严格约束，在所有失败路径持久化脱敏 `CritiqueDiagnostics`，不盲目自动重试。
+- 离线回归：`responses_test.go`、`visual_critic_test.go`、`motion_quality_loop_test.go` 新增 `httptest` 捕获与全分类降级单测，验证普通规划/实现与其他协议不受影响。
+
+### 5.4 待授权的低成本两步真实探针方案（本轮零付费调用）
+
+在批准任何批量评测前，建议维护者先授权 **最多 3 次模型调用** 的低成本探针（结果独立存放于 `data/motion-quality/q2-probe-<date>/`，**绝不混入正式 9 样本评测**）：
+
+- **探针 A（视觉能力探针，1 次调用）**：发送 1 张本地合成图片（含随机文字、颜色色块、几何形状与相对位置，答案绝不出现在文本提示词中），经 `gpt-6.2-sol` / `openai.responses` + `text.format: json_schema`（`max_output_tokens = 512`），验证模型能否真实读图并返回合法严格 JSON。
+- **探针 B（实际审片探针，1～2 次调用）**：**零重新生成**，直接复用 Batch 1 `B01-01` 已落盘的 8 张截图、MotionSpec 与原始需求调用 `VisualCritic`（`max_output_tokens = 2048`），验证能否返回合法结构化缺陷报告且证据与真实截图一致（若因 `text.format` 报错或拒答，立刻凭脱敏 `CritiqueDiagnostics` 定位并停止）。
+- **费用与停止规则**：总计 ≤ 3 次调用、预计费用约 **\$0.15 ～ \$0.60**；执行前须由维护者在 `api-zeno` 侧确认小额独立限额或余额上限生效；任意一步出现拒答/无法读图/`unsupported_structured_output` 立即停止并报告。探针 A+B 全部通过后，再另行申请复用已有初稿进行 1 次完整手动 `QualityLoop`（审片→修复→复验）验证。
+

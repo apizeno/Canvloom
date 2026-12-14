@@ -38,12 +38,21 @@ type ChatMessage struct {
 	Images  []ImageInput `json:"images,omitempty"`
 }
 
+// ResponseFormat requests structured JSON output when supported by the target protocol.
+type ResponseFormat struct {
+	Type   string         `json:"type"` // json_schema | json_object
+	Name   string         `json:"name,omitempty"`
+	Schema map[string]any `json:"schema,omitempty"`
+	Strict bool           `json:"strict,omitempty"`
+}
+
 // ChatRequest is the normalized text generation request.
 type ChatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []ChatMessage `json:"messages"`
-	Temperature *float64      `json:"temperature,omitempty"`
-	MaxTokens   *int          `json:"maxTokens,omitempty"`
+	Model          string          `json:"model"`
+	Messages       []ChatMessage   `json:"messages"`
+	Temperature    *float64        `json:"temperature,omitempty"`
+	MaxTokens      *int            `json:"maxTokens,omitempty"`
+	ResponseFormat *ResponseFormat `json:"responseFormat,omitempty"`
 }
 
 // Usage captures normalized token counts when provided by upstream.
@@ -68,10 +77,12 @@ func IsTruncatedFinishReason(reason string) bool {
 
 // ChatResult is returned after a streaming or non-streaming chat completion finishes.
 type ChatResult struct {
-	Text         string `json:"text"`
-	FinishReason string `json:"finishReason,omitempty"`
-	Usage        *Usage `json:"usage,omitempty"`
-	Model        string `json:"model,omitempty"`
+	Text         string   `json:"text"`
+	Refusal      string   `json:"refusal,omitempty"`
+	ContentTypes []string `json:"contentTypes,omitempty"`
+	FinishReason string   `json:"finishReason,omitempty"`
+	Usage        *Usage   `json:"usage,omitempty"`
+	Model        string   `json:"model,omitempty"`
 }
 
 // TestResult reports the outcome of a non-billing provider connection test.
