@@ -1,0 +1,819 @@
+{
+  "schemaVersion": "1.0",
+  "purpose": "Frozen Q1 live control group SHA-256 index for Q2 quality comparisons",
+  "status": "PASS",
+  "baselineTag": "motion-m8-quality-baseline",
+  "baselineCommit": "95592a3403943779755f6af807ec2935e3f146df",
+  "checkoutCommit": "a4d6944c7b2c89f2267513c7628a00cbdcfdb7ad",
+  "startedAtUtc": "2026-12-14T01:30:18.512880+00:00",
+  "resumedAtUtc": "2026-12-14T01:49:36.586946+00:00",
+  "model": "gpt-6.2-sol",
+  "protocolType": "openai.responses",
+  "mode": "standard",
+  "aspectRatio": "16:9",
+  "language": "zh",
+  "exportProfile": "540p24",
+  "baselineRuntimeMatch": {
+    "gsap.min.js": true,
+    "canvloom-runtime.js": false,
+    "canvloom-primitives.js": true
+  },
+  "localRoots": {
+    "liveRunDir": "data/motion-quality/q1-live-20261213-run2",
+    "mixedBlindReviewDir": "data/motion-quality/q1-vs-q0-blind-review-20261213",
+    "q0ControlIndex": "docs/motion-quality/Q0-live-baseline-index.json",
+    "priorNetworkInterruptedDir": "data/motion-quality/q1-live-20261213"
+  },
+  "summary": {
+    "attempts": 9,
+    "movies": 7,
+    "failedAttempts": 2,
+    "mixedBlindReview": {
+      "Q0": {
+        "totalAttempts": 9,
+        "ratedMovies": 5,
+        "usableYes": 0,
+        "usableMaybe": 1,
+        "technicalPassYes": 0,
+        "dimensionMeans": {
+          "intent_1_5": 2,
+          "design_1_5": 2.2,
+          "motion_1_5": 2.8,
+          "rhythm_1_5": 2.75,
+          "craft_1_5": 2.25,
+          "creativity_1_5": 2.8,
+          "overall_1_5": 2.8
+        },
+        "taskOverallMeans": {
+          "B01": 2,
+          "B02": 3.5,
+          "B03": 3
+        }
+      },
+      "Q1": {
+        "totalAttempts": 9,
+        "ratedMovies": 6,
+        "usableYes": 0,
+        "usableMaybe": 3,
+        "technicalPassYes": 1,
+        "dimensionMeans": {
+          "intent_1_5": 2.5,
+          "design_1_5": 2.33,
+          "motion_1_5": 3,
+          "rhythm_1_5": 3.17,
+          "craft_1_5": 2.5,
+          "creativity_1_5": 2.67,
+          "overall_1_5": 3.17
+        },
+        "taskOverallMeans": {
+          "B01": 3,
+          "B02": 3,
+          "B03": 3.5
+        }
+      }
+    }
+  },
+  "topLevelFiles": {
+    "report": {
+      "path": "report.json",
+      "bytes": 88991,
+      "sha256": "3a1c90f0d7e65f7c7411e3c8298def345c76ab8c72f3202e9b9918e7b34cfd59"
+    },
+    "scoresCsv": {
+      "path": "reviewer/scores.csv",
+      "bytes": 2510,
+      "sha256": "a36236f2dbfb7cb8f3c6ae08ea34130bd31e72e021b92c337713a8935632ab1d"
+    },
+    "reviewerIndexHtml": {
+      "path": "reviewer/index.html",
+      "bytes": 4652,
+      "sha256": "93e24a3bd6f812224a7ca3b01ca0e60fdb00682b12dc8522702fecbfefd96d0b"
+    },
+    "coordinatorKeyJson": {
+      "path": "coordinator-key.json",
+      "bytes": 3722,
+      "sha256": "f26b4e43108cdc20a7a66315e39f4c0d02b5db7613a669d8d67754df8d2c8115"
+    },
+    "unblindedSummaryJson": {
+      "path": "unblinded-summary.json",
+      "bytes": 11860,
+      "sha256": "21d3740f26f619d2f5022e8765ccd02cc02d3e96aa05e853f49d35794253094b"
+    }
+  },
+  "samples": [
+    {
+      "id": "B01-01",
+      "taskId": "B01",
+      "httpStatus": 502,
+      "failureReason": "generation API returned HTTP 502",
+      "routeModel": null,
+      "providerReturnedModel": null,
+      "planningStatus": null,
+      "complexity": null,
+      "durationMs": null,
+      "hasSpec": false,
+      "technicalScore": null,
+      "usage": {
+        "inputTokens": null,
+        "outputTokens": null,
+        "totalTokens": null,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": null,
+      "renderStatus": "not_run",
+      "files": {
+        "request.json": {
+          "path": "B01-01/request.json",
+          "bytes": 428,
+          "sha256": "a62c7f8f5b1b7e38bb8da9df5b31266f4ec919ce79c1bf0af3b50814b3a95dbb"
+        },
+        "http.json": {
+          "path": "B01-01/http.json",
+          "bytes": 106,
+          "sha256": "bf3abfe18432e0e866592d697532f9393e105aa3ab03a4a71fb7e359c0bf3603"
+        }
+      }
+    },
+    {
+      "id": "B01-02",
+      "taskId": "B01",
+      "httpStatus": 502,
+      "failureReason": "generation API returned HTTP 502",
+      "routeModel": null,
+      "providerReturnedModel": null,
+      "planningStatus": null,
+      "complexity": null,
+      "durationMs": null,
+      "hasSpec": false,
+      "technicalScore": null,
+      "usage": {
+        "inputTokens": null,
+        "outputTokens": null,
+        "totalTokens": null,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": null,
+      "renderStatus": "not_run",
+      "files": {
+        "request.json": {
+          "path": "B01-02/request.json",
+          "bytes": 428,
+          "sha256": "a62c7f8f5b1b7e38bb8da9df5b31266f4ec919ce79c1bf0af3b50814b3a95dbb"
+        },
+        "http.json": {
+          "path": "B01-02/http.json",
+          "bytes": 107,
+          "sha256": "49a304060af95b7d00a26f91a5a6a4c20e8b35861959a58921f102a7aa883b7e"
+        }
+      }
+    },
+    {
+      "id": "B01-03",
+      "taskId": "B01",
+      "httpStatus": 200,
+      "failureReason": null,
+      "routeModel": "gpt-6.2-sol",
+      "providerReturnedModel": "gpt-6.2-sol",
+      "planningStatus": "planning_succeeded",
+      "complexity": "high",
+      "durationMs": 255765,
+      "hasSpec": true,
+      "technicalScore": 100,
+      "usage": {
+        "inputTokens": 4866,
+        "outputTokens": 7640,
+        "totalTokens": 12506,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": 918,
+      "renderStatus": "succeeded",
+      "files": {
+        "request.json": {
+          "path": "B01-03/request.json",
+          "bytes": 428,
+          "sha256": "a62c7f8f5b1b7e38bb8da9df5b31266f4ec919ce79c1bf0af3b50814b3a95dbb"
+        },
+        "http.json": {
+          "path": "B01-03/http.json",
+          "bytes": 51,
+          "sha256": "6095ed0fc1efb6e2efafbd10d84da2abdfa5e6e6b6a2e0ec861683cdf03aa1bf"
+        },
+        "response.json": {
+          "path": "B01-03/response.json",
+          "bytes": 28147,
+          "sha256": "95a1f3f38dadaf00cfd0876980b943e371313aca472597a95ac9dda8aefadcf0"
+        },
+        "source.html": {
+          "path": "B01-03/source.html",
+          "bytes": 14442,
+          "sha256": "4d4a8b2023f6e39b54bf07261f9631833a9a5605c784e5a03f85894b7840f3ea"
+        },
+        "motion-spec.json": {
+          "path": "B01-03/motion-spec.json",
+          "bytes": 5711,
+          "sha256": "68472debab7af01b1495fcfa82551bd0e1fdbc1fafacd90dce5330396d3f8a3c"
+        },
+        "first-frame.jpg": {
+          "path": "B01-03/first-frame.jpg",
+          "bytes": 15012,
+          "sha256": "034cebd43f872dca772a124297600493ae98537afa311186f13ad3ceac6cae5b"
+        },
+        "video.mp4": {
+          "path": "B01-03/video.mp4",
+          "bytes": 340678,
+          "sha256": "e5f2da4ba9bbc0aee14c59bc6e65ddb0ab293e12e937e96b4b23f7aa49c29c9f"
+        },
+        "keyframes": [
+          {
+            "path": "B01-03/keyframe-01.jpg",
+            "bytes": 15214,
+            "sha256": "e79530dd437b3cfdd84568744881e5a3f8fca0fb7184683461c35cf6d0fe3306"
+          },
+          {
+            "path": "B01-03/keyframe-02.jpg",
+            "bytes": 18433,
+            "sha256": "81694df0a6848e00258729e0c95ac64bbe9755ce5b32b16a030479253d272d84"
+          },
+          {
+            "path": "B01-03/keyframe-03.jpg",
+            "bytes": 26750,
+            "sha256": "0be8a6fd9594bacf1789b5bb14fe0f335d22881e6e5ead5ffc2554ccaddff32f"
+          },
+          {
+            "path": "B01-03/keyframe-04.jpg",
+            "bytes": 29585,
+            "sha256": "d3c6d848b7aa0074713b00620393f92baefca11f8cf03106df016412792c9a60"
+          },
+          {
+            "path": "B01-03/keyframe-05.jpg",
+            "bytes": 23707,
+            "sha256": "2683f24841e854231adfa0d76aa386d8bffa139d159012044db73fa1b5a64ccf"
+          },
+          {
+            "path": "B01-03/keyframe-06.jpg",
+            "bytes": 24847,
+            "sha256": "fc0e9a8463e8df377869ec1b003f235445974f0c988febe201ea1dd10cf25a0b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B02-01",
+      "taskId": "B02",
+      "httpStatus": 200,
+      "failureReason": null,
+      "routeModel": "gpt-6.2-sol",
+      "providerReturnedModel": "gpt-6.2-sol",
+      "planningStatus": "planning_succeeded",
+      "complexity": "medium",
+      "durationMs": 232967,
+      "hasSpec": true,
+      "technicalScore": 100,
+      "usage": {
+        "inputTokens": 4628,
+        "outputTokens": 6863,
+        "totalTokens": 11491,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": 544,
+      "renderStatus": "succeeded",
+      "files": {
+        "request.json": {
+          "path": "B02-01/request.json",
+          "bytes": 414,
+          "sha256": "8ceb6c7ed08b28b6160323b4abf0adef2ca71dbc1587ee1430e9410af34d2a22"
+        },
+        "http.json": {
+          "path": "B02-01/http.json",
+          "bytes": 51,
+          "sha256": "2deaa44a86c695806cf86bbaec63c99a6aa710a252e04175f4ab9eb99a468296"
+        },
+        "response.json": {
+          "path": "B02-01/response.json",
+          "bytes": 27822,
+          "sha256": "30e797796ff36123156d94de85c8595b35647cb68a48d15c81a638872a0fcbe7"
+        },
+        "source.html": {
+          "path": "B02-01/source.html",
+          "bytes": 15364,
+          "sha256": "3088214022fbea778b1dc0e0dbcaa00f0323bd7861103ad8055aa0e0d9ae1907"
+        },
+        "motion-spec.json": {
+          "path": "B02-01/motion-spec.json",
+          "bytes": 5028,
+          "sha256": "dcf76cc424a81ad6b127d184d8988d992862b18351f94313fcef4e2b9d61c4dd"
+        },
+        "first-frame.jpg": {
+          "path": "B02-01/first-frame.jpg",
+          "bytes": 36080,
+          "sha256": "620765de6444740cb4ce0e294fb5ddedc64a35268f7a59d59d85bc28726d6220"
+        },
+        "video.mp4": {
+          "path": "B02-01/video.mp4",
+          "bytes": 352726,
+          "sha256": "e21ebad89d7301c2c3691a021f55cbe60c26d5e21b5b5b7aca86f2fd1089b41d"
+        },
+        "keyframes": [
+          {
+            "path": "B02-01/keyframe-01.jpg",
+            "bytes": 21079,
+            "sha256": "4bd8506edec80e1e41c76cca4d39903838c66e085db9591ab96611194197842e"
+          },
+          {
+            "path": "B02-01/keyframe-02.jpg",
+            "bytes": 25497,
+            "sha256": "2c73fcfcae5ac3626f538d6694f4a825a1c1d75434c0d368e2a76df3583a7722"
+          },
+          {
+            "path": "B02-01/keyframe-03.jpg",
+            "bytes": 26112,
+            "sha256": "bb54ed4d2a6d52c6dff605af9be8717f5c6ed0fe599a61073801f2f57eae3f0f"
+          },
+          {
+            "path": "B02-01/keyframe-04.jpg",
+            "bytes": 30467,
+            "sha256": "2cf8da56adb05e8442745b6641414b43f3aaa96e1063ec67f67c51ed274e9c5d"
+          },
+          {
+            "path": "B02-01/keyframe-05.jpg",
+            "bytes": 33645,
+            "sha256": "ebc3aea89ccd36deeff3c57007a5a66a30782ee3a348cc9b2b6e3219eba9026e"
+          },
+          {
+            "path": "B02-01/keyframe-06.jpg",
+            "bytes": 33717,
+            "sha256": "42780ed251344e8e11f0f089461fba2ccd5ee6c92b7acc8ab322e33e61dabd93"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B02-02",
+      "taskId": "B02",
+      "httpStatus": 200,
+      "failureReason": null,
+      "routeModel": "gpt-6.2-sol",
+      "providerReturnedModel": "gpt-6.2-sol",
+      "planningStatus": "planning_succeeded",
+      "complexity": "medium",
+      "durationMs": 271464,
+      "hasSpec": true,
+      "technicalScore": 100,
+      "usage": {
+        "inputTokens": 4750,
+        "outputTokens": 5574,
+        "totalTokens": 10324,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": 522,
+      "renderStatus": "succeeded",
+      "files": {
+        "request.json": {
+          "path": "B02-02/request.json",
+          "bytes": 414,
+          "sha256": "8ceb6c7ed08b28b6160323b4abf0adef2ca71dbc1587ee1430e9410af34d2a22"
+        },
+        "http.json": {
+          "path": "B02-02/http.json",
+          "bytes": 51,
+          "sha256": "556d2ba14ecbdec317faa10c5d5d2fded8f526b3210d659591552d008ce3de27"
+        },
+        "response.json": {
+          "path": "B02-02/response.json",
+          "bytes": 23189,
+          "sha256": "e9e8bb7ecda6b38bae544ff71d775c3e7909c188b6740bd2c4f302a9d8564f53"
+        },
+        "source.html": {
+          "path": "B02-02/source.html",
+          "bytes": 10119,
+          "sha256": "0aaa470d8065b58c93cc23ce2bb267e09a0907e13566ecbf51d8aa0ebebff97b"
+        },
+        "motion-spec.json": {
+          "path": "B02-02/motion-spec.json",
+          "bytes": 5422,
+          "sha256": "9c6f509d11d78687e4b27c9aae0f7b23a39ac8a4fc03bd39b3a92b11b15f95d4"
+        },
+        "first-frame.jpg": {
+          "path": "B02-02/first-frame.jpg",
+          "bytes": 12667,
+          "sha256": "01c1db6e34ee8884249cbbbef94f850d1d68f135c7f4645ea3881d58d7e6151f"
+        },
+        "video.mp4": {
+          "path": "B02-02/video.mp4",
+          "bytes": 193731,
+          "sha256": "2f6959fd3a8ec769322c8efd2c3a5a579e3f158561ff3ffe2025499953bcef41"
+        },
+        "keyframes": [
+          {
+            "path": "B02-02/keyframe-01.jpg",
+            "bytes": 14295,
+            "sha256": "3a63569a418a84f16a600d8c833c7dc82b66196f77f50d01ba2befd5a4424b24"
+          },
+          {
+            "path": "B02-02/keyframe-02.jpg",
+            "bytes": 14280,
+            "sha256": "15c53d2a57aa54df0ffa3da4cc4a475993534c242b005c064b84fa6e2ccdbbb1"
+          },
+          {
+            "path": "B02-02/keyframe-03.jpg",
+            "bytes": 13776,
+            "sha256": "930393b8de96a7f53ba62287895fd0b4eb8faa3931c27c26adc1387845b2afff"
+          },
+          {
+            "path": "B02-02/keyframe-04.jpg",
+            "bytes": 19003,
+            "sha256": "3108df135b33f0cc610231d791b33cfa0bd03e45340adb5592da5bc6afcc052c"
+          },
+          {
+            "path": "B02-02/keyframe-05.jpg",
+            "bytes": 15703,
+            "sha256": "163aa1833181b8616109ec8104d05c7879f17d24e48989e3e8e1195c42bc30a0"
+          },
+          {
+            "path": "B02-02/keyframe-06.jpg",
+            "bytes": 18203,
+            "sha256": "7e3d8ee96b20b838e06f138c2e6562749e79accd123fb6c0ea0fa659d43808b8"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B02-03",
+      "taskId": "B02",
+      "httpStatus": 200,
+      "failureReason": null,
+      "routeModel": "gpt-6.2-sol",
+      "providerReturnedModel": "gpt-6.2-sol",
+      "planningStatus": "planning_succeeded",
+      "complexity": "medium",
+      "durationMs": 222133,
+      "hasSpec": true,
+      "technicalScore": 100,
+      "usage": {
+        "inputTokens": 4606,
+        "outputTokens": 6541,
+        "totalTokens": 11147,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": 656,
+      "renderStatus": "succeeded",
+      "files": {
+        "request.json": {
+          "path": "B02-03/request.json",
+          "bytes": 414,
+          "sha256": "8ceb6c7ed08b28b6160323b4abf0adef2ca71dbc1587ee1430e9410af34d2a22"
+        },
+        "http.json": {
+          "path": "B02-03/http.json",
+          "bytes": 51,
+          "sha256": "31b7cc2ee622360cda74d20fe15f418c4e8dbc1bcf0a0c78d1964a348527fc1d"
+        },
+        "response.json": {
+          "path": "B02-03/response.json",
+          "bytes": 26217,
+          "sha256": "ee01137f69c94721b11ec7f0bff82bdee3033dc490c7c163ea458a10cefea506"
+        },
+        "source.html": {
+          "path": "B02-03/source.html",
+          "bytes": 13965,
+          "sha256": "ad01ea73a2a0b80cb464462d37a89300cc38214ed9f091200b4c2ccdd5bf7e60"
+        },
+        "motion-spec.json": {
+          "path": "B02-03/motion-spec.json",
+          "bytes": 4888,
+          "sha256": "d385bf9209738fc3a9a6e54bcea0e92d40a5b69c8c0d91fa856cb25f3f137002"
+        },
+        "first-frame.jpg": {
+          "path": "B02-03/first-frame.jpg",
+          "bytes": 4242,
+          "sha256": "1af605036cc1fe7a46e7829664df77c57585e6fb1b69589171c7cf81c116b87a"
+        },
+        "video.mp4": {
+          "path": "B02-03/video.mp4",
+          "bytes": 129987,
+          "sha256": "486eb6bb1e884e35dd4d22f1d77da749cff73fcb8102d9e1ac6131e7c5fdb822"
+        },
+        "keyframes": [
+          {
+            "path": "B02-03/keyframe-01.jpg",
+            "bytes": 11512,
+            "sha256": "51c3397c9f1b5d09b19d2a0331f1435baa03457eefaf2a9e204fc75b1bcafa1c"
+          },
+          {
+            "path": "B02-03/keyframe-02.jpg",
+            "bytes": 11657,
+            "sha256": "1762702da0a6ded26bf181173efb4907efc2d1b2f063c26742380a0cd986e1d0"
+          },
+          {
+            "path": "B02-03/keyframe-03.jpg",
+            "bytes": 13698,
+            "sha256": "f9176db0ddf7bc4a7255ab8733ad95c784f370209099cf53f18cb2d5acc37c8e"
+          },
+          {
+            "path": "B02-03/keyframe-04.jpg",
+            "bytes": 12430,
+            "sha256": "dbfd0a0d74f96d4c3f65c6cad28404fcdab1f1c12a611b54210edf2be5b0f7f3"
+          },
+          {
+            "path": "B02-03/keyframe-05.jpg",
+            "bytes": 18433,
+            "sha256": "cb9b38106f372a6357884e0517cc8f1f869849da3c5dc4b565e01712c1d3e089"
+          },
+          {
+            "path": "B02-03/keyframe-06.jpg",
+            "bytes": 17784,
+            "sha256": "90bcd6872812314522c16b1a218c1d9bf6855fcbc8596fef905917be9a89ed3f"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B03-01",
+      "taskId": "B03",
+      "httpStatus": 200,
+      "failureReason": null,
+      "routeModel": "gpt-6.2-sol",
+      "providerReturnedModel": "gpt-6.2-sol",
+      "planningStatus": "planning_succeeded",
+      "complexity": "medium",
+      "durationMs": 222914,
+      "hasSpec": true,
+      "technicalScore": 100,
+      "usage": {
+        "inputTokens": 4573,
+        "outputTokens": 6233,
+        "totalTokens": 10806,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": 679,
+      "renderStatus": "succeeded",
+      "files": {
+        "request.json": {
+          "path": "B03-01/request.json",
+          "bytes": 414,
+          "sha256": "400a6c142afd66e72e0332d9906365f0e85204d166db93f6c286b4860b4cd0cc"
+        },
+        "http.json": {
+          "path": "B03-01/http.json",
+          "bytes": 51,
+          "sha256": "614cc213951340b2c63a67c05a4a60b3748850765fec46ec9b3c05de3f223dd2"
+        },
+        "response.json": {
+          "path": "B03-01/response.json",
+          "bytes": 24800,
+          "sha256": "5ff65bcb761f415a3d2419b8d4c6cc2b64851de9952a238fa3b0629f9b565cf8"
+        },
+        "source.html": {
+          "path": "B03-01/source.html",
+          "bytes": 12241,
+          "sha256": "cddab003f40504abbc066d88668494fae5aa8e17bc7b55074a3fc509ba1c324f"
+        },
+        "motion-spec.json": {
+          "path": "B03-01/motion-spec.json",
+          "bytes": 5013,
+          "sha256": "1f209024eba03617cebdbe45476161a8373b8a1f6114110f9ec771ec800eb6f3"
+        },
+        "first-frame.jpg": {
+          "path": "B03-01/first-frame.jpg",
+          "bytes": 10287,
+          "sha256": "85e9a5019a7bb064fb8465c894653b7ed88a7f7701e6d07e4a2d8289380aa781"
+        },
+        "video.mp4": {
+          "path": "B03-01/video.mp4",
+          "bytes": 114365,
+          "sha256": "f5daf7cd82c4847fe320c78abbd112f2e28eb4cc7a712a8e37d5505685ef5fe8"
+        },
+        "keyframes": [
+          {
+            "path": "B03-01/keyframe-01.jpg",
+            "bytes": 13818,
+            "sha256": "ecbfb21703903867b75fab55d4a7f8493e8d85111861d15ce285ce1be3875ce4"
+          },
+          {
+            "path": "B03-01/keyframe-02.jpg",
+            "bytes": 13619,
+            "sha256": "3280f451a2eb00089dd12df95e8e51cf20c88cf1576c1ffc57a0ade0ada8c0fd"
+          },
+          {
+            "path": "B03-01/keyframe-03.jpg",
+            "bytes": 8268,
+            "sha256": "c1124e12b771d6bca0356eea0222be0275646b310514e0b299f7bc6cd389d024"
+          },
+          {
+            "path": "B03-01/keyframe-04.jpg",
+            "bytes": 6852,
+            "sha256": "d43df83272d91b12a70f8971f46be279feb54f4b7d64467dd0f9e822ccfce214"
+          },
+          {
+            "path": "B03-01/keyframe-05.jpg",
+            "bytes": 6437,
+            "sha256": "a2721da7f3f7b07871a18c7bb1187296c8462b820d92741aeafcec96fe2cc597"
+          },
+          {
+            "path": "B03-01/keyframe-06.jpg",
+            "bytes": 6496,
+            "sha256": "8a874547a34aaf742eb780bfe326ea99f6a479a5aa003f7fc7adebff9b628004"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B03-02",
+      "taskId": "B03",
+      "httpStatus": 200,
+      "failureReason": null,
+      "routeModel": "gpt-6.2-sol",
+      "providerReturnedModel": "gpt-6.2-sol",
+      "planningStatus": "planning_succeeded",
+      "complexity": "medium",
+      "durationMs": 198269,
+      "hasSpec": true,
+      "technicalScore": 100,
+      "usage": {
+        "inputTokens": 4616,
+        "outputTokens": 5388,
+        "totalTokens": 10004,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": 665,
+      "renderStatus": "succeeded",
+      "files": {
+        "request.json": {
+          "path": "B03-02/request.json",
+          "bytes": 414,
+          "sha256": "400a6c142afd66e72e0332d9906365f0e85204d166db93f6c286b4860b4cd0cc"
+        },
+        "http.json": {
+          "path": "B03-02/http.json",
+          "bytes": 51,
+          "sha256": "18212d5038734e8b75027ae72f4bb1f6dd387b0a71def3b531b50a077e0b62e9"
+        },
+        "response.json": {
+          "path": "B03-02/response.json",
+          "bytes": 21661,
+          "sha256": "3c08f17a354a2bf5f1874736db20352c72541ca0f9c80532f790ec82170e5d79"
+        },
+        "source.html": {
+          "path": "B03-02/source.html",
+          "bytes": 9240,
+          "sha256": "505aac3a46c84d40b7eec4aba7add5e57af471ff0884185bbb389613658408ee"
+        },
+        "motion-spec.json": {
+          "path": "B03-02/motion-spec.json",
+          "bytes": 5031,
+          "sha256": "9c728ce9ab48458880b4235fde1b82bd14e75df3d2749d25b2373d52e93cb00d"
+        },
+        "first-frame.jpg": {
+          "path": "B03-02/first-frame.jpg",
+          "bytes": 6127,
+          "sha256": "60c30be49580ea3f43c023a4afc824c7b59e798d398d86416da7f10db8197b88"
+        },
+        "video.mp4": {
+          "path": "B03-02/video.mp4",
+          "bytes": 184105,
+          "sha256": "5b22edb00c4f8eeea86ea2c7d6df92daf96a4f85f915cecb51249d11f6fee346"
+        },
+        "keyframes": [
+          {
+            "path": "B03-02/keyframe-01.jpg",
+            "bytes": 13745,
+            "sha256": "cd78d1b0a97ac3c0cd9e2d2af03cdd6736ce271520ffa0475d682f05df48ede1"
+          },
+          {
+            "path": "B03-02/keyframe-02.jpg",
+            "bytes": 13654,
+            "sha256": "f6cbb51b608fdd63bf6f1e25508f9697add7d4239b54d6ce53bf3d7d1122c7f1"
+          },
+          {
+            "path": "B03-02/keyframe-03.jpg",
+            "bytes": 13940,
+            "sha256": "027a71a569d1fb31bbfcbbb47e095a826f7a6723b2b63b77758cd91fc151fa67"
+          },
+          {
+            "path": "B03-02/keyframe-04.jpg",
+            "bytes": 13081,
+            "sha256": "099a5c29ce2f26b7d1802ccf34d5c00dd5698e09e69d81f6d9f4821c0a37a9f5"
+          },
+          {
+            "path": "B03-02/keyframe-05.jpg",
+            "bytes": 13276,
+            "sha256": "04c4349896cf046d2cfdf9a8ac5feef3291780685a7bdebe6b6ba40cf2d3ad9b"
+          },
+          {
+            "path": "B03-02/keyframe-06.jpg",
+            "bytes": 13278,
+            "sha256": "c0ea8b095028c692099bfbb754ed84ce5f0936487fc2e9837d313462ba365e2a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "B03-03",
+      "taskId": "B03",
+      "httpStatus": 200,
+      "failureReason": null,
+      "routeModel": "gpt-6.2-sol",
+      "providerReturnedModel": "gpt-6.2-sol",
+      "planningStatus": "planning_succeeded",
+      "complexity": "medium",
+      "durationMs": 212625,
+      "hasSpec": true,
+      "technicalScore": 100,
+      "usage": {
+        "inputTokens": 4647,
+        "outputTokens": 5671,
+        "totalTokens": 10318,
+        "reasoningTokens": null,
+        "estimatedCostUsd": null,
+        "source": "existing usage API, one matching new record during serial generation"
+      },
+      "reasoningTokens": 736,
+      "renderStatus": "succeeded",
+      "files": {
+        "request.json": {
+          "path": "B03-03/request.json",
+          "bytes": 414,
+          "sha256": "400a6c142afd66e72e0332d9906365f0e85204d166db93f6c286b4860b4cd0cc"
+        },
+        "http.json": {
+          "path": "B03-03/http.json",
+          "bytes": 51,
+          "sha256": "cbba1ff7629fed50101098e4d59c9a6b8bec4a15175fe454c8a8b117a2a7a4da"
+        },
+        "response.json": {
+          "path": "B03-03/response.json",
+          "bytes": 22423,
+          "sha256": "d5e5058f754d90e5497fd4f30a1b29385e03604ec9c69da31e96cd252f6babfe"
+        },
+        "source.html": {
+          "path": "B03-03/source.html",
+          "bytes": 9873,
+          "sha256": "127b98b45adcbda386cc3f7dbb2aa002501f8efadbdd3d7fc0cca6484c114f1d"
+        },
+        "motion-spec.json": {
+          "path": "B03-03/motion-spec.json",
+          "bytes": 5200,
+          "sha256": "b607488c648bfe0b850a01d4e506fba307072a7290694da7981263b5d1dc6e6e"
+        },
+        "first-frame.jpg": {
+          "path": "B03-03/first-frame.jpg",
+          "bytes": 10254,
+          "sha256": "c3351b4b041eca0258ca669360e1207adb501a60f091ac68dcce127e4c975383"
+        },
+        "video.mp4": {
+          "path": "B03-03/video.mp4",
+          "bytes": 218728,
+          "sha256": "0ed43bb9586ed85744aaec9b31d2bdadd6b40dde44f3d5f1f18067914eed765a"
+        },
+        "keyframes": [
+          {
+            "path": "B03-03/keyframe-01.jpg",
+            "bytes": 14180,
+            "sha256": "b331ae169d20f42a1bdfe568e5ddb7c817d35d0eaca8b9d0d719e3a30273f098"
+          },
+          {
+            "path": "B03-03/keyframe-02.jpg",
+            "bytes": 14539,
+            "sha256": "7ca513278aeb87ce8280103fc5c50b402ebdb942e1d31643091112ec7919e392"
+          },
+          {
+            "path": "B03-03/keyframe-03.jpg",
+            "bytes": 15359,
+            "sha256": "9914016a528b8ce3e7f08746f81bc6b95dbd992ff7a1f8d2de192e926f821166"
+          },
+          {
+            "path": "B03-03/keyframe-04.jpg",
+            "bytes": 19251,
+            "sha256": "1a929c5bda24a1a5a7dde3ff1d826511992b726e36579a0bb83537c15b3842b1"
+          },
+          {
+            "path": "B03-03/keyframe-05.jpg",
+            "bytes": 19154,
+            "sha256": "0c8e1ba7111746fbb643bfd1b85c4c4f048745dcd58f70b67d13e8120313af52"
+          },
+          {
+            "path": "B03-03/keyframe-06.jpg",
+            "bytes": 14772,
+            "sha256": "ef6d02ca61f37d46e0b179eca63c8e06d2087d51809e2857299235dfd0806c31"
+          }
+        ]
+      }
+    }
+  ]
+}

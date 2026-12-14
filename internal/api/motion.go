@@ -51,11 +51,13 @@ func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
 }
 
 type motionBudgetReq struct {
-	MaxTotalTokens       int      `json:"maxTotalTokens,omitempty"`
-	MaxCalls             int      `json:"maxCalls,omitempty"`
-	MaxWallTimeSeconds   int      `json:"maxWallTimeSeconds,omitempty"`
-	MaxCostUSD           *float64 `json:"maxCostUsd,omitempty"`
-	DisableDynamicBudget bool     `json:"disableDynamicBudget,omitempty"`
+	MaxTotalTokens           int      `json:"maxTotalTokens,omitempty"`
+	MaxCalls                 int      `json:"maxCalls,omitempty"`
+	MaxWallTimeSeconds       int      `json:"maxWallTimeSeconds,omitempty"`
+	MaxCostUSD               *float64 `json:"maxCostUsd,omitempty"`
+	InputPricePerMillionUSD  *float64 `json:"inputPricePerMillionUsd,omitempty"`
+	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
+	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
 }
 
 type motionGenerateReq struct {
@@ -140,11 +142,13 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	var budgetReq *motionagent.BudgetRequest
 	if body.Budget != nil {
 		budgetReq = &motionagent.BudgetRequest{
-			MaxTotalTokens:       body.Budget.MaxTotalTokens,
-			MaxCalls:             body.Budget.MaxCalls,
-			MaxWallTimeSeconds:   body.Budget.MaxWallTimeSeconds,
-			MaxCostUSD:           body.Budget.MaxCostUSD,
-			DisableDynamicBudget: body.Budget.DisableDynamicBudget,
+			MaxTotalTokens:           body.Budget.MaxTotalTokens,
+			MaxCalls:                 body.Budget.MaxCalls,
+			MaxWallTimeSeconds:       body.Budget.MaxWallTimeSeconds,
+			MaxCostUSD:               body.Budget.MaxCostUSD,
+			InputPricePerMillionUSD:  body.Budget.InputPricePerMillionUSD,
+			OutputPricePerMillionUSD: body.Budget.OutputPricePerMillionUSD,
+			DisableDynamicBudget:     body.Budget.DisableDynamicBudget,
 		}
 	}
 
@@ -169,12 +173,25 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	)
 	durationMs := time.Since(start).Milliseconds()
 	if err != nil {
-		h.usage.Log(c.Request.Context(), usage.Input{
+		usageIn := usage.Input{
 			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
 			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
 			Status: "failed", DurationMs: durationMs,
-		})
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		}
+		errBody := gin.H{"error": err.Error()}
+		if orchOut != nil {
+			usageIn.PromptTokens = orchOut.PromptTokens
+			usageIn.CompletionTokens = orchOut.CompTokens
+			usageIn.TotalTokens = orchOut.TotalTokens
+			if orchOut.RunReport != nil {
+				errBody["runReport"] = orchOut.RunReport
+			}
+			if orchOut.PlanningStatus != "" {
+				errBody["planningStatus"] = orchOut.PlanningStatus
+			}
+		}
+		h.usage.Log(c.Request.Context(), usageIn)
+		c.JSON(http.StatusBadGateway, errBody)
 		return
 	}
 

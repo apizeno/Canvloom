@@ -19,16 +19,18 @@ const minViableStageTokens = 1024
 // BudgetRequest describes optional user/job budget constraints intersected with
 // task complexity and provider capabilities (Q1-04, Q1-05).
 type BudgetRequest struct {
-	Mode                 string   `json:"mode,omitempty"`
-	Complexity           string   `json:"complexity,omitempty"`
-	DurationSeconds      int      `json:"durationSeconds,omitempty"`
-	SceneCount           int      `json:"sceneCount,omitempty"`
-	MaxTotalTokens       int      `json:"maxTotalTokens,omitempty"`
-	MaxCalls             int      `json:"maxCalls,omitempty"`
-	MaxWallTimeSeconds   int      `json:"maxWallTimeSeconds,omitempty"`
-	MaxCostUSD           *float64 `json:"maxCostUsd,omitempty"`
-	AllowedModalities    []string `json:"allowedModalities,omitempty"`
-	DisableDynamicBudget bool     `json:"disableDynamicBudget,omitempty"`
+	Mode                     string   `json:"mode,omitempty"`
+	Complexity               string   `json:"complexity,omitempty"`
+	DurationSeconds          int      `json:"durationSeconds,omitempty"`
+	SceneCount               int      `json:"sceneCount,omitempty"`
+	MaxTotalTokens           int      `json:"maxTotalTokens,omitempty"`
+	MaxCalls                 int      `json:"maxCalls,omitempty"`
+	MaxWallTimeSeconds       int      `json:"maxWallTimeSeconds,omitempty"`
+	MaxCostUSD               *float64 `json:"maxCostUsd,omitempty"`
+	InputPricePerMillionUSD  *float64 `json:"inputPricePerMillionUsd,omitempty"`
+	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
+	AllowedModalities        []string `json:"allowedModalities,omitempty"`
+	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
 }
 
 // StageBudget defines the resolved output limit and retry ceiling for a single stage.
@@ -41,19 +43,23 @@ type StageBudget struct {
 
 // BudgetPlan is the resolved per-stage allocation produced by BudgetPlanner.Resolve.
 type BudgetPlan struct {
-	DynamicEnabled        bool        `json:"dynamicEnabled"`
-	Mode                  string      `json:"mode"`
-	Complexity            string      `json:"complexity"`
-	Planning              StageBudget `json:"planning"`
-	Implementing          StageBudget `json:"implementing"`
-	Repair                StageBudget `json:"repair"`
-	Critique              StageBudget `json:"critique"`
-	TotalTokenCap         int         `json:"totalTokenCap,omitempty"`
-	MaxCalls              int         `json:"maxCalls"`
-	MaxWallTimeSeconds    int         `json:"maxWallTimeSeconds,omitempty"`
-	MaxCostUSD            *float64    `json:"maxCostUsd,omitempty"`
-	CapabilityConstrained bool        `json:"capabilityConstrained"`
-	ConstraintNotes       []string    `json:"constraintNotes,omitempty"`
+	DynamicEnabled           bool        `json:"dynamicEnabled"`
+	Mode                     string      `json:"mode"`
+	Complexity               string      `json:"complexity"`
+	Planning                 StageBudget `json:"planning"`
+	Implementing             StageBudget `json:"implementing"`
+	Repair                   StageBudget `json:"repair"`
+	Critique                 StageBudget `json:"critique"`
+	TotalTokenCap            int         `json:"totalTokenCap,omitempty"`
+	MaxCalls                 int         `json:"maxCalls"`
+	MaxWallTimeSeconds       int         `json:"maxWallTimeSeconds,omitempty"`
+	MaxCostUSD               *float64    `json:"maxCostUsd,omitempty"`
+	InputPricePerMillionUSD  *float64    `json:"inputPricePerMillionUsd,omitempty"`
+	OutputPricePerMillionUSD *float64    `json:"outputPricePerMillionUsd,omitempty"`
+	CostEnforcementStatus    string      `json:"costEnforcementStatus"` // enforced | unenforced_unknown_pricing | not_configured
+	TokenCapEnforcementMode  string      `json:"tokenCapEnforcementMode"`
+	CapabilityConstrained    bool        `json:"capabilityConstrained"`
+	ConstraintNotes          []string    `json:"constraintNotes,omitempty"`
 }
 
 // BudgetPlanner computes task- and capability-aware stage budgets (Q1-04, Q1-07).
@@ -70,14 +76,28 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 
 	// Optional rollback switch to M8 legacy fixed budgets for ablation studies.
 	if req.DisableDynamicBudget {
+		costStatus, costNote := resolveCostEnforcementStatus(req)
+		tokenMode := "not_configured"
+		if req.MaxTotalTokens > 0 {
+			tokenMode = "best_effort_cap"
+		}
+		var legacyNotes []string
+		if costNote != "" {
+			legacyNotes = append(legacyNotes, costNote)
+		}
 		plan := BudgetPlan{
-			DynamicEnabled:     false,
-			Mode:               mode,
-			Complexity:         complexity,
-			MaxCalls:           3,
-			TotalTokenCap:      req.MaxTotalTokens,
-			MaxWallTimeSeconds: req.MaxWallTimeSeconds,
-			MaxCostUSD:         req.MaxCostUSD,
+			DynamicEnabled:           false,
+			Mode:                     mode,
+			Complexity:               complexity,
+			MaxCalls:                 3,
+			TotalTokenCap:            req.MaxTotalTokens,
+			MaxWallTimeSeconds:       req.MaxWallTimeSeconds,
+			MaxCostUSD:               req.MaxCostUSD,
+			InputPricePerMillionUSD:  req.InputPricePerMillionUSD,
+			OutputPricePerMillionUSD: req.OutputPricePerMillionUSD,
+			CostEnforcementStatus:    costStatus,
+			TokenCapEnforcementMode:  tokenMode,
+			ConstraintNotes:          legacyNotes,
 		}
 		if mode == "fast" {
 			plan.Implementing = StageBudget{MaxOutputTokens: minInt(8192, modelCap), MaxAttempts: 1, MaxCandidates: 1}
@@ -192,8 +212,20 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 
 	if req.MaxCalls > 0 && req.MaxCalls < maxCalls {
 		maxCalls = req.MaxCalls
+		if planAttempts > maxCalls {
+			planAttempts = maxCalls
+		}
 		constrained = true
 		notes = append(notes, fmt.Sprintf("job maxCalls capped at %d", maxCalls))
+	}
+
+	costStatus, costNote := resolveCostEnforcementStatus(req)
+	if costNote != "" {
+		notes = append(notes, costNote)
+	}
+	tokenMode := "not_configured"
+	if req.MaxTotalTokens > 0 {
+		tokenMode = "best_effort_cap"
 	}
 
 	return BudgetPlan{
@@ -223,13 +255,28 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 			MaxAttempts:     0,
 			MaxCandidates:   0,
 		},
-		TotalTokenCap:         req.MaxTotalTokens,
-		MaxCalls:              maxCalls,
-		MaxWallTimeSeconds:    req.MaxWallTimeSeconds,
-		MaxCostUSD:            req.MaxCostUSD,
-		CapabilityConstrained: constrained,
-		ConstraintNotes:       notes,
+		TotalTokenCap:            req.MaxTotalTokens,
+		MaxCalls:                 maxCalls,
+		MaxWallTimeSeconds:       req.MaxWallTimeSeconds,
+		MaxCostUSD:               req.MaxCostUSD,
+		InputPricePerMillionUSD:  req.InputPricePerMillionUSD,
+		OutputPricePerMillionUSD: req.OutputPricePerMillionUSD,
+		CostEnforcementStatus:    costStatus,
+		TokenCapEnforcementMode:  tokenMode,
+		CapabilityConstrained:    constrained,
+		ConstraintNotes:          notes,
 	}
+}
+
+func resolveCostEnforcementStatus(req BudgetRequest) (string, string) {
+	if req.MaxCostUSD == nil || *req.MaxCostUSD <= 0 {
+		return "not_configured", ""
+	}
+	if req.InputPricePerMillionUSD != nil && req.OutputPricePerMillionUSD != nil &&
+		*req.InputPricePerMillionUSD >= 0 && *req.OutputPricePerMillionUSD >= 0 {
+		return "enforced", ""
+	}
+	return "unenforced_unknown_pricing", "maxCostUsd was provided without model token pricing; local cost hard-cap cannot be enforced (enforce cap on provider side)"
 }
 
 // BudgetReservation represents an atomic in-flight budget hold.
@@ -310,8 +357,23 @@ func (t *BudgetTracker) Reserve(stage string, requestedOutputTokens int) (Budget
 	}, nil
 }
 
+// EstimateCostUSD computes call cost when both token usage and model pricing are known.
+// Returns nil when either pricing or usage is unavailable (unknown stays unknown).
+func (t *BudgetTracker) EstimateCostUSD(actual *protocol.Usage) *float64 {
+	if actual == nil || t.plan.InputPricePerMillionUSD == nil || t.plan.OutputPricePerMillionUSD == nil {
+		return nil
+	}
+	if actual.PromptTokens == 0 && actual.CompletionTokens == 0 {
+		return nil
+	}
+	cost := (float64(actual.PromptTokens)/1_000_000.0)*(*t.plan.InputPricePerMillionUSD) +
+		(float64(actual.CompletionTokens)/1_000_000.0)*(*t.plan.OutputPricePerMillionUSD)
+	return &cost
+}
+
 // Reconcile releases the in-flight reservation and records actual provider usage.
 // Unknown usage stays unknown (counted in unknownUsageCalls rather than forged as zero).
+// When actualCostUSD is nil, Reconcile computes cost if pricing and usage are known.
 func (t *BudgetTracker) Reconcile(res BudgetReservation, actual *protocol.Usage, actualCostUSD *float64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -334,6 +396,9 @@ func (t *BudgetTracker) Reconcile(res BudgetReservation, actual *protocol.Usage,
 		t.usedReasoningTokens += actual.ReasoningTokens
 	}
 
+	if actualCostUSD == nil {
+		actualCostUSD = t.EstimateCostUSD(actual)
+	}
 	if actualCostUSD != nil {
 		if t.knownCostUSD == nil {
 			v := *actualCostUSD

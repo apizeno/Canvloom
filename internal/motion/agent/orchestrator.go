@@ -63,25 +63,27 @@ type StageExecutionReport struct {
 // RunReport provides a sanitized, structured summary of Q1 task analysis, resolved
 // capabilities, dynamic budget allocation, per-stage execution, and degradation state (Q1-11).
 type RunReport struct {
-	SchemaVersion         string                 `json:"schemaVersion"`
-	DynamicBudgetEnabled  bool                   `json:"dynamicBudgetEnabled"`
-	TaskAnalysis          TaskAnalysis           `json:"taskAnalysis"`
-	Capabilities          ModelCapabilities      `json:"capabilities"`
-	BudgetPlan            BudgetPlan             `json:"budgetPlan"`
-	PlanningStatus        string                 `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
-	StageReports          []StageExecutionReport `json:"stageReports"`
-	TotalCalls            int                    `json:"totalCalls"`
-	UnknownUsageCalls     int                    `json:"unknownUsageCalls"`
-	TotalInputTokens      *int                   `json:"totalInputTokens,omitempty"`
-	TotalOutputTokens     *int                   `json:"totalOutputTokens,omitempty"`
-	TotalTokens           *int                   `json:"totalTokens,omitempty"`
-	TotalReasoningTokens  *int                   `json:"totalReasoningTokens,omitempty"`
-	EstimatedCostUSD      *float64               `json:"estimatedCostUsd,omitempty"`
-	ProviderReturnedModel string                 `json:"providerReturnedModel,omitempty"`
-	Truncated             bool                   `json:"truncated"`
-	TechnicalPassed       bool                   `json:"technicalPassed"`
-	BudgetExhausted       bool                   `json:"budgetExhausted"`
-	DegradedReasons       []string               `json:"degradedReasons,omitempty"`
+	SchemaVersion             string                 `json:"schemaVersion"`
+	DynamicBudgetEnabled      bool                   `json:"dynamicBudgetEnabled"`
+	TaskAnalysis              TaskAnalysis           `json:"taskAnalysis"`
+	Capabilities              ModelCapabilities      `json:"capabilities"`
+	BudgetPlan                BudgetPlan             `json:"budgetPlan"`
+	PlanningStatus            string                 `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
+	StageReports              []StageExecutionReport `json:"stageReports"`
+	TotalCalls                int                    `json:"totalCalls"`
+	UnknownUsageCalls         int                    `json:"unknownUsageCalls"`
+	TotalInputTokens          *int                   `json:"totalInputTokens,omitempty"`
+	TotalOutputTokens         *int                   `json:"totalOutputTokens,omitempty"`
+	TotalTokens               *int                   `json:"totalTokens,omitempty"`
+	TotalReasoningTokens      *int                   `json:"totalReasoningTokens,omitempty"`
+	EstimatedCostUSD          *float64               `json:"estimatedCostUsd,omitempty"`
+	CostEnforcementStatus     string                 `json:"costEnforcementStatus"`
+	TokenCapEnforcementStatus string                 `json:"tokenCapEnforcementStatus"`
+	ProviderReturnedModel     string                 `json:"providerReturnedModel,omitempty"`
+	Truncated                 bool                   `json:"truncated"`
+	TechnicalPassed           bool                   `json:"technicalPassed"`
+	BudgetExhausted           bool                   `json:"budgetExhausted"`
+	DegradedReasons           []string               `json:"degradedReasons,omitempty"`
 }
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
@@ -185,6 +187,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		budgetReq.MaxCalls = in.Budget.MaxCalls
 		budgetReq.MaxWallTimeSeconds = in.Budget.MaxWallTimeSeconds
 		budgetReq.MaxCostUSD = in.Budget.MaxCostUSD
+		budgetReq.InputPricePerMillionUSD = in.Budget.InputPricePerMillionUSD
+		budgetReq.OutputPricePerMillionUSD = in.Budget.OutputPricePerMillionUSD
 		budgetReq.AllowedModalities = in.Budget.AllowedModalities
 		if in.Budget.DisableDynamicBudget {
 			budgetReq.DisableDynamicBudget = true
@@ -192,6 +196,15 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 	plan := o.planner.Resolve(budgetReq, caps)
 	tracker := NewBudgetTracker(plan)
+
+	// Q1-05: Wire job-level MaxWallTimeSeconds directly into the invocation Context deadline
+	// so even an in-flight streaming LLM call is canceled promptly on wall-time expiration.
+	jobCtx := ctx
+	var cancelJob context.CancelFunc
+	if plan.MaxWallTimeSeconds > 0 {
+		jobCtx, cancelJob = context.WithTimeout(ctx, time.Duration(plan.MaxWallTimeSeconds)*time.Second)
+		defer cancelJob()
+	}
 
 	resSel := o.resources.SelectForTask(in.Prompt, in.StylePreset, ratio)
 
@@ -210,16 +223,17 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	report := &RunReport{
-		SchemaVersion:        "1.0",
-		DynamicBudgetEnabled: plan.DynamicEnabled,
-		TaskAnalysis:         analysis,
-		Capabilities:         caps,
-		BudgetPlan:           plan,
-		StageReports:         make([]StageExecutionReport, 0, 4),
-		DegradedReasons:      make([]string, 0),
+		SchemaVersion:         "1.0",
+		DynamicBudgetEnabled:  plan.DynamicEnabled,
+		TaskAnalysis:          analysis,
+		Capabilities:          caps,
+		BudgetPlan:            plan,
+		CostEnforcementStatus: plan.CostEnforcementStatus,
+		StageReports:          make([]StageExecutionReport, 0, 4),
+		DegradedReasons:       make([]string, 0),
 	}
-	if plan.CapabilityConstrained {
-		report.DegradedReasons = append(report.DegradedReasons, plan.ConstraintNotes...)
+	if plan.CapabilityConstrained || len(plan.ConstraintNotes) > 0 {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, plan.ConstraintNotes...)
 	}
 
 	var motionSpec *spec.MotionSpec
@@ -244,19 +258,24 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		var lastPlanRaw string
 
 		for attempt := 1; attempt <= maxPlanAttempts; attempt++ {
-			if ctx.Err() != nil {
+			if jobCtx.Err() != nil {
 				report.PlanningStatus = "planning_failed"
 				out.PlanningStatus = "planning_failed"
-				return nil, fmt.Errorf("motion planning canceled: %w", ctx.Err())
+				report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("planning canceled: %v", jobCtx.Err()))
+				finalizeRunReport(report, tracker, false, false)
+				out.RunReport = report
+				return out, fmt.Errorf("motion planning canceled: %w", jobCtx.Err())
 			}
 
 			resv, budErr := tracker.Reserve("planning", plan.Planning.MaxOutputTokens)
 			if budErr != nil {
-				report.DegradedReasons = append(report.DegradedReasons, budErr.Error())
+				report.DegradedReasons = appendUnique(report.DegradedReasons, budErr.Error())
 				if attempt == 1 {
 					report.PlanningStatus = "planning_failed"
 					out.PlanningStatus = "planning_failed"
-					return nil, fmt.Errorf("motion planning stage blocked by budget: %w", budErr)
+					finalizeRunReport(report, tracker, false, false)
+					out.RunReport = report
+					return out, fmt.Errorf("motion planning stage blocked by budget: %w", budErr)
 				}
 				break
 			}
@@ -273,7 +292,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			}
 
 			planStart := time.Now()
-			planRes, err := invoke(ctx, protocol.ChatRequest{
+			planRes, err := invoke(jobCtx, protocol.ChatRequest{
 				Model:     in.ModelID,
 				MaxTokens: intPtr(resv.GrantedOutputTokens),
 				Messages: []protocol.ChatMessage{
@@ -297,7 +316,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				if attempt == maxPlanAttempts || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 					report.PlanningStatus = "planning_failed"
 					out.PlanningStatus = "planning_failed"
-					return nil, fmt.Errorf("motion planning stage failed: %w", err)
+					report.DegradedReasons = appendUnique(report.DegradedReasons, "planning stage failed")
+					finalizeRunReport(report, tracker, false, false)
+					out.RunReport = report
+					return out, fmt.Errorf("motion planning stage failed: %w", err)
 				}
 				lastPlanErr = err.Error()
 				continue
@@ -387,16 +409,23 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	implSys := buildImplementingSystemPrompt(mode, lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, resSel.RenderImplementationContext(), analysis, !plan.DynamicEnabled)
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
 
-	implResv, budErr := tracker.Reserve("implementing", plan.Implementing.MaxOutputTokens)
-	if budErr != nil {
-		report.DegradedReasons = append(report.DegradedReasons, budErr.Error())
+	if jobCtx.Err() != nil {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("implementing canceled: %v", jobCtx.Err()))
 		finalizeRunReport(report, tracker, false, false)
 		out.RunReport = report
-		return nil, fmt.Errorf("motion implementation stage blocked by budget: %w", budErr)
+		return out, fmt.Errorf("motion implementation canceled: %w", jobCtx.Err())
+	}
+
+	implResv, budErr := tracker.Reserve("implementing", plan.Implementing.MaxOutputTokens)
+	if budErr != nil {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, budErr.Error())
+		finalizeRunReport(report, tracker, false, false)
+		out.RunReport = report
+		return out, fmt.Errorf("motion implementation stage blocked by budget: %w", budErr)
 	}
 
 	implStart := time.Now()
-	implRes, err := invoke(ctx, protocol.ChatRequest{
+	implRes, err := invoke(jobCtx, protocol.ChatRequest{
 		Model:     in.ModelID,
 		MaxTokens: intPtr(implResv.GrantedOutputTokens),
 		Messages: []protocol.ChatMessage{
@@ -416,9 +445,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			PlannedOutputTokens: implResv.GrantedOutputTokens,
 			DurationMs:          implElapsed, Note: "upstream call error",
 		})
+		report.DegradedReasons = appendUnique(report.DegradedReasons, "implementing stage failed")
 		finalizeRunReport(report, tracker, false, false)
 		out.RunReport = report
-		return nil, fmt.Errorf("motion implementation stage failed: %w", err)
+		return out, fmt.Errorf("motion implementation stage failed: %w", err)
 	}
 	tracker.Reconcile(implResv, implRes.Usage, nil)
 	accumulateUsage(out, implRes.Usage)
@@ -433,9 +463,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		implStageRep.Status = "failed"
 		implStageRep.Note = "empty HTML response"
 		report.StageReports = append(report.StageReports, implStageRep)
+		report.DegradedReasons = appendUnique(report.DegradedReasons, "model returned empty motion HTML")
 		finalizeRunReport(report, tracker, implTruncated, false)
 		out.RunReport = report
-		return nil, fmt.Errorf("model returned empty motion HTML")
+		return out, fmt.Errorf("model returned empty motion HTML")
 	}
 	out.HTML = html
 
@@ -462,13 +493,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	maxRepairAttempts := plan.Repair.MaxAttempts
 
 	for repairAttempt := 1; mode != "fast" && repairAttempt <= maxRepairAttempts && (!finalTech.Passed || finalTruncated); repairAttempt++ {
-		if ctx.Err() != nil {
-			report.DegradedReasons = append(report.DegradedReasons, "repair canceled by context")
+		if jobCtx.Err() != nil {
+			report.DegradedReasons = appendUnique(report.DegradedReasons, "repair canceled by context")
 			break
 		}
 		repResv, repBudErr := tracker.Reserve("tech-repair", plan.Repair.MaxOutputTokens)
 		if repBudErr != nil {
-			report.DegradedReasons = append(report.DegradedReasons, repBudErr.Error())
+			report.DegradedReasons = appendUnique(report.DegradedReasons, repBudErr.Error())
 			break
 		}
 
@@ -482,7 +513,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 		repairPrompt := buildTechnicalRecoveryPrompt(implUser, strings.Join(reasons, "; "), dur, !plan.DynamicEnabled)
 
-		repRes, repErr := invoke(ctx, protocol.ChatRequest{
+		repRes, repErr := invoke(jobCtx, protocol.ChatRequest{
 			Model:     in.ModelID,
 			MaxTokens: intPtr(repResv.GrantedOutputTokens),
 			Messages: []protocol.ChatMessage{
@@ -643,6 +674,14 @@ func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, tec
 		report.TotalReasoningTokens = &r
 	}
 	report.EstimatedCostUSD = snap.KnownCostUSD
+	report.CostEnforcementStatus = report.BudgetPlan.CostEnforcementStatus
+	if report.BudgetPlan.TotalTokenCap <= 0 {
+		report.TokenCapEnforcementStatus = "not_configured"
+	} else if snap.UnknownUsageCalls > 0 {
+		report.TokenCapEnforcementStatus = "best_effort_partial_unknown_usage"
+	} else {
+		report.TokenCapEnforcementStatus = "best_effort_enforced"
+	}
 	report.Truncated = truncated
 	report.TechnicalPassed = techPassed
 	report.BudgetExhausted = snap.Exhausted

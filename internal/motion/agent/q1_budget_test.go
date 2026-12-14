@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/apizeno/Canvloom/internal/protocol"
 )
@@ -280,5 +281,177 @@ func TestQ1_BudgetTrackerAtomicConcurrencyAndHardCaps(t *testing.T) {
 	}
 	if !snap.Exhausted {
 		t.Fatalf("expected budget tracker to report Exhausted after 16 competing reservations")
+	}
+}
+
+func TestQ1_MaxCostUSDEnforcedWhenPricingKnownAndFlaggedWhenUnknown(t *testing.T) {
+	orch := NewOrchestrator(nil)
+	maxCost := 0.005
+	inPrice := 5.0
+	outPrice := 15.0
+
+	// 1. With known pricing, planning consumes $0.015 (> $0.005) -> implementing must be blocked by ErrBudgetExceeded.
+	calls := 0
+	out, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "standard",
+		ModelID:     "gpt-6.2-sol",
+		Budget: &BudgetRequest{
+			MaxCostUSD:               &maxCost,
+			InputPricePerMillionUSD:  &inPrice,
+			OutputPricePerMillionUSD: &outPrice,
+		},
+	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		calls++
+		return &protocol.ChatResult{
+			Text: `{"title":"Costly","intent":{"type":"brand-intro","objective":"Test"},"canvas":{"duration":8},"artDirection":{"concept":"Clean","palette":["#111","#fff"]},"scenes":[{"id":"s01","start":0,"end":8,"visual":"Logo","engine":"gsap-svg"}]}`,
+			Usage: &protocol.Usage{
+				PromptTokens:     1000,
+				CompletionTokens: 1000, // 0.005 + 0.015 = $0.020 > $0.005
+				TotalTokens:      2000,
+			},
+		}, nil
+	})
+	if !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("expected ErrBudgetExceeded when known cost exceeds MaxCostUSD, got %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("expected implementing call to be blocked after planning exceeded cost cap, got %d calls", calls)
+	}
+	if out == nil || out.RunReport == nil || out.RunReport.CostEnforcementStatus != "enforced" || out.RunReport.EstimatedCostUSD == nil || !out.RunReport.BudgetExhausted {
+		t.Fatalf("expected preserved RunReport with enforced cost cap and estimatedCostUsd, got %+v", out)
+	}
+
+	// 2. Without pricing, cost hard-cap cannot be enforced and MUST be explicitly flagged.
+	planUnknown := (BudgetPlanner{}).Resolve(BudgetRequest{
+		Mode:       "standard",
+		Complexity: "medium",
+		MaxCostUSD: &maxCost,
+	}, ResolveModelCapabilities("gpt-6.2-sol", "openai.responses", nil))
+	if planUnknown.CostEnforcementStatus != "unenforced_unknown_pricing" {
+		t.Fatalf("expected unenforced_unknown_pricing, got %q", planUnknown.CostEnforcementStatus)
+	}
+	if len(planUnknown.ConstraintNotes) == 0 {
+		t.Fatalf("expected explicit constraint note when MaxCostUSD cannot be enforced locally")
+	}
+}
+
+func TestQ1_MaxWallTimeCancelsInFlightCallViaContext(t *testing.T) {
+	orch := NewOrchestrator(nil)
+	start := time.Now()
+	out, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "fast",
+		ModelID:     "gpt-6.2-sol",
+		Budget: &BudgetRequest{
+			MaxWallTimeSeconds: 1,
+		},
+	}, func(callCtx context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		select {
+		case <-callCtx.Done():
+			return nil, callCtx.Err()
+		case <-time.After(5 * time.Second):
+			return &protocol.ChatResult{Text: "<!doctype html><html></html>"}, nil
+		}
+	})
+	elapsed := time.Since(start)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded from MaxWallTimeSeconds, got %v", err)
+	}
+	if elapsed >= 3*time.Second {
+		t.Fatalf("expected in-flight call to cancel near 1s wall-time cap, took %v", elapsed)
+	}
+	if out == nil || out.RunReport == nil || len(out.RunReport.StageReports) != 1 || out.RunReport.StageReports[0].Status != "failed" {
+		t.Fatalf("expected failed RunReport preserved on wall-time cancellation, got %+v", out)
+	}
+}
+
+func TestQ1_MaxTotalTokensBestEffortAndUnknownUsageAccounting(t *testing.T) {
+	orch := NewOrchestrator(nil)
+	// Case A: Planning consumes 3500 total tokens against cap 4000 (remaining 500 < minViableStageTokens 1024) -> implementing blocked.
+	calls := 0
+	out, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "standard",
+		ModelID:     "gpt-6.2-sol",
+		Budget: &BudgetRequest{
+			MaxTotalTokens: 4000,
+		},
+	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		calls++
+		return &protocol.ChatResult{
+			Text:  `{"title":"Tight","intent":{"type":"brand-intro","objective":"Test"},"canvas":{"duration":8},"artDirection":{"concept":"Clean","palette":["#111","#fff"]},"scenes":[{"id":"s01","start":0,"end":8,"visual":"Logo","engine":"gsap-svg"}]}`,
+			Usage: &protocol.Usage{PromptTokens: 2000, CompletionTokens: 1500, TotalTokens: 3500},
+		}, nil
+	})
+	if !errors.Is(err, ErrBudgetExceeded) || calls != 1 {
+		t.Fatalf("expected implementing blocked by MaxTotalTokens after planning used 3500/4000, calls=%d err=%v", calls, err)
+	}
+	if out == nil || out.RunReport == nil || out.RunReport.TokenCapEnforcementStatus != "best_effort_enforced" {
+		t.Fatalf("expected best_effort_enforced in RunReport, got %+v", out)
+	}
+
+	// Case B: Upstream omits usage -> must flag best_effort_partial_unknown_usage rather than forging 0 tokens.
+	outUnknown, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "fast",
+		ModelID:     "gpt-6.2-sol",
+		Budget: &BudgetRequest{
+			MaxTotalTokens: 8000,
+		},
+	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		return &protocol.ChatResult{
+			Text:         "<!doctype html><html><head><title>OK</title></head><body><div>OK</div><script>const tl = gsap.timeline({paused:true}); window.CanvloomMotion.registerTimeline(tl, 8);</script></body></html>",
+			FinishReason: "stop",
+			Usage:        nil,
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if outUnknown.RunReport == nil || outUnknown.RunReport.TokenCapEnforcementStatus != "best_effort_partial_unknown_usage" || outUnknown.RunReport.TotalTokens != nil {
+		t.Fatalf("expected best_effort_partial_unknown_usage with nil TotalTokens, got %+v", outUnknown.RunReport)
+	}
+}
+
+func TestQ1_FailurePathsPreserveRunReportAndTechnicalHardGate(t *testing.T) {
+	orch := NewOrchestrator(nil)
+
+	// 1. Planning upstream error still returns RunReport with planning_failed.
+	outPlanErr, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "standard",
+		ModelID:     "gpt-6.2-sol",
+		Budget:      &BudgetRequest{MaxCalls: 1},
+	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		return nil, errors.New("simulated upstream 503")
+	})
+	if err == nil || outPlanErr == nil || outPlanErr.RunReport == nil || outPlanErr.RunReport.PlanningStatus != "planning_failed" {
+		t.Fatalf("expected RunReport preserved on planning failure, got out=%+v err=%v", outPlanErr, err)
+	}
+
+	// 2. Non-truncated HTML that fails blocking technical checks (missing registerTimeline) must set TechnicalPassed=false.
+	outTechFail, err := orch.Generate(context.Background(), GenerateInput{
+		Prompt:      "Brand motion",
+		DurationSec: 8,
+		Mode:        "fast",
+		ModelID:     "gpt-6.2-sol",
+	}, func(_ context.Context, _ protocol.ChatRequest) (*protocol.ChatResult, error) {
+		return &protocol.ChatResult{
+			Text:         "<!doctype html><html><body><div>No GSAP timeline here</div></body></html>",
+			FinishReason: "stop",
+			Usage:        &protocol.Usage{PromptTokens: 100, CompletionTokens: 50, TotalTokens: 150},
+		}, nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error in fast mode non-truncated technical failure: %v", err)
+	}
+	if outTechFail.RunReport == nil || outTechFail.RunReport.TechnicalPassed || len(outTechFail.RunReport.DegradedReasons) == 0 {
+		t.Fatalf("expected TechnicalPassed=false and DegradedReasons recorded, got %+v", outTechFail.RunReport)
 	}
 }
