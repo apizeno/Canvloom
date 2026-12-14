@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -20,14 +22,18 @@ type TextInvoker func(ctx context.Context, req protocol.ChatRequest) (*protocol.
 
 // GenerateInput captures a user's motion creation request.
 type GenerateInput struct {
-	Prompt      string
-	StylePreset string
-	AspectRatio string
-	DurationSec int
-	LogoURL     string
-	Language    string
-	Mode        string // fast | standard | pro
-	ModelID     string
+	Prompt               string
+	StylePreset          string
+	AspectRatio          string
+	DurationSec          int
+	LogoURL              string
+	Language             string
+	Mode                 string // fast | standard | pro
+	ModelID              string
+	ProtocolType         string
+	Budget               *BudgetRequest
+	Capabilities         *ModelCapabilities
+	DisableDynamicBudget bool
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -38,29 +44,90 @@ type StageTrace struct {
 	Status     string   `json:"status"`
 }
 
-// GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
-type GenerateOutput struct {
-	HTML           string           `json:"html"`
-	Spec           *spec.MotionSpec `json:"spec,omitempty"`
-	SkillRefs      []string         `json:"skillRefs"`
-	StyleProfileID string           `json:"styleProfileId,omitempty"`
-	KnowledgeRefs  []string         `json:"knowledgeRefs,omitempty"`
-	CaseRefs       []string         `json:"caseRefs,omitempty"`
-	PrimitiveRefs  []string         `json:"primitiveRefs,omitempty"`
-	Stages         []StageTrace     `json:"stages"`
-	Mode           string           `json:"mode"`
-	DurationSec    int              `json:"durationSec"`
-	AspectRatio    string           `json:"aspectRatio"`
-	PromptTokens   int              `json:"-"`
-	CompTokens     int              `json:"-"`
-	TotalTokens    int              `json:"-"`
-	FinishReason   string           `json:"finishReason,omitempty"`
+// StageExecutionReport records per-attempt budget, usage, truncation, and outcome (Q1-11).
+type StageExecutionReport struct {
+	Stage               string `json:"stage"`
+	Attempt             int    `json:"attempt"`
+	Status              string `json:"status"`
+	PlannedOutputTokens int    `json:"plannedOutputTokens"`
+	InputTokens         *int   `json:"inputTokens,omitempty"`
+	OutputTokens        *int   `json:"outputTokens,omitempty"`
+	TotalTokens         *int   `json:"totalTokens,omitempty"`
+	ReasoningTokens     *int   `json:"reasoningTokens,omitempty"`
+	DurationMs          int64  `json:"durationMs"`
+	FinishReason        string `json:"finishReason,omitempty"`
+	Truncated           bool   `json:"truncated"`
+	Note                string `json:"note,omitempty"`
 }
 
-// Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, M4 resource retrieval, and deterministic compilation.
+// Run status constants distinguish clean success, degraded deliverables, and hard failures.
+const (
+	RunStatusSucceeded = "succeeded"
+	RunStatusDegraded  = "degraded"
+	RunStatusFailed    = "failed"
+)
+
+// RunReport provides a sanitized, structured summary of Q1 task analysis, resolved
+// capabilities, dynamic budget allocation, per-stage execution, and degradation state (Q1-11).
+type RunReport struct {
+	SchemaVersion             string                 `json:"schemaVersion"`
+	Status                    string                 `json:"status"` // succeeded | degraded | failed
+	DynamicBudgetEnabled      bool                   `json:"dynamicBudgetEnabled"`
+	TaskAnalysis              TaskAnalysis           `json:"taskAnalysis"`
+	Capabilities              ModelCapabilities      `json:"capabilities"`
+	BudgetPlan                BudgetPlan             `json:"budgetPlan"`
+	PlanningStatus            string                 `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
+	StageReports              []StageExecutionReport `json:"stageReports"`
+	TotalCalls                int                    `json:"totalCalls"`
+	UnknownUsageCalls         int                    `json:"unknownUsageCalls"`
+	TotalInputTokens          *int                   `json:"totalInputTokens,omitempty"`
+	TotalOutputTokens         *int                   `json:"totalOutputTokens,omitempty"`
+	TotalTokens               *int                   `json:"totalTokens,omitempty"`
+	TotalReasoningTokens      *int                   `json:"totalReasoningTokens,omitempty"`
+	EstimatedCostUSD          *float64               `json:"estimatedCostUsd,omitempty"`
+	CostEnforcementStatus     string                 `json:"costEnforcementStatus"`
+	CostLimitExceeded         bool                   `json:"costLimitExceeded"`
+	CostOvershootUSD          *float64               `json:"costOvershootUsd,omitempty"`
+	TokenCapEnforcementStatus string                 `json:"tokenCapEnforcementStatus"`
+	ProviderReturnedModel     string                 `json:"providerReturnedModel,omitempty"`
+	Truncated                 bool                   `json:"truncated"`
+	TechnicalPassed           bool                   `json:"technicalPassed"`
+	BudgetExhausted           bool                   `json:"budgetExhausted"`
+	DegradedReasons           []string               `json:"degradedReasons,omitempty"`
+}
+
+// GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
+type GenerateOutput struct {
+	Status                string           `json:"status"` // succeeded | degraded | failed
+	HTML                  string           `json:"html"`
+	Spec                  *spec.MotionSpec `json:"spec,omitempty"`
+	SkillRefs             []string         `json:"skillRefs"`
+	StyleProfileID        string           `json:"styleProfileId,omitempty"`
+	KnowledgeRefs         []string         `json:"knowledgeRefs,omitempty"`
+	CaseRefs              []string         `json:"caseRefs,omitempty"`
+	PrimitiveRefs         []string         `json:"primitiveRefs,omitempty"`
+	Stages                []StageTrace     `json:"stages"`
+	Mode                  string           `json:"mode"`
+	DurationSec           int              `json:"durationSec"`
+	AspectRatio           string           `json:"aspectRatio"`
+	PlanningStatus        string           `json:"planningStatus,omitempty"`
+	TaskAnalysis          *TaskAnalysis    `json:"taskAnalysis,omitempty"`
+	BudgetPlan            *BudgetPlan      `json:"budgetPlan,omitempty"`
+	RunReport             *RunReport       `json:"runReport,omitempty"`
+	ProviderReturnedModel string           `json:"providerReturnedModel,omitempty"`
+	PromptTokens          int              `json:"-"`
+	CompTokens            int              `json:"-"`
+	TotalTokens           int              `json:"-"`
+	ReasoningTokens       int              `json:"-"`
+	FinishReason          string           `json:"finishReason,omitempty"`
+}
+
+// Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, M4 resource retrieval,
+// Q1 dynamic budget planning, and deterministic compilation.
 type Orchestrator struct {
 	skills    *skills.Registry
 	resources *resources.Registry
+	planner   BudgetPlanner
 }
 
 func NewOrchestrator(skillReg *skills.Registry) *Orchestrator {
@@ -70,6 +137,7 @@ func NewOrchestrator(skillReg *skills.Registry) *Orchestrator {
 	return &Orchestrator{
 		skills:    skillReg,
 		resources: resources.DefaultRegistry(),
+		planner:   BudgetPlanner{},
 	}
 }
 
@@ -81,7 +149,8 @@ func (o *Orchestrator) Resources() *resources.Registry {
 	return o.resources
 }
 
-// Generate runs the requested execution tier (`fast` = 1 pass, `standard`/`pro` = Planning MotionSpec -> Implementing HTML).
+// Generate runs the requested execution tier (`fast` = 1 pass, `standard`/`pro` = Planning MotionSpec -> Implementing HTML)
+// with Q1 task complexity analysis, dynamic BudgetPlanner, planning validation retries, and truncation detection.
 func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke TextInvoker) (*GenerateOutput, error) {
 	mode := normalizeMode(in.Mode)
 	lang := "zh"
@@ -100,6 +169,54 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		dur = 360
 	}
 
+	// Q1-01: Lightweight deterministic task complexity analysis (zero extra LLM calls).
+	analysis := AnalyzeTask(GenerateInput{
+		Prompt:      in.Prompt,
+		StylePreset: in.StylePreset,
+		AspectRatio: ratio,
+		DurationSec: dur,
+		LogoURL:     in.LogoURL,
+		Language:    lang,
+		Mode:        mode,
+		ModelID:     in.ModelID,
+	})
+
+	// Q1-02: Resolve model/provider capabilities conservatively with optional explicit override.
+	caps := ResolveModelCapabilities(in.ModelID, in.ProtocolType, in.Capabilities)
+
+	// Q1-04 / Q1-05 / Q1-07: Resolve dynamic BudgetPlan intersected with provider capabilities & job caps.
+	legacyMode := in.DisableDynamicBudget || isLegacyBudgetEnvEnabled()
+	budgetReq := BudgetRequest{
+		Mode:                 mode,
+		Complexity:           analysis.Complexity,
+		DurationSeconds:      dur,
+		SceneCount:           analysis.EstimatedScenes,
+		DisableDynamicBudget: legacyMode,
+	}
+	if in.Budget != nil {
+		budgetReq.MaxTotalTokens = in.Budget.MaxTotalTokens
+		budgetReq.MaxCalls = in.Budget.MaxCalls
+		budgetReq.MaxWallTimeSeconds = in.Budget.MaxWallTimeSeconds
+		budgetReq.MaxCostUSD = in.Budget.MaxCostUSD
+		budgetReq.InputPricePerMillionUSD = in.Budget.InputPricePerMillionUSD
+		budgetReq.OutputPricePerMillionUSD = in.Budget.OutputPricePerMillionUSD
+		budgetReq.AllowedModalities = in.Budget.AllowedModalities
+		if in.Budget.DisableDynamicBudget {
+			budgetReq.DisableDynamicBudget = true
+		}
+	}
+	plan := o.planner.Resolve(budgetReq, caps)
+	tracker := NewBudgetTracker(plan)
+
+	// Q1-05: Wire job-level MaxWallTimeSeconds directly into the invocation Context deadline
+	// so even an in-flight streaming LLM call is canceled promptly on wall-time expiration.
+	jobCtx := ctx
+	var cancelJob context.CancelFunc
+	if plan.MaxWallTimeSeconds > 0 {
+		jobCtx, cancelJob = context.WithTimeout(ctx, time.Duration(plan.MaxWallTimeSeconds)*time.Second)
+		defer cancelJob()
+	}
+
 	resSel := o.resources.SelectForTask(in.Prompt, in.StylePreset, ratio)
 
 	out := &GenerateOutput{
@@ -111,59 +228,191 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		KnowledgeRefs:  resSel.KnowledgeIDs(),
 		CaseRefs:       resSel.CaseIDs(),
 		PrimitiveRefs:  resSel.PrimitiveIDs(),
-		Stages:         make([]StageTrace, 0, 2),
+		Stages:         make([]StageTrace, 0, 4),
+		TaskAnalysis:   &analysis,
+		BudgetPlan:     &plan,
+	}
+
+	report := &RunReport{
+		SchemaVersion:         "1.0",
+		DynamicBudgetEnabled:  plan.DynamicEnabled,
+		TaskAnalysis:          analysis,
+		Capabilities:          caps,
+		BudgetPlan:            plan,
+		CostEnforcementStatus: plan.CostEnforcementStatus,
+		StageReports:          make([]StageExecutionReport, 0, 4),
+		DegradedReasons:       make([]string, 0),
+	}
+	if plan.CapabilityConstrained || len(plan.ConstraintNotes) > 0 {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, plan.ConstraintNotes...)
 	}
 
 	var motionSpec *spec.MotionSpec
 
-	// Stage 1: Planning (standard & pro tiers produce a validated MotionSpec storyboard first)
-	if mode != "fast" {
-		planStart := time.Now()
+	// Stage 1: Planning (standard & pro tiers produce a validated MotionSpec storyboard with bounded retries)
+	if mode == "fast" {
+		report.PlanningStatus = "skipped_fast"
+		out.PlanningStatus = "skipped_fast"
+	} else {
 		planSkills := o.skills.SelectForStage("planning")
 		planSkillCtx, planIDs := skills.RenderContext(planSkills)
 		out.SkillRefs = appendUnique(out.SkillRefs, planIDs...)
 
-		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, resSel.RenderPlanningContext())
-		planUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
+		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, resSel.RenderPlanningContext(), analysis)
+		basePlanUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
 
-		planRes, err := invoke(ctx, protocol.ChatRequest{
-			Model:     in.ModelID,
-			MaxTokens: intPtr(2048),
-			Messages: []protocol.ChatMessage{
-				{Role: "system", Content: planSys},
-				{Role: "user", Content: planUser},
-			},
-		})
-		if err != nil {
-			out.Stages = append(out.Stages, StageTrace{
-				Stage: "planning", DurationMs: time.Since(planStart).Milliseconds(),
-				SkillRefs: planIDs, Status: "failed",
-			})
-			return nil, fmt.Errorf("motion planning stage failed: %w", err)
+		maxPlanAttempts := plan.Planning.MaxAttempts
+		if maxPlanAttempts < 1 {
+			maxPlanAttempts = 1
 		}
-		accumulateUsage(out, planRes.Usage)
+		var lastPlanErr string
+		var lastPlanRaw string
 
-		parsed, parseErr := spec.ParseSpecJSON(planRes.Text, dur, ratio)
-		if parseErr != nil {
-			// Graceful fallback: record planning warning and continue directly to implementation
-			out.Stages = append(out.Stages, StageTrace{
-				Stage: "planning", DurationMs: time.Since(planStart).Milliseconds(),
-				SkillRefs: planIDs, Status: "fallback",
+		for attempt := 1; attempt <= maxPlanAttempts; attempt++ {
+			if jobCtx.Err() != nil {
+				report.PlanningStatus = "planning_failed"
+				out.PlanningStatus = "planning_failed"
+				report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("planning canceled: %v", jobCtx.Err()))
+				finalizeRunReport(report, tracker, false, false, true)
+				out.Status = report.Status
+				out.RunReport = report
+				return out, fmt.Errorf("motion planning canceled: %w", jobCtx.Err())
+			}
+
+			resv, budErr := tracker.Reserve("planning", plan.Planning.MaxOutputTokens)
+			if budErr != nil {
+				report.DegradedReasons = appendUnique(report.DegradedReasons, budErr.Error())
+				if attempt == 1 {
+					report.PlanningStatus = "planning_failed"
+					out.PlanningStatus = "planning_failed"
+					finalizeRunReport(report, tracker, false, false, true)
+					out.Status = report.Status
+					out.RunReport = report
+					return out, fmt.Errorf("motion planning stage blocked by budget: %w", budErr)
+				}
+				break
+			}
+
+			planUser := basePlanUser
+			if attempt > 1 && lastPlanErr != "" {
+				planUser = fmt.Sprintf(
+					"%s\n\nPLANNING RETRY (attempt %d/%d):\nYour previous MotionSpec JSON failed validation or was truncated (%s).\nReturn ONLY a complete, valid MotionSpec v1.0 JSON object that fixes every issue above. Ensure every scene has a unique id, valid [start, end] covering the full %ds duration, non-empty visual description, supported engine (gsap-svg|gsap-html|gsap-canvas), and valid primitive names.",
+					basePlanUser, attempt, maxPlanAttempts, lastPlanErr, dur,
+				)
+				if lastPlanRaw != "" && len(lastPlanRaw) <= 600 {
+					planUser += fmt.Sprintf("\nPrevious snippet:\n%s", lastPlanRaw)
+				}
+			}
+
+			planStart := time.Now()
+			planRes, err := invoke(jobCtx, protocol.ChatRequest{
+				Model:     in.ModelID,
+				MaxTokens: intPtr(resv.GrantedOutputTokens),
+				Messages: []protocol.ChatMessage{
+					{Role: "system", Content: planSys},
+					{Role: "user", Content: planUser},
+				},
 			})
-		} else {
+			elapsed := time.Since(planStart).Milliseconds()
+
+			if err != nil {
+				tracker.Reconcile(resv, nil, nil)
+				out.Stages = append(out.Stages, StageTrace{
+					Stage: "planning", DurationMs: elapsed,
+					SkillRefs: planIDs, Status: "failed",
+				})
+				report.StageReports = append(report.StageReports, StageExecutionReport{
+					Stage: "planning", Attempt: attempt, Status: "failed",
+					PlannedOutputTokens: resv.GrantedOutputTokens,
+					DurationMs:          elapsed, Note: "upstream call error",
+				})
+				if attempt == maxPlanAttempts || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+					report.PlanningStatus = "planning_failed"
+					out.PlanningStatus = "planning_failed"
+					report.DegradedReasons = appendUnique(report.DegradedReasons, "planning stage failed")
+					finalizeRunReport(report, tracker, false, false, true)
+					out.Status = report.Status
+					out.RunReport = report
+					return out, fmt.Errorf("motion planning stage failed: %w", err)
+				}
+				lastPlanErr = err.Error()
+				continue
+			}
+
+			tracker.Reconcile(resv, planRes.Usage, nil)
+			accumulateUsage(out, planRes.Usage)
+			recordReturnedModel(out, report, planRes.Model)
+
+			truncated := protocol.IsTruncatedFinishReason(planRes.FinishReason)
+			stageRep := makeStageReport("planning", attempt, resv.GrantedOutputTokens, planRes.Usage, elapsed, planRes.FinishReason, truncated)
+
+			if truncated {
+				lastPlanErr = fmt.Sprintf("output truncated (finish_reason=%s)", planRes.FinishReason)
+				lastPlanRaw = truncateSnippet(planRes.Text, 400)
+				stageRep.Status = "truncated"
+				stageRep.Note = lastPlanErr
+				report.StageReports = append(report.StageReports, stageRep)
+				out.Stages = append(out.Stages, StageTrace{
+					Stage: "planning", DurationMs: elapsed,
+					SkillRefs: planIDs, Status: "retry",
+				})
+				continue
+			}
+
+			parsed, parseErr := spec.ParseSpecJSON(planRes.Text, dur, ratio)
+			if parseErr != nil {
+				lastPlanErr = parseErr.Error()
+				lastPlanRaw = truncateSnippet(planRes.Text, 400)
+				stageRep.Status = "invalid_spec"
+				stageRep.Note = lastPlanErr
+				report.StageReports = append(report.StageReports, stageRep)
+				out.Stages = append(out.Stages, StageTrace{
+					Stage: "planning", DurationMs: elapsed,
+					SkillRefs: planIDs, Status: "retry",
+				})
+				continue
+			}
+
 			parsed.SkillRefs = planIDs
 			parsed.PrimitiveRefs = appendUnique(parsed.PrimitiveRefs, resSel.PrimitiveIDs()...)
 			motionSpec = parsed
 			out.Spec = parsed
+
+			if attempt == 1 {
+				report.PlanningStatus = "planning_succeeded"
+				stageRep.Status = "planning_succeeded"
+			} else {
+				report.PlanningStatus = "planning_repaired"
+				stageRep.Status = "planning_repaired"
+				stageRep.Note = fmt.Sprintf("repaired on attempt %d after: %s", attempt, lastPlanErr)
+			}
+			out.PlanningStatus = report.PlanningStatus
+			report.StageReports = append(report.StageReports, stageRep)
 			out.Stages = append(out.Stages, StageTrace{
-				Stage: "planning", DurationMs: time.Since(planStart).Milliseconds(),
+				Stage: "planning", DurationMs: elapsed,
 				SkillRefs: planIDs, Status: "succeeded",
+			})
+			break
+		}
+
+		if motionSpec == nil {
+			// Q1-10: Standard/Pro planning exhaustion is explicitly marked planning_degraded,
+			// never silently reported as a normal planning success.
+			report.PlanningStatus = "planning_degraded"
+			out.PlanningStatus = "planning_degraded"
+			reason := "planning exhausted retries without a valid MotionSpec"
+			if lastPlanErr != "" {
+				reason = fmt.Sprintf("planning degraded after %d attempt(s): %s", maxPlanAttempts, lastPlanErr)
+			}
+			report.DegradedReasons = append(report.DegradedReasons, reason)
+			out.Stages = append(out.Stages, StageTrace{
+				Stage: "planning", DurationMs: 0,
+				SkillRefs: planIDs, Status: "fallback",
 			})
 		}
 	}
 
 	// Stage 2: Implementing (compile MotionSpec + skills + CanvloomPrimitives into deterministic GSAP 3 HTML)
-	implStart := time.Now()
 	implSkills := o.skills.SelectForStage("implementing")
 	if mode == "fast" {
 		implSkills = o.skills.List()
@@ -171,86 +420,206 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	implSkillCtx, implIDs := skills.RenderContext(implSkills)
 	out.SkillRefs = appendUnique(out.SkillRefs, implIDs...)
 
-	implSys := buildImplementingSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, resSel.RenderImplementationContext())
+	implSys := buildImplementingSystemPrompt(mode, lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, resSel.RenderImplementationContext(), analysis, !plan.DynamicEnabled)
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
 
-	implRes, err := invoke(ctx, protocol.ChatRequest{
+	if jobCtx.Err() != nil {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("implementing canceled: %v", jobCtx.Err()))
+		finalizeRunReport(report, tracker, false, false, true)
+		out.Status = report.Status
+		out.RunReport = report
+		return out, fmt.Errorf("motion implementation canceled: %w", jobCtx.Err())
+	}
+
+	implResv, budErr := tracker.Reserve("implementing", plan.Implementing.MaxOutputTokens)
+	if budErr != nil {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, budErr.Error())
+		finalizeRunReport(report, tracker, false, false, true)
+		out.Status = report.Status
+		out.RunReport = report
+		return out, fmt.Errorf("motion implementation stage blocked by budget: %w", budErr)
+	}
+
+	implStart := time.Now()
+	implRes, err := invoke(jobCtx, protocol.ChatRequest{
 		Model:     in.ModelID,
-		MaxTokens: intPtr(8192),
+		MaxTokens: intPtr(implResv.GrantedOutputTokens),
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: implSys},
 			{Role: "user", Content: implUser},
 		},
 	})
+	implElapsed := time.Since(implStart).Milliseconds()
 	if err != nil {
+		tracker.Reconcile(implResv, nil, nil)
 		out.Stages = append(out.Stages, StageTrace{
-			Stage: "implementing", DurationMs: time.Since(implStart).Milliseconds(),
+			Stage: "implementing", DurationMs: implElapsed,
 			SkillRefs: implIDs, Status: "failed",
 		})
-		return nil, fmt.Errorf("motion implementation stage failed: %w", err)
+		report.StageReports = append(report.StageReports, StageExecutionReport{
+			Stage: "implementing", Attempt: 1, Status: "failed",
+			PlannedOutputTokens: implResv.GrantedOutputTokens,
+			DurationMs:          implElapsed, Note: "upstream call error",
+		})
+		report.DegradedReasons = appendUnique(report.DegradedReasons, "implementing stage failed")
+		finalizeRunReport(report, tracker, false, false, true)
+		out.Status = report.Status
+		out.RunReport = report
+		return out, fmt.Errorf("motion implementation stage failed: %w", err)
 	}
+	tracker.Reconcile(implResv, implRes.Usage, nil)
 	accumulateUsage(out, implRes.Usage)
+	recordReturnedModel(out, report, implRes.Model)
 	out.FinishReason = implRes.FinishReason
+
+	implTruncated := protocol.IsTruncatedFinishReason(implRes.FinishReason)
+	implStageRep := makeStageReport("implementing", 1, implResv.GrantedOutputTokens, implRes.Usage, implElapsed, implRes.FinishReason, implTruncated)
 
 	html := motionruntime.SanitizeAndWrapHTML(implRes.Text)
 	if html == "" {
-		return nil, fmt.Errorf("model returned empty motion HTML")
+		implStageRep.Status = "failed"
+		implStageRep.Note = "empty HTML response"
+		report.StageReports = append(report.StageReports, implStageRep)
+		report.DegradedReasons = appendUnique(report.DegradedReasons, "model returned empty motion HTML")
+		finalizeRunReport(report, tracker, implTruncated, false, true)
+		out.Status = report.Status
+		out.RunReport = report
+		return out, fmt.Errorf("model returned empty motion HTML")
 	}
 	out.HTML = html
-	out.Stages = append(out.Stages, StageTrace{
-		Stage: "implementing", DurationMs: time.Since(implStart).Milliseconds(),
-		SkillRefs: implIDs, Status: "succeeded",
-	})
 
-	// Stage 2.5: Automatic Technical Hard-Gate Recovery (if truncated or missing GSAP timeline)
 	tech := critic.RunTechnicalCheck(out.HTML, motionSpec)
-	if mode != "fast" && (!tech.Passed || strings.EqualFold(out.FinishReason, "length")) {
+	if implTruncated {
+		implStageRep.Status = "truncated"
+		implStageRep.Note = fmt.Sprintf("output truncated (finish_reason=%s)", implRes.FinishReason)
+		out.Stages = append(out.Stages, StageTrace{
+			Stage: "implementing", DurationMs: implElapsed,
+			SkillRefs: implIDs, Status: "truncated",
+		})
+	} else {
+		implStageRep.Status = "succeeded"
+		out.Stages = append(out.Stages, StageTrace{
+			Stage: "implementing", DurationMs: implElapsed,
+			SkillRefs: implIDs, Status: "succeeded",
+		})
+	}
+	report.StageReports = append(report.StageReports, implStageRep)
+
+	// Stage 2.5: Bounded Automatic Technical Recovery (when truncated or failing deterministic hard-gates)
+	finalTruncated := implTruncated
+	finalTech := tech
+	maxRepairAttempts := plan.Repair.MaxAttempts
+
+	for repairAttempt := 1; mode != "fast" && repairAttempt <= maxRepairAttempts && (!finalTech.Passed || finalTruncated); repairAttempt++ {
+		if jobCtx.Err() != nil {
+			report.DegradedReasons = appendUnique(report.DegradedReasons, "repair canceled by context")
+			break
+		}
+		repResv, repBudErr := tracker.Reserve("tech-repair", plan.Repair.MaxOutputTokens)
+		if repBudErr != nil {
+			report.DegradedReasons = appendUnique(report.DegradedReasons, repBudErr.Error())
+			break
+		}
+
 		repairStart := time.Now()
 		var reasons []string
-		if strings.EqualFold(out.FinishReason, "length") {
-			reasons = append(reasons, "previous output was truncated (finish_reason=length) before closing </html> and <script>")
+		if finalTruncated {
+			reasons = append(reasons, fmt.Sprintf("previous output was truncated (finish_reason=%s) before closing </html> and <script>", out.FinishReason))
 		}
-		for _, iss := range tech.BlockingIssues {
+		for _, iss := range finalTech.BlockingIssues {
 			reasons = append(reasons, iss.Evidence)
 		}
-		repairPrompt := fmt.Sprintf(
-			"%s\n\nCRITICAL TECHNICAL RECOVERY:\nYour previous HTML failed deterministic verification (%s).\nRegenerate a MORE COMPACT, 100%% COMPLETE single HTML5 document (target 3,500-6,500 characters total so it NEVER truncates). Simplify verbose SVG paths while keeping crisp visual craft, and MUST include the full <script> with gsap.timeline + window.CanvloomMotion.registerTimeline(tl, %d) and closing </body></html>.",
-			implUser, strings.Join(reasons, "; "), dur,
-		)
-		repRes, repErr := invoke(ctx, protocol.ChatRequest{
+		repairPrompt := buildTechnicalRecoveryPrompt(implUser, strings.Join(reasons, "; "), dur, !plan.DynamicEnabled)
+
+		repRes, repErr := invoke(jobCtx, protocol.ChatRequest{
 			Model:     in.ModelID,
-			MaxTokens: intPtr(8192),
+			MaxTokens: intPtr(repResv.GrantedOutputTokens),
 			Messages: []protocol.ChatMessage{
 				{Role: "system", Content: implSys},
 				{Role: "user", Content: repairPrompt},
 			},
 		})
-		if repErr == nil && repRes != nil {
-			accumulateUsage(out, repRes.Usage)
-			repHTML := motionruntime.SanitizeAndWrapHTML(repRes.Text)
-			repTech := critic.RunTechnicalCheck(repHTML, motionSpec)
-			if repHTML != "" && (repTech.Passed || repTech.Score > tech.Score) {
-				out.HTML = repHTML
-				out.FinishReason = repRes.FinishReason
-				out.Stages = append(out.Stages, StageTrace{
-					Stage: "tech-repair", DurationMs: time.Since(repairStart).Milliseconds(),
-					SkillRefs: implIDs, Status: "succeeded",
-				})
-			} else {
-				out.Stages = append(out.Stages, StageTrace{
-					Stage: "tech-repair", DurationMs: time.Since(repairStart).Milliseconds(),
-					SkillRefs: implIDs, Status: "failed",
-				})
-			}
-		} else {
+		repElapsed := time.Since(repairStart).Milliseconds()
+
+		if repErr != nil || repRes == nil {
+			tracker.Reconcile(repResv, nil, nil)
 			out.Stages = append(out.Stages, StageTrace{
-				Stage: "tech-repair", DurationMs: time.Since(repairStart).Milliseconds(),
+				Stage: "tech-repair", DurationMs: repElapsed,
+				SkillRefs: implIDs, Status: "failed",
+			})
+			report.StageReports = append(report.StageReports, StageExecutionReport{
+				Stage: "tech-repair", Attempt: repairAttempt, Status: "failed",
+				PlannedOutputTokens: repResv.GrantedOutputTokens,
+				DurationMs:          repElapsed, Note: "upstream repair error",
+			})
+			break
+		}
+
+		tracker.Reconcile(repResv, repRes.Usage, nil)
+		accumulateUsage(out, repRes.Usage)
+		recordReturnedModel(out, report, repRes.Model)
+
+		repTruncated := protocol.IsTruncatedFinishReason(repRes.FinishReason)
+		repHTML := motionruntime.SanitizeAndWrapHTML(repRes.Text)
+		repTech := critic.RunTechnicalCheck(repHTML, motionSpec)
+		repStageRep := makeStageReport("tech-repair", repairAttempt, repResv.GrantedOutputTokens, repRes.Usage, repElapsed, repRes.FinishReason, repTruncated)
+
+		improved := repHTML != "" && !repTruncated && (repTech.Passed || repTech.Score > finalTech.Score || finalTruncated)
+		if improved {
+			out.HTML = repHTML
+			out.FinishReason = repRes.FinishReason
+			finalTruncated = repTruncated
+			finalTech = repTech
+			repStageRep.Status = "succeeded"
+			out.Stages = append(out.Stages, StageTrace{
+				Stage: "tech-repair", DurationMs: repElapsed,
+				SkillRefs: implIDs, Status: "succeeded",
+			})
+		} else {
+			if repTruncated {
+				repStageRep.Status = "truncated"
+				repStageRep.Note = fmt.Sprintf("repair output truncated (finish_reason=%s)", repRes.FinishReason)
+			} else {
+				repStageRep.Status = "failed"
+				repStageRep.Note = "repair did not resolve blocking technical issues"
+			}
+			out.Stages = append(out.Stages, StageTrace{
+				Stage: "tech-repair", DurationMs: repElapsed,
 				SkillRefs: implIDs, Status: "failed",
 			})
 		}
+		report.StageReports = append(report.StageReports, repStageRep)
+	}
+
+	if finalTruncated {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("final HTML output remained truncated (finish_reason=%s)", out.FinishReason))
+	}
+	if !finalTech.Passed {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("final HTML failed technical check (score=%.0f)", finalTech.Score))
+	}
+
+	hardFailed := finalTruncated || !finalTech.Passed
+	finalizeRunReport(report, tracker, finalTruncated, finalTech.Passed, hardFailed)
+	out.Status = report.Status
+	out.RunReport = report
+
+	// Q1-03: Never report truncated/incomplete HTML or technical hard-gate failures as normal success.
+	if finalTruncated && !finalTech.Passed {
+		return out, fmt.Errorf("motion HTML truncated (finish_reason=%s) and failed technical verification", out.FinishReason)
+	}
+	if finalTruncated {
+		return out, fmt.Errorf("motion HTML output was truncated/incomplete (finish_reason=%s)", out.FinishReason)
+	}
+	if !finalTech.Passed {
+		return out, fmt.Errorf("motion HTML failed technical hard-gate verification (score=%.0f)", finalTech.Score)
 	}
 
 	return out, nil
+}
+
+func isLegacyBudgetEnvEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("CANVLOOM_MOTION_LEGACY_BUDGET")))
+	return v == "1" || v == "true" || v == "yes"
 }
 
 func intPtr(v int) *int { return &v }
@@ -272,7 +641,105 @@ func accumulateUsage(out *GenerateOutput, u *protocol.Usage) {
 	}
 	out.PromptTokens += u.PromptTokens
 	out.CompTokens += u.CompletionTokens
-	out.TotalTokens += u.TotalTokens
+	tot := u.TotalTokens
+	if tot == 0 && (u.PromptTokens > 0 || u.CompletionTokens > 0) {
+		tot = u.PromptTokens + u.CompletionTokens
+	}
+	out.TotalTokens += tot
+	out.ReasoningTokens += u.ReasoningTokens
+}
+
+func recordReturnedModel(out *GenerateOutput, report *RunReport, model string) {
+	if m := strings.TrimSpace(model); m != "" {
+		out.ProviderReturnedModel = m
+		report.ProviderReturnedModel = m
+	}
+}
+
+func makeStageReport(stage string, attempt, planned int, u *protocol.Usage, elapsedMs int64, finishReason string, truncated bool) StageExecutionReport {
+	rep := StageExecutionReport{
+		Stage:               stage,
+		Attempt:             attempt,
+		PlannedOutputTokens: planned,
+		DurationMs:          elapsedMs,
+		FinishReason:        finishReason,
+		Truncated:           truncated,
+	}
+	if u != nil {
+		in := u.PromptTokens
+		out := u.CompletionTokens
+		tot := u.TotalTokens
+		if tot == 0 && (in > 0 || out > 0) {
+			tot = in + out
+		}
+		rep.InputTokens = &in
+		rep.OutputTokens = &out
+		rep.TotalTokens = &tot
+		if u.ReasoningTokens > 0 {
+			r := u.ReasoningTokens
+			rep.ReasoningTokens = &r
+		}
+	}
+	return rep
+}
+
+func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, techPassed, hardFailed bool) {
+	snap := tracker.Snapshot()
+	report.TotalCalls = snap.CallsStarted
+	report.UnknownUsageCalls = snap.UnknownUsageCalls
+	if snap.UsedTotalTokens > 0 || snap.UsedInputTokens > 0 || snap.UsedOutputTokens > 0 {
+		in := snap.UsedInputTokens
+		out := snap.UsedOutputTokens
+		tot := snap.UsedTotalTokens
+		report.TotalInputTokens = &in
+		report.TotalOutputTokens = &out
+		report.TotalTokens = &tot
+	}
+	if snap.UsedReasoningTokens > 0 {
+		r := snap.UsedReasoningTokens
+		report.TotalReasoningTokens = &r
+	}
+	report.EstimatedCostUSD = snap.KnownCostUSD
+	report.CostEnforcementStatus = report.BudgetPlan.CostEnforcementStatus
+	if report.CostEnforcementStatus == "post_call_enforced" && snap.UnknownUsageCalls > 0 {
+		report.CostEnforcementStatus = "post_call_partial_unknown_usage"
+	}
+	report.CostLimitExceeded = snap.CostLimitExceeded
+	report.CostOvershootUSD = snap.CostOvershootUSD
+	if report.BudgetPlan.TotalTokenCap <= 0 {
+		report.TokenCapEnforcementStatus = "not_configured"
+	} else if snap.UnknownUsageCalls > 0 {
+		report.TokenCapEnforcementStatus = "best_effort_partial_unknown_usage"
+	} else {
+		report.TokenCapEnforcementStatus = "best_effort_enforced"
+	}
+	report.Truncated = truncated
+	report.TechnicalPassed = techPassed
+	report.BudgetExhausted = snap.Exhausted
+	if snap.Exhausted && snap.ExhaustedReason != "" {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, snap.ExhaustedReason)
+	}
+
+	switch {
+	case hardFailed || truncated || !techPassed || report.PlanningStatus == "planning_failed":
+		report.Status = RunStatusFailed
+	case report.PlanningStatus == "planning_degraded" ||
+		report.BudgetExhausted ||
+		report.CostLimitExceeded ||
+		report.BudgetPlan.CapabilityConstrained ||
+		len(report.DegradedReasons) > 0:
+		report.Status = RunStatusDegraded
+	default:
+		report.Status = RunStatusSucceeded
+	}
+}
+
+func truncateSnippet(s string, maxLen int) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
 }
 
 func appendUnique(dst []string, items ...string) []string {
@@ -289,7 +756,7 @@ func appendUnique(dst []string, items ...string) []string {
 	return dst
 }
 
-func buildPlanningSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext, resourceContext string) string {
+func buildPlanningSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext, resourceContext string, analysis TaskAnalysis) string {
 	w, h := spec.DimensionsForRatio(aspectRatio)
 	langRule := "Write title, intent, artDirection, and scene descriptions in Simplified Chinese."
 	if lang == "en" {
@@ -308,9 +775,15 @@ func buildPlanningSystemPrompt(lang string, durationSec int, aspectRatio, styleP
 		resBlock = "\n\n" + resourceContext
 	}
 
+	recommendedSpecEngine := analysis.RecommendedEngine
+	if recommendedSpecEngine == "hybrid" {
+		recommendedSpecEngine = "gsap-svg (or gsap-html / gsap-canvas per scene; never write \"hybrid\")"
+	}
+
 	return fmt.Sprintf(`You are the Canvloom Motion Creative Director (Stage 1: Planning).
 %s
 Canvas: %dx%d (%s), 60fps, total duration: %d seconds.%s%s
+Task profile: purpose=%s, complexity=%s, estimatedScenes=%d, recommendedSceneEngine=%s.
 %s%s
 
 Output ONLY valid JSON matching MotionSpec v1.0 (no markdown prose outside JSON):
@@ -323,18 +796,18 @@ Output ONLY valid JSON matching MotionSpec v1.0 (no markdown prose outside JSON)
   "artDirection": {
     "concept": "distinctive visual metaphor (avoid generic web-app card clichés)",
     "palette": ["#hexBg", "#hexPrimary", "#hexAccent"],
-    "typography": "font scale & hierarchy plan",
-    "composition": "spatial framing & safe-margin plan",
+    "typography": "font scale & hierarchy plan with high foreground/background contrast",
+    "composition": "spatial framing, non-overlapping text/graphic zones, and >=6%% safe margin plan",
     "motionLanguage": "easing, stagger, and transition rhythm"
   },
   "scenes": [
-    {"id": "s01", "start": 0, "end": 2.5, "purpose": "hook", "visual": "concrete visual state & motion", "camera": "dolly-in", "engine": "gsap-svg", "primitives": ["maskReveal"], "transition": "continuous"}
+    {"id": "s01", "start": 0, "end": 2.5, "purpose": "hook", "visual": "concrete visual state, subject geometry, callout anchors, & motion", "camera": "dolly-in", "engine": "gsap-svg", "primitives": ["maskReveal"], "transition": "continuous"}
   ],
-  "qualityRequirements": ["readable copy", "zero clipping", "clear focal hierarchy"]
-}`, langRule, w, h, aspectRatio, durationSec, styleNote, logoNote, skillContext, resBlock, w, h, durationSec)
+  "qualityRequirements": ["readable copy with high contrast", "zero clipping or overlap", "callout lines anchored to visible targets", "clear focal hierarchy"]
+}`, langRule, w, h, aspectRatio, durationSec, styleNote, logoNote, analysis.Purpose, analysis.Complexity, analysis.EstimatedScenes, recommendedSpecEngine, skillContext, resBlock, w, h, durationSec)
 }
 
-func buildImplementingSystemPrompt(lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext, primitiveContext string) string {
+func buildImplementingSystemPrompt(mode, lang string, durationSec int, aspectRatio, stylePreset, logoURL, skillContext, primitiveContext string, analysis TaskAnalysis, legacyBudget bool) string {
 	langRule := "Write all on-screen copy, labels, and typography in crisp Simplified Chinese."
 	if lang == "en" {
 		langRule = "Write all on-screen copy, labels, and typography in crisp English."
@@ -352,17 +825,24 @@ func buildImplementingSystemPrompt(lang string, durationSec int, aspectRatio, st
 		primBlock = "\n\n" + primitiveContext
 	}
 
+	// Q1-06: Remove arbitrary 3,500-7,000 char compression guidance for standard/pro modes.
+	// Keep concise guidance only for fast mode or explicit legacy ablation mode.
+	sizingRule := "- Prioritize visual craft, layered geometric detail, crisp typography, safe margins (>=6% padding so text never clips outside the viewport), high contrast between text and background shapes, accurate callout anchor alignment, clean reusable SVG/CSS definitions, and a 100% complete executable document including the GSAP <script> and closing </body></html>."
+	if mode == "fast" || legacyBudget {
+		sizingRule = "- Keep SVG geometry and CSS clean and compact so the entire document including the GSAP <script> and closing </html> is never truncated."
+	}
+
 	return fmt.Sprintf(`You are the Canvloom Motion Engineer (Stage 2: Deterministic GSAP 3 Implementation).
 Output ONLY a single complete, self-contained HTML5 document starting with <!doctype html> and ending with </html>.
 %s
-Canvas aspect ratio: %s | Total duration: %d seconds.%s%s
+Canvas aspect ratio: %s | Total duration: %d seconds | Task complexity: %s (%s).%s%s
 %s%s
 
 Verified Local Runtime & Primitives Available (already loaded via local scripts):
 - GSAP 3 global: gsap
 - Trusted Runtime: window.CanvloomMotion.registerTimeline(tl, %d) and window.CanvloomMotion.createRng(seed)
 - Verified Primitives: window.CanvloomPrimitives.{splitTextReveal, maskReveal, drawSvgPath, countUp, cameraPush, explodeLayers, lightSweep, staggerCards, heroParallax, glowPulse, barChartGrow, wipeTransition}
-- Keep SVG geometry and CSS clean and compact (target 3,500-7,000 chars total) so the entire document including the GSAP <script> and closing </html> is never truncated.
+%s
 
 Mandatory Script Structure:
 <script>
@@ -372,7 +852,20 @@ Mandatory Script Structure:
     // Build all scenes at exact timestamps on tl using GSAP + SVG/Canvas + CanvloomPrimitives
     window.CanvloomMotion.registerTimeline(tl, DURATION);
   })();
-</script>`, langRule, aspectRatio, durationSec, styleNote, logoNote, skillContext, primBlock, durationSec, durationSec)
+</script>`, langRule, aspectRatio, durationSec, analysis.Complexity, analysis.Purpose, styleNote, logoNote, skillContext, primBlock, durationSec, sizingRule, durationSec)
+}
+
+func buildTechnicalRecoveryPrompt(implUser, reasons string, dur int, legacyBudget bool) string {
+	if legacyBudget {
+		return fmt.Sprintf(
+			"%s\n\nCRITICAL TECHNICAL RECOVERY:\nYour previous HTML failed deterministic verification (%s).\nRegenerate a MORE COMPACT, 100%% COMPLETE single HTML5 document (target 3,500-6,500 characters total so it NEVER truncates). Simplify verbose SVG paths while keeping crisp visual craft, and MUST include the full <script> with gsap.timeline + window.CanvloomMotion.registerTimeline(tl, %d) and closing </body></html>.",
+			implUser, reasons, dur,
+		)
+	}
+	return fmt.Sprintf(
+		"%s\n\nTECHNICAL RECOVERY:\nYour previous HTML failed deterministic verification or was truncated (%s).\nReturn a 100%% COMPLETE, self-contained HTML5 document that fixes every listed issue while preserving visual richness, high-contrast non-overlapping typography, and safe margins. Reuse SVG <defs> / CSS classes instead of repetitive boilerplate, and MUST include balanced <script> tags with gsap.timeline + window.CanvloomMotion.registerTimeline(tl, %d) and closing </body></html>.",
+		implUser, reasons, dur,
+	)
 }
 
 func buildImplementingUserPrompt(brief string, sp *spec.MotionSpec) string {

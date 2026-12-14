@@ -1,14 +1,17 @@
 package protocol
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // ChannelConfig holds resolved connection details for an adapter invocation.
 type ChannelConfig struct {
-	BaseURL      string
-	BaseURLMode  URLMode
-	APIKey       string
-	Headers      map[string]string
-	TimeoutMs    int
+	BaseURL     string
+	BaseURLMode URLMode
+	APIKey      string
+	Headers     map[string]string
+	TimeoutMs   int
 }
 
 // ImageInput carries an inline image (base64 + MIME type) resolved from a local asset
@@ -48,6 +51,19 @@ type Usage struct {
 	PromptTokens     int `json:"promptTokens,omitempty"`
 	CompletionTokens int `json:"completionTokens,omitempty"`
 	TotalTokens      int `json:"totalTokens,omitempty"`
+	ReasoningTokens  int `json:"reasoningTokens,omitempty"`
+}
+
+// IsTruncatedFinishReason reports whether a provider finish/stop reason indicates
+// output truncation due to token or context limits across OpenAI, Anthropic, and Gemini.
+func IsTruncatedFinishReason(reason string) bool {
+	r := strings.ToLower(strings.TrimSpace(reason))
+	switch r {
+	case "length", "max_tokens", "max_output_tokens", "incomplete", "incomplete:max_output_tokens", "model_context_window_exceeded":
+		return true
+	default:
+		return strings.Contains(r, "max_output_tokens") || strings.Contains(r, "max_tokens")
+	}
 }
 
 // ChatResult is returned after a streaming or non-streaming chat completion finishes.

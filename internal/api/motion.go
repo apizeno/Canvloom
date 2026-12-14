@@ -50,18 +50,29 @@ func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
 	defaultMotionOrchestrator.Resources().SetApprovedKnowledge(entries)
 }
 
+type motionBudgetReq struct {
+	MaxTotalTokens           int      `json:"maxTotalTokens,omitempty"`
+	MaxCalls                 int      `json:"maxCalls,omitempty"`
+	MaxWallTimeSeconds       int      `json:"maxWallTimeSeconds,omitempty"`
+	MaxCostUSD               *float64 `json:"maxCostUsd,omitempty"`
+	InputPricePerMillionUSD  *float64 `json:"inputPricePerMillionUsd,omitempty"`
+	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
+	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
+}
+
 type motionGenerateReq struct {
-	Prompt      string `json:"prompt"`
-	StylePreset string `json:"stylePreset"`
-	AspectRatio string `json:"aspectRatio"`
-	DurationSec int    `json:"durationSec"`
-	LogoURL     string `json:"logoUrl"`
-	Language    string `json:"language"`
-	Mode        string `json:"mode"` // fast | standard | pro
-	RouteMode   string `json:"routeMode"`
-	ProviderID  string `json:"providerId"`
-	ChannelID   string `json:"channelId"`
-	Model       string `json:"model"`
+	Prompt      string           `json:"prompt"`
+	StylePreset string           `json:"stylePreset"`
+	AspectRatio string           `json:"aspectRatio"`
+	DurationSec int              `json:"durationSec"`
+	LogoURL     string           `json:"logoUrl"`
+	Language    string           `json:"language"`
+	Mode        string           `json:"mode"` // fast | standard | pro
+	RouteMode   string           `json:"routeMode"`
+	ProviderID  string           `json:"providerId"`
+	ChannelID   string           `json:"channelId"`
+	Model       string           `json:"model"`
+	Budget      *motionBudgetReq `json:"budget,omitempty"`
 }
 
 type motionRefineReq struct {
@@ -116,20 +127,45 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	ensureMotionTimeout(decision)
+	analysis := motionagent.AnalyzeTask(motionagent.GenerateInput{
+		Prompt:      prompt,
+		StylePreset: strings.TrimSpace(body.StylePreset),
+		AspectRatio: ratio,
+		DurationSec: dur,
+		LogoURL:     strings.TrimSpace(body.LogoURL),
+		Language:    lang,
+		Mode:        body.Mode,
+		ModelID:     decision.ProviderModelID,
+	})
+	ensureMotionTimeoutForTask(decision, body.Mode, analysis.Complexity)
+
+	var budgetReq *motionagent.BudgetRequest
+	if body.Budget != nil {
+		budgetReq = &motionagent.BudgetRequest{
+			MaxTotalTokens:           body.Budget.MaxTotalTokens,
+			MaxCalls:                 body.Budget.MaxCalls,
+			MaxWallTimeSeconds:       body.Budget.MaxWallTimeSeconds,
+			MaxCostUSD:               body.Budget.MaxCostUSD,
+			InputPricePerMillionUSD:  body.Budget.InputPricePerMillionUSD,
+			OutputPricePerMillionUSD: body.Budget.OutputPricePerMillionUSD,
+			DisableDynamicBudget:     body.Budget.DisableDynamicBudget,
+		}
+	}
 
 	start := time.Now()
 	orchOut, err := defaultMotionOrchestrator.Generate(
 		c.Request.Context(),
 		motionagent.GenerateInput{
-			Prompt:      prompt,
-			StylePreset: strings.TrimSpace(body.StylePreset),
-			AspectRatio: ratio,
-			DurationSec: dur,
-			LogoURL:     strings.TrimSpace(body.LogoURL),
-			Language:    lang,
-			Mode:        body.Mode,
-			ModelID:     decision.ProviderModelID,
+			Prompt:       prompt,
+			StylePreset:  strings.TrimSpace(body.StylePreset),
+			AspectRatio:  ratio,
+			DurationSec:  dur,
+			LogoURL:      strings.TrimSpace(body.LogoURL),
+			Language:     lang,
+			Mode:         body.Mode,
+			ModelID:      decision.ProviderModelID,
+			ProtocolType: decision.ProtocolType,
+			Budget:       budgetReq,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
@@ -137,42 +173,89 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	)
 	durationMs := time.Since(start).Milliseconds()
 	if err != nil {
+		usageIn := usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
+		}
+		errBody := gin.H{
+			"status": motionagent.RunStatusFailed,
+			"error":  err.Error(),
+		}
+		if orchOut != nil {
+			usageIn.PromptTokens = orchOut.PromptTokens
+			usageIn.CompletionTokens = orchOut.CompTokens
+			usageIn.TotalTokens = orchOut.TotalTokens
+			if orchOut.RunReport != nil {
+				errBody["runReport"] = orchOut.RunReport
+			}
+			if orchOut.PlanningStatus != "" {
+				errBody["planningStatus"] = orchOut.PlanningStatus
+			}
+		}
+		h.usage.Log(c.Request.Context(), usageIn)
+		c.JSON(http.StatusBadGateway, errBody)
+		return
+	}
+
+	techReport := critic.RunTechnicalCheck(orchOut.HTML, orchOut.Spec)
+	runStatus := orchOut.Status
+	if runStatus == "" {
+		runStatus = motionagent.RunStatusSucceeded
+	}
+	if !techReport.Passed || protocol.IsTruncatedFinishReason(orchOut.FinishReason) {
+		runStatus = motionagent.RunStatusFailed
+		if orchOut.RunReport != nil {
+			orchOut.RunReport.Status = motionagent.RunStatusFailed
+			orchOut.RunReport.TechnicalPassed = techReport.Passed
+		}
 		h.usage.Log(c.Request.Context(), usage.Input{
 			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
 			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
-			Status: "failed", DurationMs: durationMs,
+			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
+			PromptTokens: orchOut.PromptTokens, CompletionTokens: orchOut.CompTokens, TotalTokens: orchOut.TotalTokens,
 		})
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"status":          motionagent.RunStatusFailed,
+			"error":           "motion HTML failed technical hard-gate or was incomplete",
+			"technicalReport": techReport,
+			"planningStatus":  orchOut.PlanningStatus,
+			"runReport":       orchOut.RunReport,
+		})
 		return
 	}
 
 	h.usage.Log(c.Request.Context(), usage.Input{
 		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
 		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
-		Status: "succeeded", DurationMs: durationMs,
+		Status: runStatus, DurationMs: durationMs,
 		PromptTokens: orchOut.PromptTokens, CompletionTokens: orchOut.CompTokens, TotalTokens: orchOut.TotalTokens,
 	})
 
-	techReport := critic.RunTechnicalCheck(orchOut.HTML, orchOut.Spec)
-
 	c.JSON(http.StatusOK, gin.H{
-		"html":            orchOut.HTML,
-		"spec":            orchOut.Spec,
-		"skillRefs":       orchOut.SkillRefs,
-		"styleProfileId":  orchOut.StyleProfileID,
-		"knowledgeRefs":   orchOut.KnowledgeRefs,
-		"caseRefs":        orchOut.CaseRefs,
-		"primitiveRefs":   orchOut.PrimitiveRefs,
-		"technicalReport": techReport,
-		"stages":          orchOut.Stages,
-		"mode":            orchOut.Mode,
-		"durationSec":     orchOut.DurationSec,
-		"aspectRatio":     orchOut.AspectRatio,
-		"model":           decision.ProviderModelID,
-		"routeMode":       decision.RouteMode,
-		"sourceKind":      "ai",
-		"durationMs":      durationMs,
-		"finishReason":    orchOut.FinishReason,
+		"status":                runStatus,
+		"html":                  orchOut.HTML,
+		"spec":                  orchOut.Spec,
+		"skillRefs":             orchOut.SkillRefs,
+		"styleProfileId":        orchOut.StyleProfileID,
+		"knowledgeRefs":         orchOut.KnowledgeRefs,
+		"caseRefs":              orchOut.CaseRefs,
+		"primitiveRefs":         orchOut.PrimitiveRefs,
+		"technicalReport":       techReport,
+		"stages":                orchOut.Stages,
+		"mode":                  orchOut.Mode,
+		"durationSec":           orchOut.DurationSec,
+		"aspectRatio":           orchOut.AspectRatio,
+		"model":                 decision.ProviderModelID,
+		"providerReturnedModel": orchOut.ProviderReturnedModel,
+		"routeMode":             decision.RouteMode,
+		"sourceKind":            "ai",
+		"durationMs":            durationMs,
+		"finishReason":          orchOut.FinishReason,
+		"planningStatus":        orchOut.PlanningStatus,
+		"taskAnalysis":          orchOut.TaskAnalysis,
+		"budgetPlan":            orchOut.BudgetPlan,
+		"runReport":             orchOut.RunReport,
 	})
 }
 
@@ -250,20 +333,46 @@ func (h *Handlers) RefineMotion(c *gin.Context) {
 	if res.Usage != nil {
 		pt, ct, tt = res.Usage.PromptTokens, res.Usage.CompletionTokens, res.Usage.TotalTokens
 	}
-	h.usage.Log(c.Request.Context(), usage.Input{
-		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
-		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
-		Status: "succeeded", DurationMs: durationMs,
-		PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
-	})
 
 	html := normalizeMotionHTML(res.Text)
 	if html == "" {
-		c.JSON(http.StatusBadGateway, gin.H{"error": "model returned empty refined HTML"})
+		h.usage.Log(c.Request.Context(), usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
+			PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+		})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"status": motionagent.RunStatusFailed,
+			"error":  "model returned empty refined HTML",
+		})
 		return
 	}
 	techReport := critic.RunTechnicalCheck(html, body.Spec)
+	if protocol.IsTruncatedFinishReason(res.FinishReason) || !techReport.Passed {
+		h.usage.Log(c.Request.Context(), usage.Input{
+			ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+			ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
+			PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+		})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"status":          motionagent.RunStatusFailed,
+			"error":           "refined motion HTML was truncated or failed technical hard-gate verification",
+			"technicalReport": techReport,
+			"finishReason":    res.FinishReason,
+		})
+		return
+	}
+
+	h.usage.Log(c.Request.Context(), usage.Input{
+		ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
+		ModelID: decision.ProviderModelID, Modality: "text", RouteMode: decision.RouteMode,
+		Status: motionagent.RunStatusSucceeded, DurationMs: durationMs,
+		PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
+	})
 	c.JSON(http.StatusOK, gin.H{
+		"status":          motionagent.RunStatusSucceeded,
 		"html":            html,
 		"sceneId":         strings.TrimSpace(body.SceneID),
 		"technicalReport": techReport,
@@ -326,6 +435,20 @@ Mandatory Deterministic Timeline Protocol (MUST include verbatim logic in <scrip
 func ensureMotionTimeout(d *router.Decision) {
 	if d != nil && d.ChannelConfig.TimeoutMs < 180000 {
 		d.ChannelConfig.TimeoutMs = 180000
+	}
+}
+
+func ensureMotionTimeoutForTask(d *router.Decision, mode, complexity string) {
+	ensureMotionTimeout(d)
+	if d == nil {
+		return
+	}
+	floorMs := 180000
+	if strings.EqualFold(strings.TrimSpace(mode), "pro") || strings.EqualFold(strings.TrimSpace(complexity), "high") {
+		floorMs = 300000
+	}
+	if d.ChannelConfig.TimeoutMs < floorMs {
+		d.ChannelConfig.TimeoutMs = floorMs
 	}
 }
 

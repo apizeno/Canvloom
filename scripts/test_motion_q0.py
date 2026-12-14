@@ -3,12 +3,182 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
+import tempfile
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_benchmark_module():
+    spec = importlib.util.spec_from_file_location("motion_q0_benchmark", ROOT / "scripts/motion_q0_benchmark.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _FakeResponse:
+    def __init__(self, status: int, body=None, json_error: bool = False):
+        self.status = status
+        self.ok = 200 <= status < 300
+        self._body = body
+        self._json_error = json_error
+
+    def json(self):
+        if self._json_error:
+            raise ValueError("not valid json")
+        return self._body
+
+
+class _FakeRequestAPI:
+    def __init__(self, post_fn):
+        self._post_fn = post_fn
+
+    def get(self, path: str):
+        assert path == "/api/v1/usage"
+        return _FakeResponse(200, {"records": []})
+
+    def post(self, path: str, **kwargs):
+        assert path == "/api/v1/motion/generate"
+        return self._post_fn(**kwargs)
+
+
+class _FakeContext:
+    def __init__(self, post_fn):
+        self.request = _FakeRequestAPI(post_fn)
+
+
+def verify_live_sample_failure_diagnostics() -> None:
+    bench = load_benchmark_module()
+    orig_render = bench.render
+
+    def _forbid_render(*args, **kwargs):
+        raise AssertionError("failed sample must never be passed to render()")
+
+    bench.render = _forbid_render
+    try:
+        req_payload = {
+            "prompt": "test",
+            "mode": "standard",
+            "providerId": "prov-1",
+            "channelId": "chan-1",
+            "model": "mock-model",
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. HTTP 502 structured failure response with sensitive error text and unexpected html field.
+            s1_dir = root / "case-502-structured"
+            s1_dir.mkdir()
+            secret_url = "https://private-upstream.internal/v1/responses"
+            secret_key = "sk-live-secret987654321"
+            secret_bearer = "Bearer secret-jwt-token-xyz"
+            structured_502 = {
+                "status": "failed",
+                "planningStatus": "planning_succeeded",
+                "finishReason": "incomplete:max_output_tokens",
+                "error": f"upstream {secret_url} failed with {secret_bearer} and {secret_key}",
+                "html": "<!doctype html><html><body>Should never be rendered</body></html>",
+                "technicalReport": {
+                    "passed": False,
+                    "score": 40,
+                    "blockingIssues": [{"id": "missing-timeline", "evidence": f"missing registerTimeline at {secret_url}"}],
+                },
+                "runReport": {
+                    "schemaVersion": "1.0",
+                    "status": "failed",
+                    "planningStatus": "planning_succeeded",
+                    "totalCalls": 2,
+                    "unknownUsageCalls": 0,
+                    "totalInputTokens": 1200,
+                    "totalOutputTokens": 4800,
+                    "totalTokens": 6000,
+                    "totalReasoningTokens": 320,
+                    "truncated": True,
+                    "technicalPassed": False,
+                    "budgetExhausted": True,
+                    "costEnforcementStatus": "post_call_enforced",
+                    "costLimitExceeded": True,
+                    "costOvershootUsd": 0.012,
+                    "stageReports": [
+                        {"stage": "planning", "attempt": 1, "status": "planning_succeeded"},
+                        {"stage": "implementing", "attempt": 1, "status": "truncated"},
+                    ],
+                    "degradedReasons": [f"call hit {secret_url} with {secret_key}"],
+                },
+            }
+            res1 = bench.live_sample(
+                _FakeContext(lambda **_: _FakeResponse(502, structured_502)),
+                "http://127.0.0.1:8080",
+                root,
+                s1_dir,
+                req_payload,
+            )
+            gen1 = res1["generation"]
+            assert res1["http"]["httpStatus"] == 502
+            assert gen1["status"] == "failed"
+            assert gen1["planningStatus"] == "planning_succeeded"
+            assert gen1["finishReason"] == "incomplete:max_output_tokens"
+            assert gen1["technical"]["passed"] is False
+            assert gen1["runReport"]["truncated"] is True
+            assert gen1["runReport"]["budgetExhausted"] is True
+            assert gen1["runReport"]["costLimitExceeded"] is True
+            assert len(gen1["runReport"]["stageReports"]) == 2
+            assert gen1["usage"]["inputTokens"] == 1200
+            assert gen1["usage"]["outputTokens"] == 4800
+            assert gen1["usage"]["totalTokens"] == 6000
+            assert gen1["usage"]["reasoningTokens"] == 320
+            assert gen1["usage"]["estimatedCostUsd"] is None
+            assert res1["render"]["status"] == "not_run"
+            assert "failureDiagnostics" in res1["artifacts"]
+            assert (s1_dir / "failure-diagnostics.json").is_file()
+            assert not (s1_dir / "source.html").exists()
+            assert not (s1_dir / "response.json").exists()
+
+            serialized = json.dumps(res1) + (s1_dir / "failure-diagnostics.json").read_text(encoding="utf-8")
+            for forbidden in (secret_url, secret_key, "secret-jwt-token-xyz", "Should never be rendered"):
+                assert forbidden not in serialized, f"sensitive or unexpected payload leaked: {forbidden}"
+
+            # 2. HTTP 502 non-JSON response -> explicit failed, unknown usage stays None.
+            s2_dir = root / "case-502-nonjson"
+            s2_dir.mkdir()
+            res2 = bench.live_sample(
+                _FakeContext(lambda **_: _FakeResponse(502, "<html>Bad Gateway</html>", json_error=True)),
+                "http://127.0.0.1:8080",
+                root,
+                s2_dir,
+                req_payload,
+            )
+            assert res2["generation"]["status"] == "failed"
+            assert all(res2["generation"]["usage"][k] is None for k in ("inputTokens", "outputTokens", "totalTokens", "reasoningTokens", "estimatedCostUsd"))
+            assert res2["render"]["status"] == "not_run"
+            assert (s2_dir / "failure-diagnostics.json").is_file()
+
+            # 3. Network failure -> explicit failed, unknown usage stays None, render not_run.
+            s3_dir = root / "case-network-error"
+            s3_dir.mkdir()
+
+            def _raise_net(**_):
+                raise bench.BrowserError("TLS handshake timeout")
+
+            res3 = bench.live_sample(
+                _FakeContext(_raise_net),
+                "http://127.0.0.1:8080",
+                root,
+                s3_dir,
+                req_payload,
+            )
+            assert res3["generation"]["status"] == "failed"
+            assert all(res3["generation"]["usage"][k] is None for k in ("inputTokens", "outputTokens", "totalTokens", "reasoningTokens", "estimatedCostUsd"))
+            assert res3["render"]["status"] == "not_run"
+            assert not (s3_dir / "source.html").exists()
+    finally:
+        bench.render = orig_render
 
 
 def read(relative: str) -> str:
@@ -45,6 +215,7 @@ def main() -> int:
 
     ignored = ROOT / "data" / "motion-quality" / "q0-archive-540p24"
     assert not ignored.exists() or not any(path.is_relative_to(ROOT / ".git") for path in ignored.rglob("*"))
+    verify_live_sample_failure_diagnostics()
     print("Motion Q0 tracked-deliverable checks: OK")
     return 0
 
