@@ -31,6 +31,7 @@ type BudgetRequest struct {
 	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
 	AllowedModalities        []string `json:"allowedModalities,omitempty"`
 	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
+	DisableQualityLoop       bool     `json:"disableQualityLoop,omitempty"`
 }
 
 // StageBudget defines the resolved output limit and retry ceiling for a single stage.
@@ -56,7 +57,7 @@ type BudgetPlan struct {
 	MaxCostUSD               *float64    `json:"maxCostUsd,omitempty"`
 	InputPricePerMillionUSD  *float64    `json:"inputPricePerMillionUsd,omitempty"`
 	OutputPricePerMillionUSD *float64    `json:"outputPricePerMillionUsd,omitempty"`
-	CostEnforcementStatus    string      `json:"costEnforcementStatus"` // post_call_enforced | post_call_partial_unknown_usage | unenforced_unknown_pricing | not_configured
+	CostEnforcementStatus    string      `json:"costEnforcementStatus"` // post_call_enforced | post_call_partial_unknown_usage | post_call_partial_unknown_pricing | unenforced_unknown_pricing | not_configured
 	TokenCapEnforcementMode  string      `json:"tokenCapEnforcementMode"`
 	CapabilityConstrained    bool        `json:"capabilityConstrained"`
 	ConstraintNotes          []string    `json:"constraintNotes,omitempty"`
@@ -113,13 +114,14 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 		return plan
 	}
 
-	var planTarget, implTarget, repairTarget int
-	var planAttempts, repairAttempts, maxCalls int
+	var planTarget, implTarget, repairTarget, critiqueTarget int
+	var planAttempts, repairAttempts, critiqueAttempts, maxCalls int
 
 	switch mode {
 	case "fast":
 		planTarget, planAttempts = 0, 0
 		repairTarget, repairAttempts = 0, 0
+		critiqueTarget, critiqueAttempts = 0, 0
 		maxCalls = 1
 		switch complexity {
 		case "low":
@@ -132,7 +134,12 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 	case "pro":
 		planAttempts = 3
 		repairAttempts = 2
-		maxCalls = 6
+		if !req.DisableQualityLoop {
+			critiqueTarget, critiqueAttempts = 4096, 3 // initial critique + up to 2 post-repair re-verifications
+			maxCalls = 9
+		} else {
+			maxCalls = 6
+		}
 		switch complexity {
 		case "low":
 			planTarget, implTarget, repairTarget = 4096, 14336, 14336
@@ -144,7 +151,12 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 	default: // standard
 		planAttempts = 2
 		repairAttempts = 1
-		maxCalls = 4
+		if !req.DisableQualityLoop {
+			critiqueTarget, critiqueAttempts = 3072, 2 // initial critique + 1 post-repair re-verification
+			maxCalls = 6
+		} else {
+			maxCalls = 4
+		}
 		switch complexity {
 		case "low":
 			planTarget, implTarget, repairTarget = 3072, 10240, 10240
@@ -188,6 +200,7 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 	planOut := clampToModel("planning", planTarget)
 	implOut := clampToModel("implementing", implTarget)
 	repairOut := clampToModel("repair", repairTarget)
+	critiqueOut := clampToModel("critique", critiqueTarget)
 
 	// Reserve repair headroom when an explicit total token cap is configured so
 	// implementing does not exhaust the entire job budget on pass 1.
@@ -251,9 +264,10 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 			ReservedTokens:  repairOut,
 		},
 		Critique: StageBudget{
-			MaxOutputTokens: 0,
-			MaxAttempts:     0,
-			MaxCandidates:   0,
+			MaxOutputTokens: critiqueOut,
+			MaxAttempts:     critiqueAttempts,
+			MaxCandidates:   1,
+			ReservedTokens:  critiqueOut,
 		},
 		TotalTokenCap:            req.MaxTotalTokens,
 		MaxCalls:                 maxCalls,
@@ -299,6 +313,7 @@ type BudgetTracker struct {
 	usedTotalTokens     int
 	usedReasoningTokens int
 	unknownUsageCalls   int
+	unknownPricingCalls int
 	knownCostUSD        *float64
 	costLimitExceeded   bool
 	costOvershootUSD    *float64
@@ -311,6 +326,34 @@ func NewBudgetTracker(plan BudgetPlan) *BudgetTracker {
 		plan:      plan,
 		startedAt: time.Now(),
 	}
+}
+
+// Plan returns the resolved BudgetPlan bound to this tracker.
+func (t *BudgetTracker) Plan() BudgetPlan {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.plan
+}
+
+// StartedAt returns the wall-clock start time of the tracked run.
+func (t *BudgetTracker) StartedAt() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.startedAt
+}
+
+// RemainingWallTime returns the remaining wall-time duration when MaxWallTimeSeconds > 0.
+func (t *BudgetTracker) RemainingWallTime() (time.Duration, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.plan.MaxWallTimeSeconds <= 0 {
+		return 0, false
+	}
+	rem := time.Duration(t.plan.MaxWallTimeSeconds)*time.Second - time.Since(t.startedAt)
+	if rem < 0 {
+		rem = 0
+	}
+	return rem, true
 }
 
 // Reserve atomically checks call, wall-time, cost, and token caps before issuing a call.
@@ -359,24 +402,42 @@ func (t *BudgetTracker) Reserve(stage string, requestedOutputTokens int) (Budget
 	}, nil
 }
 
-// EstimateCostUSD computes call cost when both token usage and model pricing are known.
+// EstimateCostForPricing computes call cost using explicit per-call model token pricing.
 // Returns nil when either pricing or usage is unavailable (unknown stays unknown).
-func (t *BudgetTracker) EstimateCostUSD(actual *protocol.Usage) *float64 {
-	if actual == nil || t.plan.InputPricePerMillionUSD == nil || t.plan.OutputPricePerMillionUSD == nil {
+func EstimateCostForPricing(actual *protocol.Usage, inputPricePerM, outputPricePerM *float64) *float64 {
+	if actual == nil || inputPricePerM == nil || outputPricePerM == nil {
+		return nil
+	}
+	if *inputPricePerM < 0 || *outputPricePerM < 0 {
 		return nil
 	}
 	if actual.PromptTokens == 0 && actual.CompletionTokens == 0 {
 		return nil
 	}
-	cost := (float64(actual.PromptTokens)/1_000_000.0)*(*t.plan.InputPricePerMillionUSD) +
-		(float64(actual.CompletionTokens)/1_000_000.0)*(*t.plan.OutputPricePerMillionUSD)
+	cost := (float64(actual.PromptTokens)/1_000_000.0)*(*inputPricePerM) +
+		(float64(actual.CompletionTokens)/1_000_000.0)*(*outputPricePerM)
 	return &cost
 }
 
-// Reconcile releases the in-flight reservation and records actual provider usage.
-// Unknown usage stays unknown (counted in unknownUsageCalls rather than forged as zero).
-// When actualCostUSD is nil, Reconcile computes cost if pricing and usage are known.
+// EstimateCostUSD computes call cost using the plan's default model pricing.
+func (t *BudgetTracker) EstimateCostUSD(actual *protocol.Usage) *float64 {
+	return EstimateCostForPricing(actual, t.plan.InputPricePerMillionUSD, t.plan.OutputPricePerMillionUSD)
+}
+
+// Reconcile releases the in-flight reservation and records actual provider usage using the plan's pricing.
 func (t *BudgetTracker) Reconcile(res BudgetReservation, actual *protocol.Usage, actualCostUSD *float64) {
+	t.ReconcileWithPricing(res, actual, t.plan.InputPricePerMillionUSD, t.plan.OutputPricePerMillionUSD, actualCostUSD)
+}
+
+// ReconcileWithPricing releases the in-flight reservation and settles cost using THAT call's actual
+// routed model pricing (Q2 multi-model rule: never apply generator pricing to a different critic model).
+// Unknown usage or unknown pricing stays unknown rather than being forged as zero.
+func (t *BudgetTracker) ReconcileWithPricing(
+	res BudgetReservation,
+	actual *protocol.Usage,
+	inputPricePerM, outputPricePerM *float64,
+	actualCostUSD *float64,
+) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -399,9 +460,13 @@ func (t *BudgetTracker) Reconcile(res BudgetReservation, actual *protocol.Usage,
 	}
 
 	if actualCostUSD == nil {
-		actualCostUSD = t.EstimateCostUSD(actual)
+		actualCostUSD = EstimateCostForPricing(actual, inputPricePerM, outputPricePerM)
 	}
-	if actualCostUSD != nil {
+	if actualCostUSD == nil {
+		if actual != nil && (inputPricePerM == nil || outputPricePerM == nil) {
+			t.unknownPricingCalls++
+		}
+	} else {
 		if t.knownCostUSD == nil {
 			v := *actualCostUSD
 			t.knownCostUSD = &v
@@ -429,6 +494,7 @@ type BudgetSnapshot struct {
 	UsedTotalTokens     int
 	UsedReasoningTokens int
 	UnknownUsageCalls   int
+	UnknownPricingCalls int
 	KnownCostUSD        *float64
 	CostLimitExceeded   bool
 	CostOvershootUSD    *float64
@@ -456,6 +522,7 @@ func (t *BudgetTracker) Snapshot() BudgetSnapshot {
 		UsedTotalTokens:     t.usedTotalTokens,
 		UsedReasoningTokens: t.usedReasoningTokens,
 		UnknownUsageCalls:   t.unknownUsageCalls,
+		UnknownPricingCalls: t.unknownPricingCalls,
 		KnownCostUSD:        costCopy,
 		CostLimitExceeded:   t.costLimitExceeded,
 		CostOvershootUSD:    overshootCopy,

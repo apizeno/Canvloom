@@ -34,6 +34,7 @@ type GenerateInput struct {
 	Budget               *BudgetRequest
 	Capabilities         *ModelCapabilities
 	DisableDynamicBudget bool
+	DisableQualityLoop   bool
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -80,6 +81,7 @@ type RunReport struct {
 	StageReports              []StageExecutionReport `json:"stageReports"`
 	TotalCalls                int                    `json:"totalCalls"`
 	UnknownUsageCalls         int                    `json:"unknownUsageCalls"`
+	UnknownPricingCalls       int                    `json:"unknownPricingCalls,omitempty"`
 	TotalInputTokens          *int                   `json:"totalInputTokens,omitempty"`
 	TotalOutputTokens         *int                   `json:"totalOutputTokens,omitempty"`
 	TotalTokens               *int                   `json:"totalTokens,omitempty"`
@@ -94,6 +96,7 @@ type RunReport struct {
 	TechnicalPassed           bool                   `json:"technicalPassed"`
 	BudgetExhausted           bool                   `json:"budgetExhausted"`
 	DegradedReasons           []string               `json:"degradedReasons,omitempty"`
+	QualityLoop               *QualityLoopReport     `json:"qualityLoop,omitempty"`
 }
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
@@ -120,6 +123,8 @@ type GenerateOutput struct {
 	TotalTokens           int              `json:"-"`
 	ReasoningTokens       int              `json:"-"`
 	FinishReason          string           `json:"finishReason,omitempty"`
+	Tracker               *BudgetTracker   `json:"-"`
+	Deadline              time.Time        `json:"-"`
 }
 
 // Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, M4 resource retrieval,
@@ -186,12 +191,14 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 	// Q1-04 / Q1-05 / Q1-07: Resolve dynamic BudgetPlan intersected with provider capabilities & job caps.
 	legacyMode := in.DisableDynamicBudget || isLegacyBudgetEnvEnabled()
+	disableQL := in.DisableQualityLoop || IsQualityLoopDisabledEnv()
 	budgetReq := BudgetRequest{
 		Mode:                 mode,
 		Complexity:           analysis.Complexity,
 		DurationSeconds:      dur,
 		SceneCount:           analysis.EstimatedScenes,
 		DisableDynamicBudget: legacyMode,
+		DisableQualityLoop:   disableQL,
 	}
 	if in.Budget != nil {
 		budgetReq.MaxTotalTokens = in.Budget.MaxTotalTokens
@@ -204,6 +211,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		if in.Budget.DisableDynamicBudget {
 			budgetReq.DisableDynamicBudget = true
 		}
+		if in.Budget.DisableQualityLoop {
+			budgetReq.DisableQualityLoop = true
+		}
 	}
 	plan := o.planner.Resolve(budgetReq, caps)
 	tracker := NewBudgetTracker(plan)
@@ -212,8 +222,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	// so even an in-flight streaming LLM call is canceled promptly on wall-time expiration.
 	jobCtx := ctx
 	var cancelJob context.CancelFunc
+	var deadline time.Time
 	if plan.MaxWallTimeSeconds > 0 {
-		jobCtx, cancelJob = context.WithTimeout(ctx, time.Duration(plan.MaxWallTimeSeconds)*time.Second)
+		deadline = time.Now().Add(time.Duration(plan.MaxWallTimeSeconds) * time.Second)
+		jobCtx, cancelJob = context.WithDeadline(ctx, deadline)
 		defer cancelJob()
 	}
 
@@ -231,6 +243,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		Stages:         make([]StageTrace, 0, 4),
 		TaskAnalysis:   &analysis,
 		BudgetPlan:     &plan,
+		Tracker:        tracker,
+		Deadline:       deadline,
 	}
 
 	report := &RunReport{

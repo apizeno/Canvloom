@@ -1,0 +1,519 @@
+package api
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+)
+
+func setupQ2MockEnv(t *testing.T, handler func(model string, callIdx int) mockChatResp) (http.Handler, string, string) {
+	t.Helper()
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var reqBody struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		idx := int(calls.Add(1))
+		resp := handler(reqBody.Model, idx)
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"id":    "chatcmpl-q2",
+			"model": reqBody.Model,
+			"choices": []map[string]any{
+				{
+					"index":         0,
+					"delta":         map[string]any{"role": "assistant", "content": resp.text},
+					"finish_reason": resp.finishReason,
+				},
+			},
+			"usage": map[string]any{
+				"prompt_tokens":     resp.promptTok,
+				"completion_tokens": resp.compTok,
+				"total_tokens":      resp.promptTok + resp.compTok,
+			},
+		})
+		_, _ = w.Write([]byte("data: " + string(chunk) + "\n\ndata: [DONE]\n\n"))
+	}))
+	t.Cleanup(upstream.Close)
+
+	router := setupTestRouter(t)
+
+	provBody, _ := json.Marshal(map[string]any{
+		"name":    "Q2 Mock Provider",
+		"baseUrl": upstream.URL,
+		"apiKey":  "sk-q2-mock-key",
+		"channels": []map[string]any{
+			{
+				"protocolType": "openai.chat",
+				"baseUrlMode":  "root",
+				"extraConfig":  map[string]any{"allowPrivateNetwork": true},
+			},
+		},
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/providers", bytes.NewReader(provBody))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create provider: %d %s", rec.Code, rec.Body.String())
+	}
+	var provResp struct {
+		ID       string `json:"id"`
+		Channels []struct {
+			ID string `json:"id"`
+		} `json:"channels"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &provResp)
+
+	registerModel := func(modelID string, inPrice, outPrice float64) {
+		mb, _ := json.Marshal(map[string]any{
+			"providerId":       provResp.ID,
+			"channelId":        provResp.Channels[0].ID,
+			"providerModelId":  modelID,
+			"displayName":      modelID,
+			"modality":         "text",
+			"priceInputPer1M":  inPrice,
+			"priceOutputPer1M": outPrice,
+		})
+		rm := httptest.NewRecorder()
+		reqm := httptest.NewRequest(http.MethodPost, "/api/v1/models", bytes.NewReader(mb))
+		reqm.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(rm, reqm)
+		if rm.Code != http.StatusCreated {
+			t.Fatalf("register model %s: %d %s", modelID, rm.Code, rm.Body.String())
+		}
+	}
+
+	// Generator model with $5/$15 pricing; separate critic model with $1/$3 pricing; unknown-pricing VLM; non-vision model.
+	registerModel("gpt-6.2-sol", 5.0, 15.0)
+	registerModel("gpt-4o-mini-critic", 1.0, 3.0)
+	registerModel("gpt-4o-unpriced", 0, 0)
+	registerModel("deepseek-chat", 0, 0)
+
+	return router, provResp.ID, provResp.Channels[0].ID
+}
+
+func makeTestCapture(status string) map[string]any {
+	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte("fake-jpeg-frame-bytes"))
+	if status == "render_failed" || status == "capture_failed" {
+		return map[string]any{
+			"status":        status,
+			"frames":        []any{},
+			"failureReason": "simulated " + status,
+		}
+	}
+	return map[string]any{
+		"status": status,
+		"frames": []map[string]any{
+			{"index": 1, "timeSec": 0.25, "sceneId": "s01", "event": "opening", "dataUrl": img, "width": 768, "height": 432},
+			{"index": 2, "timeSec": 4.0, "sceneId": "s01", "event": "scene_mid", "dataUrl": img, "width": 768, "height": 432},
+			{"index": 3, "timeSec": 7.75, "sceneId": "s01", "event": "ending", "dataUrl": img, "width": 768, "height": 432},
+		},
+	}
+}
+
+func postJSON(r http.Handler, path string, payload any) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(payload)
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	r.ServeHTTP(w, req)
+	return w
+}
+
+func TestQ2_CrossAPIBudgetMultiModelPricingIdempotencyAndSuccessLoop(t *testing.T) {
+	validSpec := `{"title":"Brand","intent":{"type":"brand-intro","objective":"Reveal"},"canvas":{"duration":8},"artDirection":{"concept":"Clean","palette":["#111","#fff"]},"scenes":[{"id":"s01","start":0,"end":8,"visual":"Hero title","engine":"gsap-svg"}]}`
+	v0HTML := "<!doctype html><html><head><title>V0</title></head><body><div>V0</div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>"
+	v1HTML := "<!doctype html><html><head><title>V1</title></head><body><div>V1 Fixed</div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>"
+
+	critFail := `{"passed":false,"summary":"Title overlaps shape","dimensions":{"visualBeauty":72,"creativity":78,"motion":75,"visualDetail":74,"rhythm":76,"intent":80,"consistency":78},"defects":[{"id":"d1","category":"vlm_visual_defect","type":"text_overlap","severity":"critical","sceneId":"s01","timeRange":[2,4],"evidenceFrames":[2],"confidence":"high","evidence":"Title overlaps center box","suggestion":"Move title up","repairScope":"scene"}]}`
+	critPass := `{"passed":true,"summary":"Clean fixed layout","dimensions":{"visualBeauty":88,"creativity":86,"motion":85,"visualDetail":87,"rhythm":86,"intent":90,"consistency":88},"defects":[]}`
+
+	var upstreamCalls atomic.Int32
+	router, provID, chanID := setupQ2MockEnv(t, func(model string, idx int) mockChatResp {
+		upstreamCalls.Add(1)
+		switch idx {
+		case 1: // planning
+			return mockChatResp{text: validSpec, finishReason: "stop", promptTok: 1000, compTok: 500}
+		case 2: // implementing
+			return mockChatResp{text: v0HTML, finishReason: "stop", promptTok: 1000, compTok: 1000}
+		case 3: // initial critique (separate critic model $1/$3)
+			return mockChatResp{text: critFail, finishReason: "stop", promptTok: 2000, compTok: 1000}
+		case 4: // targeted repair (generator model $5/$15)
+			return mockChatResp{text: v1HTML, finishReason: "stop", promptTok: 1000, compTok: 1000}
+		default: // re-verify critique (separate critic model $1/$3)
+			return mockChatResp{text: critPass, finishReason: "stop", promptTok: 2000, compTok: 1000}
+		}
+	})
+
+	// 1. Generate (2 calls: plan + impl)
+	wGen := postJSON(router, "/api/v1/motion/generate", map[string]any{
+		"prompt":      "Minimal brand reveal",
+		"mode":        "standard",
+		"durationSec": 8,
+		"routeMode":   "manual",
+		"providerId":  provID,
+		"channelId":   chanID,
+		"model":       "gpt-6.2-sol",
+		"budget":      map[string]any{"maxCostUsd": 0.50},
+	})
+	if wGen.Code != http.StatusOK {
+		t.Fatalf("generate failed: %d %s", wGen.Code, wGen.Body.String())
+	}
+	var genRes struct {
+		RunID      string `json:"runId"`
+		RevisionID string `json:"revisionId"`
+		HTMLSHA256 string `json:"htmlSha256"`
+	}
+	_ = json.Unmarshal(wGen.Body.Bytes(), &genRes)
+	if genRes.RunID == "" || genRes.RevisionID != "rev-000" {
+		t.Fatalf("unexpected generate response: %+v", genRes)
+	}
+
+	// Stale/tampered htmlSha256 must be rejected with 409 Conflict.
+	wTamper := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/critique", map[string]any{
+		"revisionId": "rev-000",
+		"htmlSha256": "deadbeef",
+		"capture":    makeTestCapture("succeeded"),
+	})
+	if wTamper.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on mismatched htmlSha256, got %d", wTamper.Code)
+	}
+
+	// 2. Concurrent duplicate critique requests with same idempotencyKey -> upstream called ONCE!
+	critPayload := map[string]any{
+		"revisionId":     "rev-000",
+		"htmlSha256":     genRes.HTMLSHA256,
+		"idempotencyKey": "crit-0",
+		"capture":        makeTestCapture("succeeded"),
+		"critiqueRoute": map[string]any{
+			"routeMode":  "manual",
+			"providerId": provID,
+			"channelId":  chanID,
+			"model":      "gpt-4o-mini-critic",
+		},
+	}
+	var wg sync.WaitGroup
+	var resA, resB *httptest.ResponseRecorder
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		resA = postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/critique", critPayload)
+	}()
+	go func() {
+		defer wg.Done()
+		resB = postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/critique", critPayload)
+	}()
+	wg.Wait()
+	if resA.Code != http.StatusOK || resB.Code != http.StatusOK || resA.Body.String() != resB.Body.String() {
+		t.Fatalf("expected identical idempotent 200 responses, got %d vs %d", resA.Code, resB.Code)
+	}
+	if upstreamCalls.Load() != 3 {
+		t.Fatalf("expected exactly 3 upstream calls after concurrent idempotent critique, got %d", upstreamCalls.Load())
+	}
+
+	// 3. Repair rev-000 -> rev-001
+	wRep := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/repair", map[string]any{
+		"parentRevisionId": "rev-000",
+		"idempotencyKey":   "rep-1",
+	})
+	if wRep.Code != http.StatusOK {
+		t.Fatalf("repair failed: %d %s", wRep.Code, wRep.Body.String())
+	}
+	var repRes struct {
+		RevisionID      string `json:"revisionId"`
+		HTMLSHA256      string `json:"htmlSha256"`
+		Eligible        bool   `json:"eligible"`
+		ShouldRecapture bool   `json:"shouldRecapture"`
+	}
+	_ = json.Unmarshal(wRep.Body.Bytes(), &repRes)
+	if repRes.RevisionID != "rev-001" || !repRes.Eligible || !repRes.ShouldRecapture {
+		t.Fatalf("unexpected repair response: %+v", repRes)
+	}
+
+	// 4. Re-verify rev-001 (passes!)
+	wReCrit := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/critique", map[string]any{
+		"revisionId":     "rev-001",
+		"htmlSha256":     repRes.HTMLSHA256,
+		"idempotencyKey": "crit-1",
+		"capture":        makeTestCapture("succeeded"),
+		"critiqueRoute": map[string]any{
+			"routeMode":  "manual",
+			"providerId": provID,
+			"channelId":  chanID,
+			"model":      "gpt-4o-mini-critic",
+		},
+	})
+	if wReCrit.Code != http.StatusOK {
+		t.Fatalf("re-critique failed: %d %s", wReCrit.Code, wReCrit.Body.String())
+	}
+
+	// 5. Finalize -> must deliver rev-001 with status=succeeded and exact multi-model cost:
+	// Call1(gen): 1000*$5 + 500*$15 = $0.0125
+	// Call2(gen): 1000*$5 + 1000*$15 = $0.0200
+	// Call3(crit): 2000*$1 + 1000*$3 = $0.0050
+	// Call4(gen): 1000*$5 + 1000*$15 = $0.0200
+	// Call5(crit): 2000*$1 + 1000*$3 = $0.0050
+	// Total = $0.0625 across 5 cumulative calls!
+	wFin := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/finalize", map[string]any{"action": "finalize"})
+	if wFin.Code != http.StatusOK {
+		t.Fatalf("finalize failed: %d %s", wFin.Code, wFin.Body.String())
+	}
+	var finRes struct {
+		Status             string `json:"status"`
+		SelectedRevisionID string `json:"selectedRevisionId"`
+		RolledBack         bool   `json:"rolledBack"`
+		RunReport          struct {
+			Status           string   `json:"status"`
+			TotalCalls       int      `json:"totalCalls"`
+			EstimatedCostUSD *float64 `json:"estimatedCostUsd"`
+		} `json:"runReport"`
+	}
+	_ = json.Unmarshal(wFin.Body.Bytes(), &finRes)
+	if finRes.Status != "succeeded" || finRes.SelectedRevisionID != "rev-001" || finRes.RolledBack || finRes.RunReport.TotalCalls != 5 {
+		t.Fatalf("unexpected finalize result: %+v", finRes)
+	}
+	if finRes.RunReport.EstimatedCostUSD == nil || *finRes.RunReport.EstimatedCostUSD < 0.0624 || *finRes.RunReport.EstimatedCostUSD > 0.0626 {
+		t.Fatalf("expected multi-model cumulative cost $0.0625, got %v", finRes.RunReport.EstimatedCostUSD)
+	}
+}
+
+func TestQ2_RollbackOnTruncationRegressionRenderFailedAndNoVision(t *testing.T) {
+	validSpec := `{"title":"Brand","intent":{"type":"brand-intro","objective":"Reveal"},"canvas":{"duration":8},"artDirection":{"concept":"Clean","palette":["#111","#fff"]},"scenes":[{"id":"s01","start":0,"end":8,"visual":"Hero","engine":"gsap-svg"}]}`
+	v0HTML := "<!doctype html><html><head><title>V0</title></head><body><div>V0</div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>"
+	critFail := `{"passed":false,"summary":"Overlap","dimensions":{"visualBeauty":72,"creativity":78,"motion":75,"visualDetail":74,"rhythm":76,"intent":80,"consistency":78},"defects":[{"id":"d1","category":"vlm_visual_defect","type":"text_overlap","severity":"critical","sceneId":"s01","timeRange":[2,4],"evidenceFrames":[2],"confidence":"high","evidence":"Overlap","suggestion":"Fix","repairScope":"scene"}]}`
+
+	// Subtest 1: Truncated repair rolls back to rev-000.
+	t.Run("truncated_repair_rolls_back", func(t *testing.T) {
+		router, provID, chanID := setupQ2MockEnv(t, func(_ string, idx int) mockChatResp {
+			switch idx {
+			case 1:
+				return mockChatResp{text: validSpec, finishReason: "stop", promptTok: 200, compTok: 200}
+			case 2:
+				return mockChatResp{text: v0HTML, finishReason: "stop", promptTok: 200, compTok: 400}
+			case 3:
+				return mockChatResp{text: critFail, finishReason: "stop", promptTok: 500, compTok: 200}
+			default: // repair truncated!
+				return mockChatResp{text: "<!doctype html><html><body><svg>", finishReason: "length", promptTok: 400, compTok: 4096}
+			}
+		})
+		wGen := postJSON(router, "/api/v1/motion/generate", map[string]any{
+			"prompt": "Brand", "mode": "standard", "durationSec": 8,
+			"routeMode": "manual", "providerId": provID, "channelId": chanID, "model": "gpt-6.2-sol",
+		})
+		var genRes struct{ RunID, HTMLSHA256 string }
+		_ = json.Unmarshal(wGen.Body.Bytes(), &genRes)
+
+		_ = postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/critique", map[string]any{
+			"revisionId": "rev-000", "htmlSha256": genRes.HTMLSHA256, "capture": makeTestCapture("succeeded"),
+		})
+		wRep := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/repair", map[string]any{"parentRevisionId": "rev-000"})
+		var repRes struct {
+			Eligible           bool   `json:"eligible"`
+			RolledBack         bool   `json:"rolledBack"`
+			SelectedRevisionID string `json:"selectedRevisionId"`
+		}
+		_ = json.Unmarshal(wRep.Body.Bytes(), &repRes)
+		if repRes.Eligible || !repRes.RolledBack || repRes.SelectedRevisionID != "rev-000" {
+			t.Fatalf("expected truncated repair to roll back to rev-000, got %+v", repRes)
+		}
+
+		wFin := postJSON(router, "/api/v1/motion/runs/"+genRes.RunID+"/finalize", map[string]any{"action": "finalize"})
+		if wFin.Code != http.StatusOK {
+			t.Fatalf("expected degraded draft delivery of rev-000, got %d", wFin.Code)
+		}
+		var finRes struct {
+			Status             string `json:"status"`
+			SelectedRevisionID string `json:"selectedRevisionId"`
+		}
+		_ = json.Unmarshal(wFin.Body.Bytes(), &finRes)
+		if finRes.Status != "degraded" || finRes.SelectedRevisionID != "rev-000" {
+			t.Fatalf("expected degraded rev-000, got %+v", finRes)
+		}
+	})
+
+	// Subtest 2: render_failed on rev-000 -> finalize returns 502 status=failed; capture_failed -> degraded draft.
+	t.Run("render_failed_vs_capture_failed", func(t *testing.T) {
+		router, provID, chanID := setupQ2MockEnv(t, func(_ string, idx int) mockChatResp {
+			if idx%2 == 1 {
+				return mockChatResp{text: validSpec, finishReason: "stop", promptTok: 100, compTok: 100}
+			}
+			return mockChatResp{text: v0HTML, finishReason: "stop", promptTok: 100, compTok: 200}
+		})
+
+		// A: render_failed
+		wGenA := postJSON(router, "/api/v1/motion/generate", map[string]any{
+			"prompt": "Brand", "mode": "standard", "durationSec": 8,
+			"routeMode": "manual", "providerId": provID, "channelId": chanID, "model": "gpt-6.2-sol",
+		})
+		var gA struct{ RunID, HTMLSHA256 string }
+		_ = json.Unmarshal(wGenA.Body.Bytes(), &gA)
+		_ = postJSON(router, "/api/v1/motion/runs/"+gA.RunID+"/critique", map[string]any{
+			"revisionId": "rev-000", "htmlSha256": gA.HTMLSHA256, "capture": makeTestCapture("render_failed"),
+		})
+		wFinA := postJSON(router, "/api/v1/motion/runs/"+gA.RunID+"/finalize", map[string]any{"action": "finalize"})
+		if wFinA.Code != http.StatusBadGateway {
+			t.Fatalf("expected 502 failed when only candidate failed browser render, got %d: %s", wFinA.Code, wFinA.Body.String())
+		}
+
+		// B: capture_failed (render did not fail -> degraded draft allowed)
+		wGenB := postJSON(router, "/api/v1/motion/generate", map[string]any{
+			"prompt": "Brand", "mode": "standard", "durationSec": 8,
+			"routeMode": "manual", "providerId": provID, "channelId": chanID, "model": "gpt-6.2-sol",
+		})
+		var gB struct{ RunID, HTMLSHA256 string }
+		_ = json.Unmarshal(wGenB.Body.Bytes(), &gB)
+		_ = postJSON(router, "/api/v1/motion/runs/"+gB.RunID+"/critique", map[string]any{
+			"revisionId": "rev-000", "htmlSha256": gB.HTMLSHA256, "capture": makeTestCapture("capture_failed"),
+		})
+		wFinB := postJSON(router, "/api/v1/motion/runs/"+gB.RunID+"/finalize", map[string]any{"action": "finalize"})
+		if wFinB.Code != http.StatusOK {
+			t.Fatalf("expected 200 degraded draft on capture_failed, got %d: %s", wFinB.Code, wFinB.Body.String())
+		}
+		var finB struct {
+			Status string `json:"status"`
+		}
+		_ = json.Unmarshal(wFinB.Body.Bytes(), &finB)
+		if finB.Status != "degraded" {
+			t.Fatalf("expected status=degraded on capture_failed, got %q", finB.Status)
+		}
+	})
+
+	// Subtest 3: Non-vision model (deepseek-chat) -> 0 critique LLM calls, degraded_no_vision, not_evaluated.
+	t.Run("missing_vision_degrades_honestly", func(t *testing.T) {
+		var calls atomic.Int32
+		router, provID, chanID := setupQ2MockEnv(t, func(_ string, idx int) mockChatResp {
+			calls.Add(1)
+			if idx == 1 {
+				return mockChatResp{text: validSpec, finishReason: "stop", promptTok: 100, compTok: 100}
+			}
+			return mockChatResp{text: v0HTML, finishReason: "stop", promptTok: 100, compTok: 200}
+		})
+		wGen := postJSON(router, "/api/v1/motion/generate", map[string]any{
+			"prompt": "Brand", "mode": "standard", "durationSec": 8,
+			"routeMode": "manual", "providerId": provID, "channelId": chanID, "model": "deepseek-chat",
+		})
+		var g struct{ RunID, HTMLSHA256 string }
+		_ = json.Unmarshal(wGen.Body.Bytes(), &g)
+		wCrit := postJSON(router, "/api/v1/motion/runs/"+g.RunID+"/critique", map[string]any{
+			"revisionId": "rev-000", "htmlSha256": g.HTMLSHA256, "capture": makeTestCapture("succeeded"),
+		})
+		if wCrit.Code != http.StatusOK {
+			t.Fatalf("expected 200 degraded_no_vision, got %d", wCrit.Code)
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("expected 0 critique LLM calls for non-vision model, got total calls=%d", calls.Load())
+		}
+		var cRes struct {
+			Status   string `json:"status"`
+			Critique struct {
+				EvaluationStatus string `json:"evaluationStatus"`
+			} `json:"critique"`
+		}
+		_ = json.Unmarshal(wCrit.Body.Bytes(), &cRes)
+		if cRes.Status != "degraded" || cRes.Critique.EvaluationStatus != "not_evaluated" {
+			t.Fatalf("expected degraded + not_evaluated, got %+v", cRes)
+		}
+	})
+
+	// Subtest 4: Repair quality regression rolls back to rev-000 & unknown critic pricing flags post_call_partial_unknown_pricing.
+	t.Run("quality_regression_rolls_back_and_unknown_critic_pricing", func(t *testing.T) {
+		v1Bad := "<!doctype html><html><head><title>V1Bad</title></head><body><div>V1Bad</div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>"
+		critWorse := `{"passed":false,"summary":"Worse","dimensions":{"visualBeauty":60,"creativity":65,"motion":62,"visualDetail":60,"rhythm":64,"intent":55,"consistency":62},"defects":[{"id":"d1","category":"vlm_visual_defect","type":"text_overlap","severity":"critical","sceneId":"s01","timeRange":[2,4],"evidenceFrames":[2],"confidence":"high","evidence":"Still overlaps","suggestion":"Fix","repairScope":"scene"},{"id":"d2","category":"vlm_visual_defect","type":"intent_mismatch","severity":"critical","sceneId":"s01","timeRange":[4,6],"evidenceFrames":[3],"confidence":"high","evidence":"Lost brand copy","suggestion":"Restore copy","repairScope":"scene"}]}`
+
+		router, provID, chanID := setupQ2MockEnv(t, func(_ string, idx int) mockChatResp {
+			switch idx {
+			case 1:
+				return mockChatResp{text: validSpec, finishReason: "stop", promptTok: 200, compTok: 200}
+			case 2:
+				return mockChatResp{text: v0HTML, finishReason: "stop", promptTok: 200, compTok: 400}
+			case 3:
+				return mockChatResp{text: critFail, finishReason: "stop", promptTok: 500, compTok: 200}
+			case 4:
+				return mockChatResp{text: v1Bad, finishReason: "stop", promptTok: 300, compTok: 400}
+			default:
+				return mockChatResp{text: critWorse, finishReason: "stop", promptTok: 500, compTok: 200}
+			}
+		})
+		wGen := postJSON(router, "/api/v1/motion/generate", map[string]any{
+			"prompt": "Brand", "mode": "standard", "durationSec": 8,
+			"routeMode": "manual", "providerId": provID, "channelId": chanID, "model": "gpt-6.2-sol",
+			"budget": map[string]any{"maxCostUsd": 0.50},
+		})
+		var g struct{ RunID, HTMLSHA256 string }
+		_ = json.Unmarshal(wGen.Body.Bytes(), &g)
+
+		unpricedRoute := map[string]any{"routeMode": "manual", "providerId": provID, "channelId": chanID, "model": "gpt-4o-unpriced"}
+		_ = postJSON(router, "/api/v1/motion/runs/"+g.RunID+"/critique", map[string]any{
+			"revisionId": "rev-000", "htmlSha256": g.HTMLSHA256, "capture": makeTestCapture("succeeded"), "critiqueRoute": unpricedRoute,
+		})
+		wRep := postJSON(router, "/api/v1/motion/runs/"+g.RunID+"/repair", map[string]any{"parentRevisionId": "rev-000"})
+		var rRes struct{ RevisionID, HTMLSHA256 string }
+		_ = json.Unmarshal(wRep.Body.Bytes(), &rRes)
+
+		wReCrit := postJSON(router, "/api/v1/motion/runs/"+g.RunID+"/critique", map[string]any{
+			"revisionId": rRes.RevisionID, "htmlSha256": rRes.HTMLSHA256, "capture": makeTestCapture("succeeded"), "critiqueRoute": unpricedRoute,
+		})
+		var rc struct {
+			Promoted           bool   `json:"promoted"`
+			RolledBack         bool   `json:"rolledBack"`
+			SelectedRevisionID string `json:"selectedRevisionId"`
+			RunReport          struct {
+				CostEnforcementStatus string `json:"costEnforcementStatus"`
+				UnknownPricingCalls   int    `json:"unknownPricingCalls"`
+			} `json:"runReport"`
+		}
+		_ = json.Unmarshal(wReCrit.Body.Bytes(), &rc)
+		if rc.Promoted || !rc.RolledBack || rc.SelectedRevisionID != "rev-000" {
+			t.Fatalf("expected quality regression to roll back to rev-000, got %+v", rc)
+		}
+		if rc.RunReport.CostEnforcementStatus != "post_call_partial_unknown_pricing" || rc.RunReport.UnknownPricingCalls != 2 {
+			t.Fatalf("expected post_call_partial_unknown_pricing with 2 unknown pricing calls, got %+v", rc.RunReport)
+		}
+	})
+
+	// Subtest 5: Explicit small MaxCalls=2 exhausted during Generate blocks subsequent Critique across HTTP calls.
+	t.Run("cross_api_max_calls_blocks_critique", func(t *testing.T) {
+		var calls atomic.Int32
+		router, provID, chanID := setupQ2MockEnv(t, func(_ string, idx int) mockChatResp {
+			calls.Add(1)
+			if idx == 1 {
+				return mockChatResp{text: validSpec, finishReason: "stop", promptTok: 100, compTok: 100}
+			}
+			return mockChatResp{text: v0HTML, finishReason: "stop", promptTok: 100, compTok: 200}
+		})
+		wGen := postJSON(router, "/api/v1/motion/generate", map[string]any{
+			"prompt": "Brand", "mode": "standard", "durationSec": 8,
+			"routeMode": "manual", "providerId": provID, "channelId": chanID, "model": "gpt-6.2-sol",
+			"budget": map[string]any{"maxCalls": 2},
+		})
+		var g struct{ RunID, HTMLSHA256 string }
+		_ = json.Unmarshal(wGen.Body.Bytes(), &g)
+
+		wCrit := postJSON(router, "/api/v1/motion/runs/"+g.RunID+"/critique", map[string]any{
+			"revisionId": "rev-000", "htmlSha256": g.HTMLSHA256, "capture": makeTestCapture("succeeded"),
+		})
+		if calls.Load() != 2 {
+			t.Fatalf("expected shared BudgetTracker MaxCalls=2 to block critique call, got total calls=%d", calls.Load())
+		}
+		var cRes struct {
+			Status    string `json:"status"`
+			RunReport struct {
+				BudgetExhausted bool `json:"budgetExhausted"`
+				QualityLoop     struct {
+					Status string `json:"status"`
+				} `json:"qualityLoop"`
+			} `json:"runReport"`
+		}
+		_ = json.Unmarshal(wCrit.Body.Bytes(), &cRes)
+		if cRes.Status != "degraded" || !cRes.RunReport.BudgetExhausted || cRes.RunReport.QualityLoop.Status != "degraded_budget" {
+			t.Fatalf("expected degraded_budget on cross-API MaxCalls exhaustion, got %+v", cRes)
+		}
+	})
+}

@@ -1,0 +1,136 @@
+package critic
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+
+	"github.com/apizeno/Canvloom/internal/motion/spec"
+)
+
+func TestQ2_BuildSamplingPlanRespectsModeCapsAndSceneEvents(t *testing.T) {
+	sp := &spec.MotionSpec{
+		Scenes: []spec.Scene{
+			{ID: "s01", Start: 0, End: 2.5, Visual: "Opening hero establish"},
+			{ID: "s02", Start: 2.5, End: 5.5, Visual: "3D explode layers camera zoom", Primitives: []string{"explodeLayers"}},
+			{ID: "s03", Start: 5.5, End: 8.0, Visual: "Final brand lockup"},
+		},
+	}
+
+	stdPlan := BuildSamplingPlan(8, sp, "standard")
+	if len(stdPlan.PlannedFrames) == 0 || len(stdPlan.PlannedFrames) > MaxFramesStandard {
+		t.Fatalf("standard plan exceeded cap: got %d frames (max %d)", len(stdPlan.PlannedFrames), MaxFramesStandard)
+	}
+	if stdPlan.PlannedFrames[0].Event != "opening" || stdPlan.PlannedFrames[len(stdPlan.PlannedFrames)-1].Event != "ending" {
+		t.Fatalf("expected opening and ending anchors, got first=%q last=%q",
+			stdPlan.PlannedFrames[0].Event, stdPlan.PlannedFrames[len(stdPlan.PlannedFrames)-1].Event)
+	}
+	if len(stdPlan.SampledScenes) != 3 {
+		t.Fatalf("expected all 3 scenes sampled, got %v (uncovered=%v)", stdPlan.SampledScenes, stdPlan.UncoveredScenes)
+	}
+
+	proPlan := BuildSamplingPlan(8, sp, "pro")
+	if len(proPlan.PlannedFrames) > MaxFramesPro {
+		t.Fatalf("pro plan exceeded cap: got %d frames (max %d)", len(proPlan.PlannedFrames), MaxFramesPro)
+	}
+
+	// Fallback without MotionSpec uses uniform coverage + opening/ending.
+	fallback := BuildSamplingPlan(8, nil, "standard")
+	if len(fallback.PlannedFrames) < 4 {
+		t.Fatalf("expected >=4 frames in fallback plan, got %d", len(fallback.PlannedFrames))
+	}
+}
+
+func TestQ2_ValidateAndDecodeCaptureEnforcesLimitsAndStripsDataURL(t *testing.T) {
+	smallJPEG := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString([]byte("fake-jpeg-bytes"))
+	capRes := &RenderCaptureResult{
+		Status: "succeeded",
+		Frames: []FrameSample{
+			{Index: 1, TimeSec: 0.25, SceneID: "s01", Event: "opening", DataURL: smallJPEG, Width: 768, Height: 432},
+		},
+	}
+	imgs, err := ValidateAndDecodeCapture(capRes, "standard")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(imgs) != 1 || capRes.Frames[0].DataURL != "" || capRes.Frames[0].ByteSize != len("fake-jpeg-bytes") {
+		t.Fatalf("expected decoded image and stripped DataURL, got imgs=%d frame=%+v", len(imgs), capRes.Frames[0])
+	}
+
+	// Exceeding standard frame cap (9 > 8) must fail.
+	tooMany := &RenderCaptureResult{Status: "succeeded", Frames: make([]FrameSample, MaxFramesStandard+1)}
+	for i := range tooMany.Frames {
+		tooMany.Frames[i] = FrameSample{DataURL: smallJPEG, Width: 640, Height: 360}
+	}
+	if _, err := ValidateAndDecodeCapture(tooMany, "standard"); err == nil {
+		t.Fatalf("expected error when frame count exceeds standard max %d", MaxFramesStandard)
+	}
+
+	// Exceeding pixel dimension cap must fail.
+	tooWide := &RenderCaptureResult{
+		Status: "succeeded",
+		Frames: []FrameSample{{DataURL: smallJPEG, Width: MaxFramePixelDimension + 1, Height: 1080}},
+	}
+	if _, err := ValidateAndDecodeCapture(tooWide, "pro"); err == nil {
+		t.Fatalf("expected error when frame width exceeds %d", MaxFramePixelDimension)
+	}
+}
+
+func TestQ2_ParseVisualCritiqueNeverForgesMissingScoresAndEnforcesAuthoritativePass(t *testing.T) {
+	techPass := TechnicalReport{Passed: true, Score: 100}
+	techFail := TechnicalReport{Passed: false, Score: 40}
+	ts := []float64{0.25, 2.0, 5.0, 7.75}
+
+	// 1. Partial dimensions (rhythm & motion null) -> ArtisticScore MUST stay nil, status=partial, Passed=false even if model claims passed=true.
+	partialRaw := `{"passed":true,"summary":"Looks nice","dimensions":{"visualBeauty":88,"creativity":85,"motion":null,"visualDetail":84,"rhythm":null,"intent":90,"consistency":86},"defects":[]}`
+	repPartial, err := ParseVisualCritique(partialRaw, techPass, "en", DefaultVisualPassThreshold, false, ts)
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if repPartial.EvaluationStatus != "partial" || repPartial.ArtisticScore != nil || repPartial.Passed {
+		t.Fatalf("expected partial with nil ArtisticScore and Passed=false, got status=%q score=%v passed=%v",
+			repPartial.EvaluationStatus, repPartial.ArtisticScore, repPartial.Passed)
+	}
+	if len(repPartial.MissingDimensions) != 2 {
+		t.Fatalf("expected 2 missing dimensions (motion, rhythm), got %v", repPartial.MissingDimensions)
+	}
+
+	// 2. Model lies passed=true while a critical defect exists -> backend MUST force Passed=false.
+	lyingRaw := `{"passed":true,"summary":"Great","dimensions":{"visualBeauty":92,"creativity":90,"motion":90,"visualDetail":90,"rhythm":90,"intent":92,"consistency":90},"defects":[{"id":"d1","category":"vlm_visual_defect","type":"text_overlap","severity":"critical","sceneId":"s02","timeRange":[2,4],"evidenceFrames":[2],"confidence":"high","evidence":"Title overlaps <script>alert(1)</script> at https://private.host/x with sk-secret123456","suggestion":"Shift title up","repairScope":"scene"}]}`
+	repLying, err := ParseVisualCritique(lyingRaw, techPass, "en", DefaultVisualPassThreshold, false, ts)
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if repLying.Passed {
+		t.Fatalf("backend must override passed=true when a critical defect exists")
+	}
+	ev := repLying.Defects[0].Evidence
+	if strings.Contains(ev, "<script>") || strings.Contains(ev, "private.host") || strings.Contains(ev, "sk-secret123456") {
+		t.Fatalf("expected sanitized evidence, got %q", ev)
+	}
+
+	// 3. Technical hard-gate failure overrides high artistic score.
+	cleanRaw := `{"passed":true,"summary":"Clean","dimensions":{"visualBeauty":90,"creativity":90,"motion":90,"visualDetail":90,"rhythm":90,"intent":90,"consistency":90},"defects":[]}`
+	repTechFail, err := ParseVisualCritique(cleanRaw, techFail, "zh", DefaultVisualPassThreshold, false, ts)
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if repTechFail.Passed {
+		t.Fatalf("expected Passed=false when Layer 1 technical hard-gate failed")
+	}
+
+	// 4. Clean pass when all 7 dimensions >= threshold, tech passed, 0 critical defects.
+	repClean, err := ParseVisualCritique(cleanRaw, techPass, "zh", DefaultVisualPassThreshold, false, ts)
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if !repClean.Passed || repClean.EvaluationStatus != "evaluated" || repClean.ArtisticScore == nil || *repClean.ArtisticScore != 90.0 {
+		t.Fatalf("expected clean evaluated pass with score 90.0, got %+v", repClean)
+	}
+
+	// 5. Truncated output must return error and evaluationStatus=failed.
+	repTrunc, err := ParseVisualCritique(`{"passed":true`, techPass, "en", DefaultVisualPassThreshold, true, ts)
+	if err == nil || repTrunc == nil || repTrunc.EvaluationStatus != "failed" || repTrunc.Passed || !repTrunc.Truncated {
+		t.Fatalf("expected failed truncated critique, got rep=%+v err=%v", repTrunc, err)
+	}
+}

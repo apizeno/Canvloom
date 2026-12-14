@@ -2,6 +2,10 @@ import {
   exportMotionMp4Api,
   getMotionCapabilitiesApi,
   type AssetItem,
+  type MotionFrameSamplePayload,
+  type MotionPlannedFrame,
+  type MotionRenderCapturePayload,
+  type MotionSamplingPlan,
   type MotionSpec,
 } from '../../api/client'
 import type { MotionAspectRatio } from './motionPresets'
@@ -471,6 +475,191 @@ export async function captureMotionKeyframes(opts: {
     session.dispose()
   }
   return frames
+}
+
+/**
+ * Computes scene- and event-aware keyframe sampling points (Q2.1), honoring
+ * a backend SamplingPlan when present and capping at 8 (standard) or 12 (pro).
+ */
+export function planEventAwareKeyframes(
+  durationSec: number,
+  spec?: MotionSpec | null,
+  plan?: MotionSamplingPlan | null,
+  mode: 'fast' | 'standard' | 'pro' = 'standard',
+): MotionPlannedFrame[] {
+  if (plan?.plannedFrames && plan.plannedFrames.length > 0) {
+    const cap = mode === 'pro' ? 12 : 8
+    return plan.plannedFrames.slice(0, cap)
+  }
+  const dur = Math.max(1, durationSec)
+  const maxFrames = mode === 'pro' ? 12 : 8
+  const raw: Array<{ timeSec: number; sceneId?: string; event: string; priority: number }> = [
+    { timeSec: Math.min(0.25, dur * 0.05), sceneId: spec?.scenes?.[0]?.id, event: 'opening', priority: 1 },
+    { timeSec: Math.max(0.1, dur - 0.25), sceneId: spec?.scenes?.[spec.scenes.length - 1]?.id, event: 'ending', priority: 1 },
+  ]
+  if (spec?.scenes && spec.scenes.length > 0) {
+    for (let i = 0; i < spec.scenes.length; i++) {
+      const sc = spec.scenes[i]
+      const span = sc.end - sc.start
+      if (span <= 0) continue
+      raw.push({ timeSec: sc.start + span * 0.5, sceneId: sc.id, event: 'scene_mid', priority: 2 })
+      if (span >= 1.2) {
+        raw.push({ timeSec: sc.start + Math.min(0.45, span * 0.2), sceneId: sc.id, event: 'scene_entry', priority: 3 })
+      }
+      if (i < spec.scenes.length - 1) {
+        const next = spec.scenes[i + 1]
+        raw.push({ timeSec: Math.max(sc.start + 0.1, sc.end - 0.15), sceneId: sc.id, event: 'transition_pre', priority: 3 })
+        raw.push({ timeSec: Math.min(next.end - 0.1, next.start + 0.2), sceneId: next.id, event: 'transition_post', priority: 4 })
+      }
+    }
+  } else {
+    for (const r of [0.2, 0.4, 0.6, 0.8]) {
+      raw.push({ timeSec: dur * r, event: 'uniform_fill', priority: 2 })
+    }
+  }
+
+  const picked: Array<{ timeSec: number; sceneId?: string; event: string }> = []
+  for (let p = 1; p <= 4 && picked.length < maxFrames; p++) {
+    for (const item of raw) {
+      if (item.priority !== p || picked.length >= maxFrames) continue
+      const t = Number(Math.max(0.05, Math.min(dur - 0.05, item.timeSec)).toFixed(2))
+      if (!picked.some((ex) => Math.abs(ex.timeSec - t) < 0.25)) {
+        picked.push({ timeSec: t, sceneId: item.sceneId, event: item.event })
+      }
+    }
+  }
+  picked.sort((a, b) => a.timeSec - b.timeSec)
+  return picked.map((item, idx) => ({
+    index: idx + 1,
+    timeSec: item.timeSec,
+    sceneId: item.sceneId,
+    event: item.event,
+  }))
+}
+
+async function analyzeFrameLuminance(dataUrl: string): Promise<{ isBlank: boolean; meanLuma: number }> {
+  try {
+    const img = await loadImage(dataUrl)
+    const cw = 32
+    const ch = 18
+    const canvas = document.createElement('canvas')
+    canvas.width = cw
+    canvas.height = ch
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return { isBlank: false, meanLuma: 0 }
+    ctx.drawImage(img, 0, 0, cw, ch)
+    const data = ctx.getImageData(0, 0, cw, ch).data
+    const n = cw * ch
+    let sum = 0
+    let sumSq = 0
+    for (let i = 0; i < data.length; i += 4) {
+      const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+      sum += luma
+      sumSq += luma * luma
+    }
+    const mean = sum / n
+    const variance = Math.max(0, sumSq / n - mean * mean)
+    return { isBlank: variance < 2.0, meanLuma: Number(mean.toFixed(1)) }
+  } catch {
+    return { isBlank: false, meanLuma: 0 }
+  }
+}
+
+/**
+ * Captures scene- and event-aware screenshots inside the strict null-origin isolated iframe
+ * (scripts-only isolation), returning structured render/capture status, blank-frame flags,
+ * and covered/uncovered scenes for Q2 VisualCritic.
+ */
+export async function captureEventAwareKeyframes(opts: {
+  html: string
+  durationSec: number
+  aspectRatio: MotionAspectRatio
+  spec?: MotionSpec | null
+  samplingPlan?: MotionSamplingPlan | null
+  mode?: 'fast' | 'standard' | 'pro'
+  signal?: AbortSignal
+}): Promise<MotionRenderCapturePayload> {
+  throwIfAborted(opts.signal)
+  const startMs = performance.now()
+  const baseSize = resolveExportSize(opts.aspectRatio)
+  const maxLongEdge = opts.samplingPlan?.maxLongEdgePx || 768
+  const scale = Math.min(1, maxLongEdge / Math.max(baseSize.width, baseSize.height))
+  const sampleW = Math.max(160, Math.round(baseSize.width * scale))
+  const sampleH = Math.max(160, Math.round(baseSize.height * scale))
+  const quality = opts.samplingPlan?.jpegQuality || 0.8
+  const planned = planEventAwareKeyframes(opts.durationSec, opts.spec, opts.samplingPlan, opts.mode ?? 'standard')
+
+  let session: IsolatedSession
+  try {
+    session = await openIsolatedSandbox(opts.html, sampleW, sampleH, opts.signal)
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err
+    return {
+      status: 'render_failed',
+      frames: [],
+      blankFrames: 0,
+      durationMs: Math.round(performance.now() - startMs),
+      failureReason: err instanceof Error ? err.message : String(err),
+    }
+  }
+
+  const frames: MotionFrameSamplePayload[] = []
+  let blankFrames = 0
+  let captureErrors = 0
+  let lastError = ''
+  try {
+    for (const pf of planned) {
+      throwIfAborted(opts.signal)
+      try {
+        const dataUrl = await session.captureAt(Math.max(0, pf.timeSec), quality)
+        const { isBlank, meanLuma } = await analyzeFrameLuminance(dataUrl)
+        if (isBlank) blankFrames++
+        const b64Idx = dataUrl.indexOf(';base64,')
+        const byteSize = b64Idx > 0 ? Math.floor(((dataUrl.length - b64Idx - 8) * 3) / 4) : 0
+        frames.push({
+          index: pf.index,
+          timeSec: pf.timeSec,
+          sceneId: pf.sceneId,
+          event: pf.event,
+          mimeType: dataUrl.startsWith('data:image/png') ? 'image/png' : 'image/jpeg',
+          dataUrl,
+          width: sampleW,
+          height: sampleH,
+          byteSize,
+          isBlank,
+          meanLuma,
+        })
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') throw err
+        captureErrors++
+        lastError = err instanceof Error ? err.message : String(err)
+      }
+    }
+  } finally {
+    session.dispose()
+  }
+
+  const sampledSet = new Set(frames.map((f) => f.sceneId).filter(Boolean) as string[])
+  const allScenes = opts.spec?.scenes?.map((s) => s.id) ?? []
+  const sampledScenes = allScenes.filter((id) => sampledSet.has(id))
+  const uncoveredScenes = allScenes.filter((id) => !sampledSet.has(id))
+
+  let status: MotionRenderCapturePayload['status'] = 'succeeded'
+  if (frames.length === 0) {
+    status = lastError.toLowerCase().includes('timed out') ? 'timeout' : 'capture_failed'
+  } else if (captureErrors > 0) {
+    status = 'partial'
+  }
+
+  return {
+    status,
+    frames,
+    sampledScenes,
+    uncoveredScenes,
+    blankFrames,
+    durationMs: Math.round(performance.now() - startMs),
+    failureReason: lastError || undefined,
+  }
 }
 
 async function framesToWebmBlob(

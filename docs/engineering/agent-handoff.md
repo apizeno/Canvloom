@@ -28,8 +28,10 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - M0-M8 已合并到 main。
 - PR #37 的工作台抽帧故障修复与 Q0 工程基础设施已合并到 main（历史阶段 Q0 曾为 `BLOCKED`）。
 - E0-E8 工程治理（PR #38）与安全报告通道确认（PR #39）已合并到 main，主分支 CI 已通过。
-- `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B、Q0-C 与 Q0-D（12 项多场景抽帧与生命周期回归已纳入 CI `browser-e2e`，B01-B03 九次独立真实模型生成完成并建立 124 项 SHA-256 冻结对照索引 `docs/motion-quality/Q0-live-baseline-index.json`，维护者已完成 9 条成片的人工盲评与解盲汇总，Q0 正式验收状态为 `PASS`，人工可用率 0/9、综合均分 2.78/5.0）。
-- Q1-Q8 和 Style DNA 2.0 尚未实施。
+- `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B、Q0-C 与 Q0-D 并已合并到 `main`。
+- `antigravity/motion-q1-budget-planner`（PR #41）已完成 Q1-01～Q1-11、Q0 vs Q1 对照评测与三态状态分类收尾，已合并到 `main`（`f9dd401`），冻结索引位于 `docs/motion-quality/Q1-live-baseline-index.json`。
+- `antigravity/motion-q2-quality-loop` 已完成 Q2 QualityLoop 工程实现与零付费离线验收（含服务端权威 `QualityRun`、跨请求共享预算与多模型独立计费、场景/事件感知抽帧、`VisualCritic` 可空艺术维度、`RepairPlanner`、`CandidateSelector` 回退、统一生产 API、前端自动触发、Python 评测 runner 与 14 项真实 Chromium 渲染/安全回归），待独立审查及后续单独授权真实评测预算。
+- Q3-Q8 和 Style DNA 2.0 尚未实施。
 
 ## Q0 验收结论与边界
 

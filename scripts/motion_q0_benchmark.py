@@ -403,7 +403,143 @@ def collect_usage(api, route_parameters, prior_ids):
             "source": "existing usage API, one matching new record during serial generation"}
 
 
-def live_sample(context, origin, root, directory, request):
+CAPTURE_EVENT_AWARE = """async ({html, durationSec, aspectRatio, spec, samplingPlan, mode}) => {
+    const {captureEventAwareKeyframes} =
+        await import('/src/features/motion/motionExporter.ts');
+    return await captureEventAwareKeyframes({
+        html, durationSec, aspectRatio, spec, samplingPlan, mode
+    });
+}"""
+
+
+def capture_event_aware(context, origin, html, metadata, mode="standard"):
+    page = context.new_page()
+    try:
+        page.goto(origin, wait_until="domcontentloaded", timeout=30_000)
+        return page.evaluate(CAPTURE_EVENT_AWARE, {
+            "html": html,
+            "durationSec": metadata.get("durationSec") or 8,
+            "aspectRatio": metadata.get("aspectRatio") or "16:9",
+            "spec": metadata.get("spec"),
+            "samplingPlan": metadata.get("samplingPlan"),
+            "mode": mode,
+        })
+    except (BrowserError, ValueError) as error:
+        return {
+            "status": "capture_failed",
+            "frames": [],
+            "blankFrames": 0,
+            "durationMs": 0,
+            "failureReason": sanitize_diagnostic_text(str(error))[:240],
+        }
+    finally:
+        page.close()
+
+
+def run_quality_loop_for_sample(context, origin, directory, metadata, mode="standard"):
+    """Drives the unified production Q2 QualityLoop APIs for a generated draft."""
+    api = context.request
+    run_id = metadata.get("runId")
+    ql_meta = metadata.get("qualityLoop") or {}
+    if not run_id or not ql_meta.get("enabled"):
+        return None
+
+    current_rev = metadata.get("revisionId") or "rev-000"
+    current_html = metadata.get("html") or ""
+    current_sha = metadata.get("htmlSha256")
+    current_plan = metadata.get("samplingPlan")
+    max_rounds = int(ql_meta.get("maxRepairRounds") or 0)
+    round_logs = []
+
+    for rnd in range(max_rounds + 1):
+        cap = capture_event_aware(context, origin, current_html, {
+            **metadata, "samplingPlan": current_plan
+        }, mode=mode)
+        crit_resp = api.post(
+            f"/api/v1/motion/runs/{run_id}/critique",
+            data={
+                "revisionId": current_rev,
+                "htmlSha256": current_sha,
+                "idempotencyKey": f"bench-crit-r{rnd}",
+                "capture": cap,
+            },
+            timeout=600_000,
+            max_redirects=0,
+        )
+        crit_body = {}
+        try:
+            crit_body = crit_resp.json()
+        except Exception:
+            crit_body = {"status": "failed"}
+        round_logs.append({
+            "round": rnd,
+            "revisionId": current_rev,
+            "captureStatus": cap.get("status"),
+            "capturedFrames": len(cap.get("frames") or []),
+            "blankFrames": cap.get("blankFrames", 0),
+            "critiqueHttpStatus": crit_resp.status,
+            "critiqueStatus": (crit_body.get("critique") or {}).get("evaluationStatus"),
+            "shouldRepair": bool(crit_body.get("shouldRepair")),
+            "rolledBack": bool(crit_body.get("rolledBack")),
+            "stopReason": crit_body.get("stopReason"),
+        })
+        if not crit_resp.ok or not crit_body.get("shouldRepair") or rnd >= max_rounds:
+            break
+
+        rep_resp = api.post(
+            f"/api/v1/motion/runs/{run_id}/repair",
+            data={
+                "parentRevisionId": current_rev,
+                "idempotencyKey": f"bench-rep-r{rnd + 1}",
+            },
+            timeout=600_000,
+            max_redirects=0,
+        )
+        rep_body = {}
+        try:
+            rep_body = rep_resp.json()
+        except Exception:
+            rep_body = {"eligible": False}
+        round_logs[-1]["repairHttpStatus"] = rep_resp.status
+        round_logs[-1]["repairRevisionId"] = rep_body.get("revisionId")
+        round_logs[-1]["repairEligible"] = bool(rep_body.get("eligible"))
+        if not rep_resp.ok or not rep_body.get("eligible") or not rep_body.get("shouldRecapture") or not rep_body.get("html"):
+            break
+        current_rev = rep_body["revisionId"]
+        current_html = rep_body["html"]
+        current_sha = rep_body.get("htmlSha256")
+        if rep_body.get("samplingPlan"):
+            current_plan = rep_body["samplingPlan"]
+
+    fin_resp = api.post(
+        f"/api/v1/motion/runs/{run_id}/finalize",
+        data={"action": "finalize"},
+        timeout=60_000,
+        max_redirects=0,
+    )
+    fin_body = {}
+    try:
+        fin_body = fin_resp.json()
+    except Exception:
+        fin_body = {"status": "failed"}
+
+    ql_summary = {
+        "runId": run_id,
+        "finalizeHttpStatus": fin_resp.status,
+        "status": fin_body.get("status") or "failed",
+        "selectedRevisionId": fin_body.get("selectedRevisionId"),
+        "rolledBack": bool(fin_body.get("rolledBack")),
+        "selectionReason": fin_body.get("selectionReason"),
+        "stopReason": fin_body.get("stopReason"),
+        "rounds": round_logs,
+    }
+    if fin_body.get("runReport"):
+        ql_summary["runReport"] = sanitize_diagnostic_value(fin_body["runReport"])
+    write_json(directory / "quality-loop.json", ql_summary)
+    return ql_summary, fin_resp.ok, fin_body
+
+
+def live_sample(context, origin, root, directory, request, enable_quality_loop=False):
     api = context.request
     response = api.get("/api/v1/usage")
     prior = {row["id"] for row in response.json().get("records", [])} if response.ok else None
@@ -460,13 +596,34 @@ def live_sample(context, origin, root, directory, request):
                 usage["reasoningTokens"] = existing_reasoning
             result["generation"]["usage"] = usage
     if request_succeeded and metadata.get("html") and result["generation"].get("status") != "failed":
-        (directory / "source.html").write_text(metadata["html"], encoding="utf-8")
+        final_html = metadata["html"]
+        if enable_quality_loop and metadata.get("runId") and (metadata.get("qualityLoop") or {}).get("enabled"):
+            # Preserve immutable initial draft for Q2 paired blind review (draft vs final).
+            (directory / "draft.html").write_text(metadata["html"], encoding="utf-8")
+            result["artifacts"]["draftHtml"] = artifact(root, directory / "draft.html")
+            ql_outcome = run_quality_loop_for_sample(context, origin, directory, metadata, mode=request.get("mode", "standard"))
+            if ql_outcome is not None:
+                ql_summary, fin_ok, fin_body = ql_outcome
+                result["qualityLoop"] = ql_summary
+                result["artifacts"]["qualityLoop"] = artifact(root, directory / "quality-loop.json")
+                if ql_summary.get("runReport"):
+                    result["generation"]["runReport"] = ql_summary["runReport"]
+                result["generation"]["status"] = ql_summary.get("status") or result["generation"].get("status")
+                if not fin_ok or ql_summary.get("status") == "failed" or not fin_body.get("html"):
+                    result["render"] = {
+                        "status": "not_run",
+                        "failureReason": ql_summary.get("stopReason") or "quality loop finalized with no eligible candidate",
+                    }
+                    return result
+                final_html = fin_body["html"]
+
+        (directory / "source.html").write_text(final_html, encoding="utf-8")
         write_json(directory / "motion-spec.json", metadata.get("spec"))
         result["artifacts"].update({
             key: artifact(root, directory / name) for key, name in (
                 ("response", "response.json"), ("html", "source.html"), ("spec", "motion-spec.json"))
         })
-        result["render"] = render(context, origin, root, directory, metadata["html"], metadata)
+        result["render"] = render(context, origin, root, directory, final_html, metadata)
     else:
         result["render"] = {
             "status": "not_run",
@@ -566,8 +723,10 @@ def run(args, suite, root):
                                    "aspectRatio": suite["aspectRatio"], "language": suite["language"],
                                    "mode": suite["mode"], "stylePreset": task["stylePreset"],
                                    "routeMode": "manual", "providerId": args.provider,
-                                   "channelId": args.channel, "model": suite["model"]}
-                        sample = live_sample(context, args.origin, root, directory, request)
+                                   "channelId": args.channel, "model": suite["model"],
+                                   "disableQualityLoop": bool(args.disable_quality_loop)}
+                        sample = live_sample(context, args.origin, root, directory, request,
+                                             enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop))
                         report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
                         executed += 1
                         write_json(report_path, report)
@@ -601,6 +760,10 @@ def main():
                         help="optional cap on new live samples to execute in this invocation")
     parser.add_argument("--resume", action="store_true",
                         help="resume an existing live output directory, skipping already recorded samples")
+    parser.add_argument("--quality-loop", action="store_true",
+                        help="enable Q2 QualityLoop (capture -> critique -> repair -> re-verify -> finalize)")
+    parser.add_argument("--disable-quality-loop", action="store_true",
+                        help="explicitly disable Q2 QualityLoop for ablation comparisons")
     args = parser.parse_args()
     origin = urlsplit(args.origin)
     if origin.hostname not in ("127.0.0.1", "localhost", "::1") or origin.scheme != "http" or (

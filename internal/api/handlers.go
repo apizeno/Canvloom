@@ -16,6 +16,7 @@ import (
 
 	"github.com/apizeno/Canvloom/internal/asset"
 	"github.com/apizeno/Canvloom/internal/model"
+	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/knowledge"
 	"github.com/apizeno/Canvloom/internal/project"
 	"github.com/apizeno/Canvloom/internal/protocol"
@@ -42,8 +43,9 @@ type Handlers struct {
 	assets    *asset.Service
 	subjects  *subject.Service
 	scheduler *scheduler.Scheduler
-	knowledge *knowledge.Store
-	chat      *openai.ChatAdapter
+	knowledge   *knowledge.Store
+	qualityRuns *motionagent.QualityRunStore
+	chat        *openai.ChatAdapter
 	responses *openai.ResponsesAdapter
 	anthropic *anthropic.MessagesAdapter
 	gemini    *gemini.GenerateAdapter
@@ -74,8 +76,9 @@ func NewHandlers(
 		assets:    assets,
 		subjects:  subjects,
 		scheduler: sched,
-		knowledge: knowledgeStore,
-		chat:      openai.NewChatAdapter(nil),
+		knowledge:   knowledgeStore,
+		qualityRuns: motionagent.NewQualityRunStore(0, 0),
+		chat:        openai.NewChatAdapter(nil),
 		responses: openai.NewResponsesAdapter(nil),
 		anthropic: anthropic.NewMessagesAdapter(nil),
 		gemini:    gemini.NewGenerateAdapter(nil),

@@ -145,6 +145,9 @@ func NewRouter(
 		v1.POST("/motion/generate", h.GenerateMotion)
 		v1.POST("/motion/refine", h.RefineMotion)
 		v1.POST("/motion/critique", h.CritiqueMotion)
+		v1.POST("/motion/runs/:runId/critique", h.CritiqueMotionRun)
+		v1.POST("/motion/runs/:runId/repair", h.RepairMotionRun)
+		v1.POST("/motion/runs/:runId/finalize", h.FinalizeMotionRun)
 		v1.POST("/motion/export-mp4", h.ExportMotionMP4)
 	}
 

@@ -43,8 +43,7 @@ class _FakeRequestAPI:
         return _FakeResponse(200, {"records": []})
 
     def post(self, path: str, **kwargs):
-        assert path == "/api/v1/motion/generate"
-        return self._post_fn(**kwargs)
+        return self._post_fn(path=path, **kwargs)
 
 
 class _FakeContext:
@@ -181,6 +180,102 @@ def verify_live_sample_failure_diagnostics() -> None:
         bench.render = orig_render
 
 
+def verify_quality_loop_benchmark_integration() -> None:
+    bench = load_benchmark_module()
+    orig_render = bench.render
+    orig_capture = bench.capture_event_aware
+    rendered_htmls = []
+
+    def _mock_render(context, origin, root, directory, html, metadata, **kwargs):
+        rendered_htmls.append(html)
+        return {"status": "succeeded", "keyframes": []}
+
+    def _mock_capture(context, origin, html, metadata, mode="standard"):
+        return {
+            "status": "succeeded",
+            "frames": [{"index": 1, "timeSec": 0.25, "sceneId": "s01", "event": "opening", "dataUrl": "data:image/jpeg;base64,abc", "width": 768, "height": 432}],
+            "blankFrames": 0,
+            "durationMs": 50,
+        }
+
+    bench.render = _mock_render
+    bench.capture_event_aware = _mock_capture
+    try:
+        req_payload = {
+            "prompt": "test",
+            "mode": "standard",
+            "providerId": "prov-1",
+            "channelId": "chan-1",
+            "model": "gpt-6.2-sol",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s_dir = root / "case-ql-repair"
+            s_dir.mkdir()
+
+            def _fake_post(path: str, **kwargs):
+                if path == "/api/v1/motion/generate":
+                    return _FakeResponse(200, {
+                        "status": "succeeded",
+                        "runId": "qrun-1",
+                        "revisionId": "rev-000",
+                        "htmlSha256": "sha-v0",
+                        "html": "<html>V0 DRAFT</html>",
+                        "durationSec": 8,
+                        "aspectRatio": "16:9",
+                        "qualityLoop": {"runId": "qrun-1", "enabled": True, "maxRepairRounds": 1},
+                    })
+                if path == "/api/v1/motion/runs/qrun-1/critique":
+                    rev_id = kwargs["data"]["revisionId"]
+                    if rev_id == "rev-000":
+                        return _FakeResponse(200, {
+                            "status": "degraded",
+                            "shouldRepair": True,
+                            "critique": {"evaluationStatus": "evaluated", "passed": False},
+                        })
+                    return _FakeResponse(200, {
+                        "status": "succeeded",
+                        "shouldRepair": False,
+                        "critique": {"evaluationStatus": "evaluated", "passed": True},
+                    })
+                if path == "/api/v1/motion/runs/qrun-1/repair":
+                    return _FakeResponse(200, {
+                        "revisionId": "rev-001",
+                        "htmlSha256": "sha-v1",
+                        "eligible": True,
+                        "shouldRecapture": True,
+                        "html": "<html>V1 REPAIRED</html>",
+                    })
+                if path == "/api/v1/motion/runs/qrun-1/finalize":
+                    return _FakeResponse(200, {
+                        "status": "succeeded",
+                        "selectedRevisionId": "rev-001",
+                        "rolledBack": False,
+                        "html": "<html>V1 REPAIRED</html>",
+                        "runReport": {"status": "succeeded", "totalCalls": 5},
+                    })
+                raise AssertionError(f"unexpected path: {path}")
+
+            res = bench.live_sample(
+                _FakeContext(_fake_post),
+                "http://127.0.0.1:5173",
+                root,
+                s_dir,
+                req_payload,
+                enable_quality_loop=True,
+            )
+            assert res["generation"]["status"] == "succeeded"
+            assert res["qualityLoop"]["selectedRevisionId"] == "rev-001"
+            assert len(res["qualityLoop"]["rounds"]) == 2
+            assert (s_dir / "draft.html").read_text(encoding="utf-8") == "<html>V0 DRAFT</html>"
+            assert (s_dir / "source.html").read_text(encoding="utf-8") == "<html>V1 REPAIRED</html>"
+            assert (s_dir / "quality-loop.json").is_file()
+            assert rendered_htmls == ["<html>V1 REPAIRED</html>"]
+    finally:
+        bench.render = orig_render
+        bench.capture_event_aware = orig_capture
+
+
 def read(relative: str) -> str:
     return (ROOT / relative).read_text(encoding="utf-8")
 
@@ -216,6 +311,7 @@ def main() -> int:
     ignored = ROOT / "data" / "motion-quality" / "q0-archive-540p24"
     assert not ignored.exists() or not any(path.is_relative_to(ROOT / ".git") for path in ignored.rglob("*"))
     verify_live_sample_failure_diagnostics()
+    verify_quality_loop_benchmark_integration()
     print("Motion Q0 tracked-deliverable checks: OK")
     return 0
 

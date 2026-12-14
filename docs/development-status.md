@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q1-budget-planner`
-- Base main commit: `c95877c`
+- Current branch: `antigravity/motion-q2-quality-loop`
+- Base main commit: `f9dd401` (PR #41 Q1 merged)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — Q1 Completed (awaiting PR review/merge before Q2)
-- Active milestone: Q1 PASS (TaskAnalysis, ModelCapabilities, dynamic BudgetPlanner, planning retries, RunReport, and Q0 vs Q1 18-clip mixed blind review completed)
-- Status: Q0 PASS / Q1 PASS (Q2 awaiting maintainer authorization)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — Q2 QualityLoop Engineering Implementation Completed (offline verification passed; Draft PR awaiting independent review & separate live evaluation budget authorization)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 IN PROGRESS (engineering complete, live benchmark pending authorization)
+- Status: Q0 PASS / Q1 PASS / Q2 IN PROGRESS
 - Last verified at: 2026-12-13 America/Los_Angeles
 
 ## Baselines and protected history
@@ -54,8 +54,9 @@ Q0 is now `PASS` in `docs/motion-quality/Q0-baseline.md` (meaning the reproducib
 
 ## Next approved order
 
-1. Maintainer reviews and merges the Q1 PR (`antigravity/motion-q1-budget-planner`).
-2. After maintainer authorization, create a new branch from updated `main` to implement **Q2** (automatic visual critique QualityLoop, scene/event-aware sampling, targeted repair, re-verification, and best-version rollback) to directly address the overlap/clipping defects confirmed in Q0 and Q1 blind reviews.
+1. Independent advisor & maintainer review the Q2 QualityLoop Draft PR (`antigravity/motion-q2-quality-loop`).
+2. Upon separate maintainer budget authorization, run the Q2 B01-B03 live benchmark (9 independent attempts, paired draft vs final + Q1 frozen control blind review) to complete Q2 acceptance (`docs/motion-quality/Q2-quality-loop-report.md`).
+3. After Q2 PR merge and authorization, proceed to Q3 (task-level Skills routing & knowledge retrieval).
 
 ## Handoff notes
 
