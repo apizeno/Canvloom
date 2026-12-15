@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q2-quality-loop`
-- Base main commit: `f9dd401` (PR #41 Q1 merged)
+- Current branch: `antigravity/motion-q3-task-routing`
+- Base main commit: `61ea766` (PR #44 Motion Studio Style DNA UI fix squash-merged; PR #42 Q2 & PR #43 Q3-Q8 roadmap merged)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — Q2 QualityLoop Closed (`Engineering Acceptance: PASS` / `Quality Improvement Target: NOT ACHIEVED`; frozen evidence indexed in `docs/motion-quality/Q2-live-baseline-index.json`; PR #42 ready to merge; next: Q3-Q8 roadmap alignment PR & Q3 planning)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 NEXT
-- Status: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — Q3 Task-Level Skills Routing & Bilingual Knowledge Retrieval (`Offline Engineering & Retrieval Acceptance: PASS` / `Live Quality Benefit: NOT YET EVALUATED` pending separate live evaluation budget authorization)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 OFFLINE PASS (Draft PR open, awaiting review & live eval authorization)
+- Status: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 IN PROGRESS (Offline Engineering PASS)
 - Last verified at: 2026-12-14 America/Los_Angeles
 
 ## Baselines and protected history
@@ -14,50 +14,30 @@
 - PR #37 merged Q0 closeout at `ba7a3cedae06a587e3e6e816a67d07e6278dc888`.
 - PR #38 merged E0-E8 engineering readiness at `d832015c95d759699a63e72e0175331965d166be`.
 - PR #39 merged private vulnerability reporting confirmation at `6f044eed2a49caab43ae8f2ed9db27662eb1f58f`.
-- Q0 reports and frozen SHA-256 indexes remain under `docs/motion-quality/` (`Q0-artifacts.json`, `Q0-workbench-regression.json`, `Q0-live-baseline-index.json`).
+- PR #40 merged Q0 PASS closeout at `c95877c`.
+- PR #41 merged Q1 dynamic BudgetPlanner at `f9dd401`.
+- PR #42 merged Q2 QualityLoop at `6c199a760658292ba6f8a8c17fb2aea2c71d3f47`.
+- PR #43 merged Q3-Q8 roadmap alignment at `85e588d2671aca4db03adbb3aba20ccfa1844da9`.
+- PR #44 merged Motion Studio Style DNA UI & scrollbar fix at `61ea766953905bc36105a5a906780560ffbad974`.
+- Frozen SHA-256 indexes remain intact under `docs/motion-quality/` (`Q0-live-baseline-index.json`, `Q1-live-baseline-index.json`, `Q2-live-baseline-index.json`).
 - Local MP4, keyframes, archive ZIP files and test databases remain ignored under `data/`.
 
 ## Completed and verified
 
-- M0-M8 Motion Agent infrastructure exists in the current repository.
-- Q0 benchmark configuration, archive runner, blind-review packer and artifact checks are committed.
-- The Motion workbench iframe extraction and MP4 export path was repaired in PR #37.
-- Go unit and integration tests pass with `go test ./...`.
-- Go server build passes with `go build ./cmd/server`.
-- Frontend typecheck and production build pass with `pnpm build`.
-- Q0 tracked-deliverable checks pass with `python scripts/test_motion_q0.py`.
-- GitHub Actions `backend`, `frontend` and `motion-q0` checks passed for PR #37.
-- Main ruleset permits author merge with zero required approvals while retaining required CI checks.
-
-## Q0 status and known limitations
-
-Q0 is now `PASS` in `docs/motion-quality/Q0-baseline.md` (meaning the reproducible baseline, 9 live generations, and human blind-review evidence chain are complete — NOT that M8 output quality is acceptable).
-
-- Nine independent real B01-B03 model generations (Q0-C) are completed (`gpt-6.2-sol` via `openai.responses`, 9/9 movies in `data/motion-quality/q0-live-20261213-responses/`, blind pack in `data/motion-quality/q0-blind-review-live-20261213/reviewer/index.html`).
-- Formal human blind review (Q0-D) is completed by the maintainer (`reviewer/scores.csv` & `unblinded-summary.json`): while automated technical checks scored 100 on all 9 clips, human usable rate is **0/9**, human visual-technical pass rate is **0/9**, and overall mean score is **2.78 / 5.0** (B01: 1.67, B02: 3.33, B03: 3.33).
-- Hybrid SVG/HTML, pure HTML/CSS, Canvas 2D bitmap serialization, inline image/Logo capture, RAF disposal, and isolated sandbox init-failure/cancel cleanup (including mid-capture abort) have been repaired and verified in real Chromium (`scripts/test_motion_render_scenarios.py`, 12/12 scenarios PASS, wired into CI `browser-e2e`) and across all 8 bundled examples (`data/motion-quality/q0-a-workbench-regression/`).
-- VLM audit has not been run as part of Q0 closeout.
-
-## E0-E8 engineering status
-
-| Stage | Status | Evidence or blocker |
-| --- | --- | --- |
-| E0 audit | PASS | `docs/engineering/engineering-readiness-report.md` |
-| E1 AI and contribution rules | PASS | `AGENTS.md`, `CONTRIBUTING.md` |
-| E2 local development standardization | PASS | `Makefile`, `.editorconfig`, `.env.example` |
-| E3 scripts and browser E2E | PASS | `scripts/e2e_smoke.py`, `requirements-dev.txt` |
-| E4 CI and quality gates | PASS | `.github/workflows/ci.yml`, PR and Issue templates |
-| E5 security and community governance | PASS | `SECURITY.md` and community policy. Private reporting channel confirmed in PR #39 |
-| E6 release and technical docs | PASS | `CHANGELOG.md`, `ROADMAP.md`, status and architecture docs |
-| E7 examples and development environment | PASS | `examples/README.md`; devcontainer deferred as P2 |
-| E8 full regression and handoff | PASS | Local regression and browser E2E completed. PR #38 remote CI passed |
+- M0-M8 Motion Agent infrastructure, E0-E8 engineering governance, Q0 PASS, Q1 PASS, Q2 Engineering PASS (Quality NOT ACHIEVED), and PR #44 Style DNA UI fix are merged on `main`.
+- Q3-01～Q3-11 offline engineering implementation completed on `antigravity/motion-q3-task-routing` (zero paid model calls):
+  - Fixed F01 runtime contract & primitive name mismatch (`kb-technical-implementation`) with `TestRuntimeContractConsistency`.
+  - Added 3 domain skills (`industrial-breakdown`, `editorial-explainer`, `brand-typography`), 5 high-reuse layout/typography/camera/defect-repair knowledge entries, and lightweight `MotionRecipe` routing (`internal/motion/resources/recipes.go`).
+  - Implemented zero-dependency bilingual lexical retrieval (`internal/motion/resources/lexical.go`), unified stage serialized token budgeting & deduplication, and `RetrievalTrace` across Planning, Implementing, Fast, and Targeted Repair with full `DisableTaskRouting` ablation consistency.
+  - Added reversible SQLite migration `00008_motion_knowledge_metadata.sql`, auxiliary external text sanitization, fail-safe cache invalidation, and concurrency-safe M8 knowledge sync.
+  - Fixed benchmark tool rolled-back repair candidate evidence persistence and consecutive systematic upstream EOF batch stop condition (`scripts/motion_q0_benchmark.py`); wired `test_motion_style_dna_ui.py` into `scripts/e2e_smoke.py` for continuous `browser-e2e` regression.
+  - B01～B10 + holdout + unrelated retrieval matrix: 100.0% (14/14) relevant recall, 0 unrelated optional noise, 0% duplicate injection.
 
 ## Next approved order
 
-1. Merge PR #42 (`antigravity/motion-q2-quality-loop`) with Q2 final closeout report and frozen evidence index (`docs/motion-quality/Q2-live-baseline-index.json`).
-2. Create an independent documentation PR from latest `main` updating Q3-Q8 in `docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md` (integrating Creative Brief, Asset Intelligence, and Motion Recipes while keeping original stage numbering and quality gates).
-3. After roadmap review, proceed to Q3 (task-level Skills routing, Motion Recipe routing & knowledge retrieval).
+1. Independent technical advisor review of Q3 Draft PR (`antigravity/motion-q3-task-routing`) and `docs/motion-quality/Q3-retrieval-routing-report.md`.
+2. After approval and separate live budget authorization, execute controlled 2-task / 4-sample starter ablation (`--disable-task-routing` vs Q3 enabled) on identical model/route/specs to verify real film quality benefit before expanding or moving to Q4.
 
 ## Handoff notes
 
-Read `docs/engineering/agent-handoff.md` before changing the repository. Keep the Q0 baseline tag immutable and preserve all unknown or blocked states.
+Read `docs/engineering/agent-handoff.md` and `docs/motion-quality/Q3-retrieval-routing-report.md` before changing the repository. Keep the Q0 baseline tag immutable and preserve all unknown or not-yet-evaluated states.
