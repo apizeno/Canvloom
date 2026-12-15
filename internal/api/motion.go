@@ -35,20 +35,27 @@ func (h *Handlers) ListMotionResources(c *gin.Context) {
 }
 
 func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
+	// Serialize DB read + Registry swap with a monotonic generation guard so an
+	// older in-flight read can never overwrite a newer revocation or sync failure.
+	h.knowledgeSyncMu.Lock()
+	defer h.knowledgeSyncMu.Unlock()
+
+	gen := defaultMotionOrchestrator.Resources().NextApprovedSyncGen()
 	if h.knowledge == nil {
-		defaultMotionOrchestrator.Resources().SetApprovedKnowledge(nil)
+		defaultMotionOrchestrator.Resources().SetApprovedKnowledgeVersioned(gen, nil)
 		return
 	}
 	candidates, err := h.knowledge.List(c.Request.Context(), "approved")
 	if err != nil {
 		// Fail-safe invalidation: never continue serving stale or revoked knowledge on sync error.
-		defaultMotionOrchestrator.Resources().SetApprovedKnowledge(nil)
+		defaultMotionOrchestrator.Resources().SetApprovedKnowledgeVersioned(gen, nil)
 		return
 	}
 	entries := make([]resources.KnowledgeEntry, 0, len(candidates))
 	for _, candidate := range candidates {
-		// Defensive sanitization (auxiliary defense; external knowledge is strictly non-authoritative
-		// advisory text and never executes scripts or modifies permissions/budgets/routing).
+		// Defensive sanitization (auxiliary defense; external knowledge—including external
+		// skill/primitive/case records—is strictly non-authoritative advisory text and never
+		// executes scripts or modifies permissions/budgets/routing).
 		cleanTitle, s1 := knowledge.SanitizeExternalText(candidate.Title, 160)
 		cleanSummary, s2 := knowledge.SanitizeExternalText(candidate.Summary, 360)
 		cleanContent, s3 := knowledge.SanitizeExternalText(candidate.Content, knowledge.MaxExternalKnowledgeChars)
@@ -82,6 +89,9 @@ func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
 			ApplicableStyles: append([]string(nil), candidate.ApplicableStyles...),
 			Stages:           []string{"planning", "implementing", "repair"},
 			Source:           "m8_approved",
+			SourceKind:       candidate.Kind,
+			SourceURL:        candidate.SourceURL,
+			ReviewedAt:       candidate.ReviewedAt,
 			TagsDerived:      tagsDerived,
 			SanitizedMarkers: markers,
 			Version:          fmt.Sprintf("candidate-%d", candidate.Version),
@@ -89,7 +99,7 @@ func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
 			ValidationStatus: "approved",
 		})
 	}
-	defaultMotionOrchestrator.Resources().SetApprovedKnowledge(entries)
+	defaultMotionOrchestrator.Resources().SetApprovedKnowledgeVersioned(gen, entries)
 }
 
 type motionBudgetReq struct {

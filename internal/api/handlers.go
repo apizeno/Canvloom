@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/apizeno/Canvloom/internal/asset"
@@ -34,24 +36,26 @@ import (
 )
 
 type Handlers struct {
-	db          *sql.DB
-	projects    *project.Service
-	providers   *provider.Service
-	models      *model.Service
-	routing     *router.Engine
-	usage       *usage.Service
-	assets      *asset.Service
-	subjects    *subject.Service
-	scheduler   *scheduler.Scheduler
-	knowledge   *knowledge.Store
-	qualityRuns *motionagent.QualityRunStore
-	chat        *openai.ChatAdapter
-	responses   *openai.ResponsesAdapter
-	anthropic   *anthropic.MessagesAdapter
-	gemini      *gemini.GenerateAdapter
-	fal         *fal.QueueAdapter
-	images      *openai.ImageAdapter
-	audio       *openai.AudioAdapter
+	db               *sql.DB
+	projects         *project.Service
+	providers        *provider.Service
+	models           *model.Service
+	routing          *router.Engine
+	usage            *usage.Service
+	assets           *asset.Service
+	subjects         *subject.Service
+	scheduler        *scheduler.Scheduler
+	knowledge        *knowledge.Store
+	knowledgeSyncMu  sync.Mutex
+	knowledgeSyncGen atomic.Uint64
+	qualityRuns      *motionagent.QualityRunStore
+	chat             *openai.ChatAdapter
+	responses        *openai.ResponsesAdapter
+	anthropic        *anthropic.MessagesAdapter
+	gemini           *gemini.GenerateAdapter
+	fal              *fal.QueueAdapter
+	images           *openai.ImageAdapter
+	audio            *openai.AudioAdapter
 }
 
 func NewHandlers(

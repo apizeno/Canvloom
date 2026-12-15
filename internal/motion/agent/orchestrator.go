@@ -268,6 +268,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		RecipeFallbackReason: recipeRoute.FallbackReason,
 		Gaps:                 appendUnique(append([]string(nil), analysis.CapabilityGaps...), recipeRoute.Gaps...),
 		Stages:               make([]StageRetrievalTrace, 0, 3),
+		ReferenceSemantics:   "static_code_or_spec_mention_only",
 		ActualQualityBenefit: "not_evaluated_offline",
 	}
 
@@ -332,18 +333,21 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			ContextBudgetTokens: planStageBudget,
 			DisableTaskRouting:  disableTaskRouting,
 		})
+		planSkillTopics, planSkillLines := ExtractSkillDedupContext(planSkRes.Selected)
 		planResSel := o.resources.SelectForTaskStage(resources.TaskRetrievalRequest{
-			Stage:              "planning",
-			Prompt:             in.Prompt,
-			StylePreset:        in.StylePreset,
-			AspectRatio:        ratio,
-			WorkType:           analysis.WorkType,
-			SecondaryWorkTypes: analysis.SecondaryWorkTypes,
-			Language:           lang,
-			AvailableTools:     analysis.AvailableTools,
-			StageBudgetTokens:  planStageBudget,
-			SkillsUsedTokens:   planSkRes.BudgetUsed,
-			DisableTaskRouting: disableTaskRouting,
+			Stage:                  "planning",
+			Prompt:                 in.Prompt,
+			StylePreset:            in.StylePreset,
+			AspectRatio:            ratio,
+			WorkType:               analysis.WorkType,
+			SecondaryWorkTypes:     analysis.SecondaryWorkTypes,
+			Language:               lang,
+			AvailableTools:         analysis.AvailableTools,
+			StageBudgetTokens:      planStageBudget,
+			SkillsUsedTokens:       planSkRes.BudgetUsed,
+			InjectedSkillTopics:    planSkillTopics,
+			InjectedSkillRuleLines: planSkillLines,
+			DisableTaskRouting:     disableTaskRouting,
 		})
 		planSkillCtx := planSkRes.RenderedText
 		planIDs := planSkRes.SelectedIDs
@@ -354,7 +358,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		for _, c := range planResSel.Cases {
 			out.CaseRefs = appendUnique(out.CaseRefs, c.ID)
 		}
-		retrievalTrace.Stages = append(retrievalTrace.Stages, BuildStageTrace("planning", planSkRes, planResSel, true))
+		planTraceIdx := len(retrievalTrace.Stages)
+		retrievalTrace.Stages = append(retrievalTrace.Stages, BuildStageTrace("planning", planSkRes, planResSel, false))
 		retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, planSkRes.Gaps...)
 		retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, planResSel.Gaps...)
 
@@ -404,6 +409,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				}
 			}
 
+			if attempt == 1 {
+				retrievalTrace.Stages[planTraceIdx] = BuildStageTrace("planning", planSkRes, planResSel, true)
+			}
 			planStart := time.Now()
 			planRes, err := invoke(jobCtx, protocol.ChatRequest{
 				Model:     in.ModelID,
@@ -546,18 +554,21 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			DisableTaskRouting:  disableTaskRouting,
 		})
 	}
+	implSkillTopics, implSkillLines := ExtractSkillDedupContext(implSkRes.Selected)
 	implResSel := o.resources.SelectForTaskStage(resources.TaskRetrievalRequest{
-		Stage:              "implementing",
-		Prompt:             in.Prompt,
-		StylePreset:        in.StylePreset,
-		AspectRatio:        ratio,
-		WorkType:           analysis.WorkType,
-		SecondaryWorkTypes: analysis.SecondaryWorkTypes,
-		Language:           lang,
-		AvailableTools:     analysis.AvailableTools,
-		StageBudgetTokens:  implStageBudget,
-		SkillsUsedTokens:   implSkRes.BudgetUsed,
-		DisableTaskRouting: disableTaskRouting,
+		Stage:                  "implementing",
+		Prompt:                 in.Prompt,
+		StylePreset:            in.StylePreset,
+		AspectRatio:            ratio,
+		WorkType:               analysis.WorkType,
+		SecondaryWorkTypes:     analysis.SecondaryWorkTypes,
+		Language:               lang,
+		AvailableTools:         analysis.AvailableTools,
+		StageBudgetTokens:      implStageBudget,
+		SkillsUsedTokens:       implSkRes.BudgetUsed,
+		InjectedSkillTopics:    implSkillTopics,
+		InjectedSkillRuleLines: implSkillLines,
+		DisableTaskRouting:     disableTaskRouting,
 	})
 	implSkillCtx := implSkRes.RenderedText
 	implIDs := implSkRes.SelectedIDs
@@ -568,7 +579,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	for _, p := range implResSel.Primitives {
 		out.PrimitiveRefs = appendUnique(out.PrimitiveRefs, p.ID)
 	}
-	retrievalTrace.Stages = append(retrievalTrace.Stages, BuildStageTrace("implementing", implSkRes, implResSel, true))
+	implTraceIdx := len(retrievalTrace.Stages)
+	retrievalTrace.Stages = append(retrievalTrace.Stages, BuildStageTrace("implementing", implSkRes, implResSel, false))
 	retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, implSkRes.Gaps...)
 	retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, implResSel.Gaps...)
 
@@ -592,6 +604,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		return out, fmt.Errorf("motion implementation stage blocked by budget: %w", budErr)
 	}
 
+	retrievalTrace.Stages[implTraceIdx] = BuildStageTrace("implementing", implSkRes, implResSel, true)
 	implStart := time.Now()
 	implRes, err := invoke(jobCtx, protocol.ChatRequest{
 		Model:     in.ModelID,

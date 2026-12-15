@@ -19,7 +19,10 @@ type KnowledgeEntry struct {
 	ApplicableEngines []string `json:"applicableEngines"`
 	Required          bool     `json:"required,omitempty"` // true for mandatory core runtime contract
 	LegacyBaseline    bool     `json:"legacyBaseline,omitempty"`
-	Source            string   `json:"source,omitempty"` // builtin | m8_approved
+	Source            string   `json:"source,omitempty"`     // builtin | m8_approved
+	SourceKind        string   `json:"sourceKind,omitempty"` // original M8 candidate kind: knowledge | skill | primitive | case
+	SourceURL         string   `json:"sourceUrl,omitempty"`
+	ReviewedAt        string   `json:"reviewedAt,omitempty"`
 	TagsDerived       bool     `json:"tagsDerived,omitempty"`
 	SanitizedMarkers  []string `json:"sanitizedMarkers,omitempty"`
 	Version           string   `json:"version"`

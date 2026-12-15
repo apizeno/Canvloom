@@ -33,24 +33,48 @@
 
 ---
 
-## 3. 离线验收指标（零付费模型调用）
+## 3. 离线验收指标（零付费模型调用，7 项独立口径）
 
 - **F01 运行时契约一致性**：`TestRuntimeContractConsistency` — **PASS**（0 过时/虚构 API，12/12 原语全部校验通过）
-- **B01～B10 + 否定词 + 留出（Holdout）+ 无关任务检索矩阵**（`TestQ3_B01ToB10AndHoldoutRetrievalMatrix`，14 个预设用例）：
-  - 相关资源召回率：**100.0%（14/14）**（目标 ≥ 85%）
-  - 无关任务强制可选噪声数：**0**（0%）
-  - 跨任务技能组合多样性：**4 种不同组合**（告别固定 4 Skills）
-  - 重复注入率：**0%**
-- **生产 `ChatRequest` 真实提示词捕获与消融开关一致性**（`TestQ3_ProductionPromptCaptureAndAblationSwitch`）：**PASS**（覆盖 Planning / Implementing / Fast / Targeted Repair 全部阶段，`DisableTaskRouting=true` 精确回退至 Q2 静态路由兼容对照）
-- **M8 旧库迁移/回滚/复升、安全清洗与并发隔离**（`TestMigration00008_*`、`TestSanitizeExternalText_*`、`TestQ3_M8ApprovedKnowledgeRecallIsolationAndConcurrency`）：**PASS**
+- **B01～B10 + 否定词 + 留出（Holdout）+ 无关任务检索矩阵**（`TestQ3_B01ToB10AndHoldoutRetrievalMatrix`，14 个预设用例，涵盖 Skills / Recipes / Knowledge / Cases / Primitives，必选工程契约不计入无关噪声）：
+  - **测试用例通过率**：`100.0%`（14/14）
+  - **资源 Recall**：`100.0%`（45/45）
+  - **资源 Precision**：`100.0%`（143/143）
+  - **禁止资源误召回率（FPR）**：`0.0%`（0/12）
+  - **无关任务可选资源注入比例**：`0.0%`（可选噪声条目 `0`）
+  - **能力缺口识别准确率**：`100.0%`（14/14）
+  - **实际重复注入率**：`0.0%`（0/225）
+  - **跨任务技能组合多样性**：`4` 种不同组合
+- **生产 `ChatRequest` 真实提示词捕获与 Repair API 全链路消融**（`TestQ3_ProductionPromptCaptureAndAblationSwitch`、`TestQ3_RepairAPI_AblationAndDefectPlaybookInjection`）：**PASS**（真实 `Generate → Critique → Repair` HTTP 接口链路上游捕获验证，实验组 / 请求参数消融 / `CANVLOOM_MOTION_DISABLE_TASK_ROUTING=1` 环境变量消融全阶段一致；`RetrievalTrace` 严格区分 `Selected`、`Injected`、`RecipeInjected`、`LLMInvoked` 与 `ReferenceSemantics: "static_code_or_spec_mention_only"`）
+- **统一序列化后预算裁剪与跨类别去重**（`TestQ3_UnifiedPostSerializationBudgetAndCrossCategoryDedup`）：**PASS**（精确按最终序列化字符串计算估算 Token 并按优先级移除低价值可选块，必选安全契约永不静默丢弃；Skills 与 Knowledge 重复规则去重生效）
+- **M8 时序一致同步、旧库迁移回滚复升与 HTTP 全生命周期**（`TestMigration00008_*`、`TestSanitizeExternalText_*`、`TestQ3_M8VersionedSyncStaleRejectionAndConcurrency`、`TestQ3_M8APILifecycle_ApproveRecallRollback`）：**PASS**（`Registry` 单调递增 `NextApprovedSyncGen` + `SetApprovedKnowledgeVersioned` 拒绝旧快照覆盖新撤回，保留 `SourceKind`/`SourceURL`/`ReviewedAt`/`Version`，并在 `StageRetrievalTrace.ExternalKnowledgeVersions` 明确记录）
 
-> **声明**：以上均为离线确定性检索与工程验证结果，**不代表真实成片质量已经提升**；真实质量收益须待下方受控评测获得授权并完成人工盲评后方可判定。
+> **声明**：以上均为离线确定性检索与工程验证结果，**不代表真实成片质量已经提升**；估算 Token 为确定性本地估算值，非供应商实际计费 Token；`referencedInOutput` 仅表示静态代码或 Spec 引用，不宣称对应原语已执行或改善画面。
 
 ---
 
-## 4. 待维护者单独授权的 Q3 受控真实评测方案（2 类任务 · 4 条样本起步）
+## 4. 独立复审五项收尾修复记录（PR #45）
 
-- **对照设计**：同模型、同供应商、同通道、同 `mode=standard`、同 `16:9 / 8s`、同 `--quality-loop`，唯一变量为 `--disable-task-routing`（对照组：Q2 静态路由兼容对照）vs 默认启用 Q3 任务级路由（实验组）。
-- **首批起步规模（4 条样本）**：选取差异最显著的 2 类任务（`B01-01` 3D 硬件拆解 + `B02-01` 墨印知识科普），对照组 2 条 + 实验组 2 条。
-- **预计调用与费用区间（估算，非承诺）**：每条 3～5 次调用，4 条共约 **12～20 次调用**，预计约 **\$2.0 ～ \$8.0**（以供应商实际计费为准；执行前须在供应商控制台配置独立硬限额）。
-- **停止规则**：启用 `--max-consecutive-upstream-failures 2`；首批 4 条完成后先核对检索命中、Token 占用、技术通过率与匿名盲评结果，确认具备正向趋势且成本可控后再申请扩展至 B01～B03（各 3 条）。
+| 复审项 | 修复前问题 | 修复后实现与验证 |
+| --- | --- | --- |
+| **1. M8 同步时序一致性** | `syncApprovedMotionKnowledge` 读库与写 Registry 未串行化且无版本守卫，慢读取可能覆盖新撤回；未保留 `SourceKind`/`SourceURL`/`ReviewedAt` | 在 `Handlers` 增加 `knowledgeSyncMu` 并在 `resources.Registry` 增加单调 `NextApprovedSyncGen()` + `SetApprovedKnowledgeVersioned()`，保留原始类型/来源/版本/审批时间并在 `ExternalKnowledgeVersions` 追踪；由 `TestQ3_M8VersionedSyncStaleRejectionAndConcurrency` 与 `TestQ3_M8APILifecycle_ApproveRecallRollback` 验证 |
+| **2. 检索评测指标拆分** | 单一 `14/14` 混合统计作品类型、配方、知识与缺口 | 拆分为 7 项独立指标并覆盖 Skills/Recipes/Knowledge/Cases/Primitives（保留预定义答案不反向调参）；同时顺带发现并修复了 `implementing` 阶段原语优先级低于可选概念知识导致原语被预算挤出的真实问题 |
+| **3. `RetrievalTrace` 注入语义** | `BuildStageTrace` 在 `injected=true` 时直接复制 `Selected`，导致 Q2 消融期误报未序列化项为已注入，且未区分未调用 LLM 阶段 | 基于实际序列化块输出 `InjectedKnowledgeIDs`/`InjectedCaseIDs`/`InjectedPrimitiveIDs`/`RecipeInjected`，仅在真正发起 `invoke` 后置 `LLMInvoked=true`，明确标注 `ReferenceSemantics: "static_code_or_spec_mention_only"` |
+| **4. 序列化后统一预算与去重** | 最终拼接包装头后可能轻微超预算；`InjectedSkillTopics` 未参与生产去重 | 增加最终序列化后按优先级反向裁剪循环（`case → optional knowledge → primitive → recipe → profile`，绝不裁剪 `Required` 安全契约）；在 `Orchestrator` 提取 `ExtractSkillDedupContext()` 实现 Skills 与 Knowledge 规则级去重 |
+| **5. 真实 Repair API 消融集成测试** | Repair 仅直接测工具函数，缺少真实 HTTP API 上游请求捕获 | 新增 `internal/api/motion_q3_test.go`，通过 `setupTestRouter` + `httptest.Server` 驱动真实 `Generate → Critique → Repair` 全链路，验证实验组、请求参数消融与环境变量消融及 `RetrievalTrace` 一致性 |
+
+---
+
+## 5. 待维护者单独授权的 Q3 受控真实评测方案（2 类任务 · 4 条样本起步）
+
+- **对照设计**：同模型、同供应商、同通道、同 `mode=standard`、同 `16:9 / 8s`、同 `--quality-loop`、同 `--max-consecutive-upstream-failures 2`，唯一变量为 `--disable-task-routing`（对照组：Q2 静态路由兼容对照）vs 默认启用 Q3 任务级路由（实验组）。
+- **起步样本（4 条）**：`B01-01`（3D 硬件拆解）+ `B02-01`（墨印知识科普），对照组 2 条 + 实验组 2 条：
+  ```powershell
+  # 对照组（Q2 静态路由兼容对照，2 条样本）
+  python scripts/motion_q0_benchmark.py live --out data/motion-quality/q3-ablation-ctrl --provider <PROVIDER_ID> --channel <CHANNEL_ID> --approved-budget-usd <CAP_USD> --quality-loop --disable-task-routing --sample-ids B01-01,B02-01 --max-consecutive-upstream-failures 2 --allow-runtime-drift
+
+  # 实验组（启用 Q3 任务级路由，2 条样本）
+  python scripts/motion_q0_benchmark.py live --out data/motion-quality/q3-ablation-q3 --provider <PROVIDER_ID> --channel <CHANNEL_ID> --approved-budget-usd <CAP_USD> --quality-loop --sample-ids B01-01,B02-01 --max-consecutive-upstream-failures 2 --allow-runtime-drift
+  ```
+- **预计调用与费用区间（估算，非承诺）**：每条 3～5 次调用，4 条共约 **12～20 次调用**，估算 **\$2.0 ～ \$8.0**（以供应商实际账单为准；执行前须在供应商控制台配置独立硬限额）。
+- **停止规则**：默认启用 `--max-consecutive-upstream-failures 2`；首批 4 条完成后先核对检索命中、上下文估算 Token、回退候选完整证据与匿名盲评结果，确认具备正向趋势且成本可控后再申请扩跑。

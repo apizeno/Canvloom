@@ -15,33 +15,38 @@ func IsDisableTaskRoutingEnvEnabled() bool {
 	return v == "1" || v == "true" || v == "yes"
 }
 
-// StageRetrievalTrace records the exact selected, injected, and budgeted
-// resources for a single orchestration stage (without leaking secrets or raw private text).
+// StageRetrievalTrace records the exact selected, actually injected, and
+// deterministically estimated budget footprint for a single orchestration stage
+// (never claiming estimated tokens are provider-billed tokens, and never
+// leaking secrets or raw private knowledge bodies).
 type StageRetrievalTrace struct {
-	Stage                string                       `json:"stage"` // planning | implementing | repair
-	SelectedSkills       []string                     `json:"selectedSkills"`
-	InjectedSkills       []string                     `json:"injectedSkills"`
-	SelectedKnowledge    []string                     `json:"selectedKnowledge"`
-	InjectedKnowledge    []string                     `json:"injectedKnowledge"`
-	SelectedCases        []string                     `json:"selectedCases,omitempty"`
-	InjectedCases        []string                     `json:"injectedCases,omitempty"`
-	SelectedPrimitives   []string                     `json:"selectedPrimitives,omitempty"`
-	InjectedPrimitives   []string                     `json:"injectedPrimitives,omitempty"`
-	SkillDecisions       []skills.SkillDecision       `json:"skillDecisions,omitempty"`
-	ResourceDecisions    []resources.ResourceDecision `json:"resourceDecisions,omitempty"`
-	BudgetCapTokens      int                          `json:"budgetCapTokens"`
-	EstimatedSkillTokens int                          `json:"estimatedSkillTokens"`
-	EstimatedResTokens   int                          `json:"estimatedResourceTokens"`
-	EstimatedTotalTokens int                          `json:"estimatedTotalTokens"`
-	BudgetOverflow       bool                         `json:"budgetOverflow,omitempty"`
-	BudgetWarning        string                       `json:"budgetWarning,omitempty"`
-	DeduplicatedCount    int                          `json:"deduplicatedCount,omitempty"`
-	Gaps                 []string                     `json:"gaps,omitempty"`
+	Stage                     string                       `json:"stage"` // planning | implementing | repair
+	LLMInvoked                bool                         `json:"llmInvoked"`
+	RecipeInjected            bool                         `json:"recipeInjected"`
+	SelectedSkills            []string                     `json:"selectedSkills"`
+	InjectedSkills            []string                     `json:"injectedSkills"`
+	SelectedKnowledge         []string                     `json:"selectedKnowledge"`
+	InjectedKnowledge         []string                     `json:"injectedKnowledge"`
+	SelectedCases             []string                     `json:"selectedCases,omitempty"`
+	InjectedCases             []string                     `json:"injectedCases,omitempty"`
+	SelectedPrimitives        []string                     `json:"selectedPrimitives,omitempty"`
+	InjectedPrimitives        []string                     `json:"injectedPrimitives,omitempty"`
+	ExternalKnowledgeVersions []string                     `json:"externalKnowledgeVersions,omitempty"`
+	SkillDecisions            []skills.SkillDecision       `json:"skillDecisions,omitempty"`
+	ResourceDecisions         []resources.ResourceDecision `json:"resourceDecisions,omitempty"`
+	BudgetCapTokens           int                          `json:"budgetCapTokens"`
+	EstimatedSkillTokens      int                          `json:"estimatedSkillTokens"`
+	EstimatedResTokens        int                          `json:"estimatedResourceTokens"`
+	EstimatedTotalTokens      int                          `json:"estimatedTotalTokens"`
+	BudgetOverflow            bool                         `json:"budgetOverflow,omitempty"`
+	BudgetWarning             string                       `json:"budgetWarning,omitempty"`
+	DeduplicatedCount         int                          `json:"deduplicatedCount,omitempty"`
+	Gaps                      []string                     `json:"gaps,omitempty"`
 }
 
 // RetrievalTrace records end-to-end Q3 task routing, recipe selection, stage
-// injection accounting, and verifiable output references. Explicitly separates
-// selected vs injected vs referencedInOutput vs actualQualityBenefit.
+// injection accounting, and static output references. Explicitly separates
+// selected vs injected vs referencedInOutput (static mention only) vs actualQualityBenefit.
 type RetrievalTrace struct {
 	SchemaVersion        string                `json:"schemaVersion"`
 	TaskRoutingEnabled   bool                  `json:"taskRoutingEnabled"`
@@ -56,11 +61,12 @@ type RetrievalTrace struct {
 	Gaps                 []string              `json:"gaps,omitempty"`
 	Stages               []StageRetrievalTrace `json:"stages"`
 	ReferencedInOutput   []string              `json:"referencedInOutput,omitempty"`
-	ActualQualityBenefit string                `json:"actualQualityBenefit"` // always "not_evaluated_offline" until verified by live blind review
+	ReferenceSemantics   string                `json:"referenceSemantics"` // "static_code_or_spec_mention_only"
+	ActualQualityBenefit string                `json:"actualQualityBenefit"`
 }
 
-// StageBudgetTokens returns the shared context budget (estimated tokens) for
-// Skills + Recipe + Knowledge + Cases + Primitives in a given stage and mode.
+// StageBudgetTokens returns the shared context budget (deterministic token estimate)
+// for Skills + Recipe + Knowledge + Cases + Primitives in a given stage and mode.
 func StageBudgetTokens(mode, stage string) int {
 	m := normalizeMode(mode)
 	switch strings.ToLower(strings.TrimSpace(stage)) {
@@ -82,8 +88,26 @@ func StageBudgetTokens(mode, stage string) int {
 	}
 }
 
-// BuildStageTrace constructs a sanitized StageRetrievalTrace from skill and resource results.
-func BuildStageTrace(stage string, skRes skills.SkillSelectionResult, resSel resources.StageSelectionResult, injected bool) StageRetrievalTrace {
+// ExtractSkillDedupContext collects tags/topics and rule lines from selected skills
+// so resources.SelectForTaskStage can perform cross-category deduplication.
+func ExtractSkillDedupContext(selected []skills.Skill) (topics []string, ruleLines []string) {
+	for _, sk := range selected {
+		topics = appendUnique(topics, sk.Tags...)
+		for _, line := range strings.Split(sk.Body, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if len(trimmed) >= 24 && !strings.HasPrefix(trimmed, "#") {
+				ruleLines = append(ruleLines, trimmed)
+			}
+		}
+	}
+	return topics, ruleLines
+}
+
+// BuildStageTrace constructs a sanitized StageRetrievalTrace strictly separating
+// selected items from actually serialized/injected items. When llmInvoked is false
+// (e.g. stage blocked by budget or canceled before sending a request), Injected*
+// slices and RecipeInjected are strictly empty/false.
+func BuildStageTrace(stage string, skRes skills.SkillSelectionResult, resSel resources.StageSelectionResult, llmInvoked bool) StageRetrievalTrace {
 	selKB := make([]string, 0, len(resSel.Knowledge))
 	for _, k := range resSel.Knowledge {
 		selKB = append(selKB, k.ID)
@@ -102,6 +126,7 @@ func BuildStageTrace(stage string, skRes skills.SkillSelectionResult, resSel res
 
 	st := StageRetrievalTrace{
 		Stage:                stage,
+		LLMInvoked:           llmInvoked,
 		SelectedSkills:       append([]string(nil), skRes.SelectedIDs...),
 		SelectedKnowledge:    selKB,
 		SelectedCases:        selCases,
@@ -117,17 +142,20 @@ func BuildStageTrace(stage string, skRes skills.SkillSelectionResult, resSel res
 		DeduplicatedCount:    resSel.DeduplicatedCount,
 		Gaps:                 gaps,
 	}
-	if injected {
+	if llmInvoked {
+		st.RecipeInjected = resSel.RecipeInjected
 		st.InjectedSkills = append([]string(nil), skRes.SelectedIDs...)
-		st.InjectedKnowledge = append([]string(nil), selKB...)
-		st.InjectedCases = append([]string(nil), selCases...)
-		st.InjectedPrimitives = append([]string(nil), selPrims...)
+		st.InjectedKnowledge = append([]string(nil), resSel.InjectedKnowledgeIDs...)
+		st.InjectedCases = append([]string(nil), resSel.InjectedCaseIDs...)
+		st.InjectedPrimitives = append([]string(nil), resSel.InjectedPrimitiveIDs...)
+		st.ExternalKnowledgeVersions = append([]string(nil), resSel.ExternalKnowledgeVersions...)
 	}
 	return st
 }
 
 // ExtractReferencedResources scans generated HTML and MotionSpec for verifiable
-// usage of runtime contracts and selected CanvloomPrimitives (never guesses).
+// static mentions of runtime contracts and selected CanvloomPrimitives.
+// Static mention is NOT proof of runtime execution or visual quality improvement.
 func ExtractReferencedResources(html string, sp *spec.MotionSpec, primitiveIDs []string) []string {
 	refs := make([]string, 0, 8)
 	if strings.Contains(html, "CanvloomMotion.registerTimeline") {
