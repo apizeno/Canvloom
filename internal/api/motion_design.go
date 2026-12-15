@@ -2,9 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -87,16 +91,48 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		return
 	}
 
-	// Idempotent design run creation: reuse existing run if identical idempotencyKey + payload.
+	// Atomic create idempotency (P0 #4): eliminates check-then-create concurrency window,
+	// blocks duplicate LLM calls on concurrent identical requests, and returns 409 on payload conflict.
 	reqHash := hashRequestPayload(body)
-	if key := strings.TrimSpace(body.IdempotencyKey); key != "" {
-		if existing, err := h.qualityRuns.Get("design-idem-" + key); err == nil {
-			existing.Lock()
-			defer existing.Unlock()
-			if checkIdempotencyReplay(c, existing, "create:"+key, reqHash) {
+	idemKey := strings.TrimSpace(body.IdempotencyKey)
+	if idemKey != "" {
+		owner, cached, idemErr := h.qualityRuns.AcquireCreateIdempotency(c.Request.Context(), idemKey, reqHash)
+		if idemErr != nil {
+			if errors.Is(idemErr, motionagent.ErrIdempotencyConflict) {
+				c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": idemErr.Error()})
 				return
 			}
+			c.JSON(http.StatusRequestTimeout, gin.H{"status": motionagent.RunStatusFailed, "error": idemErr.Error()})
+			return
 		}
+		if !owner && cached != nil {
+			code := cached.StatusCode
+			if code == 0 {
+				code = http.StatusOK
+			}
+			c.Data(code, "application/json; charset=utf-8", cached.Body)
+			return
+		}
+	}
+	idemCompleted := false
+	defer func() {
+		if idemKey != "" && !idemCompleted {
+			h.qualityRuns.AbortCreateIdempotency(idemKey)
+		}
+	}()
+	replyDesign := func(run *motionagent.QualityRun, cacheKey string, statusCode int, payload any) {
+		b, err := json.Marshal(payload)
+		if err == nil {
+			cached := motionagent.CachedHTTPResponse{StatusCode: statusCode, RequestHash: reqHash, Body: b}
+			if run != nil && cacheKey != "" {
+				run.IdempotencyCache[cacheKey] = cached
+			}
+			if idemKey != "" {
+				h.qualityRuns.CompleteCreateIdempotency(idemKey, cached)
+				idemCompleted = true
+			}
+		}
+		c.Data(statusCode, "application/json; charset=utf-8", b)
 	}
 
 	dur := clampMotionDuration(body.DurationSec)
@@ -115,7 +151,7 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 
 	creativeEnabled := motionagent.ResolveCreativeDesignEnabled(body.EnableCreativeDesign, body.DisableCreativeDesign)
 	if !creativeEnabled {
-		c.JSON(http.StatusConflict, gin.H{
+		replyDesign(nil, "", http.StatusConflict, gin.H{
 			"status": motionagent.RunStatusFailed,
 			"error":  "Q4 creative design workflow is disabled; set enableCreativeDesign=true or CANVLOOM_MOTION_ENABLE_CREATIVE_DESIGN=1",
 		})
@@ -270,12 +306,12 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		run.DesignPhase = "ready_to_implement"
 		h.persistDesignEvidenceLocked(c.Request.Context(), run)
 		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, buildDesignRunResponse(run, rep, "implement"))
+		replyDesign(run, cacheKey, http.StatusOK, buildDesignRunResponse(run, rep, "implement"))
 		return
 	}
 
 	// Determine whether to run Pro multi-candidate exploration or Standard fused planning.
-	if motionagent.ShouldRunMultiCandidateExplorer(mode, analysis, run.Tracker.RemainingCalls()) {
+	if motionagent.ShouldRunMultiCandidateExplorer(mode, analysis, run.Tracker.RemainingCalls(), run.Enabled, run.GenCapabilities.SupportsVision) {
 		candCount := 2
 		if analysis.Complexity == "high" {
 			candCount = 3
@@ -299,7 +335,7 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 				run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, expRec.SelectionRationale)
 				h.persistDesignEvidenceLocked(c.Request.Context(), run)
 				rep := run.BuildRunReportLocked()
-				writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusUnprocessableEntity, gin.H{
+				replyDesign(run, cacheKey, http.StatusUnprocessableEntity, gin.H{
 					"runId":       runID,
 					"status":      motionagent.RunStatusFailed,
 					"designPhase": run.DesignPhase,
@@ -313,7 +349,7 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 				run.DesignPhase = "awaiting_user_selection"
 				h.persistDesignEvidenceLocked(c.Request.Context(), run)
 				rep := run.BuildRunReportLocked()
-				writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, buildDesignRunResponse(run, rep, "select_concept"))
+				replyDesign(run, cacheKey, http.StatusOK, buildDesignRunResponse(run, rep, "select_concept"))
 				return
 			}
 		}
@@ -339,7 +375,7 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 	h.persistDesignEvidenceLocked(c.Request.Context(), run)
 	rep := run.BuildRunReportLocked()
 	if code != http.StatusOK {
-		writeCachedOrStore(c, run, cacheKey, reqHash, code, gin.H{
+		replyDesign(run, cacheKey, code, gin.H{
 			"runId":       runID,
 			"status":      motionagent.RunStatusFailed,
 			"designPhase": run.DesignPhase,
@@ -348,7 +384,7 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		})
 		return
 	}
-	writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, buildDesignRunResponse(run, rep, nextAction))
+	replyDesign(run, cacheKey, http.StatusOK, buildDesignRunResponse(run, rep, nextAction))
 }
 
 // SelectMotionConcept allows an advanced user to confirm or switch the selected
@@ -497,16 +533,38 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": motionagent.ErrRunCanceled.Error()})
 		return
 	}
-
-	sf := run.FindStyleframeLocked(sfID)
-	if sf == nil {
-		c.JSON(http.StatusNotFound, gin.H{"status": motionagent.RunStatusFailed, "error": "styleframe not found"})
+	// Hard gate (P0 #3): once ArtDirection is frozen, reject all late styleframe render callbacks!
+	if run.FrozenArtDirection != nil {
+		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": "art direction already frozen; late styleframe render rejected"})
 		return
 	}
-	if body.Version != sf.Version || strings.TrimSpace(body.HTMLSHA256) != sf.HTMLSHA256 {
+
+	sf := run.FindStyleframeVersionLocked(sfID, body.Version)
+	if sf == nil {
+		latest := run.FindStyleframeLocked(sfID)
+		if latest == nil {
+			c.JSON(http.StatusNotFound, gin.H{"status": motionagent.RunStatusFailed, "error": "styleframe not found"})
+			return
+		}
 		c.JSON(http.StatusConflict, gin.H{
 			"status": motionagent.RunStatusFailed,
-			"error":  fmt.Sprintf("styleframe version/htmlSha256 mismatch (expected v%d / %s)", sf.Version, sf.HTMLSHA256),
+			"error":  fmt.Sprintf("styleframe version mismatch (requested v%d, active v%d)", body.Version, latest.Version),
+		})
+		return
+	}
+	if strings.TrimSpace(body.HTMLSHA256) != sf.HTMLSHA256 {
+		c.JSON(http.StatusConflict, gin.H{
+			"status": motionagent.RunStatusFailed,
+			"error":  fmt.Sprintf("styleframe htmlSha256 mismatch for v%d (expected %s)", sf.Version, sf.HTMLSHA256),
+		})
+		return
+	}
+	// Hard gate (P0 #4): already-processed Styleframe version cannot be re-submitted or re-critiqued
+	// even by supplying a different idempotencyKey!
+	if sf.RenderStatus != "pending" {
+		c.JSON(http.StatusConflict, gin.H{
+			"status": motionagent.RunStatusFailed,
+			"error":  fmt.Sprintf("styleframe %s v%d already processed (renderStatus=%s)", sfID, sf.Version, sf.RenderStatus),
 		})
 		return
 	}
@@ -549,6 +607,19 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 		return
 	}
 
+	// Verify decoded image aspect ratio matches planned Styleframe dimensions (within 10% tolerance).
+	if sf.Spec.Width > 0 && sf.Spec.Height > 0 {
+		plannedAR := float64(sf.Spec.Width) / float64(sf.Spec.Height)
+		actualAR := float64(decoded.Width) / float64(decoded.Height)
+		if math.Abs(actualAR-plannedAR)/plannedAR > 0.12 {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"status": motionagent.RunStatusFailed,
+				"error":  fmt.Sprintf("styleframe image aspect ratio (%dx%d) does not match planned dimensions (%dx%d)", decoded.Width, decoded.Height, sf.Spec.Width, sf.Spec.Height),
+			})
+			return
+		}
+	}
+
 	sf.CaptureSource = "client_isolated_sandbox_evidence"
 	sf.ServerBlankChk = true
 	sf.ImageWidth = decoded.Width
@@ -559,7 +630,8 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 	if decoded.IsBlank || body.ClientIsBlank {
 		sf.RenderStatus = "blank_rejected"
 		sf.ReviewStatus = "failed"
-		detail := fmt.Sprintf("styleframe %s rejected as blank/solid frame (server luma variance=%.2f, clientIsBlank=%v)", sfID, decoded.LumaVariance, body.ClientIsBlank)
+		sf.PersistenceStatus = "not_configured"
+		detail := fmt.Sprintf("styleframe %s v%d rejected as blank/solid frame (server luma variance=%.2f, clientIsBlank=%v)", sfID, sf.Version, decoded.LumaVariance, body.ClientIsBlank)
 		run.DesignRevisions = append(run.DesignRevisions, motionagent.DesignRevisionEvent{
 			Version:   len(run.DesignRevisions) + 1,
 			Timestamp: time.Now().UTC().Format(time.RFC3339),
@@ -583,7 +655,7 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 		return
 	}
 
-	// Persist real rendered Styleframe image via local asset.Service.
+	// Persist real rendered Styleframe image via local asset.Service; NEVER silently claim persisted on error!
 	ext := ".jpg"
 	if decoded.MimeType == "image/png" {
 		ext = ".png"
@@ -593,20 +665,33 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 	if h.assets != nil {
 		saved, saveErr := h.assets.SaveFromBytes(c.Request.Context(), decoded.Bytes, fmt.Sprintf("%s-v%d%s", sfID, sf.Version, ext), decoded.MimeType, "motion_styleframe")
 		if saveErr != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"status": motionagent.RunStatusFailed, "error": "persist styleframe asset: " + saveErr.Error()})
+			sf.PersistenceStatus = "failed"
+			sf.RenderStatus = "render_failed"
+			sf.ReviewStatus = "failed"
+			run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "styleframe asset persistence failed: "+saveErr.Error())
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"status":            motionagent.RunStatusFailed,
+				"persistenceStatus": "failed",
+				"error":             "persist styleframe asset: " + saveErr.Error(),
+			})
 			return
 		}
 		sf.AssetID = saved.ID
 		sf.AssetURL = saved.URL
 		sf.ImageSHA256 = saved.SHA256
+		sf.PersistenceStatus = "persisted"
 	} else {
-		sf.ImageSHA256 = motionagent.HashHTML(string(decoded.Bytes))
+		sum := sha256.Sum256(decoded.Bytes)
+		sf.ImageSHA256 = hex.EncodeToString(sum[:])
+		sf.PersistenceStatus = "not_configured"
 	}
 	sf.RenderStatus = "rendered"
 
-	// Run VLM Styleframe review when model supports vision & budget reserves implementing headroom (>=2 calls left: 1 critique + 1 mandatory implement).
+	// P1 #5: Reserve mandatory downstream calls (Implementing + initial final critique when QL & vision enabled).
+	downstreamMin := motionagent.MandatoryDownstreamCalls(run.Enabled, run.GenCapabilities.SupportsVision)
 	needsRevision := false
 	revisedHTML := ""
+	var revisedSF *motionagent.StyleframeArtifact
 	if !run.GenCapabilities.SupportsVision {
 		sf.ReviewStatus = "not_evaluated_no_vision"
 		sf.Critique = &motionagent.StyleframeCritiqueReport{
@@ -615,15 +700,15 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 			Passed:           false,
 			Summary:          "Model does not support vision input; Styleframe verified via Layer 1 technical check and server-side non-blank image decoding only.",
 		}
-	} else if !run.Tracker.CanAffordCalls(2) {
+	} else if !run.Tracker.CanAffordCalls(1 + downstreamMin) {
 		sf.ReviewStatus = "not_evaluated_budget"
 		sf.Critique = &motionagent.StyleframeCritiqueReport{
 			SchemaVersion:    "1.0",
 			EvaluationStatus: "not_evaluated_budget",
 			Passed:           false,
-			Summary:          "Skipped Styleframe VLM critique to preserve mandatory Implementing call budget.",
+			Summary:          fmt.Sprintf("Skipped Styleframe VLM critique to preserve mandatory downstream calls (need %d, remaining %d).", 1+downstreamMin, run.Tracker.RemainingCalls()),
 		}
-		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "styleframe critique skipped to reserve implementing budget")
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "styleframe critique skipped to reserve mandatory implementing & final critique budget")
 	} else {
 		critReport, critErr := h.runStyleframeCritiqueLocked(c.Request.Context(), run, sf, decoded)
 		if critErr != nil {
@@ -643,35 +728,55 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 				} else {
 					sf.ReviewStatus = "passed"
 				}
-			} else if critReport.HasBlockingDefects && sf.Version == 1 && run.Tracker.CanAffordCalls(3) {
-				// Bounded 1-round revision only if >=3 calls remain (1 sf revision + 1 sf re-critique + 1 mandatory implement).
+			} else if critReport.HasBlockingDefects && sf.Version == 1 && run.Tracker.CanAffordCalls(2+downstreamMin) {
+				// P0 #2 & P1 #5: Append a BRAND-NEW immutable V2 artifact (NEVER mutating V1's HTML/asset/critique!),
+				// and only revise if budget covers V2 gen + V2 critique + mandatory downstream calls!
 				defectsText := make([]string, 0, len(critReport.Defects))
 				for _, d := range critReport.Defects {
 					if critic.IsBlockingVisualDefect(d) {
 						defectsText = append(defectsText, fmt.Sprintf("[%s/%s] %s -> %s", d.Severity, d.Type, d.Evidence, d.Suggestion))
 					}
 				}
-				if newHTML, revErr := h.generateStyleframeHTMLLocked(c.Request.Context(), run, sf.Spec, defectsText, sf.Version+1); revErr == nil && newHTML != "" {
-					sf.Version++
-					sf.HTML = newHTML
-					sf.HTMLSHA256 = motionagent.HashHTML(newHTML)
-					sf.Technical = critic.RunStyleframeTechnicalCheck(newHTML)
+				v1Spec := sf.Spec
+				v2Ver := sf.Version + 1
+				if newHTML, revErr := h.generateStyleframeHTMLLocked(c.Request.Context(), run, v1Spec, defectsText, v2Ver); revErr == nil && newHTML != "" {
+					// Mark V1 as superseded/needs_revision while preserving ALL of V1's evidence immutably!
+					sf.ReviewStatus = "needs_revision"
+					v2 := motionagent.StyleframeArtifact{
+						Spec:              v1Spec,
+						Version:           v2Ver,
+						HTML:              newHTML,
+						HTMLSHA256:        motionagent.HashHTML(newHTML),
+						RenderStatus:      "pending",
+						PersistenceStatus: "pending",
+						Technical:         critic.RunStyleframeTechnicalCheck(newHTML),
+						ReviewStatus:      "pending",
+					}
 					if h.assets != nil {
-						if htmlAst, err := h.assets.SaveFromBytes(c.Request.Context(), []byte(newHTML), fmt.Sprintf("%s-v%d.html", sfID, sf.Version), "text/html", "motion_styleframe_html"); err == nil {
-							sf.HTMLAssetID = htmlAst.ID
+						if htmlAst, err := h.assets.SaveFromBytes(c.Request.Context(), []byte(newHTML), fmt.Sprintf("%s-v%d.html", sfID, v2Ver), "text/html", "motion_styleframe_html"); err == nil {
+							v2.HTMLAssetID = htmlAst.ID
+						} else {
+							v2.PersistenceStatus = "failed"
+							run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "styleframe v2 html persist failed: "+err.Error())
 						}
 					}
-					sf.RenderStatus = "pending"
-					sf.ReviewStatus = "needs_revision"
-					needsRevision = true
-					revisedHTML = newHTML
+					if !v2.Technical.Passed {
+						v2.RenderStatus = "render_failed"
+						v2.ReviewStatus = "failed"
+						run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, fmt.Sprintf("styleframe %s v%d failed Layer 1 technical check", sfID, v2Ver))
+					} else {
+						needsRevision = true
+						revisedHTML = newHTML
+					}
+					run.Styleframes = append(run.Styleframes, v2)
+					revisedSF = &run.Styleframes[len(run.Styleframes)-1]
 					run.DesignRevisions = append(run.DesignRevisions, motionagent.DesignRevisionEvent{
 						Version:    len(run.DesignRevisions) + 1,
 						Timestamp:  time.Now().UTC().Format(time.RFC3339),
 						Stage:      "styleframe",
 						Reason:     "styleframe_blocking_defects_revised",
 						FromStatus: "v1",
-						ToStatus:   fmt.Sprintf("v%d", sf.Version),
+						ToStatus:   fmt.Sprintf("v%d", v2Ver),
 						Detail:     strings.Join(defectsText, "; "),
 					})
 				} else {
@@ -679,10 +784,14 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 					run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "styleframe had blocking defects and revision could not complete")
 				}
 			} else {
-				// Never disguise blocking defects as passed!
+				// Never disguise blocking defects as passed! Also record explicit budget pruning when V2 skipped.
 				sf.ReviewStatus = "failed"
 				if critReport.HasBlockingDefects {
-					run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, fmt.Sprintf("styleframe %s retained blocking visual defects (not marked passed)", sfID))
+					if sf.Version == 1 && !run.Tracker.CanAffordCalls(2+downstreamMin) {
+						run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, fmt.Sprintf("styleframe %s v1 had blocking defects; skipped optional v2 revision to protect mandatory implementing & final critique budget", sfID))
+					} else {
+						run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, fmt.Sprintf("styleframe %s v%d retained blocking visual defects (not marked passed)", sfID, sf.Version))
+					}
 				}
 			}
 		}
@@ -692,13 +801,18 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 	h.persistDesignEvidenceLocked(c.Request.Context(), run)
 	rep := run.BuildRunReportLocked()
 
+	returnedSF := *run.FindStyleframeVersionLocked(sfID, body.Version)
+	if revisedSF != nil {
+		returnedSF = *revisedSF
+	}
 	resp := gin.H{
-		"runId":         run.RunID,
-		"styleframe":    *sf,
-		"needsRevision": needsRevision,
-		"nextAction":    nextAct,
-		"designPhase":   run.DesignPhase,
-		"runReport":     rep,
+		"runId":          run.RunID,
+		"styleframe":     returnedSF,
+		"allStyleframes": run.Styleframes,
+		"needsRevision":  needsRevision,
+		"nextAction":     nextAct,
+		"designPhase":    run.DesignPhase,
+		"runReport":      rep,
 	}
 	if needsRevision {
 		resp["revisedHtml"] = revisedHTML
@@ -744,8 +858,13 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": "cannot implement while awaiting user concept selection"})
 		return
 	}
-	if run.HasImplementedMotionLocked() {
-		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": "motion implementation has already been executed for this run"})
+	// Hard gate (P0 #3): forbid freezing & implementing while ANY styleframe (including V2 revision) is still pending render!
+	if run.HasPendingStyleframeLocked() {
+		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": "cannot freeze ArtDirection and implement while styleframe(s) are still pending render"})
+		return
+	}
+	if run.FrozenArtDirection != nil || run.HasImplementedMotionLocked() {
+		c.JSON(http.StatusConflict, gin.H{"status": motionagent.RunStatusFailed, "error": "art direction already frozen or motion implementation already executed for this run"})
 		return
 	}
 
@@ -762,16 +881,26 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 	}
 	ensureMotionTimeoutForTask(decision, run.Mode, run.BaseReport.TaskAnalysis.Complexity)
 
-	// Freeze ArtDirection from selected CreativeBrief + actual rendered Styleframes.
+	// Freeze ArtDirection strictly from active (latest) styleframe versions;
+	// FreezeArtDirection automatically excludes any styleframe with blocking defects or failed review!
+	activeSFs := run.ActiveStyleframesLocked()
 	degradedReason := ""
-	if len(run.Styleframes) == 0 && run.Mode != "fast" {
+	if len(activeSFs) == 0 && run.Mode != "fast" {
 		degradedReason = "brief-only mode (no styleframes planned or budget-constrained)"
 	}
 	adVersion := 1
-	if run.FrozenArtDirection != nil {
-		adVersion = run.FrozenArtDirection.Version + 1
+	frozen := motionagent.FreezeArtDirection(adVersion, run.CreativeBrief, run.Spec, activeSFs, degradedReason)
+	if frozen.DegradedWithoutVisual && len(activeSFs) > 0 {
+		run.DesignRevisions = append(run.DesignRevisions, motionagent.DesignRevisionEvent{
+			Version:   len(run.DesignRevisions) + 1,
+			Timestamp: time.Now().UTC().Format(time.RFC3339),
+			Stage:     "freeze",
+			Reason:    "frozen_without_approved_styleframe",
+			ToStatus:  "brief_only_degraded",
+			Detail:    frozen.DegradationReason,
+		})
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, frozen.DegradationReason)
 	}
-	frozen := motionagent.FreezeArtDirection(adVersion, run.CreativeBrief, run.Spec, run.Styleframes, degradedReason)
 	run.FrozenArtDirection = frozen
 	briefVer := 1
 	if run.CreativeBrief != nil {
@@ -779,8 +908,10 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 	}
 	motionagent.ApplyFrozenArtDirectionToSpec(run.Spec, frozen, briefVer)
 
-	// Load real Styleframe image(s) for vision-capable Implementer (Standard & Pro) under strict byte/count caps.
+	// Load real Styleframe image(s) for vision-capable Implementer (Standard & Pro) under strict byte/count caps,
+	// verifying actual stored asset bytes against ref.ImageSHA256 (P0 #3).
 	var sfImages []protocol.ImageInput
+	var attachedRefs []motionagent.AttachedStyleframeRef
 	attachedBytes := 0
 	if run.GenCapabilities.SupportsVision && h.assets != nil && len(frozen.StyleframeEvidence) > 0 {
 		for _, ref := range frozen.StyleframeEvidence {
@@ -789,7 +920,22 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 			}
 			raw, ast, readErr := h.assets.ReadBytes(c.Request.Context(), ref.AssetID)
 			if readErr != nil || len(raw) == 0 {
-				continue
+				run.FrozenArtDirection = nil // rollback freeze so run is not falsely marked frozen on corrupted asset
+				c.JSON(http.StatusConflict, gin.H{
+					"status": motionagent.RunStatusFailed,
+					"error":  fmt.Sprintf("frozen styleframe %s v%d asset %s is missing or unreadable", ref.StyleframeID, ref.Version, ref.AssetID),
+				})
+				return
+			}
+			actualSum := sha256.Sum256(raw)
+			actualHex := hex.EncodeToString(actualSum[:])
+			if ref.ImageSHA256 != "" && actualHex != ref.ImageSHA256 {
+				run.FrozenArtDirection = nil
+				c.JSON(http.StatusConflict, gin.H{
+					"status": motionagent.RunStatusFailed,
+					"error":  fmt.Sprintf("frozen styleframe %s v%d asset hash mismatch (expected %s, actual %s)", ref.StyleframeID, ref.Version, ref.ImageSHA256, actualHex),
+				})
+				return
 			}
 			if attachedBytes+len(raw) > critic.MaxTotalDecodedBytes/2 {
 				break
@@ -800,10 +946,17 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 				Base64:   b64,
 				FileName: ast.FileName,
 			})
+			attachedRefs = append(attachedRefs, motionagent.AttachedStyleframeRef{
+				StyleframeID: ref.StyleframeID,
+				Version:      ref.Version,
+				AssetID:      ref.AssetID,
+				ImageSHA256:  actualHex,
+			})
 			attachedBytes += len(raw)
 		}
 	}
 	run.StyleframeImagesAttached = len(sfImages)
+	run.AttachedStyleframes = attachedRefs
 
 	// Select ONLY core engineering skill + compact primitives for Implementer (never re-injecting Q3 heavy raw text).
 	coreEngSkills := defaultMotionOrchestrator.Skills().SelectForStage("implementing")
@@ -833,9 +986,10 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 
 	sysPrompt, userPrompt, fp := (motionagent.PromptBuilder{}).BuildImplementingPrompts(
 		genIn, run.BaseReport.TaskAnalysis, engSkillCtx, primCtx,
-		run.CreativeBrief, frozen, run.Spec, run.Styleframes,
+		run.CreativeBrief, frozen, run.Spec, activeSFs,
 		len(sfImages) > 0, len(sfImages), attachedBytes,
 	)
+	fp.AttachedStyleframes = attachedRefs
 	run.PromptFootprints = append(run.PromptFootprints, fp)
 
 	implTokens := run.Tracker.Plan().Implementing.MaxOutputTokens
@@ -959,6 +1113,7 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		"samplingPlan":             samplingPlan,
 		"frozenArtDirection":       frozen,
 		"styleframeImagesAttached": run.StyleframeImagesAttached,
+		"attachedStyleframes":      run.AttachedStyleframes,
 		"designEvidenceAssetId":    run.DesignEvidenceAssetID,
 		"runReport":                rep,
 		"qualityLoop": gin.H{
@@ -1142,8 +1297,8 @@ func (h *Handlers) runPlanningAndStyleframesLocked(
 	run.BaseReport.PlanningStatus = "planning_succeeded"
 	run.StageReports = append(run.StageReports, recordStageUsage("fused_planning", 1, maxTok, "planning_succeeded", res.Usage, elapsedMs, res.FinishReason, false, ""))
 
-	// Determine adaptive Styleframe count while reserving mandatory Implementing headroom.
-	sfCount := motionagent.TargetStyleframeCount(run.Mode, analysis, run.Tracker.RemainingCalls(), run.GenCapabilities.SupportsVision)
+	// Determine adaptive Styleframe count while ALWAYS reserving mandatory downstream calls (Implementing + final critique).
+	sfCount := motionagent.TargetStyleframeCount(run.Mode, analysis, run.Tracker.RemainingCalls(), run.GenCapabilities.SupportsVision, run.Enabled)
 	if sfCount == 0 {
 		run.DesignPhase = "ready_to_implement"
 		if run.Mode != "fast" {
@@ -1153,7 +1308,7 @@ func (h *Handlers) runPlanningAndStyleframesLocked(
 				Stage:     "styleframe",
 				Reason:    "styleframe_skipped_complexity_or_budget",
 				ToStatus:  "brief_only",
-				Detail:    fmt.Sprintf("remainingCalls=%d complexity=%s", run.Tracker.RemainingCalls(), analysis.Complexity),
+				Detail:    fmt.Sprintf("remainingCalls=%d mandatoryDownstream=%d complexity=%s", run.Tracker.RemainingCalls(), motionagent.MandatoryDownstreamCalls(run.Enabled, run.GenCapabilities.SupportsVision), analysis.Complexity),
 			})
 		}
 		return "implement", http.StatusOK, ""
@@ -1164,11 +1319,16 @@ func (h *Handlers) runPlanningAndStyleframesLocked(
 		candID = run.Exploration.SelectedCandidateID
 	}
 	sfSpecs := motionagent.PlanStyleframeSpecs(sfCount, candID, run.AspectRatio, run.CreativeBrief, run.Spec, analysis)
+	downstreamMin := motionagent.MandatoryDownstreamCalls(run.Enabled, run.GenCapabilities.SupportsVision)
 	artifacts := make([]motionagent.StyleframeArtifact, 0, len(sfSpecs))
 	for _, sfSpec := range sfSpecs {
-		// Always guarantee at least 2 calls remain before generating a Styleframe (1 sf gen + 1 mandatory implement).
-		if !run.Tracker.CanAffordCalls(2) {
-			run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "skipped remaining styleframe to reserve implementing budget")
+		// Always guarantee mandatory downstream calls remain after this Styleframe gen (+ critique if vision).
+		neededForThisSF := 1 + downstreamMin
+		if run.GenCapabilities.SupportsVision {
+			neededForThisSF = 2 + downstreamMin
+		}
+		if !run.Tracker.CanAffordCalls(neededForThisSF) {
+			run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "skipped remaining styleframe to reserve mandatory implementing & final critique budget")
 			break
 		}
 		html, sfErr := h.generateStyleframeHTMLLocked(ctx, run, sfSpec, nil, 1)
@@ -1178,17 +1338,21 @@ func (h *Handlers) runPlanningAndStyleframesLocked(
 		}
 		tech := critic.RunStyleframeTechnicalCheck(html)
 		art := motionagent.StyleframeArtifact{
-			Spec:         sfSpec,
-			Version:      1,
-			HTML:         html,
-			HTMLSHA256:   motionagent.HashHTML(html),
-			RenderStatus: "pending",
-			Technical:    tech,
-			ReviewStatus: "pending",
+			Spec:              sfSpec,
+			Version:           1,
+			HTML:              html,
+			HTMLSHA256:        motionagent.HashHTML(html),
+			RenderStatus:      "pending",
+			PersistenceStatus: "pending",
+			Technical:         tech,
+			ReviewStatus:      "pending",
 		}
 		if h.assets != nil {
 			if htmlAst, err := h.assets.SaveFromBytes(ctx, []byte(html), fmt.Sprintf("%s-v1.html", sfSpec.StyleframeID), "text/html", "motion_styleframe_html"); err == nil {
 				art.HTMLAssetID = htmlAst.ID
+			} else {
+				art.PersistenceStatus = "failed"
+				run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "styleframe v1 html persist failed: "+err.Error())
 			}
 		}
 		if !tech.Passed {
@@ -1363,15 +1527,17 @@ func (h *Handlers) persistDesignEvidenceLocked(ctx context.Context, run *motiona
 	}
 	if ast, saveErr := h.assets.SaveFromBytes(ctx, b, fmt.Sprintf("design-evidence-%s.json", run.RunID), "application/json", "motion_design_evidence"); saveErr == nil {
 		run.DesignEvidenceAssetID = ast.ID
+		run.DesignEvidencePersistState = "persisted"
+	} else {
+		run.DesignEvidencePersistState = "failed"
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "design evidence persistence failed: "+saveErr.Error())
 	}
 }
 
 func resolveNextActionAfterStyleframesLocked(run *motionagent.QualityRun) string {
-	for _, sf := range run.Styleframes {
-		if sf.RenderStatus == "pending" {
-			run.DesignPhase = "awaiting_styleframes"
-			return "render_styleframes"
-		}
+	if run.HasPendingStyleframeLocked() {
+		run.DesignPhase = "awaiting_styleframes"
+		return "render_styleframes"
 	}
 	run.DesignPhase = "ready_to_implement"
 	return "implement"

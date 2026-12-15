@@ -50,12 +50,15 @@ type Scene struct {
 
 // StyleframeRef links a MotionSpec to a real rendered & persisted Q4 Styleframe asset.
 type StyleframeRef struct {
-	StyleframeID  string  `json:"styleframeId"`
-	SceneID       string  `json:"sceneId"`
-	TargetTimeSec float64 `json:"targetTimeSec"`
-	AssetID       string  `json:"assetId,omitempty"`
-	ImageSHA256   string  `json:"imageSha256,omitempty"`
-	Usage         string  `json:"usage,omitempty"` // reference_only | production_asset
+	StyleframeID       string  `json:"styleframeId"`
+	Version            int     `json:"version,omitempty"`
+	SceneID            string  `json:"sceneId"`
+	TargetTimeSec      float64 `json:"targetTimeSec"`
+	AssetID            string  `json:"assetId,omitempty"`
+	ImageSHA256        string  `json:"imageSha256,omitempty"`
+	HTMLSHA256         string  `json:"htmlSha256,omitempty"`
+	Usage              string  `json:"usage,omitempty"`              // reference_only | production_asset
+	VisualReviewStatus string  `json:"visualReviewStatus,omitempty"` // passed | revised_passed | not_evaluated_no_vision | user_confirmed
 }
 
 // MotionSpec is the versioned intermediate protocol connecting creative direction,

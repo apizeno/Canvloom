@@ -71,54 +71,57 @@ type ExplorationPlanResult struct {
 	RecommendationReason   string            `json:"recommendationReason,omitempty"`
 }
 
+// MandatoryDownstreamCalls returns the minimum calls that MUST be reserved for
+// final motion implementation + initial final visual critique (when QL & vision are enabled).
+func MandatoryDownstreamCalls(qlEnabled, visionCapable bool) int {
+	if qlEnabled && visionCapable {
+		return 2 // 1 mandatory Implementing + 1 mandatory final VLM critique
+	}
+	return 1 // 1 mandatory Implementing
+}
+
 // ShouldRunMultiCandidateExplorer returns true only for medium/high complexity Pro
 // tasks when Q4 creative design is enabled and budget has enough headroom.
-func ShouldRunMultiCandidateExplorer(mode string, analysis TaskAnalysis, remainingCalls int) bool {
+func ShouldRunMultiCandidateExplorer(mode string, analysis TaskAnalysis, remainingCalls int, qlEnabled, visionCapable bool) bool {
 	if normalizeMode(mode) != "pro" {
 		return false
 	}
 	if analysis.Complexity == "low" {
 		return false
 	}
-	// Need at least 1 explorer + 1 fused/planning + 1 implementing = 3 calls minimum.
-	return remainingCalls >= 4
+	// Need at least: 1 explorer + 1 planning + MandatoryDownstreamCalls + 1 headroom for styleframe.
+	minReq := 2 + MandatoryDownstreamCalls(qlEnabled, visionCapable)
+	return remainingCalls >= minReq
 }
 
 // TargetStyleframeCount returns the adaptive number of Styleframes to render for the
-// selected candidate while preserving mandatory Implementing + post-critique headroom.
-func TargetStyleframeCount(mode string, analysis TaskAnalysis, remainingCallsAfterPlanning int, visionCapable bool) int {
+// selected candidate while ALWAYS preserving MandatoryDownstreamCalls (Implementing + final critique).
+func TargetStyleframeCount(mode string, analysis TaskAnalysis, remainingCallsAfterPlanning int, visionCapable, qlEnabled bool) int {
 	m := normalizeMode(mode)
 	if m == "fast" || analysis.Complexity == "low" {
 		return 0
 	}
-	// Always reserve >= 1 call for mandatory Implementing.
-	// Each Styleframe needs 1 generation call (+ optional 1 VLM critique call).
-	minCallsForOneSF := 2 // 1 styleframe gen + 1 implementing
+	downstream := MandatoryDownstreamCalls(qlEnabled, visionCapable)
+	callsPerSF := 1 // styleframe_gen
 	if visionCapable {
-		minCallsForOneSF = 3 // 1 styleframe gen + 1 styleframe critique + 1 implementing
+		callsPerSF = 2 // styleframe_gen + styleframe_critique
 	}
-	if remainingCallsAfterPlanning < minCallsForOneSF {
+	if remainingCallsAfterPlanning < callsPerSF+downstream {
 		return 0
 	}
 	if m == "standard" {
 		if analysis.VisualDifficulty == "high" || analysis.Complexity == "high" {
 			return 1
 		}
-		// Medium standard: allow 1 styleframe if at least 4 calls remain (sf + critique + impl + final critique).
-		if remainingCallsAfterPlanning >= 4 {
+		// Medium standard: allow 1 styleframe when at least 1 extra call remains beyond downstream.
+		if remainingCallsAfterPlanning >= callsPerSF+downstream {
 			return 1
 		}
 		return 0
 	}
-	// Pro mode: 1 for medium, 2 for high complexity when budget headroom permits.
-	if analysis.Complexity == "high" {
-		minCallsForTwoSF := 4 // 2 sf gen + 1 impl + 1 critique
-		if visionCapable {
-			minCallsForTwoSF = 6 // 2 sf gen + 2 sf critique + 1 impl + 1 final critique
-		}
-		if remainingCallsAfterPlanning >= minCallsForTwoSF {
-			return 2
-		}
+	// Pro mode: 1 for medium, 2 for high complexity ONLY when 2 styleframes + downstream still leave headroom.
+	if analysis.Complexity == "high" && remainingCallsAfterPlanning >= 2*callsPerSF+downstream {
+		return 2
 	}
 	return 1
 }

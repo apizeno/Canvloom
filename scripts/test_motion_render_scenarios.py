@@ -987,6 +987,151 @@ def run_all_checks(out_dir: Path | None = None) -> list[tuple[str, bool, str]]:
                 ok_q4_ui = toggle_checked is False
                 record("q4-ui-opt-in-default-off", ok_q4_ui, f"toggle_checked={toggle_checked}")
 
+                # Scenario 19: Full Q4 Benchmark End-to-End with Mock OpenAI SSE + Real Go API + Real Chromium + FFmpeg
+                import http.server
+                import threading
+                import urllib.request
+
+                mock_call_count = {"n": 0}
+                q4_fused = json.dumps({
+                    "creativeBrief": {
+                        "schemaVersion": "1.0",
+                        "candidateId": "concept-a",
+                        "objective": "Explain optical hardware cutaway",
+                        "targetAudience": "tech viewers",
+                        "coreConcept": "Isometric layered cutaway",
+                        "visualMetaphor": "precision technical blueprint",
+                        "subjects": [{"name": "Optical Module", "structure": "4-layer isometric body", "keyParts": ["shell", "lens", "chip", "battery"], "appearanceAnchor": "warm paper + deep slate"}],
+                        "artDirection": {
+                            "visualGoal": "clean technical illustration",
+                            "palette": [{"role": "background", "hex": "#F4F2EB"}, {"role": "primary", "hex": "#182A34"}, {"role": "accent", "hex": "#006B65"}],
+                            "typography": {"primaryStyle": "sans", "scaleHierarchy": "title > label", "contrastRule": ">=4.5:1"},
+                            "materials": "matte paper",
+                        },
+                        "composition": {"safeMarginPercent": 7, "focalZone": "center-left", "textAndLabelZones": "right track", "hierarchy": ["subject", "title", "labels"]},
+                        "narrativeArc": {"opening": "establish", "development": "explode", "climax": "signal", "ending": "lockup"},
+                        "cameraAndRhythm": "smooth push",
+                        "keyFramesSpec": [{"sceneId": "s02", "targetTimeSec": 3.5, "purpose": "hero cutaway", "verifyFocus": "no overlap", "priority": 1}],
+                        "assetPlan": {"items": [{"id": "a1", "name": "Isometric SVG", "category": "procedural_supported", "role": "hero_subject", "sceneIds": ["s01", "s02"], "necessity": "required", "recommendedEngine": "gsap-svg", "feasibility": "supported", "fallbackStrategy": "SVG"}]},
+                        "avoid": ["text overlap"],
+                    },
+                    "spec": {
+                        "schemaVersion": "1.0",
+                        "title": "Optical Hardware Cutaway",
+                        "intent": {"type": "product-explainer", "objective": "Explain optical hardware"},
+                        "canvas": {"width": 1920, "height": 1080, "fps": 60, "duration": 8},
+                        "seed": 2026,
+                        "artDirection": {"concept": "Isometric cutaway", "palette": ["#F4F2EB", "#182A34", "#006B65"], "typography": "sans", "composition": "left subject right labels", "motionLanguage": "mechanical"},
+                        "scenes": [
+                            {"id": "s01", "start": 0, "end": 2, "purpose": "hook", "visual": "establish", "engine": "gsap-svg", "primitives": ["maskReveal"]},
+                            {"id": "s02", "start": 2, "end": 6, "purpose": "breakdown", "visual": "exploded layers", "engine": "gsap-svg", "primitives": ["explodeLayers"]},
+                            {"id": "s03", "start": 6, "end": 8, "purpose": "lockup", "visual": "reassemble", "engine": "gsap-svg", "primitives": ["cameraPush"]},
+                        ],
+                    },
+                }, ensure_ascii=False)
+                q4_sf_html = '<!doctype html><html><body style="margin:0;background:#F4F2EB"><svg viewBox="0 0 960 540" width="960" height="540"><rect x="120" y="100" width="380" height="320" rx="16" fill="#182A34"/><circle cx="310" cy="260" r="85" fill="#006B65"/><text x="580" y="230" font-size="34" fill="#182A34">Optical Lens</text></svg></body></html>'
+                q4_sf_crit = json.dumps({
+                    "passed": True, "summary": "Clean isometric composition.",
+                    "dimensions": {"subjectAccuracy": 88, "composition": 90, "typography": 86, "colorAndMaterial": 85, "hierarchy": 88, "promptAdherence": 92, "feasibility": 90},
+                    "defects": [], "extractedLayoutNotes": ["Subject left x=120..500", "Labels right x=580"],
+                })
+                q4_final_html = '<!doctype html><html><body style="margin:0;background:#F4F2EB"><svg viewBox="0 0 1920 1080" width="1920" height="1080"><rect id="r" x="240" y="200" width="760" height="640" rx="32" fill="#182A34"/><circle id="c" cx="620" cy="520" r="170" fill="#006B65"/><text x="1160" y="460" font-size="68" fill="#182A34">Optical Lens</text></svg><script>(function(){const DURATION=8;const tl=gsap.timeline({paused:true});tl.to("#r",{y:-60,duration:3},0.5).to("#c",{scale:1.15,transformOrigin:"center",duration:3},2.0).to("#r",{y:0,duration:2},5.5);window.CanvloomMotion.registerTimeline(tl,DURATION);})();</script></body></html>'
+                q4_final_crit = json.dumps({
+                    "scoreScale": "0-100", "passed": True, "summary": "Consistent with Styleframe.",
+                    "dimensions": {"visualBeauty": 87, "creativity": 85, "motion": 86, "visualDetail": 85, "rhythm": 84, "intent": 90, "consistency": 88},
+                    "defects": [], "reviewLimitations": ["static frames"],
+                })
+
+                class _Q4MockHandler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, format, *args):
+                        return
+                    def do_POST(self):
+                        length = int(self.headers.get("Content-Length", "0"))
+                        _ = self.rfile.read(length)
+                        mock_call_count["n"] += 1
+                        idx = mock_call_count["n"]
+                        text = [q4_fused, q4_sf_html, q4_sf_crit, q4_final_html, q4_final_crit][min(idx - 1, 4)]
+                        chunk = json.dumps({
+                            "id": f"chatcmpl-q4-e2e-{idx}",
+                            "model": "gpt-6.2-sol",
+                            "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+                            "usage": {"prompt_tokens": 500, "completion_tokens": 400, "total_tokens": 900},
+                        })
+                        body = f"data: {chunk}\n\ndata: [DONE]\n\n".encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+
+                mock_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Q4MockHandler)
+                mock_port = mock_srv.server_address[1]
+                mock_thread = threading.Thread(target=mock_srv.serve_forever, daemon=True)
+                mock_thread.start()
+                try:
+                    # Register mock provider against real Go backend
+                    prov_req = urllib.request.Request(
+                        f"http://127.0.0.1:{backend_port}/api/v1/providers",
+                        data=json.dumps({
+                            "name": "Q4 Bench Mock",
+                            "baseUrl": f"http://127.0.0.1:{mock_port}",
+                            "apiKey": "sk-mock-q4-e2e",
+                            "channels": [{"protocolType": "openai.chat", "baseUrlMode": "root", "extraConfig": {"allowPrivateNetwork": True}}],
+                        }).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(prov_req, timeout=10) as pr:
+                        prov_data = json.loads(pr.read().decode("utf-8"))
+                    with tempfile.TemporaryDirectory(prefix="canvloom-q4-bench-") as q4_tmp:
+                        q4_bench_out = Path(q4_tmp) / "q4-bench-e2e"
+                        bench_cmd = [
+                            sys.executable,
+                            str(ROOT / "scripts" / "motion_q0_benchmark.py"),
+                            "live",
+                            "--out", str(q4_bench_out),
+                            "--origin", f"http://127.0.0.1:{frontend_port}",
+                            "--api-base", f"http://127.0.0.1:{backend_port}",
+                            "--provider", prov_data["id"],
+                            "--channel", prov_data["channels"][0]["id"],
+                            "--approved-budget-usd", "5.0",
+                            "--mode", "standard",
+                            "--quality-loop",
+                            "--enable-creative-design",
+                            "--sample-ids", "B01-01",
+                            "--allow-runtime-drift",
+                        ]
+                        bench_proc = subprocess.run(bench_cmd, cwd=ROOT, capture_output=True, text=True, timeout=180)
+                        bench_report_path = q4_bench_out / "report.json"
+                        bench_rep = json.loads(bench_report_path.read_text(encoding="utf-8")) if bench_report_path.exists() else {}
+                        s0 = (bench_rep.get("samples") or [{}])[0]
+                        q4d = s0.get("q4Design") or {}
+                        sf0 = (q4d.get("styleframes") or [{}])[0]
+                        ql0 = s0.get("qualityLoop") or {}
+                        ok_q4_bench = (
+                            bench_proc.returncode == 0
+                            and (bench_rep.get("summary") or {}).get("movies") == 1
+                            and (s0.get("render") or {}).get("status") == "succeeded"
+                            and bool(((s0.get("render") or {}).get("video") or {}).get("sha256"))
+                            and bool(q4d.get("artDirectionHash"))
+                            and q4d.get("styleframeImagesAttached") == 1
+                            and sf0.get("renderStatus") == "rendered"
+                            and sf0.get("reviewStatus") == "passed"
+                            and bool((sf0.get("image") or {}).get("sha256"))
+                            and ql0.get("status") == "succeeded"
+                            and ql0.get("qualityLoopStatus") == "passed"
+                            and mock_call_count["n"] == 5
+                        )
+                        fail_detail = (s0.get("http") or {}).get("failureReason") or (s0.get("render") or {}).get("failureReason") or (s0.get("generation") or {}).get("errorSummary")
+                        record(
+                            "q4-benchmark-full-pipeline-e2e",
+                            ok_q4_bench,
+                            f"rc={bench_proc.returncode} calls={mock_call_count['n']} summary={bench_rep.get('summary')} sf={sf0.get('renderStatus')}/{sf0.get('reviewStatus')} attached={q4d.get('styleframeImagesAttached')} ql={ql0.get('status')}/{ql0.get('qualityLoopStatus')} fail={fail_detail}",
+                        )
+                finally:
+                    mock_srv.shutdown()
+                    mock_srv.server_close()
+
                 page.close()
                 browser.close()
         finally:

@@ -15,18 +15,28 @@ const (
 	TargetImplementingResourceTokens = 1100
 )
 
+// AttachedStyleframeRef records an exact verified Styleframe image attached to a model call.
+// Image attachment proves visual conditioning input only — NOT final motion visual consistency.
+type AttachedStyleframeRef struct {
+	StyleframeID string `json:"styleframeId"`
+	Version      int    `json:"version"`
+	AssetID      string `json:"assetId"`
+	ImageSHA256  string `json:"imageSha256"`
+}
+
 // PromptFootprint records actual serialized prompt sizes and token estimates across
 // every Q4/Q2 stage (never omitting critical engineering/safety rules to hit targets).
 type PromptFootprint struct {
-	Stage                    string   `json:"stage"` // exploration | fused_planning | planning | styleframe_gen | styleframe_critique | implementing | repair
-	SystemChars              int      `json:"systemChars"`
-	UserChars                int      `json:"userChars"`
-	EstimatedResourceTokens  int      `json:"estimatedResourceTokens"`
-	EstimatedTotalInputToken int      `json:"estimatedTotalInputTokens"`
-	StyleframeImagesAttached int      `json:"styleframeImagesAttached,omitempty"`
-	ImageAttachmentBytes     int      `json:"imageAttachmentBytes,omitempty"`
-	InjectedBlocks           []string `json:"injectedBlocks,omitempty"`
-	BudgetWarning            string   `json:"budgetWarning,omitempty"`
+	Stage                    string                  `json:"stage"` // exploration | fused_planning | planning | styleframe_gen | styleframe_critique | implementing | repair
+	SystemChars              int                     `json:"systemChars"`
+	UserChars                int                     `json:"userChars"`
+	EstimatedResourceTokens  int                     `json:"estimatedResourceTokens"`
+	EstimatedTotalInputToken int                     `json:"estimatedTotalInputTokens"`
+	StyleframeImagesAttached int                     `json:"styleframeImagesAttached,omitempty"`
+	ImageAttachmentBytes     int                     `json:"imageAttachmentBytes,omitempty"`
+	AttachedStyleframes      []AttachedStyleframeRef `json:"attachedStyleframes,omitempty"`
+	InjectedBlocks           []string                `json:"injectedBlocks,omitempty"`
+	BudgetWarning            string                  `json:"budgetWarning,omitempty"`
 }
 
 // PromptBuilder converts CreativeBrief, FrozenArtDirection, AssetPlan, Styleframes,

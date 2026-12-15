@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -447,5 +449,450 @@ func TestQ4_TextOnlyNoVisionAndBlankServerRejectionAndFastSkip(t *testing.T) {
 	_ = json.Unmarshal(wImpl.Body.Bytes(), &implResp)
 	if implResp.StyleframeImagesAttached != 0 || !implResp.FrozenArtDirection.DegradedWithoutVisual {
 		t.Fatalf("expected 0 attached images and degradedWithoutVisual=true, got %+v", implResp)
+	}
+}
+
+func TestQ4_ImmutableStyleframeVersionsFreezeGatesAndLateCallback(t *testing.T) {
+	t.Setenv("CANVLOOM_MOTION_DISABLE_CREATIVE_DESIGN", "")
+	t.Setenv("CANVLOOM_MOTION_ENABLE_CREATIVE_DESIGN", "")
+
+	var mu sync.Mutex
+	callIdx := 0
+	blockingCrit := `{
+		"passed": false,
+		"summary": "存在严重文字重叠。",
+		"dimensions": {"subjectAccuracy": 60, "composition": 55, "typography": 40, "colorAndMaterial": 70, "hierarchy": 50, "promptAdherence": 75, "feasibility": 80},
+		"defects": [{"id":"d1","category":"vlm_visual_defect","type":"text_overlap","severity":"critical","elementHint":"title","evidence":"title overlaps lens","suggestion":"move title to right track"}],
+		"extractedLayoutNotes": []
+	}`
+	v2HTML := `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#F4F2EB}</style></head><body><svg viewBox="0 0 960 540"><rect x="100" y="100" width="360" height="300" fill="#182A34"/><text x="600" y="180" fill="#182A34">光学镜组 V2</text></svg></body></html>`
+
+	explorationJSON := `{
+		"candidates": [
+			{"candidateId":"concept-a","title":"等轴测剖面拆解","objective":"讲清光学与芯片","visualMetaphor":"精密工程等轴测爆炸视图","differentiator":"单一坐标系分层剖面","subjectDesign":"四层等轴测机身","composition":"左主右标","narrativeArc":{"opening":"立","development":"拆","climax":"亮","ending":"合"},"visualDirection":{"palette":["#F4F2EB","#182A34"],"typography":"无衬线","materials":"哑光"},"motionLanguage":"错时机械展开","requiredEngines":["gsap-svg"],"estimatedTier":"standard","qualityTargets":["零重叠"]},
+			{"candidateId":"concept-b","title":"光路剖面透视","objective":"沿入射光追踪信号","visualMetaphor":"光学截面显微镜视角","differentiator":"横向光路追踪","subjectDesign":"剖面镜筒与传感器","composition":"居中横向","narrativeArc":{"opening":"入光","development":"折射","climax":"成像","ending":"定格"},"visualDirection":{"palette":["#F8FAFC","#0F172A"],"typography":"等宽","materials":"玻璃"},"motionLanguage":"连续横向推进","requiredEngines":["gsap-svg"],"estimatedTier":"standard","qualityTargets":["清晰标注"]}
+		],
+		"recommendedCandidateId": "concept-a",
+		"recommendationReason": "空间结构与标注分区最清晰"
+	}`
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		callIdx++
+		idx := callIdx
+		mu.Unlock()
+		switch idx {
+		case 1:
+			writeSSEText(w, "gpt-6.2-sol", explorationJSON)
+		case 2:
+			writeSSEText(w, "gpt-6.2-sol", q4TestFusedJSON)
+		case 3:
+			writeSSEText(w, "gpt-6.2-sol", q4TestStyleframeHTML) // sf-01 V1
+		case 4:
+			writeSSEText(w, "gpt-6.2-sol", blockingCrit) // V1 fails with critical defect
+		case 5:
+			writeSSEText(w, "gpt-6.2-sol", v2HTML) // V2 generated
+		case 6:
+			writeSSEText(w, "gpt-6.2-sol", q4TestSFCritiqueJSON) // V2 passes
+		default:
+			writeSSEText(w, "gpt-6.2-sol", q4TestFinalMotionHTML)
+		}
+	}))
+	defer upstream.Close()
+
+	router := setupTestRouter(t)
+	provID, chanID := setupQ4MockProvider(t, router, upstream.URL)
+
+	// Use Pro mode (MaxCalls=9, medium complexity -> 1 styleframe) so budget allows Exploration + Planning + V1 -> V2 revision + Implement + Final Critique.
+	wDesign := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/design", map[string]any{
+		"prompt":               "科普知识讲解动效动画",
+		"mode":                 "pro",
+		"routeMode":            "manual",
+		"providerId":           provID,
+		"channelId":            chanID,
+		"model":                "gpt-6.2-sol",
+		"enableCreativeDesign": true,
+		"budget":               map[string]any{"maxCalls": 9},
+	})
+	if wDesign.Code != http.StatusOK {
+		t.Fatalf("design failed: %d %s", wDesign.Code, wDesign.Body.String())
+	}
+	var dResp struct {
+		RunID              string `json:"runId"`
+		StyleframePayloads []struct {
+			StyleframeID string `json:"styleframeId"`
+			Version      int    `json:"version"`
+			HTMLSHA256   string `json:"htmlSha256"`
+		} `json:"styleframePayloads"`
+	}
+	_ = json.Unmarshal(wDesign.Body.Bytes(), &dResp)
+	sf1 := dResp.StyleframePayloads[0]
+
+	// 1. Calling /implement while V1 is still pending MUST return 409 Conflict!
+	wPremature := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/implement", map[string]any{})
+	if wPremature.Code != http.StatusConflict {
+		t.Fatalf("expected 409 implementing with pending styleframe, got %d", wPremature.Code)
+	}
+
+	// 2. Submit V1 render -> V1 fails critique -> backend creates IMMUTABLE V2 (pending, empty assetId)!
+	richPNG := makeTestPNGDataURL(false)
+	wR1 := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/styleframes/"+sf1.StyleframeID+"/render", map[string]any{
+		"version":        sf1.Version,
+		"htmlSha256":     sf1.HTMLSHA256,
+		"renderStatus":   "rendered",
+		"dataUrl":        richPNG,
+		"idempotencyKey": "v1-k1",
+	})
+	if wR1.Code != http.StatusOK {
+		t.Fatalf("v1 render failed: %d %s", wR1.Code, wR1.Body.String())
+	}
+	var r1Resp struct {
+		NeedsRevision bool `json:"needsRevision"`
+		Styleframe    struct {
+			Version      int    `json:"version"`
+			HTMLSHA256   string `json:"htmlSha256"`
+			RenderStatus string `json:"renderStatus"`
+			AssetID      string `json:"assetId"`
+		} `json:"styleframe"`
+		AllStyleframes []struct {
+			Version      int    `json:"version"`
+			AssetID      string `json:"assetId"`
+			RenderStatus string `json:"renderStatus"`
+			ReviewStatus string `json:"reviewStatus"`
+		} `json:"allStyleframes"`
+	}
+	_ = json.Unmarshal(wR1.Body.Bytes(), &r1Resp)
+	if !r1Resp.NeedsRevision || r1Resp.Styleframe.Version != 2 || r1Resp.Styleframe.RenderStatus != "pending" || r1Resp.Styleframe.AssetID != "" {
+		t.Fatalf("V2 must be brand-new pending artifact without inheriting V1 asset, got %+v", r1Resp.Styleframe)
+	}
+	if len(r1Resp.AllStyleframes) != 2 || r1Resp.AllStyleframes[0].Version != 1 || r1Resp.AllStyleframes[0].AssetID == "" {
+		t.Fatalf("V1 immutable evidence must be preserved alongside V2, got %+v", r1Resp.AllStyleframes)
+	}
+
+	// 3. Re-submitting already-processed V1 with a DIFFERENT idempotencyKey MUST return 409 & 0 new LLM calls!
+	mu.Lock()
+	callsBeforeDupV1 := callIdx
+	mu.Unlock()
+	wDupV1 := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/styleframes/"+sf1.StyleframeID+"/render", map[string]any{
+		"version":        sf1.Version,
+		"htmlSha256":     sf1.HTMLSHA256,
+		"renderStatus":   "rendered",
+		"dataUrl":        richPNG,
+		"idempotencyKey": "v1-brand-new-key",
+	})
+	if wDupV1.Code != http.StatusConflict {
+		t.Fatalf("expected 409 re-submitting processed V1 with new key, got %d", wDupV1.Code)
+	}
+	mu.Lock()
+	if callIdx != callsBeforeDupV1 {
+		t.Fatalf("duplicate V1 submission triggered upstream LLM call (%d -> %d)", callsBeforeDupV1, callIdx)
+	}
+	mu.Unlock()
+
+	// 4. Calling /implement while V2 is still pending MUST return 409 Conflict!
+	wPrematureV2 := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/implement", map[string]any{})
+	if wPrematureV2.Code != http.StatusConflict {
+		t.Fatalf("expected 409 implementing while V2 pending, got %d", wPrematureV2.Code)
+	}
+
+	// 5. Submit V2 render -> V2 passes -> Implement succeeds & freezes V2!
+	wR2 := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/styleframes/"+sf1.StyleframeID+"/render", map[string]any{
+		"version":        2,
+		"htmlSha256":     r1Resp.Styleframe.HTMLSHA256,
+		"renderStatus":   "rendered",
+		"dataUrl":        richPNG,
+		"idempotencyKey": "v2-k1",
+	})
+	if wR2.Code != http.StatusOK {
+		t.Fatalf("v2 render failed: %d %s", wR2.Code, wR2.Body.String())
+	}
+	wImpl := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/implement", map[string]any{})
+	if wImpl.Code != http.StatusOK {
+		t.Fatalf("implement after V2 passed failed: %d %s", wImpl.Code, wImpl.Body.String())
+	}
+
+	// 6. Late styleframe callback AFTER ArtDirection frozen MUST return 409 Conflict!
+	wLate := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/styleframes/"+sf1.StyleframeID+"/render", map[string]any{
+		"version":        2,
+		"htmlSha256":     r1Resp.Styleframe.HTMLSHA256,
+		"renderStatus":   "rendered",
+		"dataUrl":        richPNG,
+		"idempotencyKey": "late-key",
+	})
+	if wLate.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on late styleframe render after freeze, got %d", wLate.Code)
+	}
+}
+
+func TestQ4_ConcurrentCreateIdempotencyCountsExactUpstreamCalls(t *testing.T) {
+	t.Setenv("CANVLOOM_MOTION_DISABLE_CREATIVE_DESIGN", "")
+	t.Setenv("CANVLOOM_MOTION_ENABLE_CREATIVE_DESIGN", "")
+
+	var mu sync.Mutex
+	upstreamCalls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		upstreamCalls++
+		idx := upstreamCalls
+		mu.Unlock()
+		if idx == 1 {
+			writeSSEText(w, "gpt-6.2-sol", q4TestFusedJSON)
+		} else {
+			writeSSEText(w, "gpt-6.2-sol", q4TestStyleframeHTML)
+		}
+	}))
+	defer upstream.Close()
+
+	router := setupTestRouter(t)
+	provID, chanID := setupQ4MockProvider(t, router, upstream.URL)
+
+	reqBody := map[string]any{
+		"prompt":               "3D 分层爆炸拆解动画，讲清智能硬件内部光学镜头、核心芯片与电池架构原理",
+		"mode":                 "standard",
+		"routeMode":            "manual",
+		"providerId":           provID,
+		"channelId":            chanID,
+		"model":                "gpt-6.2-sol",
+		"enableCreativeDesign": true,
+		"idempotencyKey":       "concurrent-race-key",
+	}
+
+	const concurrency = 5
+	var wg sync.WaitGroup
+	runIDs := make([]string, concurrency)
+	codes := make([]int, concurrency)
+	wg.Add(concurrency)
+	for i := 0; i < concurrency; i++ {
+		go func(slot int) {
+			defer wg.Done()
+			rec := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/design", reqBody)
+			codes[slot] = rec.Code
+			var resp struct {
+				RunID string `json:"runId"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+			runIDs[slot] = resp.RunID
+		}(i)
+	}
+	wg.Wait()
+
+	for i := 0; i < concurrency; i++ {
+		if codes[i] != http.StatusOK || runIDs[i] == "" || runIDs[i] != runIDs[0] {
+			t.Fatalf("concurrent create mismatch at slot %d: code=%d runId=%q expected=%q", i, codes[i], runIDs[i], runIDs[0])
+		}
+	}
+	mu.Lock()
+	actualCalls := upstreamCalls
+	mu.Unlock()
+	if actualCalls != 2 {
+		t.Fatalf("expected exactly 2 upstream LLM calls across %d concurrent identical creates, got %d", concurrency, actualCalls)
+	}
+
+	// Same idempotencyKey with DIFFERENT payload MUST return 409 Conflict & 0 new calls!
+	conflictBody := map[string]any{
+		"prompt":               "完全不同的提示词",
+		"mode":                 "standard",
+		"routeMode":            "manual",
+		"providerId":           provID,
+		"channelId":            chanID,
+		"model":                "gpt-6.2-sol",
+		"enableCreativeDesign": true,
+		"idempotencyKey":       "concurrent-race-key",
+	}
+	wConflict := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/design", conflictBody)
+	if wConflict.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for same idempotencyKey with different payload, got %d", wConflict.Code)
+	}
+	mu.Lock()
+	if upstreamCalls != 2 {
+		t.Fatalf("conflict request must not invoke upstream LLM, got %d calls", upstreamCalls)
+	}
+	mu.Unlock()
+}
+
+func TestQ4_StandardBudgetProtectsFinalCritiqueAndExcludesBlockingStyleframe(t *testing.T) {
+	t.Setenv("CANVLOOM_MOTION_DISABLE_CREATIVE_DESIGN", "")
+	t.Setenv("CANVLOOM_MOTION_ENABLE_CREATIVE_DESIGN", "")
+
+	callIdx := 0
+	var implementHadImage bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bodyBytes, _ := io.ReadAll(r.Body)
+		callIdx++
+		switch callIdx {
+		case 1:
+			writeSSEText(w, "gpt-6.2-sol", q4TestFusedJSON)
+		case 2:
+			writeSSEText(w, "gpt-6.2-sol", q4TestStyleframeHTML)
+		case 3:
+			// VLM returns blocking defect on Standard (MaxCalls=6, remaining=3 < 2+2=4) -> MUST NOT trigger V2!
+			writeSSEText(w, "gpt-6.2-sol", `{"passed":false,"hasBlockingDefects":true,"defects":[{"type":"overlap","severity":"blocking","evidence":"header overlaps lens","suggestion":"move title up"}],"summary":"blocking overlap"}`)
+		case 4:
+			implementHadImage = strings.Contains(string(bodyBytes), `"image_url"`)
+			writeSSEText(w, "gpt-6.2-sol", q4TestFinalMotionHTML)
+		default:
+			t.Errorf("unexpected extra upstream call %d (Standard budget should have skipped V2)", callIdx)
+			writeSSEText(w, "gpt-6.2-sol", q4TestFinalMotionHTML)
+		}
+	}))
+	defer upstream.Close()
+
+	router := setupTestRouter(t)
+	provID, chanID := setupQ4MockProvider(t, router, upstream.URL)
+
+	wDesign := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/design", map[string]any{
+		"prompt":               "3D 分层爆炸拆解动画，讲清智能硬件内部光学镜头、核心芯片与电池架构原理",
+		"mode":                 "standard",
+		"qualityLoop":          true,
+		"routeMode":            "manual",
+		"providerId":           provID,
+		"channelId":            chanID,
+		"model":                "gpt-6.2-sol",
+		"enableCreativeDesign": true,
+	})
+	if wDesign.Code != http.StatusOK {
+		t.Fatalf("standard design failed: %d %s", wDesign.Code, wDesign.Body.String())
+	}
+	var dResp struct {
+		RunID       string `json:"runId"`
+		Styleframes []struct {
+			StyleframeID string `json:"styleframeId"`
+			Version      int    `json:"version"`
+			HTMLSHA256   string `json:"htmlSha256"`
+		} `json:"styleframePayloads"`
+	}
+	_ = json.Unmarshal(wDesign.Body.Bytes(), &dResp)
+	if len(dResp.Styleframes) != 1 {
+		t.Fatalf("expected 1 styleframe, got %d", len(dResp.Styleframes))
+	}
+	sf := dResp.Styleframes[0]
+
+	wR1 := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/styleframes/"+sf.StyleframeID+"/render", map[string]any{
+		"version":      1,
+		"htmlSha256":   sf.HTMLSHA256,
+		"renderStatus": "rendered",
+		"dataUrl":      makeTestPNGDataURL(false),
+	})
+	if wR1.Code != http.StatusOK {
+		t.Fatalf("v1 render failed: %d %s", wR1.Code, wR1.Body.String())
+	}
+	var r1Resp struct {
+		NeedsRevision bool `json:"needsRevision"`
+		Styleframe    struct {
+			ReviewStatus string `json:"reviewStatus"`
+		} `json:"styleframe"`
+	}
+	_ = json.Unmarshal(wR1.Body.Bytes(), &r1Resp)
+	if r1Resp.NeedsRevision {
+		t.Fatalf("expected V2 revision to be skipped on Standard MaxCalls=6 to protect Implementing + Final Critique")
+	}
+	if r1Resp.Styleframe.ReviewStatus != "failed" {
+		t.Fatalf("expected failed reviewStatus on blocking defect, got %q", r1Resp.Styleframe.ReviewStatus)
+	}
+
+	// Implement MUST succeed via explicit DegradedWithoutVisual, EXCLUDING the failed blocking-defect Styleframe!
+	wImpl := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/implement", map[string]any{})
+	if wImpl.Code != http.StatusOK {
+		t.Fatalf("implement after budget-pruned blocking styleframe failed: %d %s", wImpl.Code, wImpl.Body.String())
+	}
+	var implResp struct {
+		FrozenArtDirection struct {
+			DegradedWithoutVisual bool  `json:"degradedWithoutVisual"`
+			StyleframeEvidence    []any `json:"styleframeEvidence"`
+		} `json:"frozenArtDirection"`
+		RunReport struct {
+			BudgetPlan struct {
+				MaxCalls int `json:"maxCalls"`
+			} `json:"budgetPlan"`
+		} `json:"runReport"`
+	}
+	_ = json.Unmarshal(wImpl.Body.Bytes(), &implResp)
+	if !implResp.FrozenArtDirection.DegradedWithoutVisual {
+		t.Fatalf("expected DegradedWithoutVisual=true when only styleframe had blocking defect")
+	}
+	if len(implResp.FrozenArtDirection.StyleframeEvidence) != 0 {
+		t.Fatalf("blocking-defect styleframe MUST be excluded from FrozenArtDirection.StyleframeEvidence, got %d", len(implResp.FrozenArtDirection.StyleframeEvidence))
+	}
+	if implementHadImage {
+		t.Fatalf("blocking-defect styleframe image MUST NOT be attached to Implementer")
+	}
+	if implResp.RunReport.BudgetPlan.MaxCalls != 6 || callIdx != 4 {
+		t.Fatalf("expected Standard MaxCalls=6, upstreamCalls=4 (leaving 2 for final critique), got max=%d used=%d", implResp.RunReport.BudgetPlan.MaxCalls, callIdx)
+	}
+}
+
+func TestQ4_CorruptedStyleframeAssetHashRejectedOnImplement(t *testing.T) {
+	t.Setenv("CANVLOOM_MOTION_DISABLE_CREATIVE_DESIGN", "")
+	t.Setenv("CANVLOOM_MOTION_ENABLE_CREATIVE_DESIGN", "")
+
+	callIdx := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callIdx++
+		switch callIdx {
+		case 1:
+			writeSSEText(w, "gpt-6.2-sol", q4TestFusedJSON)
+		case 2:
+			writeSSEText(w, "gpt-6.2-sol", q4TestStyleframeHTML)
+		case 3:
+			writeSSEText(w, "gpt-6.2-sol", q4TestSFCritiqueJSON)
+		default:
+			t.Errorf("implementer must not be invoked when styleframe asset hash is corrupted (call %d)", callIdx)
+			writeSSEText(w, "gpt-6.2-sol", q4TestFinalMotionHTML)
+		}
+	}))
+	defer upstream.Close()
+
+	dataDir := t.TempDir()
+	t.Setenv("CANVLOOM_DATA_DIR", dataDir)
+	router := setupTestRouter(t)
+	provID, chanID := setupQ4MockProvider(t, router, upstream.URL)
+
+	wDesign := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/design", map[string]any{
+		"prompt":               "3D 分层爆炸拆解动画，讲清智能硬件内部光学镜头、核心芯片与电池架构原理",
+		"mode":                 "standard",
+		"routeMode":            "manual",
+		"providerId":           provID,
+		"channelId":            chanID,
+		"model":                "gpt-6.2-sol",
+		"enableCreativeDesign": true,
+	})
+	var dResp struct {
+		RunID       string `json:"runId"`
+		Styleframes []struct {
+			StyleframeID string `json:"styleframeId"`
+			HTMLSHA256   string `json:"htmlSha256"`
+		} `json:"styleframePayloads"`
+	}
+	_ = json.Unmarshal(wDesign.Body.Bytes(), &dResp)
+	sf := dResp.Styleframes[0]
+
+	wR1 := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/styleframes/"+sf.StyleframeID+"/render", map[string]any{
+		"version":      1,
+		"htmlSha256":   sf.HTMLSHA256,
+		"renderStatus": "rendered",
+		"dataUrl":      makeTestPNGDataURL(false),
+	})
+	if wR1.Code != http.StatusOK {
+		t.Fatalf("v1 render failed: %d %s", wR1.Code, wR1.Body.String())
+	}
+
+	// Tamper with the persisted PNG asset on disk to simulate corruption/mismatch
+	assetsDir := filepath.Join(os.Getenv("CANVLOOM_DATA_DIR"), "assets")
+	tampered := 0
+	_ = filepath.Walk(assetsDir, func(path string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() && strings.HasSuffix(strings.ToLower(info.Name()), ".png") {
+			if wErr := os.WriteFile(path, []byte("corrupted-png-bytes"), 0o644); wErr == nil {
+				tampered++
+			}
+		}
+		return nil
+	})
+	if tampered == 0 {
+		t.Fatalf("expected at least 1 saved .png asset under %s to tamper", assetsDir)
+	}
+
+	wImpl := q4DoJSON(t, router, http.MethodPost, "/api/v1/motion/runs/"+dResp.RunID+"/implement", map[string]any{})
+	if wImpl.Code != http.StatusConflict || !strings.Contains(wImpl.Body.String(), "hash mismatch") {
+		t.Fatalf("expected 409 hash mismatch on corrupted styleframe asset, got %d %s", wImpl.Code, wImpl.Body.String())
 	}
 }

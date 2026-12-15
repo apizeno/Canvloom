@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"sort"
 	"strings"
@@ -359,23 +360,37 @@ func FreezeArtDirection(
 		out.CameraAndMotionRules = appendUnique(out.CameraAndMotionRules, sp.ArtDirection.MotionLanguage)
 	}
 
-	renderedCount := 0
+	renderedApprovedCount := 0
+	rejectedReasons := make([]string, 0)
 	for _, sf := range styleframes {
 		if sf.RenderStatus != "rendered" || strings.TrimSpace(sf.AssetID) == "" || strings.TrimSpace(sf.ImageSHA256) == "" {
 			continue
 		}
-		renderedCount++
+		// Hard gate (Q4 P0 #3): styleframes with blocking visual defects or failed review
+		// MUST NEVER be included as approved frozen visual references.
+		if sf.ReviewStatus == "failed" || (sf.Critique != nil && sf.Critique.HasBlockingDefects) {
+			rejectedReasons = append(rejectedReasons, fmt.Sprintf("%s v%d excluded due to blocking defects or failed review", sf.Spec.StyleframeID, sf.Version))
+			continue
+		}
+		if sf.ReviewStatus != "passed" && sf.ReviewStatus != "revised_passed" && sf.ReviewStatus != "not_evaluated_no_vision" && sf.ReviewStatus != "not_evaluated_budget" && sf.ReviewStatus != "user_confirmed" {
+			rejectedReasons = append(rejectedReasons, fmt.Sprintf("%s v%d excluded due to reviewStatus=%s", sf.Spec.StyleframeID, sf.Version, sf.ReviewStatus))
+			continue
+		}
+		renderedApprovedCount++
 		usage := strings.TrimSpace(sf.Spec.Usage)
 		if usage == "" {
 			usage = "reference_only"
 		}
 		out.StyleframeEvidence = append(out.StyleframeEvidence, spec.StyleframeRef{
-			StyleframeID:  sf.Spec.StyleframeID,
-			SceneID:       sf.Spec.SceneID,
-			TargetTimeSec: sf.Spec.TargetTimeSec,
-			AssetID:       sf.AssetID,
-			ImageSHA256:   sf.ImageSHA256,
-			Usage:         usage,
+			StyleframeID:       sf.Spec.StyleframeID,
+			Version:            sf.Version,
+			SceneID:            sf.Spec.SceneID,
+			TargetTimeSec:      sf.Spec.TargetTimeSec,
+			AssetID:            sf.AssetID,
+			ImageSHA256:        sf.ImageSHA256,
+			HTMLSHA256:         sf.HTMLSHA256,
+			Usage:              usage,
+			VisualReviewStatus: sf.ReviewStatus,
 		})
 		// Distill concrete visual constraints from the actual rendered Styleframe.
 		note := buildStyleframeDesignNote(sf)
@@ -384,13 +399,17 @@ func FreezeArtDirection(
 		}
 	}
 
-	if renderedCount == 0 {
+	if renderedApprovedCount == 0 {
 		out.DegradedWithoutVisual = true
-		if strings.TrimSpace(degradedReason) != "" {
+		if len(rejectedReasons) > 0 {
+			out.DegradationReason = "no approved styleframes (" + strings.Join(rejectedReasons, "; ") + "); frozen from creative brief"
+		} else if strings.TrimSpace(degradedReason) != "" {
 			out.DegradationReason = strings.TrimSpace(degradedReason)
 		} else {
 			out.DegradationReason = "no rendered styleframe available; frozen from creative brief"
 		}
+	} else if len(rejectedReasons) > 0 {
+		out.DegradationReason = strings.Join(rejectedReasons, "; ")
 	} else if strings.TrimSpace(degradedReason) != "" {
 		out.DegradationReason = strings.TrimSpace(degradedReason)
 	}

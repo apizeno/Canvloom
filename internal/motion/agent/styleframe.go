@@ -58,23 +58,24 @@ type StyleframeCritiqueReport struct {
 // StyleframeArtifact is the persisted, versioned record of one real Styleframe (Q4-05/Q4-06).
 // Preserves HTML, rendered image asset ID/SHA-256, technical check, and review evidence.
 type StyleframeArtifact struct {
-	Spec           StyleframeSpec            `json:"spec"`
-	Version        int                       `json:"version"` // 1 = initial, 2 = revised
-	HTML           string                    `json:"-"`
-	HTMLSHA256     string                    `json:"htmlSha256"`
-	HTMLAssetID    string                    `json:"htmlAssetId,omitempty"`   // persisted HTML snapshot in asset.Service
-	RenderStatus   string                    `json:"renderStatus"`            // pending | rendered | blank_rejected | render_failed | skipped
-	CaptureSource  string                    `json:"captureSource,omitempty"` // client_isolated_sandbox_evidence
-	AssetID        string                    `json:"assetId,omitempty"`
-	AssetURL       string                    `json:"assetUrl,omitempty"`
-	ImageSHA256    string                    `json:"imageSha256,omitempty"`
-	ImageWidth     int                       `json:"imageWidth,omitempty"`
-	ImageHeight    int                       `json:"imageHeight,omitempty"`
-	ImageBytes     int                       `json:"imageBytes,omitempty"`
-	ServerBlankChk bool                      `json:"serverBlankChecked,omitempty"`
-	Technical      critic.TechnicalReport    `json:"technical"`
-	ReviewStatus   string                    `json:"reviewStatus"` // pending | passed | revised_passed | needs_revision | not_evaluated_no_vision | failed
-	Critique       *StyleframeCritiqueReport `json:"critique,omitempty"`
+	Spec              StyleframeSpec            `json:"spec"`
+	Version           int                       `json:"version"` // 1 = initial, 2 = revised
+	HTML              string                    `json:"-"`
+	HTMLSHA256        string                    `json:"htmlSha256"`
+	HTMLAssetID       string                    `json:"htmlAssetId,omitempty"`   // persisted HTML snapshot in asset.Service
+	RenderStatus      string                    `json:"renderStatus"`            // pending | rendered | blank_rejected | render_failed | skipped
+	PersistenceStatus string                    `json:"persistenceStatus"`       // pending | persisted | failed | not_configured
+	CaptureSource     string                    `json:"captureSource,omitempty"` // client_isolated_sandbox_evidence
+	AssetID           string                    `json:"assetId,omitempty"`
+	AssetURL          string                    `json:"assetUrl,omitempty"`
+	ImageSHA256       string                    `json:"imageSha256,omitempty"`
+	ImageWidth        int                       `json:"imageWidth,omitempty"`
+	ImageHeight       int                       `json:"imageHeight,omitempty"`
+	ImageBytes        int                       `json:"imageBytes,omitempty"`
+	ServerBlankChk    bool                      `json:"serverBlankChecked,omitempty"`
+	Technical         critic.TechnicalReport    `json:"technical"`
+	ReviewStatus      string                    `json:"reviewStatus"` // pending | passed | revised_passed | needs_revision | not_evaluated_no_vision | not_evaluated_budget | user_confirmed | failed
+	Critique          *StyleframeCritiqueReport `json:"critique,omitempty"`
 }
 
 // StyleframeConsistencyItem records alignment between one Styleframe and its matching final motion frame (Q4-11).

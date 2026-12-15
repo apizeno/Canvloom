@@ -175,7 +175,9 @@ func TestQ4_FrozenArtDirectionCanonicalHashAndSpecPropagation(t *testing.T) {
 	sfs := []StyleframeArtifact{
 		{
 			Spec:         StyleframeSpec{StyleframeID: "sf-01", SceneID: "s02", TargetTimeSec: 3.0, Usage: "reference_only", VisualSubject: "isometric lens"},
+			Version:      1,
 			RenderStatus: "rendered",
+			ReviewStatus: "passed",
 			AssetID:      "ast_123",
 			ImageSHA256:  "abcdef0123456789",
 			ImageWidth:   960,
