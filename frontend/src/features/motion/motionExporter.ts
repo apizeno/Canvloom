@@ -674,9 +674,9 @@ export interface StyleframeRenderResult {
 
 /**
  * Renders a static Q4 Styleframe HTML/SVG/Canvas document inside the strict
- * null-origin isolated iframe (sandbox="allow-scripts", ZERO allow-same-origin)
- * using canvloom-runtime.js captureSnapshot, and runs client luminance variance
- * blank detection (backend also re-verifies pixels independently).
+ * null-origin isolated iframe (scripts-only isolation) using canvloom-runtime.js
+ * captureSnapshot, and runs client luminance variance blank detection
+ * (backend also re-verifies pixels independently).
  */
 export async function renderStyleframeInSandbox(opts: {
   html: string

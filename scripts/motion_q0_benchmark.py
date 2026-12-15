@@ -74,6 +74,12 @@ RENDER = """async ({html, durationSec, aspectRatio, spec, title}) => {
 }"""
 
 
+RENDER_STYLEFRAME = """async ({html, width, height}) => {
+    const {renderStyleframeInSandbox} =
+        await import('/src/features/motion/motionExporter.ts');
+    return await renderStyleframeInSandbox({html, width, height});
+}"""
+
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -1073,16 +1079,165 @@ def run_environment_preflight(context, api_request, render_origin, api_base, roo
     return True, checks
 
 
+def live_sample_q4(context, origin, root, directory, request, enable_quality_loop=False, api_request=None):
+    """Execute the Q4 two-phase production API (design -> Chromium Styleframe render -> implement -> QualityLoop)."""
+    api = api_request if api_request is not None else context.request
+    write_json(directory / "request.json", {**request, "providerId": "configured", "channelId": "configured"})
+    t0 = time.perf_counter()
+    design_resp = api.post("/api/v1/motion/runs/design", data=request, timeout=600_000, max_redirects=0)
+    design_ms = round((time.perf_counter() - t0) * 1000)
+    design_body = design_resp.json()
+    write_json(directory / "design-response.json", sanitize_diagnostic_value(design_body))
+    if not design_resp.ok:
+        rec = task_record({"status": "failed", "httpStatus": design_resp.status,
+                           "errorSummary": sanitize_diagnostic_text(design_body.get("error") or "design failed")[:240]})
+        if isinstance(design_body.get("runReport"), dict):
+            apply_run_report_usage(rec, design_body["runReport"], report_complete=False)
+        return {"generation": rec, "render": {"status": "skipped"}}
+
+    run_id = design_body["runId"]
+    sf_dir = directory / "styleframes"
+    sf_dir.mkdir(exist_ok=True)
+    sf_records = []
+
+    pending = [p for p in (design_body.get("styleframePayloads") or []) if p.get("renderStatus") == "pending" and p.get("html")]
+    page = context.new_page()
+    try:
+        page.goto(origin, wait_until="domcontentloaded")
+        safety = 0
+        while pending and safety < 4:
+            safety += 1
+            next_pending = []
+            for sf in pending:
+                sf_id = sf["styleframeId"]
+                ver = sf["version"]
+                html_path = sf_dir / f"{sf_id}-v{ver}.html"
+                html_path.write_text(sf["html"], encoding="utf-8")
+                rendered = page.evaluate(RENDER_STYLEFRAME, {
+                    "html": sf["html"],
+                    "width": sf["spec"].get("width", 960),
+                    "height": sf["spec"].get("height", 540),
+                })
+                img_art = None
+                if rendered.get("dataUrl") and ";base64," in rendered["dataUrl"]:
+                    img_bytes = base64.b64decode(rendered["dataUrl"].split(";base64,", 1)[1])
+                    img_path = sf_dir / f"{sf_id}-v{ver}.jpg"
+                    img_path.write_bytes(img_bytes)
+                    img_art = artifact(root, img_path)
+                sub_resp = api.post(
+                    f"/api/v1/motion/runs/{run_id}/styleframes/{sf_id}/render",
+                    data={
+                        "version": ver,
+                        "htmlSha256": sf["htmlSha256"],
+                        "renderStatus": rendered["renderStatus"],
+                        "dataUrl": rendered.get("dataUrl"),
+                        "clientIsBlank": bool(rendered.get("clientIsBlank")),
+                        "failureReason": rendered.get("failureReason"),
+                        "idempotencyKey": f"bench-{sf_id}-v{ver}",
+                    },
+                    timeout=600_000,
+                    max_redirects=0,
+                )
+                sub_body = sub_resp.json()
+                sf_records.append({
+                    "styleframeId": sf_id,
+                    "version": ver,
+                    "html": artifact(root, html_path),
+                    "image": img_art,
+                    "renderStatus": (sub_body.get("styleframe") or {}).get("renderStatus"),
+                    "reviewStatus": (sub_body.get("styleframe") or {}).get("reviewStatus"),
+                    "assetId": (sub_body.get("styleframe") or {}).get("assetId"),
+                    "imageSha256": (sub_body.get("styleframe") or {}).get("imageSha256"),
+                })
+                if sub_body.get("needsRevision") and sub_body.get("revisedHtml"):
+                    next_pending.append({
+                        **sf,
+                        "version": sub_body["styleframe"]["version"],
+                        "htmlSha256": sub_body["styleframe"]["htmlSha256"],
+                        "html": sub_body["revisedHtml"],
+                        "renderStatus": "pending",
+                    })
+            pending = next_pending
+    finally:
+        page.close()
+
+    impl_resp = api.post(f"/api/v1/motion/runs/{run_id}/implement", data={"idempotencyKey": "bench-impl-1"}, timeout=600_000, max_redirects=0)
+    impl_body = impl_resp.json()
+    write_json(directory / "response.json", sanitize_diagnostic_value(impl_body))
+    if not impl_resp.ok or not impl_body.get("html"):
+        rec = task_record({"status": "failed", "httpStatus": impl_resp.status,
+                           "errorSummary": sanitize_diagnostic_text(impl_body.get("error") or "implement failed")[:240]})
+        if isinstance(impl_body.get("runReport"), dict):
+            apply_run_report_usage(rec, impl_body["runReport"], report_complete=False)
+        return {"generation": rec, "q4Design": {"designMs": design_ms, "styleframes": sf_records}, "render": {"status": "skipped"}}
+
+    draft_html = impl_body["html"]
+    (directory / "draft.html").write_text(draft_html, encoding="utf-8")
+    if impl_body.get("spec"):
+        write_json(directory / "motion-spec.json", impl_body["spec"])
+
+    draft_dir = directory / "draft"
+    draft_dir.mkdir(exist_ok=True)
+    draft_render = render_html(context, origin, root, draft_dir, draft_html,
+                               request["durationSec"], request["aspectRatio"],
+                               impl_body.get("spec"), directory.name + "-draft")
+
+    final_html = draft_html
+    ql_summary = None
+    if enable_quality_loop and (impl_body.get("qualityLoop") or {}).get("enabled"):
+        ql_summary = run_quality_loop_for_sample(
+            context, api, origin, root, directory,
+            run_id, impl_body.get("revisionId") or "rev-000",
+            draft_html, impl_body.get("htmlSha256"),
+            request["durationSec"], request["aspectRatio"],
+            impl_body.get("spec"), impl_body.get("samplingPlan"),
+            request["mode"], (impl_body.get("qualityLoop") or {}).get("maxRepairRounds", 1),
+        )
+        write_json(directory / "quality-loop.json", ql_summary)
+        if ql_summary.get("finalHtml"):
+            final_html = ql_summary["finalHtml"]
+
+    (directory / "source.html").write_text(final_html, encoding="utf-8")
+    if final_html == draft_html:
+        final_render = draft_render
+    else:
+        final_render = render_html(context, origin, root, directory, final_html,
+                                   request["durationSec"], request["aspectRatio"],
+                                   impl_body.get("spec"), directory.name)
+
+    rec = task_record({"status": impl_body.get("status", "degraded"), "httpStatus": impl_resp.status})
+    final_rr = (ql_summary or {}).get("runReport") or impl_body.get("runReport")
+    if isinstance(final_rr, dict):
+        apply_run_report_usage(rec, final_rr, report_complete=True)
+
+    return {
+        "generation": rec,
+        "q4Design": {
+            "designMs": design_ms,
+            "artDirectionHash": (impl_body.get("frozenArtDirection") or {}).get("hash"),
+            "styleframeImagesAttached": impl_body.get("styleframeImagesAttached", 0),
+            "designEvidenceAssetId": impl_body.get("designEvidenceAssetId"),
+            "styleframes": sf_records,
+        },
+        "qualityLoop": ql_summary,
+        "draftRender": draft_render,
+        "render": final_render,
+    }
+
+
 def run(args, suite, root):
     commit = suite["baselineCommit"]
     report_path = root / "report.json"
     checkout_sha = command("git", "rev-parse", "HEAD").decode().strip()
+    effective_mode = getattr(args, "mode", None) or suite["mode"]
     run_config = {
         "checkoutCommit": checkout_sha,
         "model": suite["model"],
-        "mode": suite["mode"],
+        "mode": effective_mode,
         "qualityLoopEnabled": bool(args.quality_loop and not args.disable_quality_loop),
         "taskRoutingEnabled": bool(getattr(args, "enable_task_routing", False) and not getattr(args, "disable_task_routing", False)),
+        "creativeDesignEnabled": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False)),
+        "visionDisabled": bool(getattr(args, "disable_vision", False)),
         "providerId": args.provider,
         "channelId": args.channel,
     }
@@ -1220,16 +1375,24 @@ def run(args, suite, root):
                     print(f"Generating {sample_id}", flush=True)
                     request = {"prompt": task["prompt"], "durationSec": task["durationSec"],
                                "aspectRatio": suite["aspectRatio"], "language": suite["language"],
-                               "mode": suite["mode"], "stylePreset": task["stylePreset"],
+                               "mode": effective_mode, "stylePreset": task["stylePreset"],
                                "routeMode": "manual", "providerId": args.provider,
                                "channelId": args.channel, "model": suite["model"],
                                "disableQualityLoop": bool(args.disable_quality_loop),
                                "enableTaskRouting": bool(getattr(args, "enable_task_routing", False)),
-                               "disableTaskRouting": bool(getattr(args, "disable_task_routing", False))}
+                               "disableTaskRouting": bool(getattr(args, "disable_task_routing", False)),
+                               "enableCreativeDesign": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False))}
+                    if getattr(args, "disable_vision", False):
+                        request["visionEnabled"] = False
                     try:
-                        sample = live_sample(context, args.origin, root, directory, request,
-                                             enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
-                                             api_request=api)
+                        if request["enableCreativeDesign"]:
+                            sample = live_sample_q4(context, args.origin, root, directory, request,
+                                                    enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
+                                                    api_request=api)
+                        else:
+                            sample = live_sample(context, args.origin, root, directory, request,
+                                                 enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
+                                                 api_request=api)
                     except Exception as sample_err:
                         # Isolate per-sample failures while preserving any already-persisted usage/diagnostics on disk.
                         recovered_gen = task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]})
@@ -1344,6 +1507,14 @@ def main():
                         help="explicitly opt-in to experimental Q3 task-level knowledge routing (default is static compatibility mode)")
     parser.add_argument("--disable-task-routing", action="store_true",
                         help="explicitly force-disable Q3 task-level routing (takes precedence over --enable-task-routing)")
+    parser.add_argument("--enable-creative-design", action="store_true",
+                        help="explicitly opt-in to Q4 Creative Explorer / Brief / Styleframe two-phase workflow")
+    parser.add_argument("--disable-creative-design", action="store_true",
+                        help="explicitly force-disable Q4 Creative Design workflow")
+    parser.add_argument("--mode", choices=["fast", "standard", "pro"], default=None,
+                        help="override suite mode (fast|standard|pro) for controlled Q4 Pro/Standard pairs")
+    parser.add_argument("--disable-vision", action="store_true",
+                        help="explicitly pass visionEnabled=false to test non-vision branch")
     parser.add_argument("--max-consecutive-upstream-failures", type=int, default=2,
                         help="stop live batch after N consecutive systematic upstream EOF/5xx failures (default 2, 0 disables)")
     args = parser.parse_args()
