@@ -1082,7 +1082,7 @@ def run(args, suite, root):
         "model": suite["model"],
         "mode": suite["mode"],
         "qualityLoopEnabled": bool(args.quality_loop and not args.disable_quality_loop),
-        "taskRoutingEnabled": not bool(getattr(args, "disable_task_routing", False)),
+        "taskRoutingEnabled": bool(getattr(args, "enable_task_routing", False) and not getattr(args, "disable_task_routing", False)),
         "providerId": args.provider,
         "channelId": args.channel,
     }
@@ -1224,6 +1224,7 @@ def run(args, suite, root):
                                "routeMode": "manual", "providerId": args.provider,
                                "channelId": args.channel, "model": suite["model"],
                                "disableQualityLoop": bool(args.disable_quality_loop),
+                               "enableTaskRouting": bool(getattr(args, "enable_task_routing", False)),
                                "disableTaskRouting": bool(getattr(args, "disable_task_routing", False))}
                     try:
                         sample = live_sample(context, args.origin, root, directory, request,
@@ -1339,8 +1340,10 @@ def main():
                         help="enable Q2 QualityLoop (capture -> critique -> repair -> re-verify -> finalize)")
     parser.add_argument("--disable-quality-loop", action="store_true",
                         help="explicitly disable Q2 QualityLoop for ablation comparisons")
+    parser.add_argument("--enable-task-routing", action="store_true",
+                        help="explicitly opt-in to experimental Q3 task-level knowledge routing (default is static compatibility mode)")
     parser.add_argument("--disable-task-routing", action="store_true",
-                        help="explicitly disable Q3 task-level routing for Q2 static-routing ablation comparisons")
+                        help="explicitly force-disable Q3 task-level routing (takes precedence over --enable-task-routing)")
     parser.add_argument("--max-consecutive-upstream-failures", type=int, default=2,
                         help="stop live batch after N consecutive systematic upstream EOF/5xx failures (default 2, 0 disables)")
     args = parser.parse_args()

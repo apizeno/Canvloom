@@ -427,13 +427,25 @@ type TaskContext struct {
 - [x] 验证不同任务实际获得有差异的技能、知识和案例组合，而不是所有作品固定相同四个 Skills。
 - [x] 验证作品类型识别与 Motion Recipe 路由可解释、可追踪，排版/构图/安全边距/信息层级/镜头设计及视觉缺陷修复知识能被相关任务精准召回。
 - [x] 检查上下文预算、去重、资源版本和来源；同一任务配置下资源选择可追踪。
-- [ ] 对比 Q2 与 Q3 成片及检索指标（相关性、无关召回率、预算占用），确认并记录实际质量收益。（待维护者单独授权 2 类任务 4 条样本起步的受控真实评测）
+- [x] 对比 Q2 与 Q3 成片及检索指标（相关性、无关召回率、预算占用），确认并记录实际质量收益。（已完成四样本受控交叉评测与人工盲评，结论：**NOT ACHIEVED**，详见 `docs/motion-quality/Q3-retrieval-routing-report.md` 与冻结索引 `docs/motion-quality/Q3-live-baseline-index.json`）
 
 **退出条件：** 任务级检索真实生效；M8 新知识可被有效召回；至少完成两类不同任务的可追踪检索和成片对照。
+
+> **Q3 最终验收记录（2026-12-15，PR #45）：**
+> - **Q3 Engineering Acceptance：`PASS`**（F01 运行时契约修复、M8 元数据迁移与版本化安全同步、双语词法检索、统一序列化后预算与去重、`RetrievalTrace`、评测工具回退证据落盘与 EOF 熔断、5/5 CI 全绿）。
+> - **Q3 Quality Improvement Target：`NOT ACHIEVED`**（四样本受控交叉实验，Commit `3d13e20`，4/4 成片、19/24 调用、0 EOF：对照组初稿均分 `3.714/5`（B01 `4.286`、B02 `3.143`，偏好 `2/2`）vs Q3 实验组初稿均分 `1.786/5`（B01 `1.000`、B02 `2.571`，严重重叠与遮挡均 `2/2`，Implementing 估算上下文 `1,916～1,972` vs 对照组 `924` tokens））。
+> - **默认策略调整**：`Default Routing Strategy: Static Compatibility`（保留 F01 契约修复、Q1 预算、Q2 QualityLoop 与 M8 安全修复），`Task-Level Knowledge Routing: Experimental Opt-in`；B01 对照组 `4.286/5` 归档为静态研究案例 `docs/motion-quality/cases/q3-b01-ctrl-reference-study.md`；Recipe 固定视觉套路词（如 `seal`/`stamp`）与长上下文重复注入登记为 Q4/Q5 改进项。
 
 ---
 
 ## Q4 — Creative Explorer 与 Styleframe 视觉样稿（P0）
+
+> **吸收 Q3 实验发现的 Q4 实施原则（保留原 Q4 范围与任务编号，不新增阶段）：**
+> - 专业知识优先服务创意规划与视觉设计决策，由创意阶段转化为具体制作要求。
+> - Implementer 优先消费已确定的简洁制作简报、视觉方案及必要技术契约，**不无条件将全部 Skills、Recipe、Knowledge 原文重复注入 Implementer**。
+> - Styleframe 重点验证主体结构、构图、信息层级及视觉表达，从源头避免初稿穿帮与排版碰撞。
+> - Recipe 仅提供创作方法，不强制添加用户未要求的固定视觉元素（如 `seal`/`stamp`）。
+> - 保持自然语言一句话创作入口与纯文本兜底路径；Q4 主要质量对照基线采用本轮 **Static Compatibility** 模式（后续付费评测另行授权）。
 
 ### Q4.1 多方案创意探索
 

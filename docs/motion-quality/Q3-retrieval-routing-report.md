@@ -1,80 +1,62 @@
-# Canvloom Motion Agent 2.5 · Q3 任务级 Skills 路由与知识检索工程报告
+# Canvloom Motion Agent 2.5 · Q3 任务级 Skills 路由与知识检索最终结项报告
 
 - **阶段**：Q3（任务级 Skills 路由、轻量 Motion Recipe 路由、双语词法知识检索与 M8 经验入库修复）
-- **当前状态**：**IN PROGRESS — 零付费工程实现与离线验收已完成（待独立技术顾问审查及维护者单独授权受控真实成片对照评测）**
-- **基线提交**：`61ea766953905bc36105a5a906780560ffbad974`（PR #44 风格基因 UI 修复合并后的 `main`；冻结标签 `motion-m8-quality-baseline` 仍指向 `95592a3403943779755f6af807ec2935e3f146df`）
-- **开发分支**：`antigravity/motion-q3-task-routing`
-- **本轮付费模型调用**：`0`
+- **最终验收结论**：
+  - **Q3 Engineering Acceptance**：**`PASS`**
+  - **Q3 Quality Improvement Target**：**`NOT ACHIEVED`**
+  - **Default Routing Strategy**：**`Static Compatibility`**（默认保留 F01 正确运行时契约、Q1 动态预算、Q2 QualityLoop、M8 安全修复与可观测 `RetrievalTrace`，不默认启用 Q3 重文本专业资源注入）
+  - **Task-Level Knowledge Routing**：**`Experimental Opt-in`**（仅在显式 `enableTaskRouting: true` 或 `CANVLOOM_MOTION_ENABLE_TASK_ROUTING=1` 且未被禁用时启用）
+- **正式评测 Commit**：`3d13e20138bf10565fe1fe610280cdc8a78664b4`
+- **冻结证据索引**：[Q3-live-baseline-index.json](Q3-live-baseline-index.json)
+- **高质量正面研究案例**：[cases/q3-b01-ctrl-reference-study.md](cases/q3-b01-ctrl-reference-study.md)
+- **保护基线**：`motion-m8-quality-baseline` 仍指向 `95592a3403943779755f6af807ec2935e3f146df`（未改动）
 
 ---
 
-## 1. Q3-01～Q3-11 逐项实施摘要
+## 1. 工程交付与离线验收（Engineering Acceptance: PASS）
 
-| 任务 | 状态 | 核心实现与源码位置 |
-| --- | --- | --- |
-| **Q3-01** | DONE（离线验收 PASS） | 保留 `skills.Registry.SelectForStage()` 兼容旧调用；新增 `TaskContext` 与 `SelectForTask(ctx)`（[internal/motion/skills/registry.go](../../internal/motion/skills/registry.go)），综合阶段、作品类型、次级类型、配方、风格、否定词、可用工具与上下文预算选排，零额外模型调用 |
-| **Q3-02** | DONE（离线验收 PASS） | 升级 4 个核心 `SKILL.md` 元数据（`version/priority/required/legacy_baseline/license/tools`）；彻底修复 **F01**（`kb-technical-implementation` 中过时的 `window.__canvloomTimeline` 与不存在原语名 `maskWipeReveal`/`explodedLayers`/`cameraPushPull`/`svgPathDraw`），新增契约一致性回归测试 `TestRuntimeContractConsistency` |
-| **Q3-03** | DONE（离线验收 PASS） | 输出结构化 `SkillDecision`、`ResourceDecision` 与 `RetrievalTrace`（[internal/motion/agent/retrieval_trace.go](../../internal/motion/agent/retrieval_trace.go)），区分 `selected`、`injected`、`referencedInOutput` 与 `actualQualityBenefit`（离线固定标为 `not_evaluated_offline`）；按内容指纹去重避免重复注入 |
-| **Q3-04** | DONE（离线验收 PASS） | 新增首批 3 个领域专精 Skills：`industrial-breakdown`、`editorial-explainer`、`brand-typography`（`internal/motion/skills/builtin/*/SKILL.md`）；缺少真实音频频谱分析或 WebGL 3D 引擎时在 `CapabilityGaps` / `RetrievalTrace.Gaps` 显式声明缺口，绝不编造命中 |
-| **Q3-05** | DONE（离线验收 PASS） | 新增可回滚 SQLite 迁移 [migrations/00008_motion_knowledge_metadata.sql](../../migrations/00008_motion_knowledge_metadata.sql)（补充 `tags/language/topic/applicable_tasks/applicable_styles`）；升级 `knowledge.Store` 支持创建/查询/更新/审批/回滚全链路，对历史空标签记录提供确定性 `DeriveDeterministicTags()` 回填，通过真实旧库 v7->v8->v7->v8 迁移回滚复升测试 |
-| **Q3-06** | DONE（离线验收 PASS） | 新增零依赖中英文双语词法检索器 [internal/motion/resources/lexical.go](../../internal/motion/resources/lexical.go)，覆盖标题、摘要、正文、标签与适用任务/风格全字段检索，支持中英文同义词映射、中英文否定词识别（`不要卡片` / `no cards`）与 CJK 二元词重叠，未引入向量库或付费 embedding |
-| **Q3-07** | DONE（离线验收 PASS） | 废弃固定 3/2/6 强塞策略；`SelectForTaskStage()`（[internal/motion/resources/registry.go](../../internal/motion/resources/registry.go)）实行阶段共享序列化 Token 预算（Skills + Recipe + Knowledge + Cases + Primitives 统一记账）、相关性最低阈值与单类配额；核心强制契约（`Required=true`）永不静默丢弃并在超限时显式标记 `BudgetOverflow`/`BudgetWarning` |
-| **Q3-08** | DONE（离线验收 PASS） | `RunReport.RetrievalTrace` 记录每阶段实际注入资源、版本、来源、估算 Token 占用、配方决策及输出代码/Spec 可验证引用（`ExtractReferencedResources`），不含敏感凭据或完整私有正文 |
-| **Q3-09** | DONE（离线验收 PASS） | 严格维持 M8 仅 `status="approved"` 入库边界；新增辅助防御清洗 `SanitizeExternalText()` 与只读非权威边界封装，不自动执行外部脚本，同步失败/禁用/回滚立即清空或刷新缓存，并发 `sync.RWMutex` 快照隔离零串话 |
-| **Q3-10** | DONE（离线验收 PASS） | 扩展 `AnalyzeTask()`（[internal/motion/agent/analysis.go](../../internal/motion/agent/analysis.go)）支持主/次作品类型、否定词、真实工具能力与能力缺口；新增轻量 `MotionRecipe` 路由（[internal/motion/resources/recipes.go](../../internal/motion/resources/recipes.go)），无匹配或工具缺口时显式 `fallback_general`；前端仅向后兼容展示 `recipe:<id>` 徽章 |
-| **Q3-11** | DONE（离线验收 PASS） | 针对 Q2 真实视觉缺陷新增 5 条高复用可执行知识：`kb-layout-safe-margins`、`kb-typography-hierarchy`、`kb-camera-choreography`、`kb-defect-repair-layout`、`kb-defect-repair-motion`，并完整接入 Planning、Implementing、Fast 与 `RepairMotionRun` 生产链路 |
+1. **Q3-01～Q3-11 工程基础全部交付并通过 5/5 CI（含 `-race` 与 `browser-e2e`）**：
+   - 修复 **F01** 运行时契约冲突（`kb-technical-implementation` 与 `canvloom-runtime.js` / `canvloom-primitives.js` 100% 对齐，新增 `TestRuntimeContractConsistency`）。
+   - 建成 `TaskContext` 任务级 Skills 路由、3 个领域 Skills（`industrial-breakdown`、`editorial-explainer`、`brand-typography`）、5 条高复用专业知识、10 条轻量 `MotionRecipe`、零依赖中英文双语词法检索（含中英文否定词）、序列化后统一阶段预算裁剪与跨类别去重、以及严格区分 `Selected`/`Injected`/`RecipeInjected`/`LLMInvoked`/`ReferenceSemantics` 的 `RetrievalTrace`。
+   - 完成 M8 可回滚 SQLite 迁移 `00008_motion_knowledge_metadata.sql`、单调版本守卫 `NextApprovedSyncGen` + `SetApprovedKnowledgeVersioned`、辅助安全清洗与真实 HTTP 审批/回滚生命周期测试。
+   - 修复评测工具两项遗留缺陷：被回退修复候选 HTML/MP4/关键帧/SHA-256 完整落盘 + 连续上游系统性 EOF 故障熔断；并将 Style DNA 15 项 UI 回归接入既有 `browser-e2e`。
+2. **离线检索测试结果（仅代表预设离线检索验证，不代表真实成片质量）**：
+   - `TestQ3_B01ToB10AndHoldoutRetrievalMatrix`（14 用例）：用例通过率 `100.0%`（14/14）、预设资源命中检查 `45/45`、测试标签口径 Precision `143/143`、禁止资源误召回 `0/12`、无关任务可选噪声 `0`、能力缺口识别 `14/14`、资源 ID 重复注入 `0/225`。
 
 ---
 
-## 2. 评测工具遗留修复（F08）
+## 2. 四样本受控真实评测与人工盲评结论（Quality Improvement Target: NOT ACHIEVED）
 
-- **被回退修复候选证据持久化**（[scripts/motion_q0_benchmark.py](../../scripts/motion_q0_benchmark.py)）：每轮 `repair` 返回 HTML 后立即落盘 `revisions/<revId>/source.html` 与真实 SHA-256；`finalize` 回退后对可渲染候选零额外模型调用离线导出关键帧与 MP4，并在 `quality-loop.json` 明确记录 `repairCandidates` 及导出状态/失败原因。
-- **连续上游故障批次熔断**：新增 `--max-consecutive-upstream-failures`（默认 `2`）与 `--disable-task-routing` 消融开关；连续出现明确系统性 EOF/连接重置/502-504 故障时停止后续付费样本，保留已尝试样本并单列 `notAttemptedSamples`（`not_attempted_batch_stopped`），不伪装为已完成或已失败。
+在固定配置（`gpt-6.2-sol` / `openai.responses` / `timeoutMs=360000` / `standard` / `QualityLoop` / `16:9 8s` / `APPROVED_M8=0` / 同一 `3d13e20` 二进制与 Runtime 哈希）下，按固定交叉顺序（`B01-01 对照 → B01-01 Q3 → B02-01 Q3 → B02-01 对照`）完成 4 条真实受控生成，**4/4 全部成片、0 次上游 EOF、累计调用 19/24 次、累计 171,426 tokens（费用因本地未配置单价记为 `unknown`，以供应商账单为准）**。
 
----
+| 任务 | 组别 | 初稿盲评均分（/5） | 文字重叠 | 元素遮挡 | 原始严格可用 | 初稿偏好 | Implementing 估算资源 Token |
+| --- | --- | ---: | --- | --- | --- | --- | ---: |
+| `B01-01` | **对照组（静态兼容）** | **4.286** | 无 | 无 | **Y**（评语注：未达商业水准） | **胜** | `924` |
+| `B01-01` | Q3 实验组 | 1.000 | 严重 | 严重 | N | 负 | `1,972` |
+| `B02-01` | **对照组（静态兼容）** | **3.143** | 轻微 | 轻微 | N | **胜** | `924` |
+| `B02-01` | Q3 实验组 | 2.571 | 严重 | 严重 | N | 负 | `1,916` |
+| **汇总** | **对照组 vs Q3** | **3.714 vs 1.786** | **0/2 vs 2/2 严重** | **0/2 vs 2/2 严重** | **1/2 vs 0/2** | **2/2 vs 0/2** | **924 vs 1916～1972** |
 
-## 3. 离线验收指标（零付费模型调用，7 项独立口径）
-
-- **F01 运行时契约一致性**：`TestRuntimeContractConsistency` — **PASS**（0 过时/虚构 API，12/12 原语全部校验通过）
-- **B01～B10 + 否定词 + 留出（Holdout）+ 无关任务检索矩阵**（`TestQ3_B01ToB10AndHoldoutRetrievalMatrix`，14 个预设用例，涵盖 Skills / Recipes / Knowledge / Cases / Primitives，必选工程契约不计入无关噪声）：
-  - **测试用例通过率**：`100.0%`（14/14）
-  - **资源 Recall**：`100.0%`（45/45）
-  - **资源 Precision**：`100.0%`（143/143）
-  - **禁止资源误召回率（FPR）**：`0.0%`（0/12）
-  - **无关任务可选资源注入比例**：`0.0%`（可选噪声条目 `0`）
-  - **能力缺口识别准确率**：`100.0%`（14/14）
-  - **实际重复注入率**：`0.0%`（0/225）
-  - **跨任务技能组合多样性**：`4` 种不同组合
-- **生产 `ChatRequest` 真实提示词捕获与 Repair API 全链路消融**（`TestQ3_ProductionPromptCaptureAndAblationSwitch`、`TestQ3_RepairAPI_AblationAndDefectPlaybookInjection`）：**PASS**（真实 `Generate → Critique → Repair` HTTP 接口链路上游捕获验证，实验组 / 请求参数消融 / `CANVLOOM_MOTION_DISABLE_TASK_ROUTING=1` 环境变量消融全阶段一致；`RetrievalTrace` 严格区分 `Selected`、`Injected`、`RecipeInjected`、`LLMInvoked` 与 `ReferenceSemantics: "static_code_or_spec_mention_only"`）
-- **统一序列化后预算裁剪与跨类别去重**（`TestQ3_UnifiedPostSerializationBudgetAndCrossCategoryDedup`）：**PASS**（精确按最终序列化字符串计算估算 Token 并按优先级移除低价值可选块，必选安全契约永不静默丢弃；Skills 与 Knowledge 重复规则去重生效）
-- **M8 时序一致同步、旧库迁移回滚复升与 HTTP 全生命周期**（`TestMigration00008_*`、`TestSanitizeExternalText_*`、`TestQ3_M8VersionedSyncStaleRejectionAndConcurrency`、`TestQ3_M8APILifecycle_ApproveRecallRollback`）：**PASS**（`Registry` 单调递增 `NextApprovedSyncGen` + `SetApprovedKnowledgeVersioned` 拒绝旧快照覆盖新撤回，保留 `SourceKind`/`SourceURL`/`ReviewedAt`/`Version`，并在 `StageRetrievalTrace.ExternalKnowledgeVersions` 明确记录）
-
-> **声明**：以上均为离线确定性检索与工程验证结果，**不代表真实成片质量已经提升**；估算 Token 为确定性本地估算值，非供应商实际计费 Token；`referencedInOutput` 仅表示静态代码或 Spec 引用，不宣称对应原语已执行或改善画面。
+> **严谨口径说明**：
+> 1. 样本量为每组 2 条，仅构成初步受控证据，不扩大解释为所有任务的普遍结论，但 2/2 一致负向表现已足以否决将当前重文本注入作为默认路径。
+> 2. 保留 B01 对照组原始 `Y` 评分与“还没到可商用水准”原始评语，明确区分基础可用与商业级发布门槛。
+> 3. F01 运行时契约纠错可能与对照组表现优于历史 Q0～Q2 有关，但本轮未对 F01 单独做因果消融验证，不作过度归因。
 
 ---
 
-## 4. 独立复审五项收尾修复记录（PR #45）
+## 3. 默认策略调整（结项落地）
 
-| 复审项 | 修复前问题 | 修复后实现与验证 |
-| --- | --- | --- |
-| **1. M8 同步时序一致性** | `syncApprovedMotionKnowledge` 读库与写 Registry 未串行化且无版本守卫，慢读取可能覆盖新撤回；未保留 `SourceKind`/`SourceURL`/`ReviewedAt` | 在 `Handlers` 增加 `knowledgeSyncMu` 并在 `resources.Registry` 增加单调 `NextApprovedSyncGen()` + `SetApprovedKnowledgeVersioned()`，保留原始类型/来源/版本/审批时间并在 `ExternalKnowledgeVersions` 追踪；由 `TestQ3_M8VersionedSyncStaleRejectionAndConcurrency` 与 `TestQ3_M8APILifecycle_ApproveRecallRollback` 验证 |
-| **2. 检索评测指标拆分** | 单一 `14/14` 混合统计作品类型、配方、知识与缺口 | 拆分为 7 项独立指标并覆盖 Skills/Recipes/Knowledge/Cases/Primitives（保留预定义答案不反向调参）；同时顺带发现并修复了 `implementing` 阶段原语优先级低于可选概念知识导致原语被预算挤出的真实问题 |
-| **3. `RetrievalTrace` 注入语义** | `BuildStageTrace` 在 `injected=true` 时直接复制 `Selected`，导致 Q2 消融期误报未序列化项为已注入，且未区分未调用 LLM 阶段 | 基于实际序列化块输出 `InjectedKnowledgeIDs`/`InjectedCaseIDs`/`InjectedPrimitiveIDs`/`RecipeInjected`，仅在真正发起 `invoke` 后置 `LLMInvoked=true`，明确标注 `ReferenceSemantics: "static_code_or_spec_mention_only"` |
-| **4. 序列化后统一预算与去重** | 最终拼接包装头后可能轻微超预算；`InjectedSkillTopics` 未参与生产去重 | 增加最终序列化后按优先级反向裁剪循环（`case → optional knowledge → primitive → recipe → profile`，绝不裁剪 `Required` 安全契约）；在 `Orchestrator` 提取 `ExtractSkillDedupContext()` 实现 Skills 与 Knowledge 规则级去重 |
-| **5. 真实 Repair API 消融集成测试** | Repair 仅直接测工具函数，缺少真实 HTTP API 上游请求捕获 | 新增 `internal/api/motion_q3_test.go`，通过 `setupTestRouter` + `httptest.Server` 驱动真实 `Generate → Critique → Repair` 全链路，验证实验组、请求参数消融与环境变量消融及 `RetrievalTrace` 一致性 |
+- 通过 `ResolveTaskRoutingEnabled(enableParam, disableParam)`（`internal/motion/agent/retrieval_trace.go`）将默认生成策略调整为 **Static Compatibility Mode**，严格执行以下优先级并覆盖 Fast / Standard / Pro / Planning / Implementing / Targeted Repair 与手动审片后修复全入口：
+  1. `CANVLOOM_MOTION_DISABLE_TASK_ROUTING=1`（全局强制禁用）→ `false`
+  2. 请求参数 `disableTaskRouting: true` → `false`
+  3. 请求参数 `enableTaskRouting: true` 或 `CANVLOOM_MOTION_ENABLE_TASK_ROUTING=1` → `true`（实验性启用）
+  4. 默认未指定参数 → `false`（静态兼容模式，保留 F01 契约、Q1 动态预算、Q2 QualityLoop、M8 安全修复与可观测追踪）
+- 同步更新 `scripts/motion_q0_benchmark.py` 新增 `--enable-task-routing` 显式实验参数（与 `--disable-task-routing` 语义清晰分离）。
 
 ---
 
-## 5. 待维护者单独授权的 Q3 受控真实评测方案（2 类任务 · 4 条样本起步）
+## 4. 登记的已知限制（留待 Q4/Q5 解决，不在 Q3 反复付费调优）
 
-- **对照设计**：同模型、同供应商、同通道、同 `mode=standard`、同 `16:9 / 8s`、同 `--quality-loop`、同 `--max-consecutive-upstream-failures 2`，唯一变量为 `--disable-task-routing`（对照组：Q2 静态路由兼容对照）vs 默认启用 Q3 任务级路由（实验组）。
-- **起步样本（4 条）**：`B01-01`（3D 硬件拆解）+ `B02-01`（墨印知识科普），对照组 2 条 + 实验组 2 条：
-  ```powershell
-  # 对照组（Q2 静态路由兼容对照，2 条样本）
-  python scripts/motion_q0_benchmark.py live --out data/motion-quality/q3-ablation-ctrl --provider <PROVIDER_ID> --channel <CHANNEL_ID> --approved-budget-usd <CAP_USD> --quality-loop --disable-task-routing --sample-ids B01-01,B02-01 --max-consecutive-upstream-failures 2 --allow-runtime-drift
-
-  # 实验组（启用 Q3 任务级路由，2 条样本）
-  python scripts/motion_q0_benchmark.py live --out data/motion-quality/q3-ablation-q3 --provider <PROVIDER_ID> --channel <CHANNEL_ID> --approved-budget-usd <CAP_USD> --quality-loop --sample-ids B01-01,B02-01 --max-consecutive-upstream-failures 2 --allow-runtime-drift
-  ```
-- **预计调用与费用区间（估算，非承诺）**：每条 3～5 次调用，4 条共约 **12～20 次调用**，估算 **\$2.0 ～ \$8.0**（以供应商实际账单为准；执行前须在供应商控制台配置独立硬限额）。
-- **停止规则**：默认启用 `--max-consecutive-upstream-failures 2`；首批 4 条完成后先核对检索命中、上下文估算 Token、回退候选完整证据与匿名盲评结果，确认具备正向趋势且成本可控后再申请扩跑。
+1. `recipe-knowledge-explainer` 中的 `seal` 表达与 `case-editorial-kinetic-type` 中的 `stamp` 表达在真实生成中诱导了用户未要求的模板化盖章元素。
+2. 任务级长文本资源在 `Implementing` 阶段翻倍堆叠（`1,916～1,972` vs `924` tokens）反而干扰了模型对主体几何与空间的注意力分配，导致严重文字重叠（2/2）与遮挡（2/2）。
+3. 后续应在创意/简报阶段把专业知识转化为具体制作要求，Implementer 仅消费简洁制作简报、视觉方案与必要技术契约，不再无条件重复注入全部原文。

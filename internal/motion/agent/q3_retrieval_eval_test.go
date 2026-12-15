@@ -519,7 +519,7 @@ func TestQ3_ProductionPromptCaptureAndAblationSwitch(t *testing.T) {
 
 	orch := NewOrchestrator(nil)
 
-	runCaptured := func(mode string, disableRouting bool) ([]protocol.ChatRequest, *GenerateOutput) {
+	runCaptured := func(mode string, enableRouting, disableRouting bool) ([]protocol.ChatRequest, *GenerateOutput) {
 		var captured []protocol.ChatRequest
 		out, err := orch.Generate(context.Background(), GenerateInput{
 			Prompt:             "用3D分层爆炸动画讲清智能相机光学镜头与芯片架构原理",
@@ -529,6 +529,7 @@ func TestQ3_ProductionPromptCaptureAndAblationSwitch(t *testing.T) {
 			Language:           "zh",
 			Mode:               mode,
 			ModelID:            "mock-model",
+			EnableTaskRouting:  enableRouting,
 			DisableTaskRouting: disableRouting,
 		}, func(_ context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			captured = append(captured, req)
@@ -538,13 +539,22 @@ func TestQ3_ProductionPromptCaptureAndAblationSwitch(t *testing.T) {
 			return &protocol.ChatResult{Text: validHTML, FinishReason: "stop"}, nil
 		})
 		if err != nil {
-			t.Fatalf("Generate(mode=%s, disable=%v) failed: %v", mode, disableRouting, err)
+			t.Fatalf("Generate(mode=%s, enable=%v, disable=%v) failed: %v", mode, enableRouting, disableRouting, err)
 		}
 		return captured, out
 	}
 
-	// 1. Q3 enabled: verify exact injected semantics & static reference semantics
-	q3Reqs, q3Out := runCaptured("standard", false)
+	// 0. Default (unspecified params) MUST use Static Compatibility mode (Q3 closeout default)
+	defReqs, defOut := runCaptured("standard", false, false)
+	if defOut.RunReport.RetrievalTrace.TaskRoutingEnabled || defOut.RecipeID != "" {
+		t.Fatalf("default unspecified request must use Static Compatibility mode, got enabled=%v recipe=%q", defOut.RunReport.RetrievalTrace.TaskRoutingEnabled, defOut.RecipeID)
+	}
+	if strings.Contains(defReqs[0].Messages[0].Content, "industrial-breakdown") || strings.Contains(defReqs[0].Messages[0].Content, "recipe-3d-product-explainer") {
+		t.Fatalf("default Static Compatibility mode must not inject experimental Q3 domain skills or recipes")
+	}
+
+	// 1. Explicit opt-in (EnableTaskRouting=true): verify real Q3 injection + trace + static reference semantics
+	q3Reqs, q3Out := runCaptured("standard", true, false)
 	if len(q3Reqs) != 2 {
 		t.Fatalf("expected 2 requests (plan+impl), got %d", len(q3Reqs))
 	}
@@ -564,8 +574,8 @@ func TestQ3_ProductionPromptCaptureAndAblationSwitch(t *testing.T) {
 		t.Fatalf("expected both stages LLMInvoked=true and planning RecipeInjected=true: %+v", rt.Stages)
 	}
 
-	// 2. Q2 static routing control group: verify exact per-stage Injected* separation!
-	q2Reqs, q2Out := runCaptured("standard", true)
+	// 2. Explicit DisableTaskRouting=true overrides EnableTaskRouting=true (strict precedence)
+	q2Reqs, q2Out := runCaptured("standard", true, true)
 	if strings.Contains(q2Reqs[0].Messages[0].Content, "industrial-breakdown") ||
 		strings.Contains(q2Reqs[0].Messages[0].Content, "recipe-3d-product-explainer") ||
 		strings.Contains(q2Reqs[0].Messages[0].Content, "kb-layout-safe-margins") {
@@ -582,6 +592,29 @@ func TestQ3_ProductionPromptCaptureAndAblationSwitch(t *testing.T) {
 	// Implementing in Q2 ablation MUST report Primitives injected and ZERO Knowledge/Cases injected
 	if len(q2Trace.Stages[1].InjectedPrimitives) == 0 || len(q2Trace.Stages[1].InjectedKnowledge) != 0 || len(q2Trace.Stages[1].InjectedCases) != 0 || q2Trace.Stages[1].RecipeInjected {
 		t.Fatalf("Q2 ablation implementing stage injected lists inaccurate: %+v", q2Trace.Stages[1])
+	}
+
+	// 2b. Fast mode default (static) vs explicit opt-in consistency
+	fastDef, _ := runCaptured("fast", false, false)
+	if strings.Contains(fastDef[0].Messages[0].Content, "industrial-breakdown") {
+		t.Fatalf("Fast mode default must use static compatibility without Q3 domain skills")
+	}
+	fastQ3, _ := runCaptured("fast", true, false)
+	if !strings.Contains(fastQ3[0].Messages[0].Content, "industrial-breakdown") {
+		t.Fatalf("Fast mode explicit opt-in should inject relevant domain skill")
+	}
+
+	// 2c. Global env precedence test: DISABLE env > ENABLE env & request enable
+	t.Setenv("CANVLOOM_MOTION_ENABLE_TASK_ROUTING", "1")
+	if !ResolveTaskRoutingEnabled(false, false) {
+		t.Fatalf("expected CANVLOOM_MOTION_ENABLE_TASK_ROUTING=1 to enable task routing when not disabled")
+	}
+	if ResolveTaskRoutingEnabled(true, true) {
+		t.Fatalf("expected request DisableTaskRouting=true to override enable")
+	}
+	t.Setenv("CANVLOOM_MOTION_DISABLE_TASK_ROUTING", "1")
+	if ResolveTaskRoutingEnabled(true, false) {
+		t.Fatalf("expected global CANVLOOM_MOTION_DISABLE_TASK_ROUTING=1 to override request EnableTaskRouting=true")
 	}
 
 	// 3. Uninvoked stage (canceled before LLM call) MUST report LLMInvoked=false and empty Injected*

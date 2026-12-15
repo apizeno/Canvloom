@@ -9,10 +9,35 @@ import (
 	"github.com/apizeno/Canvloom/internal/motion/spec"
 )
 
-// IsDisableTaskRoutingEnvEnabled checks the Q3 ablation toggle env var.
+// IsDisableTaskRoutingEnvEnabled checks the global force-disable env var.
 func IsDisableTaskRoutingEnvEnabled() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("CANVLOOM_MOTION_DISABLE_TASK_ROUTING")))
 	return v == "1" || v == "true" || v == "yes"
+}
+
+// IsEnableTaskRoutingEnvEnabled checks the explicit experimental opt-in env var.
+func IsEnableTaskRoutingEnvEnabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("CANVLOOM_MOTION_ENABLE_TASK_ROUTING")))
+	return v == "1" || v == "true" || v == "yes"
+}
+
+// ResolveTaskRoutingEnabled resolves whether experimental Q3 task-level heavy
+// knowledge routing is enabled under strict precedence:
+//  1. Global force-disable env (CANVLOOM_MOTION_DISABLE_TASK_ROUTING=1) -> false
+//  2. Explicit request disable (disableParam=true) -> false
+//  3. Explicit opt-in (enableParam=true OR CANVLOOM_MOTION_ENABLE_TASK_ROUTING=1) -> true
+//  4. Default (unspecified) -> false (Static Compatibility mode with F01 contract fix)
+func ResolveTaskRoutingEnabled(enableParam, disableParam bool) bool {
+	if IsDisableTaskRoutingEnvEnabled() {
+		return false
+	}
+	if disableParam {
+		return false
+	}
+	if enableParam || IsEnableTaskRoutingEnvEnabled() {
+		return true
+	}
+	return false
 }
 
 // StageRetrievalTrace records the exact selected, actually injected, and

@@ -126,8 +126,8 @@ func TestQ3_RepairAPI_AblationAndDefectPlaybookInjection(t *testing.T) {
 	validHTML := `<!doctype html><html><body><div id="stage"></div><script src="/motion/gsap.min.js"></script><script src="/motion/canvloom-runtime.js"></script><script src="/motion/canvloom-primitives.js"></script><script>const DURATION=8;const tl=gsap.timeline({paused:true});CanvloomPrimitives.explodeLayers(tl,'.layer',1);window.CanvloomMotion.registerTimeline(tl,DURATION);</script></body></html>`
 	critiqueFailJSON := `{"protocolVersion":"2.1","scoreScale":"0-100","passed":false,"dimensions":{"visualAesthetics":62,"creativeDistinctiveness":68,"motionExpression":65,"visualDetail":64,"rhythmContinuity":70,"intentAlignment":75,"technicalExecution":80},"defects":[{"id":"d-overlap","sceneId":"s01","timeRange":[1.0,2.5],"severity":"critical","category":"objective_visual","type":"text_overlap","evidence":"headline collides with callout","suggestion":"increase vertical gap","repairScope":"scene","evidenceFrames":[0]}],"summary":"text overlap in s01"}`
 
-	runFlow := func(disableParam bool, setEnv bool) ([]capturedUpstreamReq, map[string]any) {
-		if setEnv {
+	runFlow := func(enableParam, disableParam bool, setDisableEnv bool) ([]capturedUpstreamReq, map[string]any) {
+		if setDisableEnv {
 			t.Setenv("CANVLOOM_MOTION_DISABLE_TASK_ROUTING", "1")
 		}
 		router, provID, chID, captured, mu := setupQ3CapturingEnv(t, func(callIdx int, _ capturedUpstreamReq) mockChatResp {
@@ -155,6 +155,7 @@ func TestQ3_RepairAPI_AblationAndDefectPlaybookInjection(t *testing.T) {
 			"providerId":         provID,
 			"channelId":          chID,
 			"model":              "gpt-4o",
+			"enableTaskRouting":  enableParam,
 			"disableTaskRouting": disableParam,
 		})
 		genRec := httptest.NewRecorder()
@@ -213,8 +214,18 @@ func TestQ3_RepairAPI_AblationAndDefectPlaybookInjection(t *testing.T) {
 		return reqs, repBody
 	}
 
-	// Case A: Experimental (Q3 enabled)
-	expReqs, expRep := runFlow(false, false)
+	// Case 0: Default (unspecified) -> Static Compatibility mode across Generate AND Repair
+	defReqs, defRep := runFlow(false, false, false)
+	if strings.Contains(defReqs[0].SystemPrompt, "industrial-breakdown") || strings.Contains(defReqs[3].SystemPrompt, "kb-defect-repair-layout") {
+		t.Fatalf("default unspecified request must use Static Compatibility mode across Generate and Repair")
+	}
+	defTrace := defRep["runReport"].(map[string]any)["retrievalTrace"].(map[string]any)
+	if defTrace["taskRoutingEnabled"] != false {
+		t.Fatalf("expected default taskRoutingEnabled=false")
+	}
+
+	// Case A: Explicit Experimental Opt-In (enableTaskRouting=true)
+	expReqs, expRep := runFlow(true, false, false)
 	if len(expReqs) != 4 {
 		t.Fatalf("expected 4 upstream calls (plan, impl, critique, repair), got %d", len(expReqs))
 	}
@@ -241,8 +252,8 @@ func TestQ3_RepairAPI_AblationAndDefectPlaybookInjection(t *testing.T) {
 		t.Fatalf("repair RetrievalTrace injectedKnowledge %v did not match ChatRequest", injKB)
 	}
 
-	// Case B: Control (DisableTaskRouting=true via request body)
-	ctrlReqs, ctrlRep := runFlow(true, false)
+	// Case B: Explicit Disable overrides Enable (enable=true, disable=true -> Static Compatibility)
+	ctrlReqs, ctrlRep := runFlow(true, true, false)
 	if len(ctrlReqs) != 4 {
 		t.Fatalf("expected 4 upstream calls in control group, got %d", len(ctrlReqs))
 	}
@@ -261,14 +272,14 @@ func TestQ3_RepairAPI_AblationAndDefectPlaybookInjection(t *testing.T) {
 		t.Fatalf("control repair stage must have zero injected Q3 knowledge, got %v", ctrlRepairStage["injectedKnowledge"])
 	}
 
-	// Case C: Control via CANVLOOM_MOTION_DISABLE_TASK_ROUTING=1 env var
-	envReqs, envRep := runFlow(false, true)
+	// Case C: Global CANVLOOM_MOTION_DISABLE_TASK_ROUTING=1 overrides request enableTaskRouting=true
+	envReqs, envRep := runFlow(true, false, true)
 	if strings.Contains(envReqs[0].SystemPrompt, "industrial-breakdown") || strings.Contains(envReqs[3].SystemPrompt, "kb-defect-repair-layout") {
-		t.Fatalf("env-var ablation leaked Q3 resources into Planning or Repair")
+		t.Fatalf("global disable env var failed to override request enableTaskRouting=true")
 	}
 	envTrace := envRep["runReport"].(map[string]any)["retrievalTrace"].(map[string]any)
 	if envTrace["taskRoutingEnabled"] != false {
-		t.Fatalf("env-var ablation should report taskRoutingEnabled=false")
+		t.Fatalf("env-var force-disable should report taskRoutingEnabled=false")
 	}
 }
 
@@ -319,17 +330,18 @@ func TestQ3_M8APILifecycle_ApproveRecallRollback(t *testing.T) {
 		t.Fatalf("approve candidate: %d %s", aRec.Code, aRec.Body.String())
 	}
 
-	// 3. GenerateMotion -> must recall sanitized candidate & record ExternalKnowledgeVersions
+	// 3. GenerateMotion (explicit opt-in to Q3 retrieval) -> must recall sanitized candidate & record ExternalKnowledgeVersions
 	genPayload, _ := json.Marshal(map[string]any{
-		"prompt":      "制作一段古代丝绸之路历史地图航线演变科普动画",
-		"aspectRatio": "16:9",
-		"durationSec": 8,
-		"language":    "zh",
-		"mode":        "standard",
-		"routeMode":   "manual",
-		"providerId":  provID,
-		"channelId":   chID,
-		"model":       "gpt-4o",
+		"prompt":            "制作一段古代丝绸之路历史地图航线演变科普动画",
+		"aspectRatio":       "16:9",
+		"durationSec":       8,
+		"language":          "zh",
+		"mode":              "standard",
+		"routeMode":         "manual",
+		"providerId":        provID,
+		"channelId":         chID,
+		"model":             "gpt-4o",
+		"enableTaskRouting": true,
 	})
 	g1 := httptest.NewRecorder()
 	g1Req := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genPayload))

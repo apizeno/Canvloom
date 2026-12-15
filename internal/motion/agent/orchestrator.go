@@ -35,6 +35,7 @@ type GenerateInput struct {
 	Capabilities         *ModelCapabilities
 	DisableDynamicBudget bool
 	DisableQualityLoop   bool
+	EnableTaskRouting    bool
 	DisableTaskRouting   bool
 }
 
@@ -233,7 +234,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		defer cancelJob()
 	}
 
-	disableTaskRouting := in.DisableTaskRouting || IsDisableTaskRoutingEnvEnabled()
+	taskRoutingEnabled := ResolveTaskRoutingEnabled(in.EnableTaskRouting, in.DisableTaskRouting)
+	disableTaskRouting := !taskRoutingEnabled
 
 	var recipeRoute resources.RecipeRouteResult
 	if disableTaskRouting {

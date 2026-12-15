@@ -1,12 +1,12 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q3-task-routing`
-- Base main commit: `61ea766` (PR #44 Motion Studio Style DNA UI fix squash-merged; PR #42 Q2 & PR #43 Q3-Q8 roadmap merged)
+- Current branch: `antigravity/motion-q3-task-routing` (ready for Q3 closeout squash-merge to `main`)
+- Base main commit: `61ea766` (PR #44 Motion Studio Style DNA UI fix merged)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — Q3 Task-Level Skills Routing & Bilingual Knowledge Retrieval (`Offline Engineering & Retrieval Acceptance: PASS` / `Live Quality Benefit: NOT YET EVALUATED` pending separate live evaluation budget authorization)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 OFFLINE PASS (Draft PR open, awaiting review & live eval authorization)
-- Status: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 IN PROGRESS (Offline Engineering PASS)
-- Last verified at: 2026-12-14 America/Los_Angeles
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q3 CLOSED** (`Engineering Acceptance: PASS` / `Quality Improvement Target: NOT ACHIEVED` / `Default Routing Strategy: Static Compatibility` / `Task-Level Knowledge Routing: Experimental Opt-in`; frozen evidence indexed in `docs/motion-quality/Q3-live-baseline-index.json`; next: Q4 Creative Explorer, Creative Brief & Styleframe)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q4 NEXT
+- Status: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 NEXT
+- Last verified at: 2026-12-15 America/Los_Angeles
 
 ## Baselines and protected history
 
@@ -19,25 +19,23 @@
 - PR #42 merged Q2 QualityLoop at `6c199a760658292ba6f8a8c17fb2aea2c71d3f47`.
 - PR #43 merged Q3-Q8 roadmap alignment at `85e588d2671aca4db03adbb3aba20ccfa1844da9`.
 - PR #44 merged Motion Studio Style DNA UI & scrollbar fix at `61ea766953905bc36105a5a906780560ffbad974`.
-- Frozen SHA-256 indexes remain intact under `docs/motion-quality/` (`Q0-live-baseline-index.json`, `Q1-live-baseline-index.json`, `Q2-live-baseline-index.json`).
+- Frozen SHA-256 indexes remain intact under `docs/motion-quality/` (`Q0-live-baseline-index.json`, `Q1-live-baseline-index.json`, `Q2-live-baseline-index.json`, `Q3-live-baseline-index.json`).
 - Local MP4, keyframes, archive ZIP files and test databases remain ignored under `data/`.
 
-## Completed and verified
+## Q3 Closeout Summary
 
-- M0-M8 Motion Agent infrastructure, E0-E8 engineering governance, Q0 PASS, Q1 PASS, Q2 Engineering PASS (Quality NOT ACHIEVED), and PR #44 Style DNA UI fix are merged on `main`.
-- Q3-01～Q3-11 offline engineering implementation completed on `antigravity/motion-q3-task-routing` (zero paid model calls):
-  - Fixed F01 runtime contract & primitive name mismatch (`kb-technical-implementation`) with `TestRuntimeContractConsistency`.
-  - Added 3 domain skills (`industrial-breakdown`, `editorial-explainer`, `brand-typography`), 5 high-reuse layout/typography/camera/defect-repair knowledge entries, and lightweight `MotionRecipe` routing (`internal/motion/resources/recipes.go`).
-  - Implemented zero-dependency bilingual lexical retrieval (`internal/motion/resources/lexical.go`), unified stage serialized token budgeting & deduplication, and `RetrievalTrace` across Planning, Implementing, Fast, and Targeted Repair with full `DisableTaskRouting` ablation consistency.
-  - Added reversible SQLite migration `00008_motion_knowledge_metadata.sql`, auxiliary external text sanitization, fail-safe cache invalidation, and concurrency-safe M8 knowledge sync.
-  - Fixed benchmark tool rolled-back repair candidate evidence persistence and consecutive systematic upstream EOF batch stop condition (`scripts/motion_q0_benchmark.py`); wired `test_motion_style_dna_ui.py` into `scripts/e2e_smoke.py` for continuous `browser-e2e` regression.
-  - B01～B10 + holdout + unrelated retrieval matrix: 100.0% (14/14) relevant recall, 0 unrelated optional noise, 0% duplicate injection.
+- **Engineering Acceptance: `PASS`** — F01 runtime contract fix, M8 SQLite metadata migration (`00008`) & versioned sync, bilingual lexical retrieval, unified post-serialization budgeting & dedup, `RetrievalTrace`, benchmark rolled-back candidate persistence & EOF batch stop, and continuous Style DNA browser-e2e regression all verified with 5/5 CI green.
+- **Quality Improvement Target: `NOT ACHIEVED`** — 4-sample controlled interleaved evaluation on Commit `3d13e20` (`gpt-6.2-sol`, `openai.responses`, 4/4 movies, 19/24 calls, 0 EOF):
+  - Control (Static Compatibility + F01 fix) draft mean: **`3.714 / 5.0`** (`B01: 4.286`, `B02: 3.143`; human preference `2/2`; raw usable `1/2`, with maintainer note that B01 is not yet commercial-grade).
+  - Q3 Experimental draft mean: **`1.786 / 5.0`** (`B01: 1.000`, `B02: 2.571`; human preference `0/2`; severe text overlap `2/2`, severe occlusion `2/2`).
+- **Default Strategy Adjustment** — Default routing switched to **Static Compatibility** (`enableTaskRouting` is strictly experimental opt-in with global disable > request disable > explicit opt-in > default false precedence) across all generation and repair entrypoints.
+- **Positive Study Case Archived** — `docs/motion-quality/cases/q3-b01-ctrl-reference-study.md` records zero-paid static analysis of the `4.286/5` B01-01 Control artifact.
 
 ## Next approved order
 
-1. Independent technical advisor review of Q3 Draft PR (`antigravity/motion-q3-task-routing`) and `docs/motion-quality/Q3-retrieval-routing-report.md`.
-2. After approval and separate live budget authorization, execute controlled 2-task / 4-sample starter ablation (`--disable-task-routing` vs Q3 enabled) on identical model/route/specs to verify real film quality benefit before expanding or moving to Q4.
+1. Squash-merge PR #45 (`antigravity/motion-q3-task-routing`) with Q3 closeout report, frozen index, default static compatibility strategy, and 5/5 CI green.
+2. Await maintainer authorization to initialize **Q4** (Creative Explorer, Creative Brief, Prompt Builder, lightweight Asset Planner & Styleframe), applying the Q3 lessons learned (keep Implementer prompts concise; route knowledge into creative planning & Styleframe decisions rather than repeating raw knowledge text into code generation; use Static Compatibility mode as the primary Q4 baseline).
 
 ## Handoff notes
 
-Read `docs/engineering/agent-handoff.md` and `docs/motion-quality/Q3-retrieval-routing-report.md` before changing the repository. Keep the Q0 baseline tag immutable and preserve all unknown or not-yet-evaluated states.
+Read `docs/engineering/agent-handoff.md` and `docs/motion-quality/Q3-retrieval-routing-report.md` before changing the repository. Keep `motion-m8-quality-baseline` immutable and preserve all frozen Q0～Q3 evidence indexes.

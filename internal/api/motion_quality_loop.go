@@ -33,19 +33,21 @@ type critiqueRouteReq struct {
 }
 
 type motionRunAuditCreateReq struct {
-	CurrentHTML   string           `json:"currentHtml"`
-	Prompt        string           `json:"prompt,omitempty"`
-	Spec          *spec.MotionSpec `json:"spec,omitempty"`
-	AspectRatio   string           `json:"aspectRatio,omitempty"`
-	DurationSec   int              `json:"durationSec,omitempty"`
-	Language      string           `json:"language,omitempty"`
-	Mode          string           `json:"mode,omitempty"`
-	RouteMode     string           `json:"routeMode,omitempty"`
-	ProviderID    string           `json:"providerId,omitempty"`
-	ChannelID     string           `json:"channelId,omitempty"`
-	Model         string           `json:"model,omitempty"`
-	VisionEnabled *bool            `json:"visionEnabled,omitempty"`
-	Budget        *motionBudgetReq `json:"budget,omitempty"`
+	CurrentHTML        string           `json:"currentHtml"`
+	Prompt             string           `json:"prompt,omitempty"`
+	Spec               *spec.MotionSpec `json:"spec,omitempty"`
+	AspectRatio        string           `json:"aspectRatio,omitempty"`
+	DurationSec        int              `json:"durationSec,omitempty"`
+	Language           string           `json:"language,omitempty"`
+	Mode               string           `json:"mode,omitempty"`
+	RouteMode          string           `json:"routeMode,omitempty"`
+	ProviderID         string           `json:"providerId,omitempty"`
+	ChannelID          string           `json:"channelId,omitempty"`
+	Model              string           `json:"model,omitempty"`
+	VisionEnabled      *bool            `json:"visionEnabled,omitempty"`
+	EnableTaskRouting  bool             `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting bool             `json:"disableTaskRouting,omitempty"`
+	Budget             *motionBudgetReq `json:"budget,omitempty"`
 }
 
 type motionRunCritiqueReq struct {
@@ -327,6 +329,9 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 		selReason = "standalone manual audit draft (pending visual critique)"
 	}
 
+	enableTR := body.EnableTaskRouting || (body.Budget != nil && body.Budget.EnableTaskRouting)
+	disableTR := body.DisableTaskRouting || (body.Budget != nil && body.Budget.DisableTaskRouting)
+	manualTaskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTR, disableTR)
 	run := &motionagent.QualityRun{
 		Source:             "manual_audit",
 		Deadline:           deadline,
@@ -335,6 +340,7 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 		DurationSec:        dur,
 		Language:           lang,
 		Mode:               mode,
+		DisableTaskRouting: !manualTaskRoutingEnabled,
 		Spec:               body.Spec,
 		GenProviderID:      decision.ProviderID,
 		GenChannelID:       decision.ChannelID,

@@ -111,6 +111,7 @@ type motionBudgetReq struct {
 	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
 	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
 	DisableQualityLoop       bool     `json:"disableQualityLoop,omitempty"`
+	EnableTaskRouting        bool     `json:"enableTaskRouting,omitempty"`
 	DisableTaskRouting       bool     `json:"disableTaskRouting,omitempty"`
 }
 
@@ -128,6 +129,7 @@ type motionGenerateReq struct {
 	Model              string           `json:"model"`
 	VisionEnabled      *bool            `json:"visionEnabled,omitempty"`
 	DisableQualityLoop bool             `json:"disableQualityLoop,omitempty"`
+	EnableTaskRouting  bool             `json:"enableTaskRouting,omitempty"`
 	DisableTaskRouting bool             `json:"disableTaskRouting,omitempty"`
 	Budget             *motionBudgetReq `json:"budget,omitempty"`
 }
@@ -235,10 +237,10 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		capOverride = &motionagent.ModelCapabilities{VisionEnabled: body.VisionEnabled}
 	}
 
-	disableTaskRouting := body.DisableTaskRouting || motionagent.IsDisableTaskRoutingEnvEnabled()
-	if body.Budget != nil && body.Budget.DisableTaskRouting {
-		disableTaskRouting = true
-	}
+	enableTRParam := body.EnableTaskRouting || (body.Budget != nil && body.Budget.EnableTaskRouting)
+	disableTRParam := body.DisableTaskRouting || (body.Budget != nil && body.Budget.DisableTaskRouting)
+	taskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTRParam, disableTRParam)
+	disableTaskRouting := !taskRoutingEnabled
 
 	start := time.Now()
 	orchOut, err := defaultMotionOrchestrator.Generate(
@@ -256,7 +258,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			Budget:             budgetReq,
 			Capabilities:       capOverride,
 			DisableQualityLoop: disableQL,
-			DisableTaskRouting: disableTaskRouting,
+			EnableTaskRouting:  enableTRParam,
+			DisableTaskRouting: disableTRParam,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
