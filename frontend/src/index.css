@@ -3,6 +3,7 @@
 
 :root,
 [data-theme="dark"] {
+  color-scheme: dark;
   --cv-canvas: #0a0a0c;
   --cv-dots: #2a2a30;
   --cv-surface: #141417;
@@ -21,10 +22,15 @@
   --cv-accent-border: rgba(16, 185, 129, 0.35);
   --cv-accent-text: #6ee7b7;
   --cv-overlay: rgba(0, 0, 0, 0.7);
+  --cv-scrollbar-track: transparent;
+  --cv-scrollbar-thumb: rgba(142, 142, 147, 0.28);
+  --cv-scrollbar-thumb-hover: rgba(142, 142, 147, 0.48);
+  --cv-scrollbar-thumb-active: rgba(142, 142, 147, 0.68);
 }
 
 /* Apple Gray Light Mode — zero glaring #FFFFFF */
 [data-theme="light"] {
+  color-scheme: light;
   --cv-canvas: #e5e5ea;
   --cv-dots: #c2c2c8;
   --cv-surface: #efeff4;
@@ -43,6 +49,10 @@
   --cv-accent-border: rgba(5, 150, 105, 0.35);
   --cv-accent-text: #047857;
   --cv-overlay: rgba(29, 29, 31, 0.35);
+  --cv-scrollbar-track: transparent;
+  --cv-scrollbar-thumb: rgba(110, 110, 115, 0.28);
+  --cv-scrollbar-thumb-hover: rgba(110, 110, 115, 0.48);
+  --cv-scrollbar-thumb-active: rgba(110, 110, 115, 0.68);
 }
 
 html,
@@ -112,6 +122,41 @@ body,
 [data-theme="light"] .react-flow__attribution {
   background-color: rgba(239, 239, 244, 0.85);
   color: var(--cv-text-muted);
+}
+
+/* Unified subtle scrollbars — Chromium / Edge / WebKit */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--cv-scrollbar-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--cv-scrollbar-thumb);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--cv-scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--cv-scrollbar-thumb-active);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox fallback (standard scrollbar properties) */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--cv-scrollbar-thumb) var(--cv-scrollbar-track);
+  }
 }
 
 .no-scrollbar::-webkit-scrollbar {

@@ -949,7 +949,10 @@ export function MotionStudio({
         </div>
 
         {/* Scrollable Inspector Controls */}
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+        <div
+          data-testid="motion-settings-scroll"
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+        >
           {/* 1. Director Prompt + Logo Slot (Local / HTTPS / Base64 / Ctrl+V) */}
           <div className="relative space-y-2">
             <div className="flex items-center justify-between">
@@ -1904,7 +1907,7 @@ export function MotionStudio({
           </div>
 
           {/* 4. Style Presets (Compact 2-Col Studio Swatches) */}
-          <div className="space-y-2">
+          <div data-testid="motion-style-presets-section" className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1 text-[11px] font-semibold text-[var(--cv-text)]">
                 <Layers className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
@@ -1920,6 +1923,7 @@ export function MotionStudio({
                 <button
                   key={cat.key}
                   type="button"
+                  data-testid={`motion-style-cat-${cat.key}`}
                   onClick={() => setCategory(cat.key)}
                   className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
                     category === cat.key
@@ -1932,15 +1936,21 @@ export function MotionStudio({
               ))}
             </div>
 
-            <div className="grid max-h-[224px] grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
+            <div
+              data-testid="motion-style-presets-grid"
+              className="grid grid-cols-2 gap-1.5"
+            >
               {visiblePresets.map((preset) => {
                 const selected = selectedPresetId === preset.id
                 return (
                   <button
                     key={preset.id}
                     type="button"
+                    data-testid="motion-style-preset-card"
+                    data-preset-id={preset.id}
+                    data-selected={selected ? 'true' : 'false'}
                     onClick={() => selectPreset(preset)}
-                    className={`group flex flex-col overflow-hidden rounded-xl border text-left transition ${
+                    className={`group flex min-w-0 flex-col overflow-hidden rounded-xl border text-left transition ${
                       selected
                         ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)]'
                         : 'border-[var(--cv-border)] bg-[var(--cv-well)] hover:border-[var(--cv-text-muted)]'
