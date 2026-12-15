@@ -3,9 +3,9 @@
 - Current branch: `antigravity/motion-q2-quality-loop`
 - Base main commit: `f9dd401` (PR #41 Q1 merged)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — Q2 QualityLoop Engineering Hardening & Formal 9-Sample Evaluation Readiness Completed (Probe A+B & B02-01 single-sample human blind review passed; zero-cost preflight, scoring contract & timeout attribution hardened; awaiting independent review & formal 3+6 live evaluation authorization)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 IN PROGRESS (engineering & preflight ready, formal 9-sample live acceptance pending authorization)
-- Status: Q0 PASS / Q1 PASS / Q2 IN PROGRESS
+- Current initiative: Motion Agent 2.5 Quality Enhancement — Q2 QualityLoop Closed (`Engineering Acceptance: PASS` / `Quality Improvement Target: NOT ACHIEVED`; frozen evidence indexed in `docs/motion-quality/Q2-live-baseline-index.json`; PR #42 ready to merge; next: Q3-Q8 roadmap alignment PR & Q3 planning)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 NEXT
+- Status: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED)
 - Last verified at: 2026-12-14 America/Los_Angeles
 
 ## Baselines and protected history
@@ -54,9 +54,9 @@ Q0 is now `PASS` in `docs/motion-quality/Q0-baseline.md` (meaning the reproducib
 
 ## Next approved order
 
-1. Independent advisor & maintainer review the Q2 QualityLoop Draft PR (`antigravity/motion-q2-quality-loop`).
-2. Upon separate maintainer budget authorization, run the Q2 B01-B03 live benchmark (9 independent attempts, paired draft vs final + Q1 frozen control blind review) to complete Q2 acceptance (`docs/motion-quality/Q2-quality-loop-report.md`).
-3. After Q2 PR merge and authorization, proceed to Q3 (task-level Skills routing & knowledge retrieval).
+1. Merge PR #42 (`antigravity/motion-q2-quality-loop`) with Q2 final closeout report and frozen evidence index (`docs/motion-quality/Q2-live-baseline-index.json`).
+2. Create an independent documentation PR from latest `main` updating Q3-Q8 in `docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md` (integrating Creative Brief, Asset Intelligence, and Motion Recipes while keeping original stage numbering and quality gates).
+3. After roadmap review, proceed to Q3 (task-level Skills routing, Motion Recipe routing & knowledge retrieval).
 
 ## Handoff notes
 
