@@ -1051,6 +1051,7 @@ export interface MotionResult {
   spec?: MotionSpec | null
   skillRefs?: string[]
   styleProfileId?: string
+  recipeId?: string
   knowledgeRefs?: string[]
   caseRefs?: string[]
   primitiveRefs?: string[]

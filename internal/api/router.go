@@ -140,6 +140,7 @@ func NewRouter(
 		v1.GET("/motion/resources", h.ListMotionResources)
 		v1.GET("/motion/knowledge/candidates", h.ListMotionKnowledgeCandidates)
 		v1.POST("/motion/knowledge/candidates", h.CreateMotionKnowledgeCandidate)
+		v1.PATCH("/motion/knowledge/candidates/:id", h.UpdateMotionKnowledgeCandidateMetadata)
 		v1.PUT("/motion/knowledge/candidates/:id/status", h.SetMotionKnowledgeCandidateStatus)
 		v1.POST("/motion/knowledge/candidates/:id/rollback", h.RollbackMotionKnowledgeCandidate)
 		v1.POST("/motion/generate", h.GenerateMotion)

@@ -216,6 +216,7 @@ export function MotionStudio({
   const [aiSkillRefs, setAiSkillRefs] = useState<string[]>([])
   const [aiResources, setAiResources] = useState<{
     styleProfileId?: string
+    recipeId?: string
     knowledgeRefs: string[]
     caseRefs: string[]
     primitiveRefs: string[]
@@ -504,6 +505,7 @@ export function MotionStudio({
       setAiSkillRefs(res.skillRefs ?? [])
       setAiResources({
         styleProfileId: res.styleProfileId,
+        recipeId: res.recipeId,
         knowledgeRefs: res.knowledgeRefs ?? [],
         caseRefs: res.caseRefs ?? [],
         primitiveRefs: res.primitiveRefs ?? [],
@@ -1623,6 +1625,7 @@ export function MotionStudio({
                   )}
 
                   {(aiResources.styleProfileId ||
+                    aiResources.recipeId ||
                     aiResources.knowledgeRefs.length > 0 ||
                     aiResources.caseRefs.length > 0 ||
                     aiResources.primitiveRefs.length > 0) && (
@@ -1634,6 +1637,11 @@ export function MotionStudio({
                         {aiResources.styleProfileId && (
                           <span className="rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text)]">
                             profile:{aiResources.styleProfileId}
+                          </span>
+                        )}
+                        {aiResources.recipeId && (
+                          <span className="rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-accent-text)]">
+                            recipe:{aiResources.recipeId}
                           </span>
                         )}
                         {aiResources.knowledgeRefs.map((ref) => (

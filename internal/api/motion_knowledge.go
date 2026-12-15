@@ -49,6 +49,27 @@ func (h *Handlers) SetMotionKnowledgeCandidateStatus(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	// Immediately sync approved knowledge cache so disabled/rejected changes take effect right away.
+	h.syncApprovedMotionKnowledge(c)
+	c.JSON(http.StatusOK, item)
+}
+
+func (h *Handlers) UpdateMotionKnowledgeCandidateMetadata(c *gin.Context) {
+	var upd knowledge.MetadataUpdate
+	if err := c.ShouldBindJSON(&upd); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	item, err := h.knowledge.UpdateMetadata(c.Request.Context(), c.Param("id"), upd)
+	if errors.Is(err, knowledge.ErrNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	h.syncApprovedMotionKnowledge(c)
 	c.JSON(http.StatusOK, item)
 }
 
@@ -62,5 +83,7 @@ func (h *Handlers) RollbackMotionKnowledgeCandidate(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	// Immediately invalidate rolled-back candidate from in-memory retrieval cache.
+	h.syncApprovedMotionKnowledge(c)
 	c.JSON(http.StatusOK, item)
 }

@@ -35,6 +35,7 @@ type GenerateInput struct {
 	Capabilities         *ModelCapabilities
 	DisableDynamicBudget bool
 	DisableQualityLoop   bool
+	DisableTaskRouting   bool
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -96,6 +97,7 @@ type RunReport struct {
 	TechnicalPassed           bool                   `json:"technicalPassed"`
 	BudgetExhausted           bool                   `json:"budgetExhausted"`
 	DegradedReasons           []string               `json:"degradedReasons,omitempty"`
+	RetrievalTrace            *RetrievalTrace        `json:"retrievalTrace,omitempty"`
 	QualityLoop               *QualityLoopReport     `json:"qualityLoop,omitempty"`
 }
 
@@ -106,9 +108,11 @@ type GenerateOutput struct {
 	Spec                  *spec.MotionSpec `json:"spec,omitempty"`
 	SkillRefs             []string         `json:"skillRefs"`
 	StyleProfileID        string           `json:"styleProfileId,omitempty"`
+	RecipeID              string           `json:"recipeId,omitempty"`
 	KnowledgeRefs         []string         `json:"knowledgeRefs,omitempty"`
 	CaseRefs              []string         `json:"caseRefs,omitempty"`
 	PrimitiveRefs         []string         `json:"primitiveRefs,omitempty"`
+	RetrievalTrace        *RetrievalTrace  `json:"retrievalTrace,omitempty"`
 	Stages                []StageTrace     `json:"stages"`
 	Mode                  string           `json:"mode"`
 	DurationSec           int              `json:"durationSec"`
@@ -229,17 +233,61 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		defer cancelJob()
 	}
 
-	resSel := o.resources.SelectForTask(in.Prompt, in.StylePreset, ratio)
+	disableTaskRouting := in.DisableTaskRouting || IsDisableTaskRoutingEnvEnabled()
+
+	var recipeRoute resources.RecipeRouteResult
+	if disableTaskRouting {
+		recipeRoute = resources.RecipeRouteResult{
+			Matched:        false,
+			FallbackReason: "disabled_by_ablation_switch",
+			WorkType:       analysis.WorkType,
+			Reasons:        []string{"DisableTaskRouting=true; Q2 static routing compatibility baseline"},
+		}
+	} else {
+		recipeRoute = o.resources.RouteRecipe(analysis.WorkType, analysis.SecondaryWorkTypes, analysis.AvailableTools)
+	}
+
+	var recipeID, recipeVersion string
+	var recipeSkills []string
+	if recipeRoute.Matched && recipeRoute.Recipe != nil {
+		recipeID = recipeRoute.Recipe.ID
+		recipeVersion = recipeRoute.Recipe.Version
+		recipeSkills = recipeRoute.Recipe.RecommendedSkills
+	}
+
+	retrievalTrace := &RetrievalTrace{
+		SchemaVersion:        "1.0",
+		TaskRoutingEnabled:   !disableTaskRouting,
+		WorkType:             analysis.WorkType,
+		SecondaryWorkTypes:   analysis.SecondaryWorkTypes,
+		StylePreset:          strings.TrimSpace(in.StylePreset),
+		NegatedConcepts:      analysis.NegatedConcepts,
+		RecipeMatched:        recipeRoute.Matched,
+		RecipeID:             recipeID,
+		RecipeVersion:        recipeVersion,
+		RecipeFallbackReason: recipeRoute.FallbackReason,
+		Gaps:                 appendUnique(append([]string(nil), analysis.CapabilityGaps...), recipeRoute.Gaps...),
+		Stages:               make([]StageRetrievalTrace, 0, 3),
+		ActualQualityBenefit: "not_evaluated_offline",
+	}
+
+	profile := o.resources.ResolveProfile(in.StylePreset)
+	profileID := ""
+	if profile != nil {
+		profileID = profile.ID
+	}
 
 	out := &GenerateOutput{
 		Mode:           mode,
 		DurationSec:    dur,
 		AspectRatio:    ratio,
 		SkillRefs:      make([]string, 0),
-		StyleProfileID: resSel.ProfileID(),
-		KnowledgeRefs:  resSel.KnowledgeIDs(),
-		CaseRefs:       resSel.CaseIDs(),
-		PrimitiveRefs:  resSel.PrimitiveIDs(),
+		StyleProfileID: profileID,
+		RecipeID:       recipeID,
+		KnowledgeRefs:  make([]string, 0),
+		CaseRefs:       make([]string, 0),
+		PrimitiveRefs:  make([]string, 0),
+		RetrievalTrace: retrievalTrace,
 		Stages:         make([]StageTrace, 0, 4),
 		TaskAnalysis:   &analysis,
 		BudgetPlan:     &plan,
@@ -256,6 +304,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		CostEnforcementStatus: plan.CostEnforcementStatus,
 		StageReports:          make([]StageExecutionReport, 0, 4),
 		DegradedReasons:       make([]string, 0),
+		RetrievalTrace:        retrievalTrace,
 	}
 	if plan.CapabilityConstrained || len(plan.ConstraintNotes) > 0 {
 		report.DegradedReasons = appendUnique(report.DegradedReasons, plan.ConstraintNotes...)
@@ -268,11 +317,48 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		report.PlanningStatus = "skipped_fast"
 		out.PlanningStatus = "skipped_fast"
 	} else {
-		planSkills := o.skills.SelectForStage("planning")
-		planSkillCtx, planIDs := skills.RenderContext(planSkills)
+		planStageBudget := StageBudgetTokens(mode, "planning")
+		planSkRes := o.skills.SelectForTask(skills.TaskContext{
+			Stage:               "planning",
+			Intent:              in.Prompt,
+			WorkType:            analysis.WorkType,
+			SecondaryWorkTypes:  analysis.SecondaryWorkTypes,
+			RecipeID:            recipeID,
+			RecipeSkills:        recipeSkills,
+			Style:               in.StylePreset,
+			Language:            lang,
+			NegatedConcepts:     analysis.NegatedConcepts,
+			AvailableTools:      analysis.AvailableTools,
+			ContextBudgetTokens: planStageBudget,
+			DisableTaskRouting:  disableTaskRouting,
+		})
+		planResSel := o.resources.SelectForTaskStage(resources.TaskRetrievalRequest{
+			Stage:              "planning",
+			Prompt:             in.Prompt,
+			StylePreset:        in.StylePreset,
+			AspectRatio:        ratio,
+			WorkType:           analysis.WorkType,
+			SecondaryWorkTypes: analysis.SecondaryWorkTypes,
+			Language:           lang,
+			AvailableTools:     analysis.AvailableTools,
+			StageBudgetTokens:  planStageBudget,
+			SkillsUsedTokens:   planSkRes.BudgetUsed,
+			DisableTaskRouting: disableTaskRouting,
+		})
+		planSkillCtx := planSkRes.RenderedText
+		planIDs := planSkRes.SelectedIDs
 		out.SkillRefs = appendUnique(out.SkillRefs, planIDs...)
+		for _, k := range planResSel.Knowledge {
+			out.KnowledgeRefs = appendUnique(out.KnowledgeRefs, k.ID)
+		}
+		for _, c := range planResSel.Cases {
+			out.CaseRefs = appendUnique(out.CaseRefs, c.ID)
+		}
+		retrievalTrace.Stages = append(retrievalTrace.Stages, BuildStageTrace("planning", planSkRes, planResSel, true))
+		retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, planSkRes.Gaps...)
+		retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, planResSel.Gaps...)
 
-		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, resSel.RenderPlanningContext(), analysis)
+		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, planResSel.RenderedText, analysis)
 		basePlanUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
 
 		maxPlanAttempts := plan.Planning.MaxAttempts
@@ -388,7 +474,12 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			}
 
 			parsed.SkillRefs = planIDs
-			parsed.PrimitiveRefs = appendUnique(parsed.PrimitiveRefs, resSel.PrimitiveIDs()...)
+			if recipeRoute.Matched && recipeRoute.Recipe != nil {
+				parsed.PrimitiveRefs = appendUnique(parsed.PrimitiveRefs, recipeRoute.Recipe.RecommendedPrimitives...)
+			}
+			for _, c := range planResSel.Cases {
+				parsed.PrimitiveRefs = appendUnique(parsed.PrimitiveRefs, c.RecommendedPrimitives...)
+			}
 			motionSpec = parsed
 			out.Spec = parsed
 
@@ -426,15 +517,62 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 	}
 
-	// Stage 2: Implementing (compile MotionSpec + skills + CanvloomPrimitives into deterministic GSAP 3 HTML)
-	implSkills := o.skills.SelectForStage("implementing")
-	if mode == "fast" {
-		implSkills = o.skills.List()
+	// Stage 2: Implementing (compile MotionSpec + task-routed skills + resources into deterministic GSAP 3 HTML)
+	implStageBudget := StageBudgetTokens(mode, "implementing")
+	var implSkRes skills.SkillSelectionResult
+	if disableTaskRouting && mode == "fast" {
+		legacyAll := o.skills.ListLegacyBaseline()
+		rendered, ids := skills.RenderContext(legacyAll)
+		implSkRes = skills.SkillSelectionResult{
+			Selected:     legacyAll,
+			RenderedText: rendered,
+			SelectedIDs:  ids,
+			BudgetUsed:   resources.EstimateTokens(rendered),
+			BudgetCap:    implStageBudget,
+		}
+	} else {
+		implSkRes = o.skills.SelectForTask(skills.TaskContext{
+			Stage:               "implementing",
+			Intent:              in.Prompt,
+			WorkType:            analysis.WorkType,
+			SecondaryWorkTypes:  analysis.SecondaryWorkTypes,
+			RecipeID:            recipeID,
+			RecipeSkills:        recipeSkills,
+			Style:               in.StylePreset,
+			Language:            lang,
+			NegatedConcepts:     analysis.NegatedConcepts,
+			AvailableTools:      analysis.AvailableTools,
+			ContextBudgetTokens: implStageBudget,
+			DisableTaskRouting:  disableTaskRouting,
+		})
 	}
-	implSkillCtx, implIDs := skills.RenderContext(implSkills)
+	implResSel := o.resources.SelectForTaskStage(resources.TaskRetrievalRequest{
+		Stage:              "implementing",
+		Prompt:             in.Prompt,
+		StylePreset:        in.StylePreset,
+		AspectRatio:        ratio,
+		WorkType:           analysis.WorkType,
+		SecondaryWorkTypes: analysis.SecondaryWorkTypes,
+		Language:           lang,
+		AvailableTools:     analysis.AvailableTools,
+		StageBudgetTokens:  implStageBudget,
+		SkillsUsedTokens:   implSkRes.BudgetUsed,
+		DisableTaskRouting: disableTaskRouting,
+	})
+	implSkillCtx := implSkRes.RenderedText
+	implIDs := implSkRes.SelectedIDs
 	out.SkillRefs = appendUnique(out.SkillRefs, implIDs...)
+	for _, k := range implResSel.Knowledge {
+		out.KnowledgeRefs = appendUnique(out.KnowledgeRefs, k.ID)
+	}
+	for _, p := range implResSel.Primitives {
+		out.PrimitiveRefs = appendUnique(out.PrimitiveRefs, p.ID)
+	}
+	retrievalTrace.Stages = append(retrievalTrace.Stages, BuildStageTrace("implementing", implSkRes, implResSel, true))
+	retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, implSkRes.Gaps...)
+	retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, implResSel.Gaps...)
 
-	implSys := buildImplementingSystemPrompt(mode, lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, resSel.RenderImplementationContext(), analysis, !plan.DynamicEnabled)
+	implSys := buildImplementingSystemPrompt(mode, lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, implResSel.RenderedText, analysis, !plan.DynamicEnabled)
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
 
 	if jobCtx.Err() != nil {
@@ -614,6 +752,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 	hardFailed := finalTruncated || !finalTech.Passed
 	finalizeRunReport(report, tracker, finalTruncated, finalTech.Passed, hardFailed)
+	retrievalTrace.ReferencedInOutput = ExtractReferencedResources(out.HTML, out.Spec, out.PrimitiveRefs)
 	out.Status = report.Status
 	out.RunReport = report
 

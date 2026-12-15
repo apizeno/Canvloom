@@ -11,7 +11,9 @@ import (
 
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
+	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
+	"github.com/apizeno/Canvloom/internal/motion/skills"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
 	"github.com/apizeno/Canvloom/internal/protocol"
 	"github.com/apizeno/Canvloom/internal/protocol/adapters/openai"
@@ -1064,9 +1066,41 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		return
 	}
 
-	sysPrompt, userPrompt := (motionagent.RepairPlanner{}).BuildTargetedRepairPrompts(
+	// Q3-11: Retrieve defect-matched repair knowledge under shared repair stage budget,
+	// honoring the same DisableTaskRouting ablation switch as GenerateMotion.
+	h.syncApprovedMotionKnowledge(c)
+	defectTypes := make([]string, 0, len(parent.RepairPlan.Actions))
+	if parent.Critique != nil {
+		for _, d := range parent.Critique.Defects {
+			if strings.TrimSpace(d.Type) != "" {
+				defectTypes = append(defectTypes, d.Type)
+			}
+		}
+	}
+	repairBudget := motionagent.StageBudgetTokens(run.Mode, "repair")
+	repairResSel := defaultMotionOrchestrator.Resources().SelectForTaskStage(resources.TaskRetrievalRequest{
+		Stage:              "repair",
+		Prompt:             run.Prompt,
+		StylePreset:        run.StylePreset,
+		AspectRatio:        run.AspectRatio,
+		WorkType:           run.BaseReport.TaskAnalysis.WorkType,
+		SecondaryWorkTypes: run.BaseReport.TaskAnalysis.SecondaryWorkTypes,
+		Language:           run.Language,
+		AvailableTools:     run.BaseReport.TaskAnalysis.AvailableTools,
+		DefectTypes:        defectTypes,
+		StageBudgetTokens:  repairBudget,
+		DisableTaskRouting: run.DisableTaskRouting,
+	})
+	if run.BaseReport.RetrievalTrace != nil {
+		run.BaseReport.RetrievalTrace.Stages = append(
+			run.BaseReport.RetrievalTrace.Stages,
+			motionagent.BuildStageTrace("repair", skills.SkillSelectionResult{}, repairResSel, true),
+		)
+	}
+
+	sysPrompt, userPrompt := (motionagent.RepairPlanner{}).BuildTargetedRepairPromptsWithKnowledge(
 		run.Language, run.Prompt, run.AspectRatio, run.DurationSec,
-		parent.HTML, run.Spec, *parent.RepairPlan,
+		parent.HTML, run.Spec, *parent.RepairPlan, repairResSel.RenderedText,
 	)
 
 	callCtx, cancelCall := run.DeriveCallContext(c.Request.Context())
