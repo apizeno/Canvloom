@@ -155,6 +155,46 @@ Mandatory Preservation & Repair Rules:
 			ub.WriteString(fmt.Sprintf("MotionSpec Reference: %s\n\n", string(b)))
 		}
 	}
+	return BuildTargetedRepairPromptsWithArtDirection(sysPrompt, ub.String(), currentHTML, plan, nil)
+}
+
+// BuildTargetedRepairPromptsWithFrozenArtDirection injects FrozenArtDirection
+// constraints into targeted repair so Q2 repair stays faithful to Q4 frozen design.
+func (RepairPlanner) BuildTargetedRepairPromptsWithFrozenArtDirection(
+	lang string,
+	brief string,
+	aspectRatio string,
+	durationSec int,
+	currentHTML string,
+	sp *spec.MotionSpec,
+	plan RepairPlan,
+	repairKnowledgeContext string,
+	frozen *FrozenArtDirection,
+) (string, string) {
+	sysP, baseUser := (RepairPlanner{}).BuildTargetedRepairPromptsWithKnowledge(
+		lang, brief, aspectRatio, durationSec, "", sp, plan, repairKnowledgeContext,
+	)
+	if frozen == nil {
+		return (RepairPlanner{}).BuildTargetedRepairPromptsWithKnowledge(
+			lang, brief, aspectRatio, durationSec, currentHTML, sp, plan, repairKnowledgeContext,
+		)
+	}
+	// Strip the empty trailing html block from baseUser and re-append with FrozenArtDirection.
+	if idx := strings.Index(baseUser, "\nCurrent HTML to patch:"); idx >= 0 {
+		baseUser = baseUser[:idx]
+	}
+	var ub strings.Builder
+	ub.WriteString(baseUser)
+	if fb, err := json.Marshal(frozen); err == nil {
+		ub.WriteString(fmt.Sprintf("\nFrozenArtDirection (MUST preserve subject, palette, layout rules, and Avoid list; hash=%s):\n%s\n", frozen.Hash, string(fb)))
+	}
+	ub.WriteString(fmt.Sprintf("\nCurrent HTML to patch:\n```html\n%s\n```", currentHTML))
+	return sysP, ub.String()
+}
+
+func BuildTargetedRepairPromptsWithArtDirection(sysPrompt, prefixUser, currentHTML string, plan RepairPlan, _ *FrozenArtDirection) (string, string) {
+	var ub strings.Builder
+	ub.WriteString(prefixUser)
 	ub.WriteString("Prioritized Targeted Repair Plan (fix Priority 1 & 2 defects first):\n")
 	for i, a := range plan.Actions {
 		sceneTag := ""

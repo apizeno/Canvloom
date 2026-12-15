@@ -340,11 +340,12 @@ type QualityRun struct {
 
 	// Lock-free cancellation primitives so cancel/accept_draft aborts in-flight LLM calls
 	// immediately without waiting for run.mu, while preserving the exact user stop intent.
-	cancelMu   sync.Mutex
-	runCtx     context.Context
-	runCancel  context.CancelFunc
-	stopIntent string // "" | "cancel" | "accept_draft"
-	canceledAt atomic.Bool
+	cancelMu       sync.Mutex
+	runCtx         context.Context
+	runCancel      context.CancelFunc
+	stopIntent     string // "" | "cancel" | "accept_draft"
+	canceledAt     atomic.Bool
+	hasImplemented atomic.Bool
 
 	RunID     string
 	Source    string // generate | manual_audit
@@ -394,8 +395,53 @@ type QualityRun struct {
 	StopReason         string
 	QualityLoopStatus  string
 
+	// Q4 Creative Design & Styleframe authoritative state
+	CreativeDesignEnabled    bool
+	InteractiveConceptSelect bool
+	DesignPhase              string // "" | awaiting_user_selection | awaiting_styleframes | ready_to_implement | implemented | failed
+	Exploration              *CreativeExplorationRecord
+	CreativeBrief            *CreativeBrief
+	FrozenArtDirection       *FrozenArtDirection
+	Styleframes              []StyleframeArtifact
+	DesignRevisions          []DesignRevisionEvent
+	ConsistencyReport        *StyleframeConsistencyReport
+	PromptFootprints         []PromptFootprint
+	DesignEvidenceAssetID    string
+	StyleframeImagesAttached int
+
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
 	IdempotencyCache map[string]CachedHTTPResponse
+}
+
+// HasImplementedMotion returns true (lock-free) once at least one motion HTML revision exists.
+func (r *QualityRun) HasImplementedMotion() bool {
+	return r.hasImplemented.Load()
+}
+
+// MarkImplementedMotion records (lock-free) that a motion HTML revision now exists.
+func (r *QualityRun) MarkImplementedMotion() {
+	r.hasImplemented.Store(true)
+}
+
+// HasImplementedMotionLocked returns true once at least one final motion HTML
+// candidate revision has been created (distinguishes pre-implementation Q4 design
+// phases from post-implementation runs).
+func (r *QualityRun) HasImplementedMotionLocked() bool {
+	if len(r.Revisions) > 0 {
+		r.hasImplemented.Store(true)
+		return true
+	}
+	return false
+}
+
+// FindStyleframeLocked returns a pointer to a StyleframeArtifact by ID.
+func (r *QualityRun) FindStyleframeLocked(sfID string) *StyleframeArtifact {
+	for i := range r.Styleframes {
+		if r.Styleframes[i].Spec.StyleframeID == sfID {
+			return &r.Styleframes[i]
+		}
+	}
+	return nil
 }
 
 // InitLifecycle initializes the run-scoped cancellable context (bounded by Deadline if set).
@@ -629,8 +675,34 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 		Revisions:          revs,
 	}
 
+	if r.CreativeDesignEnabled {
+		rep.CreativeDesignEnabled = true
+		rep.Exploration = r.Exploration
+		rep.CreativeBrief = r.CreativeBrief
+		rep.FrozenArtDirection = r.FrozenArtDirection
+		if len(r.Styleframes) > 0 {
+			rep.Styleframes = append([]StyleframeArtifact(nil), r.Styleframes...)
+		}
+		if len(r.DesignRevisions) > 0 {
+			rep.DesignRevisions = append([]DesignRevisionEvent(nil), r.DesignRevisions...)
+		}
+		rep.ConsistencyReport = r.ConsistencyReport
+		if len(r.PromptFootprints) > 0 {
+			rep.PromptFootprints = append([]PromptFootprint(nil), r.PromptFootprints...)
+		}
+		rep.DesignEvidenceAssetID = r.DesignEvidenceAssetID
+	}
+
 	best := r.SelectedRevision()
 	if best == nil || !best.Eligible {
+		// During pre-implementation Q4 design phases, no motion revision exists yet;
+		// report in-progress/degraded honestly rather than failing prematurely unless design failed.
+		if r.CreativeDesignEnabled && r.DesignPhase != "" && r.DesignPhase != "implemented" && r.DesignPhase != "failed" {
+			rep.TechnicalPassed = false
+			rep.Truncated = false
+			rep.Status = RunStatusDegraded
+			return &rep
+		}
 		rep.TechnicalPassed = false
 		rep.Truncated = best != nil && best.Truncated
 		rep.Status = RunStatusFailed
@@ -713,6 +785,9 @@ func (s *QualityRunStore) Create(run *QualityRun) string {
 		run.IdempotencyCache = make(map[string]CachedHTTPResponse)
 	}
 	run.InitLifecycle()
+	if len(run.Revisions) > 0 {
+		run.MarkImplementedMotion()
+	}
 	s.runs[run.RunID] = run
 	s.order = append(s.order, run.RunID)
 	s.evictLocked(now)

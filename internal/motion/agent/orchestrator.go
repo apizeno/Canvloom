@@ -22,21 +22,23 @@ type TextInvoker func(ctx context.Context, req protocol.ChatRequest) (*protocol.
 
 // GenerateInput captures a user's motion creation request.
 type GenerateInput struct {
-	Prompt               string
-	StylePreset          string
-	AspectRatio          string
-	DurationSec          int
-	LogoURL              string
-	Language             string
-	Mode                 string // fast | standard | pro
-	ModelID              string
-	ProtocolType         string
-	Budget               *BudgetRequest
-	Capabilities         *ModelCapabilities
-	DisableDynamicBudget bool
-	DisableQualityLoop   bool
-	EnableTaskRouting    bool
-	DisableTaskRouting   bool
+	Prompt                string
+	StylePreset           string
+	AspectRatio           string
+	DurationSec           int
+	LogoURL               string
+	Language              string
+	Mode                  string // fast | standard | pro
+	ModelID               string
+	ProtocolType          string
+	Budget                *BudgetRequest
+	Capabilities          *ModelCapabilities
+	DisableDynamicBudget  bool
+	DisableQualityLoop    bool
+	EnableTaskRouting     bool
+	DisableTaskRouting    bool
+	EnableCreativeDesign  bool
+	DisableCreativeDesign bool
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -73,33 +75,42 @@ const (
 // RunReport provides a sanitized, structured summary of Q1 task analysis, resolved
 // capabilities, dynamic budget allocation, per-stage execution, and degradation state (Q1-11).
 type RunReport struct {
-	SchemaVersion             string                 `json:"schemaVersion"`
-	Status                    string                 `json:"status"` // succeeded | degraded | failed
-	DynamicBudgetEnabled      bool                   `json:"dynamicBudgetEnabled"`
-	TaskAnalysis              TaskAnalysis           `json:"taskAnalysis"`
-	Capabilities              ModelCapabilities      `json:"capabilities"`
-	BudgetPlan                BudgetPlan             `json:"budgetPlan"`
-	PlanningStatus            string                 `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
-	StageReports              []StageExecutionReport `json:"stageReports"`
-	TotalCalls                int                    `json:"totalCalls"`
-	UnknownUsageCalls         int                    `json:"unknownUsageCalls"`
-	UnknownPricingCalls       int                    `json:"unknownPricingCalls,omitempty"`
-	TotalInputTokens          *int                   `json:"totalInputTokens,omitempty"`
-	TotalOutputTokens         *int                   `json:"totalOutputTokens,omitempty"`
-	TotalTokens               *int                   `json:"totalTokens,omitempty"`
-	TotalReasoningTokens      *int                   `json:"totalReasoningTokens,omitempty"`
-	EstimatedCostUSD          *float64               `json:"estimatedCostUsd,omitempty"`
-	CostEnforcementStatus     string                 `json:"costEnforcementStatus"`
-	CostLimitExceeded         bool                   `json:"costLimitExceeded"`
-	CostOvershootUSD          *float64               `json:"costOvershootUsd,omitempty"`
-	TokenCapEnforcementStatus string                 `json:"tokenCapEnforcementStatus"`
-	ProviderReturnedModel     string                 `json:"providerReturnedModel,omitempty"`
-	Truncated                 bool                   `json:"truncated"`
-	TechnicalPassed           bool                   `json:"technicalPassed"`
-	BudgetExhausted           bool                   `json:"budgetExhausted"`
-	DegradedReasons           []string               `json:"degradedReasons,omitempty"`
-	RetrievalTrace            *RetrievalTrace        `json:"retrievalTrace,omitempty"`
-	QualityLoop               *QualityLoopReport     `json:"qualityLoop,omitempty"`
+	SchemaVersion             string                       `json:"schemaVersion"`
+	Status                    string                       `json:"status"` // succeeded | degraded | failed
+	DynamicBudgetEnabled      bool                         `json:"dynamicBudgetEnabled"`
+	TaskAnalysis              TaskAnalysis                 `json:"taskAnalysis"`
+	Capabilities              ModelCapabilities            `json:"capabilities"`
+	BudgetPlan                BudgetPlan                   `json:"budgetPlan"`
+	PlanningStatus            string                       `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
+	StageReports              []StageExecutionReport       `json:"stageReports"`
+	TotalCalls                int                          `json:"totalCalls"`
+	UnknownUsageCalls         int                          `json:"unknownUsageCalls"`
+	UnknownPricingCalls       int                          `json:"unknownPricingCalls,omitempty"`
+	TotalInputTokens          *int                         `json:"totalInputTokens,omitempty"`
+	TotalOutputTokens         *int                         `json:"totalOutputTokens,omitempty"`
+	TotalTokens               *int                         `json:"totalTokens,omitempty"`
+	TotalReasoningTokens      *int                         `json:"totalReasoningTokens,omitempty"`
+	EstimatedCostUSD          *float64                     `json:"estimatedCostUsd,omitempty"`
+	CostEnforcementStatus     string                       `json:"costEnforcementStatus"`
+	CostLimitExceeded         bool                         `json:"costLimitExceeded"`
+	CostOvershootUSD          *float64                     `json:"costOvershootUsd,omitempty"`
+	TokenCapEnforcementStatus string                       `json:"tokenCapEnforcementStatus"`
+	ProviderReturnedModel     string                       `json:"providerReturnedModel,omitempty"`
+	Truncated                 bool                         `json:"truncated"`
+	TechnicalPassed           bool                         `json:"technicalPassed"`
+	BudgetExhausted           bool                         `json:"budgetExhausted"`
+	DegradedReasons           []string                     `json:"degradedReasons,omitempty"`
+	RetrievalTrace            *RetrievalTrace              `json:"retrievalTrace,omitempty"`
+	QualityLoop               *QualityLoopReport           `json:"qualityLoop,omitempty"`
+	CreativeDesignEnabled     bool                         `json:"creativeDesignEnabled,omitempty"`
+	Exploration               *CreativeExplorationRecord   `json:"exploration,omitempty"`
+	CreativeBrief             *CreativeBrief               `json:"creativeBrief,omitempty"`
+	FrozenArtDirection        *FrozenArtDirection          `json:"frozenArtDirection,omitempty"`
+	Styleframes               []StyleframeArtifact         `json:"styleframes,omitempty"`
+	DesignRevisions           []DesignRevisionEvent        `json:"designRevisions,omitempty"`
+	ConsistencyReport         *StyleframeConsistencyReport `json:"consistencyReport,omitempty"`
+	PromptFootprints          []PromptFootprint            `json:"promptFootprints,omitempty"`
+	DesignEvidenceAssetID     string                       `json:"designEvidenceAssetId,omitempty"`
 }
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
