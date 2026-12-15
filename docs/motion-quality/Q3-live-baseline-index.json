@@ -1,0 +1,276 @@
+{
+  "schemaVersion": "1.0",
+  "stage": "Q3",
+  "verdict": {
+    "engineeringAcceptance": "PASS",
+    "qualityImprovementTarget": "NOT_ACHIEVED",
+    "defaultRoutingStrategyAfterCloseout": "static_compatibility",
+    "taskLevelKnowledgeRoutingStatus": "experimental_opt_in"
+  },
+  "evaluationCommit": "3d13e20138bf10565fe1fe610280cdc8a78664b4",
+  "protectedBaselineTag": {
+    "tag": "motion-m8-quality-baseline",
+    "commit": "95592a3403943779755f6af807ec2935e3f146df"
+  },
+  "fixedConfig": {
+    "model": "gpt-6.2-sol",
+    "protocolType": "openai.responses",
+    "channelTimeoutMs": 360000,
+    "mode": "standard",
+    "qualityLoopEnabled": true,
+    "maxCallsPerSample": 6,
+    "maxRepairRounds": 1,
+    "maxCritiqueFramesPerRound": 8,
+    "aspectRatio": "16:9",
+    "durationSec": 8,
+    "language": "zh",
+    "exportProfile": "960x540_24fps",
+    "approvedM8KnowledgeCount": 0,
+    "runtimeSha256": {
+      "gsap.min.js": "ca7d6163d088cba657d68151e2140a3408263ae1d9ded6d3e39da7ec4c7f99da",
+      "canvloom-runtime.js": "0b2ba970052b52752baa237a4885f7639e1bcf8e99f4978bf9bf9bd0f3cfe704",
+      "canvloom-primitives.js": "f85714c618bd06b9863c87ec749f25981cbbdacd970be714167ae6af5e0f2e01"
+    },
+    "interleavedExecutionOrder": [
+      "1: B01-01 CTRL (--disable-task-routing)",
+      "2: B01-01 Q3 (task routing enabled)",
+      "3: B02-01 Q3 (task routing enabled)",
+      "4: B02-01 CTRL (--disable-task-routing)"
+    ]
+  },
+  "aggregateTotals": {
+    "samplesPlanned": 4,
+    "samplesCompletedMovies": 4,
+    "technicalPassRate": "4/4 (100%)",
+    "consecutiveUpstreamFailures": 0,
+    "totalModelCalls": 19,
+    "authorizedMaxCalls": 24,
+    "unknownUsageCalls": 0,
+    "ctrlTotalTokens": 82888,
+    "q3TotalTokens": 88538,
+    "allTotalTokens": 171426,
+    "authorizedBudgetCapUsd": 8.0,
+    "providerHardCapConfirmed": true,
+    "recordedCostStatus": "unknown (local model pricing not configured; verify against provider console billing)"
+  },
+  "humanBlindReviewSummary": {
+    "blindPackScoresCsvSha256": "6ea9e8e345d3cb822899d774f46e2b46426b4b0bf7b032b7843bb2dfe315d782",
+    "unblindKeySha256": "4bcc04a258739f6b9f67c08103a3a0ba39cbe0e87695184adf7c76371077ff1c",
+    "unblindedSummarySha256": "b0d90888f2f5db16ef0479157d58e0ccc4eabd7fb155c74fd6396fb6358672f4",
+    "sampleSizeCaveat": "2 samples per group (B01-01, B02-01); preliminary signal only, not generalized across all tasks.",
+    "draftMean7Dim": {
+      "CTRL": 3.714,
+      "Q3": 1.786
+    },
+    "perSampleDraftMean7Dim": {
+      "B01_CTRL": 4.286,
+      "B01_Q3": 1.0,
+      "B02_CTRL": 3.143,
+      "B02_Q3": 2.571
+    },
+    "draftHumanPreference": {
+      "CTRL": "2/2",
+      "Q3": "0/2"
+    },
+    "finalDeliverablePreference": {
+      "B01": "CTRL (dedup of A1; both groups rolled back to rev-000)",
+      "B02": "CTRL (reviewer observed no visible difference between B2 final pair and A2 draft pair)"
+    },
+    "rawStrictUsableRatings": {
+      "CTRL": "1/2 (B01-01 rated Y; B02-01 rated N)",
+      "Q3": "0/2",
+      "scaleNuanceNote": "Maintainer rated B01-01 CTRL as raw strictly_usable=Y with original comment '这个相比之前生成的所有都要牛逼，做出来的也足够细致，不过还没到可商用水准'. Raw Y rating and original comment are both preserved verbatim; commercial release readiness remains distinct from raw pass/usable rating."
+    },
+    "severeDefectCounts": {
+      "Q3_severeTextOverlap": "2/2",
+      "Q3_severeOcclusion": "2/2",
+      "CTRL_severeTextOverlap": "0/2",
+      "CTRL_severeOcclusion": "0/2"
+    },
+    "implementingEstimatedResourceTokens": {
+      "CTRL": 924,
+      "Q3_range": [
+        1916,
+        1972
+      ]
+    }
+  },
+  "samples": [
+    {
+      "group": "CTRL",
+      "sampleId": "B01-01",
+      "taskId": "B01",
+      "taskRoutingEnabled": false,
+      "recipeId": null,
+      "generationStatus": "degraded",
+      "technicalPassed": true,
+      "renderStatus": "succeeded",
+      "totalCalls": 4,
+      "unknownUsageCalls": 0,
+      "totalInputTokens": 26649,
+      "totalOutputTokens": 17545,
+      "totalTokens": 44194,
+      "totalReasoningTokens": 4447,
+      "implementingEstimatedResourceTokens": 924,
+      "sampleTotalMs": 495383,
+      "estimatedCostUsd": null,
+      "costCompleteness": "unknown",
+      "selectedRevisionId": "rev-000",
+      "rolledBack": true,
+      "selectionReason": "initial revision retained as best eligible candidate",
+      "stopReason": "repair output failed Layer 1 technical hard-gate (score=40); rolled back to rev-000",
+      "draftAndFinalIdentical": true,
+      "artifacts": {
+        "draftHtmlPath": "data/motion-quality/q3-ablation-20261215-ctrl/B01-01/draft.html",
+        "draftHtmlSha256": "635bcdea36df69a4aa6629937a12cf11b17a92dcdac1a22ed5e49b39a73acbf6",
+        "draftMp4Path": "data/motion-quality/q3-ablation-20261215-ctrl/B01-01/draft/video.mp4",
+        "draftMp4Sha256": "c4d9a283246483603331ed8beed68069805fbedcf1d653d942f4c57dd0afbec8",
+        "finalHtmlPath": "data/motion-quality/q3-ablation-20261215-ctrl/B01-01/source.html",
+        "finalHtmlSha256": "635bcdea36df69a4aa6629937a12cf11b17a92dcdac1a22ed5e49b39a73acbf6",
+        "finalMp4Path": "data/motion-quality/q3-ablation-20261215-ctrl/B01-01/draft/video.mp4",
+        "finalMp4Sha256": "c4d9a283246483603331ed8beed68069805fbedcf1d653d942f4c57dd0afbec8",
+        "motionSpecSha256": "24ed3f67c80b658dc807eb0cd9e204cb392551dadc7b663f331c11d5e3d1b28b",
+        "qualityLoopJsonSha256": "cebceccaac94c8d0ed8ada36d5a0714a9b6332196c3361a416e90351142d47a9"
+      },
+      "repairCandidates": []
+    },
+    {
+      "group": "CTRL",
+      "sampleId": "B02-01",
+      "taskId": "B02",
+      "taskRoutingEnabled": false,
+      "recipeId": null,
+      "generationStatus": "degraded",
+      "technicalPassed": true,
+      "renderStatus": "succeeded",
+      "totalCalls": 5,
+      "unknownUsageCalls": 0,
+      "totalInputTokens": 24964,
+      "totalOutputTokens": 13730,
+      "totalTokens": 38694,
+      "totalReasoningTokens": 1968,
+      "implementingEstimatedResourceTokens": 927,
+      "sampleTotalMs": 693742,
+      "estimatedCostUsd": null,
+      "costCompleteness": "unknown",
+      "selectedRevisionId": "rev-001",
+      "rolledBack": false,
+      "selectionReason": "repair reduced critical visual defects (1 -> 0)",
+      "stopReason": "reached maximum repair rounds without full visual pass",
+      "draftAndFinalIdentical": false,
+      "artifacts": {
+        "draftHtmlPath": "data/motion-quality/q3-ablation-20261215-ctrl/B02-01/draft.html",
+        "draftHtmlSha256": "e64c932e4f7a47acfc36abd430782ed3f09dd0c0b978727af9aac1b450252077",
+        "draftMp4Path": "data/motion-quality/q3-ablation-20261215-ctrl/B02-01/draft/video.mp4",
+        "draftMp4Sha256": "4b9d1788e36c492569bcac06484de8e4ae3f09cd73fb72a29e536bb2437372bd",
+        "finalHtmlPath": "data/motion-quality/q3-ablation-20261215-ctrl/B02-01/source.html",
+        "finalHtmlSha256": "72babd1ad3be530d65b843482c9a6a63ddd3cd0103430667548727b9e72fee1c",
+        "finalMp4Path": "data/motion-quality/q3-ablation-20261215-ctrl/B02-01/video.mp4",
+        "finalMp4Sha256": "6dbac7a03552520478b2232ffb70b69bad57299107293b0303d8974084e625e6",
+        "motionSpecSha256": "46a718430a2edac7b5a89edb349fb12665bf3d48e15fb67928dd30594486e8ad",
+        "qualityLoopJsonSha256": "e44837ade27712c9516dd7a6cab4fd2bcf602fc134ad5d5a6a60a58a86550f85"
+      },
+      "repairCandidates": [
+        {
+          "revisionId": "rev-001",
+          "eligible": true,
+          "renderStatus": "reused_as_final",
+          "htmlSha256": "0b182c9b067569643b79fc1d7abe6bc42aebc5ddf8b33f338c9b1a706ffe4f94",
+          "mp4Sha256": null
+        }
+      ]
+    },
+    {
+      "group": "Q3",
+      "sampleId": "B01-01",
+      "taskId": "B01",
+      "taskRoutingEnabled": true,
+      "recipeId": "recipe-3d-product-explainer",
+      "generationStatus": "degraded",
+      "technicalPassed": true,
+      "renderStatus": "succeeded",
+      "totalCalls": 5,
+      "unknownUsageCalls": 0,
+      "totalInputTokens": 29348,
+      "totalOutputTokens": 17012,
+      "totalTokens": 46360,
+      "totalReasoningTokens": 2316,
+      "implementingEstimatedResourceTokens": 1972,
+      "sampleTotalMs": 763116,
+      "estimatedCostUsd": null,
+      "costCompleteness": "unknown",
+      "selectedRevisionId": "rev-000",
+      "rolledBack": true,
+      "selectionReason": "repair introduced critical visual defects (3 -> 4); rolling back",
+      "stopReason": "repair introduced critical visual defects (3 -> 4); rolling back",
+      "draftAndFinalIdentical": true,
+      "artifacts": {
+        "draftHtmlPath": "data/motion-quality/q3-ablation-20261215-q3/B01-01/draft.html",
+        "draftHtmlSha256": "3b93232f94770f96d4d56eef9a7d828f310219475ff5a782e6fd1558e2a1fc77",
+        "draftMp4Path": "data/motion-quality/q3-ablation-20261215-q3/B01-01/draft/video.mp4",
+        "draftMp4Sha256": "b0a3b6d85131b064c5a4cee58422e54dd907100a2e8b8fd95c3ae720e1ca401e",
+        "finalHtmlPath": "data/motion-quality/q3-ablation-20261215-q3/B01-01/source.html",
+        "finalHtmlSha256": "3b93232f94770f96d4d56eef9a7d828f310219475ff5a782e6fd1558e2a1fc77",
+        "finalMp4Path": "data/motion-quality/q3-ablation-20261215-q3/B01-01/draft/video.mp4",
+        "finalMp4Sha256": "b0a3b6d85131b064c5a4cee58422e54dd907100a2e8b8fd95c3ae720e1ca401e",
+        "motionSpecSha256": "b5449a6a569bc35dc052368e5b15c66b4766e74560843b47495ddc4765f4988d",
+        "qualityLoopJsonSha256": "33bd78fd3b829c98e5ac62639b93959748289ea667de4f492dfd26455e588b49"
+      },
+      "repairCandidates": [
+        {
+          "revisionId": "rev-001",
+          "eligible": true,
+          "renderStatus": "succeeded",
+          "htmlSha256": "20336d45c0b8cf2349ee0952616890974ad780ef9c46550cd3b8bdc9e6b3f93b",
+          "mp4Sha256": "8fd385a7d2566f48861c8501369a5c5091f7a90c42c85afdcc6f951be03595af"
+        }
+      ]
+    },
+    {
+      "group": "Q3",
+      "sampleId": "B02-01",
+      "taskId": "B02",
+      "taskRoutingEnabled": true,
+      "recipeId": "recipe-knowledge-explainer",
+      "generationStatus": "degraded",
+      "technicalPassed": true,
+      "renderStatus": "succeeded",
+      "totalCalls": 5,
+      "unknownUsageCalls": 0,
+      "totalInputTokens": 29701,
+      "totalOutputTokens": 12477,
+      "totalTokens": 42178,
+      "totalReasoningTokens": 1564,
+      "implementingEstimatedResourceTokens": 1916,
+      "sampleTotalMs": 768692,
+      "estimatedCostUsd": null,
+      "costCompleteness": "unknown",
+      "selectedRevisionId": "rev-000",
+      "rolledBack": true,
+      "selectionReason": "incomparable evaluation (coverage shrank (7 -> 6)); rolling back to previous best",
+      "stopReason": "incomparable evaluation (coverage shrank (7 -> 6)); rolling back to previous best",
+      "draftAndFinalIdentical": true,
+      "artifacts": {
+        "draftHtmlPath": "data/motion-quality/q3-ablation-20261215-q3/B02-01/draft.html",
+        "draftHtmlSha256": "2a1ee2ce688b5c89a98ede1a20f773b0b427be577b48e6e82615e2bb07c8211e",
+        "draftMp4Path": "data/motion-quality/q3-ablation-20261215-q3/B02-01/draft/video.mp4",
+        "draftMp4Sha256": "40b30793e9f5b9514fe951902961c2fdf68500c519d7068785e345d402d11091",
+        "finalHtmlPath": "data/motion-quality/q3-ablation-20261215-q3/B02-01/source.html",
+        "finalHtmlSha256": "2a1ee2ce688b5c89a98ede1a20f773b0b427be577b48e6e82615e2bb07c8211e",
+        "finalMp4Path": "data/motion-quality/q3-ablation-20261215-q3/B02-01/draft/video.mp4",
+        "finalMp4Sha256": "40b30793e9f5b9514fe951902961c2fdf68500c519d7068785e345d402d11091",
+        "motionSpecSha256": "92bc6ecb72065ce52824d5c7f5b3a43fca651b955d1c39ec95bc0909e310c546",
+        "qualityLoopJsonSha256": "e98c54602228b8d6128b72e2db765a7369ed3d60308113d143a389405b61633b"
+      },
+      "repairCandidates": [
+        {
+          "revisionId": "rev-001",
+          "eligible": true,
+          "renderStatus": "succeeded",
+          "htmlSha256": "590c25e5bdf571938311a15c7fc464bc242f76550ff956da6d6bcf3710cceef9",
+          "mp4Sha256": "d899e5fe39782793c4c42cdace21b27bea9ee4e5a087e69fe60bb00f9eb8fa7c"
+        }
+      ]
+    }
+  ]
+}

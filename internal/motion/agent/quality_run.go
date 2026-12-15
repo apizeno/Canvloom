@@ -356,25 +356,27 @@ type QualityRun struct {
 	FinalResp *CachedHTTPResponse
 
 	// Original generation context
-	Prompt          string
-	StylePreset     string
-	AspectRatio     string
-	DurationSec     int
-	LogoURL         string
-	Language        string
-	Mode            string
-	Spec            *spec.MotionSpec
-	GenProviderID   string
-	GenChannelID    string
-	GenModelID      string
-	GenProtocolType string
-	GenRouteMode    string
-	GenCapabilities ModelCapabilities
-	GenInputPrice   *float64
-	GenOutputPrice  *float64
-	SamplingPlan    critic.SamplingPlan
-	MaxRepairRounds int
-	Enabled         bool
+	Prompt             string
+	StylePreset        string
+	AspectRatio        string
+	DurationSec        int
+	LogoURL            string
+	Language           string
+	Mode               string
+	DisableTaskRouting bool
+	RecipeID           string
+	Spec               *spec.MotionSpec
+	GenProviderID      string
+	GenChannelID       string
+	GenModelID         string
+	GenProtocolType    string
+	GenRouteMode       string
+	GenCapabilities    ModelCapabilities
+	GenInputPrice      *float64
+	GenOutputPrice     *float64
+	SamplingPlan       critic.SamplingPlan
+	MaxRepairRounds    int
+	Enabled            bool
 
 	// Shared authoritative Q1 budget & report state
 	Tracker              *BudgetTracker

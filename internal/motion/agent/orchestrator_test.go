@@ -15,7 +15,7 @@ func TestOrchestrator_StandardTwoStageFlow(t *testing.T) {
 		calls++
 		if calls == 1 {
 			return &protocol.ChatResult{
-				Text: `{"title":"Kinetic Logo","intent":{"type":"brand-intro","objective":"Reveal logo"},"canvas":{"duration":8},"artDirection":{"concept":"Swiss red & obsidian","palette":["#09090b","#ffffff","#ef4444"],"typography":"Bold geometric","composition":"Centered","motionLanguage":"Crisp snap"},"scenes":[{"id":"s01","start":0,"end":4,"purpose":"hook","visual":"Lines draw","engine":"gsap-svg"},{"id":"s02","start":4,"end":8,"purpose":"resolve","visual":"Logo locks in","engine":"gsap-svg"}]}`,
+				Text:  `{"title":"Kinetic Logo","intent":{"type":"brand-intro","objective":"Reveal logo"},"canvas":{"duration":8},"artDirection":{"concept":"Swiss red & obsidian","palette":["#09090b","#ffffff","#ef4444"],"typography":"Bold geometric","composition":"Centered","motionLanguage":"Crisp snap"},"scenes":[{"id":"s01","start":0,"end":4,"purpose":"hook","visual":"Lines draw","engine":"gsap-svg"},{"id":"s02","start":4,"end":8,"purpose":"resolve","visual":"Logo locks in","engine":"gsap-svg"}]}`,
 				Usage: &protocol.Usage{PromptTokens: 100, CompletionTokens: 120, TotalTokens: 220},
 			}, nil
 		}

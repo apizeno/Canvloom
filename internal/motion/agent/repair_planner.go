@@ -108,9 +108,31 @@ func (RepairPlanner) BuildTargetedRepairPrompts(
 	sp *spec.MotionSpec,
 	plan RepairPlan,
 ) (string, string) {
+	return (RepairPlanner{}).BuildTargetedRepairPromptsWithKnowledge(
+		lang, brief, aspectRatio, durationSec, currentHTML, sp, plan, "",
+	)
+}
+
+// BuildTargetedRepairPromptsWithKnowledge extends targeted repair prompts with
+// Q3 defect-matched professional repair knowledge when task routing is enabled.
+func (RepairPlanner) BuildTargetedRepairPromptsWithKnowledge(
+	lang string,
+	brief string,
+	aspectRatio string,
+	durationSec int,
+	currentHTML string,
+	sp *spec.MotionSpec,
+	plan RepairPlan,
+	repairKnowledgeContext string,
+) (string, string) {
 	langRule := "Keep all on-screen copy and labels in crisp Simplified Chinese unless the original brief is in English."
 	if strings.EqualFold(lang, "en") {
 		langRule = "Keep all on-screen copy and labels in crisp English."
+	}
+
+	kbBlock := ""
+	if strings.TrimSpace(repairKnowledgeContext) != "" {
+		kbBlock = "\n\n" + strings.TrimSpace(repairKnowledgeContext)
 	}
 
 	sysPrompt := fmt.Sprintf(`You are the Canvloom Motion Targeted Repair Engineer (Q2 QualityLoop).
@@ -124,7 +146,7 @@ Mandatory Preservation & Repair Rules:
 - Do NOT discard working scenes, narrative structure, visual style, or explicit user requirements.
 - Enforce >=6%% safe margins, clear text/background contrast, and non-overlapping text/graphic zones.
 - Keep deterministic playback: const DURATION = %d; const tl = gsap.timeline({ paused: true }); window.CanvloomMotion.registerTimeline(tl, DURATION);
-- Use ONLY local /motion/gsap.min.js, /motion/canvloom-runtime.js, and /motion/canvloom-primitives.js (NO external CDNs or network fetches).`, langRule, aspectRatio, durationSec, durationSec)
+- Use ONLY local /motion/gsap.min.js, /motion/canvloom-runtime.js, and /motion/canvloom-primitives.js (NO external CDNs or network fetches).%s`, langRule, aspectRatio, durationSec, durationSec, kbBlock)
 
 	var ub strings.Builder
 	ub.WriteString(fmt.Sprintf("Original User Brief: %s\n\n", strings.TrimSpace(brief)))

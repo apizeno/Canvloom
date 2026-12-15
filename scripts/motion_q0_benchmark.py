@@ -539,7 +539,9 @@ def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode
     current_plan = metadata.get("samplingPlan")
     max_rounds = int(ql_meta.get("maxRepairRounds") or 0)
     round_logs = []
+    repair_candidates = []
     loop_error = None
+    revisions_dir = directory / "revisions"
     latest_run_report = metadata.get("runReport") if isinstance(metadata.get("runReport"), dict) else None
 
     for rnd in range(max_rounds + 1):
@@ -651,10 +653,36 @@ def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode
         round_entry["repairTruncated"] = bool(rep_body.get("truncated"))
         if rep_body.get("stopReason"):
             round_entry["repairStopReason"] = sanitize_diagnostic_text(rep_body["stopReason"])
-        if not rep_ok or not rep_body.get("eligible") or not rep_body.get("shouldRecapture") or not rep_body.get("html"):
+
+        # Q3-10A: Persist every repair candidate HTML + SHA-256 immediately so rolled-back
+        # candidates never lose raw evidence even if finalize reverts to draft.
+        rep_html = rep_body.get("html") or ""
+        if rep_html:
+            cand_rev_id = rep_body.get("revisionId") or f"rev-r{rnd + 1}"
+            cand_dir = revisions_dir / cand_rev_id
+            cand_dir.mkdir(parents=True, exist_ok=True)
+            cand_html_path = cand_dir / "source.html"
+            cand_html_path.write_text(rep_html, encoding="utf-8")
+            cand_sha = hashlib.sha256(rep_html.encode("utf-8")).hexdigest()
+            cand_rec = {
+                "revisionId": cand_rev_id,
+                "round": rnd + 1,
+                "eligible": bool(rep_body.get("eligible")),
+                "truncated": bool(rep_body.get("truncated")),
+                "htmlSha256": cand_sha,
+                "htmlArtifact": artifact(root, cand_html_path),
+                "renderStatus": "pending",
+            }
+            if rep_body.get("stopReason"):
+                cand_rec["stopReason"] = sanitize_diagnostic_text(rep_body["stopReason"])
+            repair_candidates.append(cand_rec)
+            round_entry["repairHtmlSha256"] = cand_sha
+            round_entry["repairHtmlArtifact"] = cand_rec["htmlArtifact"]
+
+        if not rep_ok or not rep_body.get("eligible") or not rep_body.get("shouldRecapture") or not rep_html:
             break
         current_rev = rep_body["revisionId"]
-        current_html = rep_body["html"]
+        current_html = rep_html
         current_sha = rep_body.get("htmlSha256") or hashlib.sha256(current_html.encode("utf-8")).hexdigest()
         if rep_body.get("samplingPlan"):
             current_plan = rep_body["samplingPlan"]
@@ -695,11 +723,79 @@ def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode
         "stopReason": sanitize_diagnostic_text(fin_body.get("stopReason") or loop_error or "") or None,
         "timingsMs": timings,
         "rounds": round_logs,
+        "repairCandidates": repair_candidates,
     }
     if effective_run_report is not None:
         ql_summary["runReport"] = effective_run_report
     write_json(directory / "quality-loop.json", ql_summary)
     return ql_summary, fin_ok, fin_body, final_report_complete
+
+
+def persist_rolled_back_candidate_renders(context, origin, root, directory, ql_summary, final_sha, metadata):
+    """Offline-render any persisted repair candidate that was rolled back (not selected as final)
+    so keyframes, MP4, and SHA-256 hashes are preserved with zero extra model calls."""
+    candidates = ql_summary.get("repairCandidates") or []
+    changed = False
+    for cand in candidates:
+        rev_id = cand.get("revisionId") or "rev-unknown"
+        if cand.get("htmlSha256") == final_sha:
+            cand["renderStatus"] = "reused_as_final"
+            changed = True
+            continue
+        if not cand.get("eligible"):
+            cand["renderStatus"] = "unrenderable_not_eligible"
+            changed = True
+            continue
+        cand_dir = directory / "revisions" / rev_id
+        cand_html_path = cand_dir / "source.html"
+        if not cand_html_path.exists():
+            cand["renderStatus"] = "unrecoverable_missing_html"
+            changed = True
+            continue
+        cand_html = cand_html_path.read_text(encoding="utf-8")
+        try:
+            cand_render = render(context, origin, root, cand_dir, cand_html, metadata)
+            cand["render"] = cand_render
+            cand["renderStatus"] = cand_render.get("status") or "failed"
+        except Exception as err:
+            cand["renderStatus"] = "export_failed"
+            cand["renderFailureReason"] = sanitize_diagnostic_text(str(err))[:240]
+        changed = True
+    if changed:
+        write_json(directory / "quality-loop.json", ql_summary)
+
+
+def is_systematic_upstream_failure(sample):
+    """Identify clear systematic upstream transport/gateway failures (EOF, connection reset,
+    502/503/504) for batch stop protection without adding automatic retries."""
+    http_info = sample.get("http") or {}
+    gen_info = sample.get("generation") or {}
+    status_code = http_info.get("httpStatus")
+    combined = " ".join(
+        str(x or "") for x in (
+            http_info.get("failureReason"),
+            gen_info.get("errorSummary"),
+            (sample.get("qualityLoop") or {}).get("stopReason"),
+        )
+    ).lower()
+    if gen_info.get("status") != "failed" and status_code not in (502, 503, 504):
+        return False, ""
+    for marker in (
+        "unexpected eof",
+        "eof",
+        "connection reset",
+        "connection refused",
+        "broken pipe",
+        "upstream gateway timeout",
+        "bad gateway",
+        "service unavailable",
+        "gateway timeout",
+    ):
+        if marker in combined:
+            return True, f"systematic upstream failure ({marker})"
+    if status_code in (502, 503, 504) and gen_info.get("status") == "failed":
+        return True, f"systematic upstream HTTP {status_code}"
+    return False, ""
 
 
 def live_sample(context, origin, root, directory, request, enable_quality_loop=False, api_request=None):
@@ -826,6 +922,12 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
                 t_final = time.perf_counter()
                 result["render"] = render(context, origin, root, directory, final_html, metadata)
                 timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+
+            # Q3-10A: Persist offline MP4/keyframes/SHA-256 for any rolled-back repair candidates.
+            if enable_quality_loop and isinstance(result.get("qualityLoop"), dict):
+                persist_rolled_back_candidate_renders(
+                    context, origin, root, directory, result["qualityLoop"], final_sha, metadata,
+                )
             timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
             return result
 
@@ -980,6 +1082,7 @@ def run(args, suite, root):
         "model": suite["model"],
         "mode": suite["mode"],
         "qualityLoopEnabled": bool(args.quality_loop and not args.disable_quality_loop),
+        "taskRoutingEnabled": bool(getattr(args, "enable_task_routing", False) and not getattr(args, "disable_task_routing", False)),
         "providerId": args.provider,
         "channelId": args.channel,
     }
@@ -1093,52 +1196,86 @@ def run(args, suite, root):
                 target_ids = None
                 if args.sample_ids:
                     target_ids = {s.strip() for s in args.sample_ids.split(",") if s.strip()}
-                executed = 0
+                planned_pairs = []
                 for task in suite["tasks"]:
                     for attempt in range(1, task["initialSamples"] + 1):
-                        sample_id = f"{task['id']}-{attempt:02d}"
-                        if sample_id in done_ids:
+                        sid = f"{task['id']}-{attempt:02d}"
+                        if sid in done_ids:
                             continue
-                        if target_ids is not None and sample_id not in target_ids:
+                        if target_ids is not None and sid not in target_ids:
                             continue
-                        if args.max_samples is not None and executed >= args.max_samples:
+                        planned_pairs.append((task, sid))
+                        if args.max_samples is not None and len(planned_pairs) >= args.max_samples:
                             break
-                        directory = root / sample_id
-                        directory.mkdir(exist_ok=True)
-                        print(f"Generating {sample_id}", flush=True)
-                        request = {"prompt": task["prompt"], "durationSec": task["durationSec"],
-                                   "aspectRatio": suite["aspectRatio"], "language": suite["language"],
-                                   "mode": suite["mode"], "stylePreset": task["stylePreset"],
-                                   "routeMode": "manual", "providerId": args.provider,
-                                   "channelId": args.channel, "model": suite["model"],
-                                   "disableQualityLoop": bool(args.disable_quality_loop)}
-                        try:
-                            sample = live_sample(context, args.origin, root, directory, request,
-                                                 enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
-                                                 api_request=api)
-                        except Exception as sample_err:
-                            # Isolate per-sample failures while preserving any already-persisted usage/diagnostics on disk.
-                            recovered_gen = task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]})
-                            ql_path = directory / "quality-loop.json"
-                            resp_path = directory / "response.json"
-                            if ql_path.exists():
-                                ql_disk = read_json(ql_path)
-                                if isinstance(ql_disk.get("runReport"), dict):
-                                    apply_run_report_usage(recovered_gen, ql_disk["runReport"], report_complete=False)
-                            elif resp_path.exists():
-                                resp_disk = read_json(resp_path)
-                                if isinstance(resp_disk.get("runReport"), dict):
-                                    apply_run_report_usage(recovered_gen, resp_disk["runReport"], report_complete=False)
-                            sample = {
-                                "generation": recovered_gen,
-                                "http": {"generateRequests": 1, "failureReason": sanitize_diagnostic_text(str(sample_err))[:240]},
-                                "render": {"status": "not_run", "failureReason": "sample execution raised exception"},
-                            }
-                        report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
-                        executed += 1
-                        write_json(report_path, report)
-                    if args.max_samples is not None and executed >= args.max_samples:
+                    if args.max_samples is not None and len(planned_pairs) >= args.max_samples:
                         break
+
+                max_consec_upstream = getattr(args, "max_consecutive_upstream_failures", 2)
+                consecutive_upstream = 0
+                not_attempted = list(report.get("notAttemptedSamples") or [])
+
+                for idx, (task, sample_id) in enumerate(planned_pairs):
+                    directory = root / sample_id
+                    directory.mkdir(exist_ok=True)
+                    print(f"Generating {sample_id}", flush=True)
+                    request = {"prompt": task["prompt"], "durationSec": task["durationSec"],
+                               "aspectRatio": suite["aspectRatio"], "language": suite["language"],
+                               "mode": suite["mode"], "stylePreset": task["stylePreset"],
+                               "routeMode": "manual", "providerId": args.provider,
+                               "channelId": args.channel, "model": suite["model"],
+                               "disableQualityLoop": bool(args.disable_quality_loop),
+                               "enableTaskRouting": bool(getattr(args, "enable_task_routing", False)),
+                               "disableTaskRouting": bool(getattr(args, "disable_task_routing", False))}
+                    try:
+                        sample = live_sample(context, args.origin, root, directory, request,
+                                             enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
+                                             api_request=api)
+                    except Exception as sample_err:
+                        # Isolate per-sample failures while preserving any already-persisted usage/diagnostics on disk.
+                        recovered_gen = task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]})
+                        ql_path = directory / "quality-loop.json"
+                        resp_path = directory / "response.json"
+                        if ql_path.exists():
+                            ql_disk = read_json(ql_path)
+                            if isinstance(ql_disk.get("runReport"), dict):
+                                apply_run_report_usage(recovered_gen, ql_disk["runReport"], report_complete=False)
+                        elif resp_path.exists():
+                            resp_disk = read_json(resp_path)
+                            if isinstance(resp_disk.get("runReport"), dict):
+                                apply_run_report_usage(recovered_gen, resp_disk["runReport"], report_complete=False)
+                        sample = {
+                            "generation": recovered_gen,
+                            "http": {"generateRequests": 1, "failureReason": sanitize_diagnostic_text(str(sample_err))[:240]},
+                            "render": {"status": "not_run", "failureReason": "sample execution raised exception"},
+                        }
+                    report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
+
+                    is_up_fail, up_reason = is_systematic_upstream_failure(sample)
+                    if is_up_fail:
+                        consecutive_upstream += 1
+                    else:
+                        consecutive_upstream = 0
+
+                    if max_consec_upstream and max_consec_upstream > 0 and consecutive_upstream >= max_consec_upstream:
+                        report["batchStopped"] = {
+                            "reason": "consecutive_systematic_upstream_failures",
+                            "threshold": max_consec_upstream,
+                            "consecutiveFailures": consecutive_upstream,
+                            "stoppedAfterSampleId": sample_id,
+                            "lastFailure": up_reason,
+                        }
+                        for rem_task, rem_sid in planned_pairs[idx + 1:]:
+                            not_attempted.append({
+                                "id": rem_sid,
+                                "taskId": rem_task["id"],
+                                "status": "not_attempted_batch_stopped",
+                                "reason": f"batch stopped after {consecutive_upstream} consecutive systematic upstream failures ({up_reason})",
+                            })
+                        report["notAttemptedSamples"] = not_attempted
+                        write_json(report_path, report)
+                        break
+
+                    write_json(report_path, report)
             known_costs = [
                 s["generation"]["usage"]["estimatedCostUsd"]
                 for s in report["samples"]
@@ -1149,12 +1286,14 @@ def run(args, suite, root):
                 (s.get("generation") or {}).get("usage", {}).get("costCompleteness") in (None, "unknown", "partial_unknown_usage", "partial_unknown_pricing")
                 for s in report["samples"]
             )
+            not_attempted_list = report.get("notAttemptedSamples") or []
             report["summary"] = {
                 "attempts": len(report["samples"]),
                 "movies": sum(s["render"]["status"] == "succeeded" for s in report["samples"]),
                 "succeeded": sum((s.get("generation") or {}).get("status") == "succeeded" for s in report["samples"]),
                 "degraded": sum((s.get("generation") or {}).get("status") == "degraded" for s in report["samples"]),
                 "failed": sum((s.get("generation") or {}).get("status") == "failed" for s in report["samples"]),
+                "notAttemptedBatchStopped": len(not_attempted_list),
             }
             if args.track == "live":
                 report["budgetSummary"] = {
@@ -1201,6 +1340,12 @@ def main():
                         help="enable Q2 QualityLoop (capture -> critique -> repair -> re-verify -> finalize)")
     parser.add_argument("--disable-quality-loop", action="store_true",
                         help="explicitly disable Q2 QualityLoop for ablation comparisons")
+    parser.add_argument("--enable-task-routing", action="store_true",
+                        help="explicitly opt-in to experimental Q3 task-level knowledge routing (default is static compatibility mode)")
+    parser.add_argument("--disable-task-routing", action="store_true",
+                        help="explicitly force-disable Q3 task-level routing (takes precedence over --enable-task-routing)")
+    parser.add_argument("--max-consecutive-upstream-failures", type=int, default=2,
+                        help="stop live batch after N consecutive systematic upstream EOF/5xx failures (default 2, 0 disables)")
     args = parser.parse_args()
     origin = urlsplit(args.origin)
     if origin.hostname not in ("127.0.0.1", "localhost", "::1") or origin.scheme != "http" or (

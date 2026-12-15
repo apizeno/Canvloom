@@ -9,6 +9,7 @@ import (
 
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
+	"github.com/apizeno/Canvloom/internal/motion/knowledge"
 	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
@@ -34,20 +35,71 @@ func (h *Handlers) ListMotionResources(c *gin.Context) {
 }
 
 func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
+	// Serialize DB read + Registry swap with a monotonic generation guard so an
+	// older in-flight read can never overwrite a newer revocation or sync failure.
+	h.knowledgeSyncMu.Lock()
+	defer h.knowledgeSyncMu.Unlock()
+
+	gen := defaultMotionOrchestrator.Resources().NextApprovedSyncGen()
+	if h.knowledge == nil {
+		defaultMotionOrchestrator.Resources().SetApprovedKnowledgeVersioned(gen, nil)
+		return
+	}
 	candidates, err := h.knowledge.List(c.Request.Context(), "approved")
 	if err != nil {
+		// Fail-safe invalidation: never continue serving stale or revoked knowledge on sync error.
+		defaultMotionOrchestrator.Resources().SetApprovedKnowledgeVersioned(gen, nil)
 		return
 	}
 	entries := make([]resources.KnowledgeEntry, 0, len(candidates))
 	for _, candidate := range candidates {
+		// Defensive sanitization (auxiliary defense; external knowledge—including external
+		// skill/primitive/case records—is strictly non-authoritative advisory text and never
+		// executes scripts or modifies permissions/budgets/routing).
+		cleanTitle, s1 := knowledge.SanitizeExternalText(candidate.Title, 160)
+		cleanSummary, s2 := knowledge.SanitizeExternalText(candidate.Summary, 360)
+		cleanContent, s3 := knowledge.SanitizeExternalText(candidate.Content, knowledge.MaxExternalKnowledgeChars)
+		if cleanTitle == "" || cleanContent == "" {
+			continue
+		}
+		markers := make([]string, 0, len(s1)+len(s2)+len(s3))
+		markers = append(markers, s1...)
+		markers = append(markers, s2...)
+		markers = append(markers, s3...)
+
+		tags := append([]string(nil), candidate.Tags...)
+		tagsDerived := false
+		if len(tags) == 0 {
+			tags = knowledge.DeriveDeterministicTags(cleanTitle, cleanSummary, cleanContent)
+			tagsDerived = len(tags) > 0
+		}
+		topic := strings.TrimSpace(candidate.Topic)
+		if topic == "" {
+			topic = "external-knowledge"
+		}
 		entries = append(entries, resources.KnowledgeEntry{
-			ID: candidate.ID, Title: candidate.Title, Topic: "external-knowledge",
-			Summary: candidate.Summary, Rules: []string{candidate.Content},
-			Version: fmt.Sprintf("candidate-%d", candidate.Version), License: candidate.SourceLicense,
+			ID:               candidate.ID,
+			Title:            cleanTitle,
+			Topic:            topic,
+			Tags:             tags,
+			Language:         candidate.Language,
+			Summary:          cleanSummary,
+			Rules:            []string{cleanContent},
+			ApplicableTasks:  append([]string(nil), candidate.ApplicableTasks...),
+			ApplicableStyles: append([]string(nil), candidate.ApplicableStyles...),
+			Stages:           []string{"planning", "implementing", "repair"},
+			Source:           "m8_approved",
+			SourceKind:       candidate.Kind,
+			SourceURL:        candidate.SourceURL,
+			ReviewedAt:       candidate.ReviewedAt,
+			TagsDerived:      tagsDerived,
+			SanitizedMarkers: markers,
+			Version:          fmt.Sprintf("candidate-%d", candidate.Version),
+			License:          candidate.SourceLicense,
 			ValidationStatus: "approved",
 		})
 	}
-	defaultMotionOrchestrator.Resources().SetApprovedKnowledge(entries)
+	defaultMotionOrchestrator.Resources().SetApprovedKnowledgeVersioned(gen, entries)
 }
 
 type motionBudgetReq struct {
@@ -59,6 +111,8 @@ type motionBudgetReq struct {
 	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
 	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
 	DisableQualityLoop       bool     `json:"disableQualityLoop,omitempty"`
+	EnableTaskRouting        bool     `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting       bool     `json:"disableTaskRouting,omitempty"`
 }
 
 type motionGenerateReq struct {
@@ -75,6 +129,8 @@ type motionGenerateReq struct {
 	Model              string           `json:"model"`
 	VisionEnabled      *bool            `json:"visionEnabled,omitempty"`
 	DisableQualityLoop bool             `json:"disableQualityLoop,omitempty"`
+	EnableTaskRouting  bool             `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting bool             `json:"disableTaskRouting,omitempty"`
 	Budget             *motionBudgetReq `json:"budget,omitempty"`
 }
 
@@ -181,6 +237,11 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		capOverride = &motionagent.ModelCapabilities{VisionEnabled: body.VisionEnabled}
 	}
 
+	enableTRParam := body.EnableTaskRouting || (body.Budget != nil && body.Budget.EnableTaskRouting)
+	disableTRParam := body.DisableTaskRouting || (body.Budget != nil && body.Budget.DisableTaskRouting)
+	taskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTRParam, disableTRParam)
+	disableTaskRouting := !taskRoutingEnabled
+
 	start := time.Now()
 	orchOut, err := defaultMotionOrchestrator.Generate(
 		c.Request.Context(),
@@ -197,6 +258,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			Budget:             budgetReq,
 			Capabilities:       capOverride,
 			DisableQualityLoop: disableQL,
+			EnableTaskRouting:  enableTRParam,
+			DisableTaskRouting: disableTRParam,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
@@ -303,6 +366,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		LogoURL:              strings.TrimSpace(body.LogoURL),
 		Language:             lang,
 		Mode:                 orchOut.Mode,
+		DisableTaskRouting:   disableTaskRouting,
+		RecipeID:             orchOut.RecipeID,
 		Spec:                 orchOut.Spec,
 		GenProviderID:        decision.ProviderID,
 		GenChannelID:         decision.ChannelID,
@@ -336,9 +401,11 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"spec":                  orchOut.Spec,
 		"skillRefs":             orchOut.SkillRefs,
 		"styleProfileId":        orchOut.StyleProfileID,
+		"recipeId":              orchOut.RecipeID,
 		"knowledgeRefs":         orchOut.KnowledgeRefs,
 		"caseRefs":              orchOut.CaseRefs,
 		"primitiveRefs":         orchOut.PrimitiveRefs,
+		"retrievalTrace":        orchOut.RetrievalTrace,
 		"technicalReport":       techReport,
 		"stages":                orchOut.Stages,
 		"mode":                  orchOut.Mode,

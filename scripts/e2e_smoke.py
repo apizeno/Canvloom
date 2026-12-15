@@ -269,6 +269,11 @@ def main() -> int:
                     raise RuntimeError(f"browser errors: {errors}")
                 page.close()
                 browser.close()
+            # Run Style DNA responsive UI regression suite against the already-running frontend
+            import test_motion_style_dna_ui
+            style_dna_summary = test_motion_style_dna_ui.run_suite(f"http://127.0.0.1:{frontend_port}", None)
+            if not style_dna_summary.get("passed"):
+                raise RuntimeError(f"Style DNA UI regression failed: {style_dna_summary.get('failures')}")
         finally:
             stop_process(frontend)
             stop_process(backend)

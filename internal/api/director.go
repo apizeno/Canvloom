@@ -18,9 +18,9 @@ import (
 )
 
 type DirectorQuestion struct {
-	ID      string   `json:"id"`
-	Question string  `json:"question"`
-	Options []string `json:"options"`
+	ID       string   `json:"id"`
+	Question string   `json:"question"`
+	Options  []string `json:"options"`
 }
 
 type DirectorClarifyResponse struct {

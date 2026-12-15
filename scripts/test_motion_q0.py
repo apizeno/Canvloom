@@ -415,6 +415,87 @@ def verify_quality_loop_benchmark_integration() -> None:
             assert (root / ev_frames[0]["path"]).is_file()
             ql_disk_text = (s3_dir / "quality-loop.json").read_text(encoding="utf-8")
             assert "data:image/" not in ql_disk_text
+
+            # Case 4 (Q3-10A): Rolled-back repair candidate must persist raw HTML, SHA-256,
+            # and offline render evidence (revisions/rev-001/source.html + render status) with zero extra LLM calls.
+            rendered_htmls.clear()
+            s4_dir = root / "case-ql-rollback-evidence"
+            s4_dir.mkdir()
+
+            def _fake_post_rollback(path: str, **kwargs):
+                if path == "/api/v1/motion/generate":
+                    return _FakeResponse(200, {
+                        "status": "succeeded",
+                        "runId": "qrun-4",
+                        "revisionId": "rev-000",
+                        "htmlSha256": "sha-v0",
+                        "html": "<html>V0 DRAFT 4</html>",
+                        "durationSec": 8,
+                        "aspectRatio": "16:9",
+                        "runReport": {"status": "succeeded", "totalCalls": 2, "totalTokens": 2000},
+                        "qualityLoop": {"runId": "qrun-4", "enabled": True, "maxRepairRounds": 1},
+                    })
+                if path == "/api/v1/motion/runs/qrun-4/critique":
+                    body_in = kwargs.get("data") or {}
+                    if body_in.get("revisionId") == "rev-000":
+                        return _FakeResponse(200, {
+                            "status": "degraded",
+                            "shouldRepair": True,
+                            "critique": {"evaluationStatus": "evaluated", "passed": False, "defects": [{"id": "d1", "severity": "critical", "evidence": "overlap"}]},
+                        })
+                    return _FakeResponse(200, {
+                        "status": "degraded",
+                        "shouldRepair": False,
+                        "promoted": False,
+                        "selectedRevisionId": "rev-000",
+                        "critique": {"evaluationStatus": "evaluated", "passed": False, "defects": [{"id": "d2", "severity": "critical", "evidence": "still overlap"}]},
+                    })
+                if path == "/api/v1/motion/runs/qrun-4/repair":
+                    return _FakeResponse(200, {
+                        "revisionId": "rev-001",
+                        "eligible": True,
+                        "shouldRecapture": True,
+                        "html": "<html>V1 ROLLED BACK CANDIDATE</html>",
+                        "runReport": {"status": "degraded", "totalCalls": 4, "totalTokens": 4500},
+                    })
+                if path == "/api/v1/motion/runs/qrun-4/finalize":
+                    return _FakeResponse(200, {
+                        "status": "degraded",
+                        "selectedRevisionId": "rev-000",
+                        "rolledBack": True,
+                        "html": "<html>V0 DRAFT 4</html>",
+                        "runReport": {"status": "degraded", "totalCalls": 5, "totalTokens": 5200},
+                    })
+                raise AssertionError(f"unexpected path: {path}")
+
+            res4 = bench.live_sample(
+                _FakeContext(_fake_post_rollback),
+                "http://127.0.0.1:5173",
+                root,
+                s4_dir,
+                req_payload,
+                enable_quality_loop=True,
+            )
+            assert res4["qualityLoop"]["rolledBack"] is True
+            cands = res4["qualityLoop"]["repairCandidates"]
+            assert len(cands) == 1
+            assert cands[0]["revisionId"] == "rev-001"
+            assert cands[0]["htmlSha256"]
+            assert (s4_dir / "revisions" / "rev-001" / "source.html").read_text(encoding="utf-8") == "<html>V1 ROLLED BACK CANDIDATE</html>"
+            assert cands[0]["renderStatus"] == "succeeded"
+            assert "<html>V1 ROLLED BACK CANDIDATE</html>" in rendered_htmls
+
+            # Case 5 (Q3-10B): Systematic upstream EOF classification distinguishes EOF/5xx from normal failures
+            eof_ok, eof_why = bench.is_systematic_upstream_failure({
+                "http": {"httpStatus": 502, "failureReason": "upstream stream unexpected EOF"},
+                "generation": {"status": "failed", "errorSummary": "unexpected EOF"},
+            })
+            assert eof_ok is True and "eof" in eof_why
+            normal_ok, _ = bench.is_systematic_upstream_failure({
+                "http": {"httpStatus": 200},
+                "generation": {"status": "succeeded"},
+            })
+            assert normal_ok is False
     finally:
         bench.render = orig_render
         bench.capture_event_aware = orig_capture
