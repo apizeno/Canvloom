@@ -1126,7 +1126,7 @@ def run_all_checks(out_dir: Path | None = None) -> list[tuple[str, bool, str]]:
                         record(
                             "q4-benchmark-full-pipeline-e2e",
                             ok_q4_bench,
-                            f"rc={bench_proc.returncode} calls={mock_call_count['n']} summary={bench_rep.get('summary')} sf={sf0.get('renderStatus')}/{sf0.get('reviewStatus')} attached={q4d.get('styleframeImagesAttached')} ql={ql0.get('status')}/{ql0.get('qualityLoopStatus')} fail={fail_detail}",
+                            f"rc={bench_proc.returncode} calls={mock_call_count['n']} summary={bench_rep.get('summary')} sf={sf0.get('renderStatus')}/{sf0.get('reviewStatus')} attached={q4d.get('styleframeImagesAttached')} ql={ql0.get('status')}/{ql0.get('qualityLoopStatus')} fail={fail_detail} stderr={bench_proc.stderr.strip()[-200:] if bench_proc.stderr else ''}",
                         )
                 finally:
                     mock_srv.shutdown()

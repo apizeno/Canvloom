@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1435,7 +1436,7 @@ def run(args, suite, root):
 
     api_base = getattr(args, "api_base", None) or args.origin
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
+        browser = playwright.chromium.launch(headless=True, chromium_sandbox=(os.environ.get("CI", "").lower() != "true"))
         context = browser.new_context(base_url=args.origin, service_workers="block",
                                       viewport={"width": 960, "height": 540})
         api_ctx = playwright.request.new_context(base_url=api_base) if api_base != args.origin else None
