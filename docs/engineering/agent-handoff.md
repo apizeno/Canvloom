@@ -30,8 +30,10 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - E0-E8 工程治理（PR #38）与安全报告通道确认（PR #39）已合并到 main，主分支 CI 已通过。
 - `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B、Q0-C 与 Q0-D 并已合并到 `main`。
 - `antigravity/motion-q1-budget-planner`（PR #41）已完成 Q1-01～Q1-11、Q0 vs Q1 对照评测与三态状态分类收尾，已合并到 `main`（`f9dd401`），冻结索引位于 `docs/motion-quality/Q1-live-baseline-index.json`。
-- `antigravity/motion-q2-quality-loop` 已完成 Q2 QualityLoop 工程实现与零付费离线验收（含服务端权威 `QualityRun`、跨请求共享预算与多模型独立计费、场景/事件感知抽帧、`VisualCritic` 可空艺术维度、`RepairPlanner`、`CandidateSelector` 回退、统一生产 API、前端自动触发、Python 评测 runner 与 14 项真实 Chromium 渲染/安全回归），待独立审查及后续单独授权真实评测预算。
-- Q3-Q8 和 Style DNA 2.0 尚未实施。
+- `antigravity/motion-q2-quality-loop`（PR #42）已完成 Q2 结项并合并到 `main`（`6c199a7`），Engineering Acceptance `PASS` / Quality Improvement Target `NOT ACHIEVED`，冻结索引位于 `docs/motion-quality/Q2-live-baseline-index.json`。
+- `antigravity/motion-q3-task-routing`（PR #45）已完成 Q3 结项并合并到 `main`（`e686b30`），Engineering Acceptance `PASS` / Quality Improvement Target `NOT ACHIEVED`，默认策略调整为 Static Compatibility，冻结索引位于 `docs/motion-quality/Q3-live-baseline-index.json`。
+- `antigravity/motion-q4-creative-design` 已完成 Q4-01～Q4-14 零付费工程实现与离线验收（详见 `docs/motion-quality/Q4-creative-styleframe-report.md`），待独立代码复审及后续另行授权真实付费对照评测。
+- Q5-Q8 和 Style DNA 2.0 尚未实施。
 
 ## Q0 验收结论与边界
 
