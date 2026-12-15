@@ -662,6 +662,71 @@ export async function captureEventAwareKeyframes(opts: {
   }
 }
 
+export interface StyleframeRenderResult {
+  renderStatus: 'rendered' | 'blank_rejected' | 'render_failed'
+  dataUrl?: string
+  width?: number
+  height?: number
+  clientIsBlank: boolean
+  meanLuma?: number
+  failureReason?: string
+}
+
+/**
+ * Renders a static Q4 Styleframe HTML/SVG/Canvas document inside the strict
+ * null-origin isolated iframe (sandbox="allow-scripts", ZERO allow-same-origin)
+ * using canvloom-runtime.js captureSnapshot, and runs client luminance variance
+ * blank detection (backend also re-verifies pixels independently).
+ */
+export async function renderStyleframeInSandbox(opts: {
+  html: string
+  width: number
+  height: number
+  quality?: number
+  signal?: AbortSignal
+}): Promise<StyleframeRenderResult> {
+  throwIfAborted(opts.signal)
+  const w = Math.max(64, Math.min(1920, Math.round(opts.width || 960)))
+  const h = Math.max(64, Math.min(1920, Math.round(opts.height || 540)))
+  const quality = opts.quality ?? 0.85
+
+  let session: IsolatedSession
+  try {
+    session = await openIsolatedSandbox(opts.html, w, h, opts.signal)
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err
+    return {
+      renderStatus: 'render_failed',
+      clientIsBlank: false,
+      failureReason: err instanceof Error ? err.message : String(err),
+    }
+  }
+
+  try {
+    throwIfAborted(opts.signal)
+    const dataUrl = await session.captureAt(0, quality)
+    const { isBlank, meanLuma } = await analyzeFrameLuminance(dataUrl)
+    return {
+      renderStatus: isBlank ? 'blank_rejected' : 'rendered',
+      dataUrl,
+      width: w,
+      height: h,
+      clientIsBlank: isBlank,
+      meanLuma,
+      failureReason: isBlank ? 'styleframe rendered blank or flat solid color' : undefined,
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err
+    return {
+      renderStatus: 'render_failed',
+      clientIsBlank: false,
+      failureReason: err instanceof Error ? err.message : String(err),
+    }
+  } finally {
+    session.dispose()
+  }
+}
+
 async function framesToWebmBlob(
   frames: string[],
   width: number,

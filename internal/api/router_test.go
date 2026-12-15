@@ -32,6 +32,7 @@ func setupTestRouter(t *testing.T) http.Handler {
 		t.Fatalf("init credential store: %v", err)
 	}
 
+	t.Setenv("CANVLOOM_DATA_DIR", t.TempDir())
 	return NewRouter(config.Load(), db, creds, nil)
 }
 
