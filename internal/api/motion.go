@@ -58,21 +58,24 @@ type motionBudgetReq struct {
 	InputPricePerMillionUSD  *float64 `json:"inputPricePerMillionUsd,omitempty"`
 	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
 	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
+	DisableQualityLoop       bool     `json:"disableQualityLoop,omitempty"`
 }
 
 type motionGenerateReq struct {
-	Prompt      string           `json:"prompt"`
-	StylePreset string           `json:"stylePreset"`
-	AspectRatio string           `json:"aspectRatio"`
-	DurationSec int              `json:"durationSec"`
-	LogoURL     string           `json:"logoUrl"`
-	Language    string           `json:"language"`
-	Mode        string           `json:"mode"` // fast | standard | pro
-	RouteMode   string           `json:"routeMode"`
-	ProviderID  string           `json:"providerId"`
-	ChannelID   string           `json:"channelId"`
-	Model       string           `json:"model"`
-	Budget      *motionBudgetReq `json:"budget,omitempty"`
+	Prompt             string           `json:"prompt"`
+	StylePreset        string           `json:"stylePreset"`
+	AspectRatio        string           `json:"aspectRatio"`
+	DurationSec        int              `json:"durationSec"`
+	LogoURL            string           `json:"logoUrl"`
+	Language           string           `json:"language"`
+	Mode               string           `json:"mode"` // fast | standard | pro
+	RouteMode          string           `json:"routeMode"`
+	ProviderID         string           `json:"providerId"`
+	ChannelID          string           `json:"channelId"`
+	Model              string           `json:"model"`
+	VisionEnabled      *bool            `json:"visionEnabled,omitempty"`
+	DisableQualityLoop bool             `json:"disableQualityLoop,omitempty"`
+	Budget             *motionBudgetReq `json:"budget,omitempty"`
 }
 
 type motionRefineReq struct {
@@ -139,33 +142,61 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	})
 	ensureMotionTimeoutForTask(decision, body.Mode, analysis.Complexity)
 
+	genInPrice, genOutPrice := h.lookupModelPricing(c.Request.Context(), decision.ProviderID, decision.ChannelID, decision.ProviderModelID)
+	disableQL := body.DisableQualityLoop || motionagent.IsQualityLoopDisabledEnv()
 	var budgetReq *motionagent.BudgetRequest
 	if body.Budget != nil {
+		if body.Budget.DisableQualityLoop {
+			disableQL = true
+		}
+		inP := body.Budget.InputPricePerMillionUSD
+		outP := body.Budget.OutputPricePerMillionUSD
+		if inP == nil {
+			inP = genInPrice
+		}
+		if outP == nil {
+			outP = genOutPrice
+		}
+		genInPrice, genOutPrice = inP, outP
 		budgetReq = &motionagent.BudgetRequest{
 			MaxTotalTokens:           body.Budget.MaxTotalTokens,
 			MaxCalls:                 body.Budget.MaxCalls,
 			MaxWallTimeSeconds:       body.Budget.MaxWallTimeSeconds,
 			MaxCostUSD:               body.Budget.MaxCostUSD,
-			InputPricePerMillionUSD:  body.Budget.InputPricePerMillionUSD,
-			OutputPricePerMillionUSD: body.Budget.OutputPricePerMillionUSD,
+			InputPricePerMillionUSD:  inP,
+			OutputPricePerMillionUSD: outP,
 			DisableDynamicBudget:     body.Budget.DisableDynamicBudget,
+			DisableQualityLoop:       disableQL,
 		}
+	} else if genInPrice != nil && genOutPrice != nil {
+		budgetReq = &motionagent.BudgetRequest{
+			InputPricePerMillionUSD:  genInPrice,
+			OutputPricePerMillionUSD: genOutPrice,
+			DisableQualityLoop:       disableQL,
+		}
+	}
+
+	var capOverride *motionagent.ModelCapabilities
+	if body.VisionEnabled != nil {
+		capOverride = &motionagent.ModelCapabilities{VisionEnabled: body.VisionEnabled}
 	}
 
 	start := time.Now()
 	orchOut, err := defaultMotionOrchestrator.Generate(
 		c.Request.Context(),
 		motionagent.GenerateInput{
-			Prompt:       prompt,
-			StylePreset:  strings.TrimSpace(body.StylePreset),
-			AspectRatio:  ratio,
-			DurationSec:  dur,
-			LogoURL:      strings.TrimSpace(body.LogoURL),
-			Language:     lang,
-			Mode:         body.Mode,
-			ModelID:      decision.ProviderModelID,
-			ProtocolType: decision.ProtocolType,
-			Budget:       budgetReq,
+			Prompt:             prompt,
+			StylePreset:        strings.TrimSpace(body.StylePreset),
+			AspectRatio:        ratio,
+			DurationSec:        dur,
+			LogoURL:            strings.TrimSpace(body.LogoURL),
+			Language:           lang,
+			Mode:               body.Mode,
+			ModelID:            decision.ProviderModelID,
+			ProtocolType:       decision.ProtocolType,
+			Budget:             budgetReq,
+			Capabilities:       capOverride,
+			DisableQualityLoop: disableQL,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
@@ -232,8 +263,75 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		PromptTokens: orchOut.PromptTokens, CompletionTokens: orchOut.CompTokens, TotalTokens: orchOut.TotalTokens,
 	})
 
+	// Q2: Create server-authoritative QualityRun sharing the live BudgetTracker and deadline.
+	htmlSHA := motionagent.HashHTML(orchOut.HTML)
+	samplingPlan := critic.BuildSamplingPlan(orchOut.DurationSec, orchOut.Spec, orchOut.Mode)
+	maxRepairRounds := motionagent.MaxRepairRoundsForMode(orchOut.Mode, disableQL)
+	qlEnabled := maxRepairRounds > 0
+	genCaps := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, capOverride)
+	qlStatus := "disabled"
+	if qlEnabled {
+		qlStatus = "pending"
+	}
+
+	var baseReport motionagent.RunReport
+	var priorDegraded []string
+	var stageReports []motionagent.StageExecutionReport
+	if orchOut.RunReport != nil {
+		baseReport = *orchOut.RunReport
+		priorDegraded = append([]string(nil), orchOut.RunReport.DegradedReasons...)
+		stageReports = append([]motionagent.StageExecutionReport(nil), orchOut.RunReport.StageReports...)
+	}
+
+	initialRev := motionagent.CandidateRevision{
+		RevisionID:   "rev-000",
+		Round:        0,
+		HTML:         orchOut.HTML,
+		HTMLSHA256:   htmlSHA,
+		Truncated:    protocol.IsTruncatedFinishReason(orchOut.FinishReason),
+		Technical:    techReport,
+		RenderStatus: "not_rendered",
+		Eligible:     techReport.Passed && !protocol.IsTruncatedFinishReason(orchOut.FinishReason),
+	}
+
+	qRun := &motionagent.QualityRun{
+		Deadline:             orchOut.Deadline,
+		Prompt:               prompt,
+		StylePreset:          strings.TrimSpace(body.StylePreset),
+		AspectRatio:          orchOut.AspectRatio,
+		DurationSec:          orchOut.DurationSec,
+		LogoURL:              strings.TrimSpace(body.LogoURL),
+		Language:             lang,
+		Mode:                 orchOut.Mode,
+		Spec:                 orchOut.Spec,
+		GenProviderID:        decision.ProviderID,
+		GenChannelID:         decision.ChannelID,
+		GenModelID:           decision.ProviderModelID,
+		GenProtocolType:      decision.ProtocolType,
+		GenRouteMode:         decision.RouteMode,
+		GenCapabilities:      genCaps,
+		GenInputPrice:        genInPrice,
+		GenOutputPrice:       genOutPrice,
+		SamplingPlan:         samplingPlan,
+		MaxRepairRounds:      maxRepairRounds,
+		Enabled:              qlEnabled,
+		Tracker:              orchOut.Tracker,
+		BaseReport:           baseReport,
+		PriorDegradedReasons: priorDegraded,
+		StageReports:         stageReports,
+		Revisions:            []motionagent.CandidateRevision{initialRev},
+		ActiveRevisionID:     "rev-000",
+		SelectedRevisionID:   "rev-000",
+		SelectionReason:      "initial technically verified draft (pending visual critique)",
+		QualityLoopStatus:    qlStatus,
+	}
+	runID := h.qualityRuns.Create(qRun)
+
 	c.JSON(http.StatusOK, gin.H{
 		"status":                runStatus,
+		"runId":                 runID,
+		"revisionId":            "rev-000",
+		"htmlSha256":            htmlSHA,
 		"html":                  orchOut.HTML,
 		"spec":                  orchOut.Spec,
 		"skillRefs":             orchOut.SkillRefs,
@@ -256,6 +354,15 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"taskAnalysis":          orchOut.TaskAnalysis,
 		"budgetPlan":            orchOut.BudgetPlan,
 		"runReport":             orchOut.RunReport,
+		"samplingPlan":          samplingPlan,
+		"qualityLoop": gin.H{
+			"runId":                runID,
+			"enabled":              qlEnabled,
+			"autoCritiqueEligible": qlEnabled && genCaps.SupportsVision,
+			"visionCapable":        genCaps.SupportsVision,
+			"maxRepairRounds":      maxRepairRounds,
+			"status":               qlStatus,
+		},
 	})
 }
 

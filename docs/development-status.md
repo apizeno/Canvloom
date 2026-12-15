@@ -1,12 +1,12 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q1-budget-planner`
-- Base main commit: `c95877c`
+- Current branch: `antigravity/motion-q2-quality-loop`
+- Base main commit: `f9dd401` (PR #41 Q1 merged)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — Q1 Completed (awaiting PR review/merge before Q2)
-- Active milestone: Q1 PASS (TaskAnalysis, ModelCapabilities, dynamic BudgetPlanner, planning retries, RunReport, and Q0 vs Q1 18-clip mixed blind review completed)
-- Status: Q0 PASS / Q1 PASS (Q2 awaiting maintainer authorization)
-- Last verified at: 2026-12-13 America/Los_Angeles
+- Current initiative: Motion Agent 2.5 Quality Enhancement — Q2 QualityLoop Closed (`Engineering Acceptance: PASS` / `Quality Improvement Target: NOT ACHIEVED`; frozen evidence indexed in `docs/motion-quality/Q2-live-baseline-index.json`; PR #42 ready to merge; next: Q3-Q8 roadmap alignment PR & Q3 planning)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 NEXT
+- Status: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED)
+- Last verified at: 2026-12-14 America/Los_Angeles
 
 ## Baselines and protected history
 
@@ -54,8 +54,9 @@ Q0 is now `PASS` in `docs/motion-quality/Q0-baseline.md` (meaning the reproducib
 
 ## Next approved order
 
-1. Maintainer reviews and merges the Q1 PR (`antigravity/motion-q1-budget-planner`).
-2. After maintainer authorization, create a new branch from updated `main` to implement **Q2** (automatic visual critique QualityLoop, scene/event-aware sampling, targeted repair, re-verification, and best-version rollback) to directly address the overlap/clipping defects confirmed in Q0 and Q1 blind reviews.
+1. Merge PR #42 (`antigravity/motion-q2-quality-loop`) with Q2 final closeout report and frozen evidence index (`docs/motion-quality/Q2-live-baseline-index.json`).
+2. Create an independent documentation PR from latest `main` updating Q3-Q8 in `docs/roadmap/Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md` (integrating Creative Brief, Asset Intelligence, and Motion Recipes while keeping original stage numbering and quality gates).
+3. After roadmap review, proceed to Q3 (task-level Skills routing, Motion Recipe routing & knowledge retrieval).
 
 ## Handoff notes
 

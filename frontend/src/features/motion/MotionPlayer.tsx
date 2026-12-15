@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import {
   Check,
@@ -9,6 +10,7 @@ import {
   Layers,
   Loader2,
   Mic,
+  MoreHorizontal,
   Pause,
   Play,
   RotateCcw,
@@ -49,11 +51,14 @@ interface MotionPlayerProps {
   onSendToCanvas?: () => void
   critiquing?: boolean
   critiqueBanner?: {
-    status: 'passed' | 'repaired' | 'needs_review'
+    status: 'passed' | 'repaired' | 'needs_review' | 'failed'
     message: string
   } | null
   onRunCritique?: () => void
+  onCancelCritique?: () => void
+  onAcceptDraft?: () => void
   sourceKind?: 'preset' | 'ai'
+  leadingSlot?: ReactNode
 }
 
 export function MotionPlayer({
@@ -76,15 +81,84 @@ export function MotionPlayer({
   critiquing = false,
   critiqueBanner = null,
   onRunCritique,
+  onCancelCritique,
+  onAcceptDraft,
   sourceKind = 'preset',
+  leadingSlot,
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const moreMenuRef = useRef<HTMLDivElement>(null)
+  const [toolbarWidth, setToolbarWidth] = useState(1100)
   const [playing, setPlaying] = useState(true)
   const [timeSec, setTimeSec] = useState(0)
   const [showCode, setShowCode] = useState(false)
   const [showAudioMenu, setShowAudioMenu] = useState(false)
+  const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    const el = toolbarRef.current
+    if (!el) return
+    const update = () => {
+      const w = el.getBoundingClientRect().width
+      if (w > 0) setToolbarWidth(Math.round(w))
+    }
+    update()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(update)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
+  useEffect(() => {
+    if (!showMoreMenu && !showAudioMenu) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        showMoreMenu &&
+        moreMenuRef.current &&
+        !moreMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowMoreMenu(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowMoreMenu(false)
+        setShowAudioMenu(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [showMoreMenu, showAudioMenu])
+
+  // Container-width-aware responsive tiers (works cleanly across all viewports & browser zoom levels).
+  const toolbarTier: 'wide' | 'medium' | 'compact' | 'narrow' =
+    toolbarWidth >= 980
+      ? 'wide'
+      : toolbarWidth >= 720
+        ? 'medium'
+        : toolbarWidth >= 520
+          ? 'compact'
+          : 'narrow'
+
+  const showResolutionPill = toolbarTier === 'wide'
+  const showSourceBadge = toolbarTier !== 'narrow'
+  const inlineSecondaryButtons = toolbarTier === 'wide' || toolbarTier === 'medium'
+  const showSecondaryLabels = toolbarTier === 'wide'
+  const showInlineSendToCanvas = toolbarTier === 'wide' || toolbarTier === 'medium'
+  const showInlineCritique = toolbarTier !== 'narrow'
+  const showCritiqueLabel = toolbarTier === 'wide' || toolbarTier === 'medium'
+  const showInlineProfile = toolbarTier === 'wide' || toolbarTier === 'medium'
+  const showMoreTrigger = toolbarTier === 'compact' || toolbarTier === 'narrow'
 
   useEffect(() => {
     setPlaying(true)
@@ -183,46 +257,63 @@ export function MotionPlayer({
   const progressPct = Math.min(100, Math.max(0, (timeSec / durationSec) * 100))
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[var(--cv-bg)]">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--cv-bg)]">
       {/* Top Stage Telemetry Bar */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--cv-border)] bg-[var(--cv-card)] px-4">
-        <div className="flex min-w-0 items-center gap-2">
+      <div
+        ref={toolbarRef}
+        data-testid="motion-toolbar"
+        data-toolbar-tier={toolbarTier}
+        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-card)] px-3 sm:px-4"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+          {leadingSlot}
+          {showSourceBadge && (
+            <span
+              className={`shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                sourceKind === 'ai'
+                  ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                  : 'border border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
+              }`}
+            >
+              {sourceKind === 'ai' ? t('motion.sourceAI') : t('motion.sourcePreset')}
+            </span>
+          )}
           <span
-            className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-              sourceKind === 'ai'
-                ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                : 'border border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
-            }`}
+            data-testid="motion-toolbar-title"
+            title={presetLabel}
+            className="min-w-0 truncate text-xs font-semibold text-[var(--cv-text)]"
           >
-            {sourceKind === 'ai' ? t('motion.sourceAI') : t('motion.sourcePreset')}
-          </span>
-          <span className="truncate text-xs font-semibold text-[var(--cv-text)]">
             {presetLabel}
           </span>
-          <span className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 font-mono text-[10px] text-[var(--cv-text-muted)]">
-            {resolutionLabel} · 60fps · GSAP 3
-          </span>
+          {showResolutionPill && (
+            <span className="shrink-0 whitespace-nowrap rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 font-mono text-[10px] text-[var(--cv-text-muted)]">
+              {resolutionLabel} · 60fps · GSAP 3
+            </span>
+          )}
         </div>
 
-        <div className="relative flex items-center gap-1.5">
-          {onSelectAudioId && (
-            <div className="relative">
+        <div className="relative flex shrink-0 items-center gap-1.5">
+          {inlineSecondaryButtons && onSelectAudioId && (
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setShowAudioMenu((v) => !v)}
-                className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
+                className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border text-[11px] font-medium transition ${
+                  showSecondaryLabels ? 'px-2' : 'w-7 px-0'
+                } ${
                   selectedAudioId
                     ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
                     : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
                 }`}
                 title={t('motion.audioTrack')}
+                aria-label={t('motion.audioTrack')}
               >
-                <Mic className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">{t('motion.audioTrack')}</span>
+                <Mic className="h-3.5 w-3.5 shrink-0" />
+                {showSecondaryLabels && <span>{t('motion.audioTrack')}</span>}
               </button>
 
               {showAudioMenu && (
-                <div className="absolute right-0 top-full z-30 mt-1.5 w-60 space-y-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2 shadow-2xl">
+                <div className="absolute right-0 top-full z-40 mt-1.5 w-60 max-w-[calc(100vw-2rem)] space-y-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2 shadow-2xl">
                   <div className="px-1.5 pb-1 text-[10px] font-semibold text-[var(--cv-text-muted)]">
                     {t('motion.audioTrack')}
                   </div>
@@ -239,7 +330,7 @@ export function MotionPlayer({
                     }`}
                   >
                     <span>{t('motion.noAudioTrack')}</span>
-                    {!selectedAudioId && <Check className="h-3 w-3" />}
+                    {!selectedAudioId && <Check className="h-3 w-3 shrink-0" />}
                   </button>
                   {audioAssets.map((a) => (
                     <button
@@ -266,74 +357,96 @@ export function MotionPlayer({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowCode((v) => !v)}
-            className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
-              showCode
-                ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
-            }`}
-          >
-            <Code2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{t('motion.code')}</span>
-          </button>
+          {inlineSecondaryButtons && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowCode((v) => !v)}
+                title={t('motion.code')}
+                aria-label={t('motion.code')}
+                className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border text-[11px] font-medium transition ${
+                  showSecondaryLabels ? 'px-2' : 'w-7 px-0'
+                } ${
+                  showCode
+                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                    : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                }`}
+              >
+                <Code2 className="h-3.5 w-3.5 shrink-0" />
+                {showSecondaryLabels && <span>{t('motion.code')}</span>}
+              </button>
 
-          <button
-            type="button"
-            onClick={() => void handleCopyCode()}
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
-          >
-            {copied ? (
-              <Check className="h-3.5 w-3.5 text-emerald-500" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" />
-            )}
-            <span className="hidden md:inline">
-              {copied ? t('motion.copied') : t('motion.copy')}
-            </span>
-          </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyCode()}
+                title={copied ? t('motion.copied') : t('motion.copy')}
+                aria-label={copied ? t('motion.copied') : t('motion.copy')}
+                className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] ${
+                  showSecondaryLabels ? 'px-2' : 'w-7 px-0'
+                }`}
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0" />
+                )}
+                {showSecondaryLabels && (
+                  <span>{copied ? t('motion.copied') : t('motion.copy')}</span>
+                )}
+              </button>
 
-          <button
-            type="button"
-            onClick={handleDownloadHtml}
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>HTML</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleDownloadHtml}
+                title="HTML"
+                aria-label="HTML"
+                className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] ${
+                  showSecondaryLabels ? 'px-2' : 'w-7 px-0'
+                }`}
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                {showSecondaryLabels && <span>HTML</span>}
+              </button>
+            </>
+          )}
 
-          {onRunCritique && (
+          {showInlineCritique && onRunCritique && (
             <button
               type="button"
               disabled={critiquing}
               onClick={onRunCritique}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)] disabled:opacity-60"
-              title={t('motion.vlmCritic')}
+              className={`inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)] disabled:opacity-60 ${
+                showCritiqueLabel ? 'px-2' : 'w-7 px-0'
+              }`}
+              title={critiquing ? t('motion.vlmChecking') : t('motion.vlmCritic')}
+              aria-label={critiquing ? t('motion.vlmChecking') : t('motion.vlmCritic')}
             >
               {critiquing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--cv-accent)]" />
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--cv-accent)]" />
               ) : (
-                <Eye className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
+                <Eye className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
               )}
-              <span className="hidden lg:inline">
-                {critiquing ? t('motion.vlmChecking') : t('motion.vlmCritic')}
-              </span>
+              {showCritiqueLabel && (
+                <span>
+                  {critiquing ? t('motion.vlmChecking') : t('motion.vlmCritic')}
+                </span>
+              )}
             </button>
           )}
 
-          {onSendToCanvas && (
+          {showInlineSendToCanvas && onSendToCanvas && (
             <button
               type="button"
               onClick={onSendToCanvas}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2.5 text-[11px] font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
+              title={t('motion.sendToCanvas')}
+              className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2.5 text-[11px] font-medium text-[var(--cv-accent-text)] transition hover:opacity-85"
             >
-              <Layers className="h-3.5 w-3.5" />
+              <Layers className="h-3.5 w-3.5 shrink-0" />
               <span>{t('motion.sendToCanvas')}</span>
             </button>
           )}
 
-          {onExportMp4 && onChangeExportProfile && !exporting && (
+          {showInlineProfile && onExportMp4 && onChangeExportProfile && !exporting && (
             <button
               type="button"
               onClick={() =>
@@ -346,7 +459,7 @@ export function MotionPlayer({
                   ? 'Switch to 540p·24fps fast export'
                   : 'Switch to 1080p·30fps HD export'
               }
-              className={`inline-flex h-7 items-center rounded-lg border px-2 font-mono text-[10px] font-medium transition ${
+              className={`inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-2 font-mono text-[10px] font-medium transition ${
                 exportProfile === '1080p30'
                   ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
                   : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
@@ -363,22 +476,195 @@ export function MotionPlayer({
               type="button"
               disabled={exporting}
               onClick={onExportMp4}
-              className="inline-flex h-7 items-center gap-1 rounded-lg bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
+              title={t('motion.exportMp4')}
+              className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-[var(--cv-accent)] px-2.5 text-[11px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
             >
               {exporting ? (
                 <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
                   <span>
                     {t('motion.exporting')} {exportProgress}%
                   </span>
                 </>
               ) : (
                 <>
-                  <Film className="h-3.5 w-3.5" />
+                  <Film className="h-3.5 w-3.5 shrink-0" />
                   <span>{t('motion.exportMp4')}</span>
                 </>
               )}
             </button>
+          )}
+
+          {showMoreTrigger && (
+            <div ref={moreMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="motion-toolbar-more-btn"
+                aria-expanded={showMoreMenu}
+                aria-haspopup="menu"
+                title={t('motion.moreActions')}
+                aria-label={t('motion.moreActions')}
+                onClick={() => setShowMoreMenu((v) => !v)}
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border text-[11px] font-medium transition ${
+                  showMoreMenu
+                    ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                    : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                }`}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5 shrink-0" />
+              </button>
+
+              {showMoreMenu && (
+                <div
+                  role="menu"
+                  data-testid="motion-toolbar-more-menu"
+                  className="absolute right-0 top-full z-40 mt-1.5 w-52 max-w-[calc(100vw-2rem)] space-y-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-1.5 shadow-2xl"
+                >
+                  <div className="truncate px-2 py-1 font-mono text-[10px] text-[var(--cv-text-muted)]">
+                    {resolutionLabel} · 60fps · GSAP 3
+                  </div>
+                  {!showInlineCritique && onRunCritique && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={critiquing}
+                      onClick={() => {
+                        setShowMoreMenu(false)
+                        onRunCritique()
+                      }}
+                      className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] font-medium text-[var(--cv-text)] transition hover:bg-[var(--cv-hover)] disabled:opacity-60"
+                    >
+                      {critiquing ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--cv-accent)]" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                      )}
+                      <span>
+                        {critiquing ? t('motion.vlmChecking') : t('motion.vlmCritic')}
+                      </span>
+                    </button>
+                  )}
+                  {onSendToCanvas && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowMoreMenu(false)
+                        onSendToCanvas()
+                      }}
+                      className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] font-medium text-[var(--cv-accent-text)] transition hover:bg-[var(--cv-accent-soft)]"
+                    >
+                      <Layers className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t('motion.sendToCanvas')}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowCode((v) => !v)
+                      setShowMoreMenu(false)
+                    }}
+                    className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
+                  >
+                    <Code2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('motion.code')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void handleCopyCode()
+                      setShowMoreMenu(false)
+                    }}
+                    className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
+                  >
+                    {copied ? (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>{copied ? t('motion.copied') : t('motion.copy')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handleDownloadHtml()
+                      setShowMoreMenu(false)
+                    }}
+                    className="flex w-full items-center gap-2 whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" />
+                    <span>HTML</span>
+                  </button>
+                  {onExportMp4 && onChangeExportProfile && !exporting && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onChangeExportProfile(
+                          exportProfile === '1080p30' ? '540p24' : '1080p30',
+                        )
+                        setShowMoreMenu(false)
+                      }}
+                      className="flex w-full items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)]"
+                    >
+                      <span>{t('motion.exportMp4')}</span>
+                      <span className="font-mono text-[10px] text-[var(--cv-accent-text)]">
+                        {exportProfile === '1080p30'
+                          ? t('motion.exportHd')
+                          : t('motion.exportFast')}
+                      </span>
+                    </button>
+                  )}
+                  {onSelectAudioId && (
+                    <div className="border-t border-[var(--cv-border)] pt-1">
+                      <div className="px-2 py-1 text-[10px] font-semibold text-[var(--cv-text-muted)]">
+                        {t('motion.audioTrack')}
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onSelectAudioId('')
+                          setShowMoreMenu(false)
+                        }}
+                        className={`flex w-full items-center justify-between whitespace-nowrap rounded-lg px-2 py-1 text-left text-[11px] ${
+                          !selectedAudioId
+                            ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                            : 'text-[var(--cv-text-secondary)] hover:bg-[var(--cv-hover)]'
+                        }`}
+                      >
+                        <span>{t('motion.noAudioTrack')}</span>
+                        {!selectedAudioId && <Check className="h-3 w-3 shrink-0" />}
+                      </button>
+                      {audioAssets.map((a) => (
+                        <button
+                          key={a.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            onSelectAudioId(a.id)
+                            setShowMoreMenu(false)
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-[11px] ${
+                            selectedAudioId === a.id
+                              ? 'bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                              : 'text-[var(--cv-text)] hover:bg-[var(--cv-hover)]'
+                          }`}
+                        >
+                          <span className="truncate">{a.fileName}</span>
+                          {selectedAudioId === a.id && (
+                            <Check className="h-3 w-3 shrink-0" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -386,7 +672,7 @@ export function MotionPlayer({
       {(exportError || exportedResult || critiqueBanner) && (
         <div
           className={`flex items-center justify-between gap-2 border-b border-[var(--cv-border)] px-4 py-1.5 text-[11px] ${
-            exportError
+            exportError || (!exportedResult && critiqueBanner?.status === 'failed')
               ? 'bg-rose-500/10 text-rose-500'
               : !exportedResult && critiqueBanner?.status === 'needs_review'
                 ? 'bg-amber-500/10 text-amber-500'
@@ -404,16 +690,38 @@ export function MotionPlayer({
                   })`
                 : critiqueBanner?.message}
           </span>
-          {exportedResult && (
-            <a
-              href={exportedResult.downloadUrl}
-              download={exportedResult.fileName}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--cv-accent)] px-2 py-0.5 font-semibold text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]"
-            >
-              <Download className="h-3 w-3" />
-              <span>{exportedResult.fileName}</span>
-            </a>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {critiquing && onAcceptDraft && (
+              <button
+                type="button"
+                data-testid="motion-accept-draft-btn"
+                onClick={onAcceptDraft}
+                className="rounded-md border border-current/30 px-2 py-0.5 font-medium hover:bg-current/10"
+              >
+                {t('motion.acceptDraft')}
+              </button>
+            )}
+            {critiquing && onCancelCritique && (
+              <button
+                type="button"
+                data-testid="motion-cancel-critique-btn"
+                onClick={onCancelCritique}
+                className="rounded-md border border-current/30 px-2 py-0.5 font-medium hover:bg-current/10"
+              >
+                {t('motion.cancelCritique')}
+              </button>
+            )}
+            {exportedResult && (
+              <a
+                href={exportedResult.downloadUrl}
+                download={exportedResult.fileName}
+                className="inline-flex items-center gap-1 rounded-md bg-[var(--cv-accent)] px-2 py-0.5 font-semibold text-[var(--cv-accent-fg)] hover:bg-[var(--cv-accent-hover)]"
+              >
+                <Download className="h-3 w-3" />
+                <span>{exportedResult.fileName}</span>
+              </a>
+            )}
+          </div>
         </div>
       )}
 

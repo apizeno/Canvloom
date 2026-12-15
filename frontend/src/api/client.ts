@@ -915,7 +915,138 @@ export interface MotionCritiqueIssue {
   repairScope: 'param' | 'scene' | 'global'
 }
 
+export interface MotionPlannedFrame {
+  index: number
+  timeSec: number
+  sceneId?: string
+  event: string
+  reason?: string
+}
+
+export interface MotionSamplingPlan {
+  maxFrames: number
+  maxLongEdgePx: number
+  jpegQuality: number
+  plannedFrames?: MotionPlannedFrame[]
+  sampledScenes?: string[]
+  uncoveredScenes?: string[]
+}
+
+export interface MotionQualityLoopInfo {
+  runId: string
+  enabled: boolean
+  autoCritiqueEligible: boolean
+  visionCapable: boolean
+  maxRepairRounds: number
+  status: string
+}
+
+export interface MotionFrameSamplePayload {
+  index: number
+  timeSec: number
+  sceneId?: string
+  event: string
+  mimeType: string
+  dataUrl: string
+  width: number
+  height: number
+  byteSize: number
+  isBlank: boolean
+  meanLuma: number
+}
+
+export interface MotionRenderCapturePayload {
+  status: 'succeeded' | 'partial' | 'capture_failed' | 'render_failed' | 'timeout'
+  frames: MotionFrameSamplePayload[]
+  sampledScenes?: string[]
+  uncoveredScenes?: string[]
+  blankFrames: number
+  durationMs: number
+  failureReason?: string
+}
+
+export interface MotionVisualDefect {
+  id: string
+  category: string
+  type: string
+  severity: 'critical' | 'major' | 'minor'
+  sceneId?: string
+  timeRange: [number, number]
+  evidenceFrames?: number[]
+  elementHint?: string
+  confidence: string
+  evidence: string
+  suggestion: string
+  repairScope: 'param' | 'scene' | 'global'
+}
+
+export interface MotionVisualCritiqueReport {
+  schemaVersion: string
+  evaluationStatus: 'evaluated' | 'partial' | 'not_evaluated' | 'failed'
+  technical: MotionTechReport
+  coverage: string[]
+  missingDimensions?: string[]
+  artisticScore?: number | null
+  passed: boolean
+  defects: MotionVisualDefect[]
+  summary: string
+  reviewLimitations: string[]
+  model?: string
+  routeMode?: string
+  truncated: boolean
+  sampledFrameCount: number
+  sampledTimestamps?: number[]
+}
+
+export interface MotionRunCritiqueResponse {
+  runId: string
+  revisionId: string
+  status: 'succeeded' | 'degraded' | 'failed'
+  critique?: MotionVisualCritiqueReport
+  promoted?: boolean
+  shouldRepair: boolean
+  selectedRevisionId?: string
+  rolledBack?: boolean
+  selectionReason?: string
+  stopReason?: string
+}
+
+export interface MotionRunRepairResponse {
+  runId: string
+  revisionId: string
+  parentRevisionId?: string
+  eligible: boolean
+  shouldRecapture: boolean
+  truncated?: boolean
+  html?: string
+  htmlSha256?: string
+  technicalReport?: MotionTechReport
+  selectedRevisionId?: string
+  rolledBack?: boolean
+  stopReason?: string
+  samplingPlan?: MotionSamplingPlan
+  status: 'succeeded' | 'degraded' | 'failed'
+}
+
+export interface MotionRunFinalizeResponse {
+  runId: string
+  status: 'succeeded' | 'degraded' | 'failed'
+  qualityLoopStatus?: string
+  selectedRevisionId?: string
+  html?: string
+  htmlSha256?: string
+  technicalReport?: MotionTechReport
+  critique?: MotionVisualCritiqueReport
+  rolledBack?: boolean
+  selectionReason?: string
+  stopReason?: string
+}
+
 export interface MotionResult {
+  status?: 'succeeded' | 'degraded' | 'failed'
+  runId?: string
+  revisionId?: string
+  htmlSha256?: string
   html: string
   spec?: MotionSpec | null
   skillRefs?: string[]
@@ -933,6 +1064,8 @@ export interface MotionResult {
   aspectRatio: string
   model?: string
   routeMode?: string
+  samplingPlan?: MotionSamplingPlan
+  qualityLoop?: MotionQualityLoopInfo
 }
 
 export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
@@ -1042,6 +1175,98 @@ export async function critiqueMotionApi(params: {
     method: 'POST',
     body: JSON.stringify(params),
   })
+}
+
+export interface MotionManualAuditCreateResponse {
+  runId: string
+  source: 'manual_audit'
+  revisionId: string
+  htmlSha256: string
+  technicalReport: MotionTechReport
+  samplingPlan: MotionSamplingPlan
+  qualityLoop: MotionQualityLoopInfo
+}
+
+export async function createManualAuditRunApi(
+  params: {
+    currentHtml: string
+    prompt?: string
+    spec?: MotionSpec | null
+    aspectRatio?: string
+    durationSec?: number
+    language?: 'zh' | 'en'
+    mode?: MotionMode
+    routeMode?: RouteMode
+    providerId?: string
+    channelId?: string
+    model?: string
+    visionEnabled?: boolean
+  },
+  signal?: AbortSignal,
+): Promise<MotionManualAuditCreateResponse> {
+  return apiJson<MotionManualAuditCreateResponse>('/api/v1/motion/runs/audit', {
+    method: 'POST',
+    body: JSON.stringify(params),
+    signal,
+  })
+}
+
+export async function critiqueMotionRunApi(
+  runId: string,
+  params: {
+    revisionId: string
+    htmlSha256?: string
+    idempotencyKey?: string
+    capture: MotionRenderCapturePayload
+    critiqueRoute?: {
+      routeMode?: RouteMode
+      providerId?: string
+      channelId?: string
+      model?: string
+      visionEnabled?: boolean
+    }
+  },
+  signal?: AbortSignal,
+): Promise<MotionRunCritiqueResponse> {
+  return apiJson<MotionRunCritiqueResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/critique`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+      signal,
+    },
+  )
+}
+
+export async function repairMotionRunApi(
+  runId: string,
+  params: {
+    parentRevisionId: string
+    idempotencyKey?: string
+  },
+  signal?: AbortSignal,
+): Promise<MotionRunRepairResponse> {
+  return apiJson<MotionRunRepairResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/repair`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+      signal,
+    },
+  )
+}
+
+export async function finalizeMotionRunApi(
+  runId: string,
+  action: 'finalize' | 'accept_draft' | 'cancel' = 'finalize',
+): Promise<MotionRunFinalizeResponse> {
+  return apiJson<MotionRunFinalizeResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/finalize`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    },
+  )
 }
 
 export function previewEndpointUrl(

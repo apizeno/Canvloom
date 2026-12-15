@@ -12,6 +12,8 @@ import {
   Link2,
   Loader2,
   Palette,
+  PanelLeftClose,
+  PanelLeftOpen,
   Ratio,
   RefreshCw,
   RotateCcw,
@@ -23,8 +25,9 @@ import {
   X,
 } from 'lucide-react'
 import {
-  critiqueMotionApi,
+  createManualAuditRunApi,
   fetchProviderModels,
+  finalizeMotionRunApi,
   generateMotionApi,
   importAsset,
   listAssets,
@@ -33,6 +36,7 @@ import {
   type AssetItem,
   type MotionCritiqueResult,
   type MotionMode,
+  type MotionSamplingPlan,
   type MotionSpec,
   type MotionStageTrace,
   type Provider,
@@ -42,11 +46,11 @@ import {
 import { useI18nStore, useT } from '../../i18n'
 import { filterModelsByModality } from '../models/modalityFilter'
 import {
-  captureMotionKeyframes,
   exportMotionVideo,
   type MotionExportOutcome,
   type MotionExportProfile,
 } from './motionExporter'
+import { runMotionQualityLoop } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
 import { loadBundledMotionExample } from './motionExamples'
 import {
@@ -95,6 +99,45 @@ export function MotionStudio({
   const queryClient = useQueryClient()
   const logoInputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLElement>(null)
+  const workspaceRef = useRef<HTMLDivElement>(null)
+  const [workspaceWidth, setWorkspaceWidth] = useState(1440)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
+  const [narrowDrawerOpen, setNarrowDrawerOpen] = useState(false)
+
+  useEffect(() => {
+    const el = workspaceRef.current
+    if (!el) return
+    const update = () => {
+      const w = el.getBoundingClientRect().width
+      if (w > 0) setWorkspaceWidth(Math.round(w))
+    }
+    update()
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(update)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    window.addEventListener('resize', update)
+    return () => window.removeEventListener('resize', update)
+  }, [])
+
+  const workspaceTier: 'wide' | 'medium' | 'narrow' =
+    workspaceWidth >= 1200 ? 'wide' : workspaceWidth >= 900 ? 'medium' : 'narrow'
+
+  useEffect(() => {
+    if (workspaceTier !== 'narrow' && narrowDrawerOpen) {
+      setNarrowDrawerOpen(false)
+    }
+  }, [workspaceTier, narrowDrawerOpen])
+
+  useEffect(() => {
+    if (!narrowDrawerOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNarrowDrawerOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [narrowDrawerOpen])
 
   const assetsQuery = useQuery({
     queryKey: ['assets'],
@@ -116,7 +159,7 @@ export function MotionStudio({
   const [lastAudit, setLastAudit] = useState<MotionCritiqueResult | null>(null)
   const [auditExpanded, setAuditExpanded] = useState(true)
   const [critiqueBanner, setCritiqueBanner] = useState<{
-    status: 'passed' | 'repaired' | 'needs_review'
+    status: 'passed' | 'repaired' | 'needs_review' | 'failed'
     message: string
   } | null>(null)
 
@@ -200,6 +243,21 @@ export function MotionStudio({
   const [refining, setRefining] = useState(false)
   const [refineInput, setRefineInput] = useState('')
   const [motionErr, setMotionErr] = useState<string | null>(null)
+  const qualityLoopAbortRef = useRef<AbortController | null>(null)
+  const qualityRunTokenRef = useRef<number>(0)
+  const qualityStopIntentRef = useRef<'accept_draft' | 'cancel' | null>(null)
+  const activeQualityRunRef = useRef<{
+    runId: string
+    revisionId: string
+    html: string
+    htmlSha256?: string
+    samplingPlan?: MotionSamplingPlan | null
+    maxRepairRounds: number
+    mode: MotionMode
+    durationSec: number
+    aspectRatio: MotionAspectRatio
+    spec?: MotionSpec | null
+  } | null>(null)
 
   // Always-live stage scene — opens directly into a running 60fps workbench
   const [scene, setScene] = useState<{
@@ -416,6 +474,11 @@ export function MotionStudio({
       trimmed ||
       (locale === 'zh' ? activePreset.promptZh : activePreset.promptEn)
     genAbortRef.current?.abort()
+    qualityRunTokenRef.current += 1
+    qualityLoopAbortRef.current?.abort()
+    qualityLoopAbortRef.current = null
+    activeQualityRunRef.current = null
+    setCritiquing(false)
     const controller = new AbortController()
     genAbortRef.current = controller
     setGenerating(true)
@@ -469,8 +532,28 @@ export function MotionStudio({
               ? '生成代码未通过第一层技术门禁（可能输出截断或缺少时间轴），建议点击「VLM 审片」或对话微调修复。'
               : 'Generated HTML failed Layer 1 technical gate (truncated or missing timeline). Run VLM Audit or refine.',
         })
+      } else if (res.runId && res.qualityLoop?.enabled) {
+        const runMeta = {
+          runId: res.runId,
+          revisionId: res.revisionId || 'rev-000',
+          html: res.html,
+          htmlSha256: res.htmlSha256,
+          samplingPlan: res.samplingPlan ?? null,
+          maxRepairRounds: res.qualityLoop.maxRepairRounds,
+          mode: motionMode,
+          durationSec: res.durationSec || scene.durationSec,
+          aspectRatio: (res.aspectRatio as MotionAspectRatio) || scene.aspectRatio,
+          spec: res.spec ?? null,
+        }
+        startUnifiedQualityLoop(runMeta, res.spec ?? null, res.model || null)
       } else {
-        setCritiqueBanner(null)
+        setCritiqueBanner({
+          status: 'needs_review',
+          message:
+            locale === 'zh'
+              ? '初稿已生成（快速模式或已关闭自动审片，尚未完成艺术审片）'
+              : 'Draft ready (fast mode or quality loop disabled; artistic critique not run)',
+        })
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -481,6 +564,219 @@ export function MotionStudio({
         genAbortRef.current = null
       }
       setGenerating(false)
+    }
+  }
+
+  const startUnifiedQualityLoop = (
+    runMeta: {
+      runId: string
+      revisionId: string
+      html: string
+      htmlSha256?: string
+      samplingPlan?: MotionSamplingPlan | null
+      maxRepairRounds: number
+      mode: MotionMode
+      durationSec: number
+      aspectRatio: MotionAspectRatio
+      spec?: MotionSpec | null
+    },
+    specForHistory: MotionSpec | null,
+    modelForHistory: string | null,
+  ) => {
+    const token = ++qualityRunTokenRef.current
+    qualityStopIntentRef.current = 'cancel'
+    qualityLoopAbortRef.current?.abort()
+    qualityStopIntentRef.current = null
+    const qlAbort = new AbortController()
+    qualityLoopAbortRef.current = qlAbort
+    activeQualityRunRef.current = runMeta
+    setCritiquing(true)
+    setCritiqueBanner({
+      status: 'needs_review',
+      message:
+        locale === 'zh'
+          ? '初稿尚未完成艺术审片 · 正在启动 Q2 后端权威视觉审片…'
+          : 'Draft pending artistic critique · Starting authoritative visual audit…',
+    })
+
+    void runMotionQualityLoop({
+      runId: runMeta.runId,
+      initialRevisionId: runMeta.revisionId,
+      initialHtml: runMeta.html,
+      initialHtmlSha256: runMeta.htmlSha256,
+      durationSec: runMeta.durationSec,
+      aspectRatio: runMeta.aspectRatio,
+      spec: runMeta.spec,
+      samplingPlan: runMeta.samplingPlan,
+      mode: runMeta.mode,
+      maxRepairRounds: runMeta.maxRepairRounds,
+      locale,
+      critiqueRoute: {
+        routeMode,
+        providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+        channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+        model: routeMode === 'manual' ? modelId.trim() : undefined,
+      },
+      signal: qlAbort.signal,
+      getStopIntent: () => qualityStopIntentRef.current,
+      onProgress: (p) => {
+        if (qualityRunTokenRef.current !== token) return
+        setCritiqueBanner({ status: 'needs_review', message: p.message })
+      },
+    })
+      .then((finalRes) => {
+        if (qualityRunTokenRef.current !== token || !finalRes) return
+        activeQualityRunRef.current = null
+        if (finalRes.critique) {
+          setLastAudit({
+            status: finalRes.critique.passed ? 'passed' : 'needs_review',
+            passed: finalRes.critique.passed,
+            technicalPass: finalRes.critique.technical?.passed,
+            score: finalRes.critique.artisticScore ?? undefined,
+            summary: finalRes.critique.summary,
+            issues: finalRes.critique.defects.map((d) => d.evidence),
+            reviewLimitations: finalRes.critique.reviewLimitations,
+            model: finalRes.critique.model,
+            routeMode: finalRes.critique.routeMode,
+          })
+        }
+        const scoreText =
+          typeof finalRes.critique?.artisticScore === 'number'
+            ? ` (${finalRes.critique.artisticScore.toFixed(1)})`
+            : ''
+
+        if (finalRes.status === 'failed') {
+          setCritiqueBanner({
+            status: 'failed',
+            message:
+              locale === 'zh'
+                ? `视觉质量闭环失败（无合格可交付候选）：${finalRes.stopReason || '浏览器渲染或技术门禁失败'}`
+                : `Quality loop failed (no eligible deliverable): ${finalRes.stopReason || 'render or technical hard-gate failed'}`,
+          })
+          return
+        }
+
+        if (finalRes.html && finalRes.html !== runMeta.html) {
+          setAiHtml(finalRes.html)
+          setVersionHistory((prev) => {
+            const nextVer = prev.length + 1
+            setAiVersion(nextVer)
+            return [
+              ...prev,
+              {
+                version: nextVer,
+                label: `v${nextVer} · q2-${finalRes.selectedRevisionId || 'repaired'}`,
+                html: finalRes.html!,
+                spec: specForHistory,
+                model: modelForHistory,
+              },
+            ]
+          })
+          setCritiqueBanner({
+            status: finalRes.status === 'succeeded' ? 'repaired' : 'needs_review',
+            message:
+              locale === 'zh'
+                ? `Q2 定向修复完成${scoreText}：${finalRes.critique?.summary || finalRes.selectionReason || ''}`
+                : `Q2 targeted repair completed${scoreText}: ${finalRes.critique?.summary || finalRes.selectionReason || ''}`,
+          })
+        } else if (finalRes.rolledBack) {
+          setCritiqueBanner({
+            status: 'needs_review',
+            message:
+              locale === 'zh'
+                ? `修复候选未优于初稿，已回退保留最佳版本${scoreText}（${finalRes.selectionReason || finalRes.stopReason || ''}）`
+                : `Repair did not improve over draft; rolled back to best revision${scoreText} (${finalRes.selectionReason || finalRes.stopReason || ''})`,
+          })
+        } else if (finalRes.status === 'succeeded' && finalRes.critique?.passed) {
+          setCritiqueBanner({
+            status: 'passed',
+            message: `${finalRes.critique.summary || t('motion.vlmPassed')}${scoreText}`,
+          })
+        } else if (finalRes.critique?.evaluationStatus === 'not_evaluated') {
+          setCritiqueBanner({
+            status: 'needs_review',
+            message:
+              locale === 'zh'
+                ? `艺术质量未评估（not_evaluated · degraded_no_vision）：${finalRes.stopReason || finalRes.critique.summary}`
+                : `Artistic quality not_evaluated (degraded_no_vision): ${finalRes.stopReason || finalRes.critique.summary}`,
+          })
+        } else {
+          setCritiqueBanner({
+            status: 'needs_review',
+            message:
+              locale === 'zh'
+                ? `交付为技术合格草稿（状态：${finalRes.status}）${scoreText}：${finalRes.stopReason || finalRes.critique?.summary || '艺术审片未完全达标'}`
+                : `Delivered technically valid draft (status: ${finalRes.status})${scoreText}: ${finalRes.stopReason || finalRes.critique?.summary || 'artistic target not fully met'}`,
+          })
+        }
+      })
+      .catch((qlErr) => {
+        if (qualityRunTokenRef.current !== token) return
+        activeQualityRunRef.current = null
+        if ((qlErr as Error).name !== 'AbortError') {
+          setCritiqueBanner({
+            status: 'failed',
+            message:
+              locale === 'zh'
+                ? `视觉审片异常中断：${(qlErr as Error).message}`
+                : `Visual critique failed: ${(qlErr as Error).message}`,
+          })
+        }
+      })
+      .finally(() => {
+        if (qualityRunTokenRef.current !== token) return
+        if (qualityLoopAbortRef.current === qlAbort) {
+          qualityLoopAbortRef.current = null
+        }
+        setCritiquing(false)
+      })
+  }
+
+  const handleStopQualityLoop = (action: 'cancel' | 'accept_draft') => {
+    const active = activeQualityRunRef.current
+    const token = ++qualityRunTokenRef.current
+    // Set single authoritative stop intent BEFORE aborting so qualityLoop.ts never fires a competing cancel!
+    qualityStopIntentRef.current = action
+    qualityLoopAbortRef.current?.abort()
+    qualityLoopAbortRef.current = null
+    activeQualityRunRef.current = null
+    setCritiquing(false)
+    if (active) {
+      void finalizeMotionRunApi(active.runId, action)
+        .then((res) => {
+          if (qualityRunTokenRef.current !== token) return
+          if (res.status === 'failed') {
+            setCritiqueBanner({
+              status: 'failed',
+              message:
+                locale === 'zh'
+                  ? `无法交付候选（状态：failed）：${res.stopReason || '无通过技术/安全硬门槛的候选版本'}`
+                  : `Cannot deliver candidate (status: failed): ${res.stopReason || 'no eligible revision exists'}`,
+            })
+            return
+          }
+          if (res.html && res.html !== active.html) {
+            setAiHtml(res.html)
+          }
+          const qlState = res.qualityLoopStatus || res.status
+          setCritiqueBanner({
+            status: res.status === 'succeeded' ? 'passed' : 'needs_review',
+            message:
+              locale === 'zh'
+                ? `后端已确认终态（${qlState} · 选定 ${res.selectedRevisionId || 'rev-000'}）：${res.stopReason || ''}`
+                : `Finalized by backend (${qlState} · selected ${res.selectedRevisionId || 'rev-000'}): ${res.stopReason || ''}`,
+          })
+        })
+        .catch((err) => {
+          if (qualityRunTokenRef.current !== token) return
+          setCritiqueBanner({
+            status: 'failed',
+            message:
+              locale === 'zh'
+                ? `终止审片失败（未交付不合格候选）：${(err as Error).message}`
+                : `Failed to finalize run: ${(err as Error).message}`,
+          })
+        })
     }
   }
 
@@ -552,52 +848,104 @@ export function MotionStudio({
         : 'AUTO'
       : modelId.trim() || t('motion.modelBtn')
 
+  const isNarrowWorkspace = workspaceTier === 'narrow'
+  const showSidebarPanel = isNarrowWorkspace ? narrowDrawerOpen : !sidebarCollapsed
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--cv-bg)] lg:flex-row">
-      {/* Left: Canvloom Motion Director & Inspector Rail */}
+    <div
+      ref={workspaceRef}
+      data-testid="motion-workspace"
+      data-workspace-tier={workspaceTier}
+      className="relative flex min-h-0 min-w-0 flex-1 flex-row overflow-hidden bg-[var(--cv-bg)]"
+    >
+      {/* Backdrop for narrow overlay drawer */}
+      {isNarrowWorkspace && narrowDrawerOpen && (
+        <div
+          data-testid="motion-drawer-backdrop"
+          onClick={() => setNarrowDrawerOpen(false)}
+          className="absolute inset-0 z-20 bg-black/55 backdrop-blur-[1px] transition-opacity"
+        />
+      )}
+
+      {/* Left: Canvloom Motion Director & Inspector Rail (stays mounted so collapse/expand never loses state) */}
       <aside
         ref={railRef}
-        className="flex w-full shrink-0 flex-col border-b border-[var(--cv-border)] bg-[var(--cv-card)] lg:w-[348px] lg:border-b-0 lg:border-r"
+        data-testid="motion-settings-panel"
+        data-panel-open={showSidebarPanel ? 'true' : 'false'}
+        aria-hidden={!showSidebarPanel}
+        className={
+          isNarrowWorkspace
+            ? `absolute inset-y-0 left-0 z-30 flex h-full w-[min(340px,88vw)] flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)] shadow-2xl transition-transform duration-200 ${
+                narrowDrawerOpen
+                  ? 'translate-x-0'
+                  : '-translate-x-full pointer-events-none'
+              }`
+            : showSidebarPanel
+              ? `flex h-full min-h-0 shrink-0 flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)] ${
+                  workspaceTier === 'wide' ? 'w-[348px]' : 'w-[300px]'
+                }`
+              : 'hidden'
+        }
       >
         {/* Rail Brand Header */}
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--cv-border)] px-4">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[var(--cv-accent)]" />
-            <span className="text-xs font-bold tracking-tight text-[var(--cv-text)]">
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] px-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <Sparkles className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
+            <span className="truncate text-xs font-bold tracking-tight text-[var(--cv-text)]">
               Canvloom Motion
             </span>
           </div>
-          {aiVersion > 0 ? (
-            <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {aiVersion > 0 ? (
+              <div className="flex items-center gap-1.5">
+                <span className="whitespace-nowrap rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
+                  {t('motion.aiBadge')} v{aiVersion}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiHtml(null)
+                    setAiSpec(null)
+                    setAiSkillRefs([])
+                    setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
+                    setAiStages([])
+                    setLastAudit(null)
+                    setCritiqueBanner(null)
+                    setVersionHistory([])
+                    setTargetScene(null)
+                    setAiVersion(0)
+                    setAiModelUsed(null)
+                  }}
+                  title={t('motion.resetPreset')}
+                  className="rounded p-0.5 text-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                </button>
+              </div>
+            ) : (
               <span className="rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
-                {t('motion.aiBadge')} v{aiVersion}
+                Beta
               </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setAiHtml(null)
-                  setAiSpec(null)
-                  setAiSkillRefs([])
-                  setAiResources({ knowledgeRefs: [], caseRefs: [], primitiveRefs: [] })
-                  setAiStages([])
-                  setLastAudit(null)
-                  setCritiqueBanner(null)
-                  setVersionHistory([])
-                  setTargetScene(null)
-                  setAiVersion(0)
-                  setAiModelUsed(null)
-                }}
-                title={t('motion.resetPreset')}
-                className="rounded p-0.5 text-[var(--cv-text-muted)] hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
-              >
-                <RotateCcw className="h-3 w-3" />
-              </button>
-            </div>
-          ) : (
-            <span className="rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[10px] font-semibold text-[var(--cv-accent-text)]">
-              Beta
-            </span>
-          )}
+            )}
+            <button
+              type="button"
+              data-testid="motion-settings-collapse-btn"
+              title={t('motion.collapsePanel')}
+              aria-label={t('motion.collapsePanel')}
+              onClick={() =>
+                isNarrowWorkspace
+                  ? setNarrowDrawerOpen(false)
+                  : setSidebarCollapsed(true)
+              }
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-secondary)] transition hover:bg-[var(--cv-hover)] hover:text-[var(--cv-text)]"
+            >
+              {isNarrowWorkspace ? (
+                <X className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <PanelLeftClose className="h-3.5 w-3.5 shrink-0" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Scrollable Inspector Controls */}
@@ -1584,7 +1932,7 @@ export function MotionStudio({
               ))}
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid max-h-[224px] grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
               {visiblePresets.map((preset) => {
                 const selected = selectedPresetId === preset.id
                 return (
@@ -1716,6 +2064,25 @@ export function MotionStudio({
       <MotionPlayer
         html={activeHtml}
         durationSec={scene.durationSec}
+        leadingSlot={
+          !showSidebarPanel ? (
+            <button
+              type="button"
+              data-testid="motion-settings-expand-btn"
+              title={t('motion.expandPanel')}
+              aria-label={t('motion.expandPanel')}
+              onClick={() =>
+                isNarrowWorkspace
+                  ? setNarrowDrawerOpen(true)
+                  : setSidebarCollapsed(false)
+              }
+              className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[11px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-text)]"
+            >
+              <PanelLeftOpen className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+              <span className="hidden sm:inline">{t('motion.settingsPanel')}</span>
+            </button>
+          ) : undefined
+        }
         aspectRatio={scene.aspectRatio}
         title={scene.title}
         sourceKind={aiHtml ? 'ai' : 'preset'}
@@ -1737,6 +2104,8 @@ export function MotionStudio({
         exportError={exportErr}
         critiquing={critiquing}
         critiqueBanner={critiqueBanner}
+        onCancelCritique={() => handleStopQualityLoop('cancel')}
+        onAcceptDraft={() => handleStopQualityLoop('accept_draft')}
         onRunCritique={() => {
           if (critiquing) return
           setExportErr(null)
@@ -1744,130 +2113,49 @@ export function MotionStudio({
           if (!canUseRealAI) {
             setExportErr(
               locale === 'zh'
-                ? '请先配置并选择支持视觉的模型（如 GPT-4o / Claude / Gemini）后再运行 VLM 审片。'
-                : 'Configure and select a vision-capable model (GPT-4o / Claude / Gemini) before running VLM Audit.',
+                ? '请先配置并选择模型后再运行 VLM 审片。'
+                : 'Configure and select a model before running VLM Audit.',
             )
             return
           }
+          const token = ++qualityRunTokenRef.current
           setCritiquing(true)
-          const runBoundedAuditLoop = async () => {
-            const maxRepairs =
-              motionMode === 'pro' ? 2 : motionMode === 'standard' ? 1 : 0
-            let workingHtml = activeHtml
-            let bestHtml = activeHtml
-            let bestScore = -1
-            let bestAudit: MotionCritiqueResult | null = null
-            let appliedRepair = false
-            let rolledBack = false
-
-            for (let round = 0; round <= maxRepairs; round++) {
-              const captured = await captureMotionKeyframes({
-                html: workingHtml,
-                durationSec: scene.durationSec,
-                aspectRatio: scene.aspectRatio,
-                spec: aiSpec,
-              })
-              const res = await critiqueMotionApi({
-                currentHtml: workingHtml,
-                keyframes: captured.map((f) => f.dataUrl),
-                timestamps: captured.map((f) => f.timeSec),
-                prompt: prompt.trim() || undefined,
-                spec: aiSpec,
-                aspectRatio: scene.aspectRatio,
-                durationSec: scene.durationSec,
-                language: locale,
-                routeMode,
-                providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
-                channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
-                model: routeMode === 'manual' ? modelId.trim() : undefined,
-              })
-
-              const curScore = typeof res.score === 'number' ? res.score : res.passed ? 88 : 65
-              const curTechOK = res.technicalPass !== false
-
-              if (round === 0) {
-                bestScore = curScore
-                bestAudit = res
-                bestHtml = workingHtml
-              } else {
-                // Compare against best safe candidate; roll back if quality regressed
-                const improved =
-                  curTechOK && (res.passed || curScore >= bestScore)
-                if (improved) {
-                  bestScore = curScore
-                  bestAudit = res
-                  bestHtml = workingHtml
-                } else {
-                  rolledBack = true
-                  break
-                }
-              }
-
-              if (res.passed) {
-                break
-              }
-              if (round < maxRepairs && res.fixedHtml) {
-                workingHtml = res.fixedHtml
-                appliedRepair = true
-                continue
-              }
-              break
-            }
-
-            if (!bestAudit) return
-            setLastAudit(bestAudit)
-            const scoreBadge =
-              typeof bestAudit.score === 'number'
-                ? ` (${bestAudit.score.toFixed(1)})`
-                : ''
-
-            if (appliedRepair && !rolledBack && bestHtml !== activeHtml) {
-              const nextVer = aiVersion + 1
-              setAiHtml(bestHtml)
-              setAiVersion(nextVer)
-              setAiModelUsed(bestAudit.model || aiModelUsed)
-              setVersionHistory((prev) => [
-                ...prev,
+          void createManualAuditRunApi({
+            currentHtml: activeHtml,
+            prompt: prompt.trim() || undefined,
+            spec: aiSpec,
+            aspectRatio: scene.aspectRatio,
+            durationSec: scene.durationSec,
+            language: locale,
+            mode: motionMode,
+            routeMode,
+            providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+            channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+            model: routeMode === 'manual' ? modelId.trim() : undefined,
+          })
+            .then((auditRun) => {
+              if (qualityRunTokenRef.current !== token) return
+              startUnifiedQualityLoop(
                 {
-                  version: nextVer,
-                  label: `v${nextVer} · audit`,
-                  html: bestHtml,
+                  runId: auditRun.runId,
+                  revisionId: auditRun.revisionId,
+                  html: activeHtml,
+                  htmlSha256: auditRun.htmlSha256,
+                  samplingPlan: auditRun.samplingPlan,
+                  maxRepairRounds: auditRun.qualityLoop.maxRepairRounds,
+                  mode: motionMode,
+                  durationSec: scene.durationSec,
+                  aspectRatio: scene.aspectRatio,
                   spec: aiSpec,
-                  model: bestAudit.model || aiModelUsed,
                 },
-              ])
-              setCritiqueBanner({
-                status: bestAudit.passed ? 'repaired' : 'needs_review',
-                message: `${bestAudit.passed ? t('motion.vlmFixed') : t('motion.vlmNeedsReview')}${scoreBadge}: ${bestAudit.summary}`,
-              })
-            } else if (rolledBack) {
-              setCritiqueBanner({
-                status: 'needs_review',
-                message: `${t('motion.auditRolledBack')}${scoreBadge}`,
-              })
-            } else if (bestAudit.passed) {
-              setCritiqueBanner({
-                status: 'passed',
-                message: `${bestAudit.summary || t('motion.vlmPassed')}${scoreBadge}`,
-              })
-            } else {
-              const detail =
-                bestAudit.issues && bestAudit.issues.length > 0
-                  ? ` (${bestAudit.issues.slice(0, 2).join('; ')})`
-                  : ''
-              setCritiqueBanner({
-                status: 'needs_review',
-                message: `${t('motion.vlmNeedsReview')}${scoreBadge}: ${bestAudit.summary}${detail}`,
-              })
-            }
-          }
-
-          void runBoundedAuditLoop()
-            .catch((err) => {
-              setExportErr((err as Error).message)
+                aiSpec,
+                aiModelUsed,
+              )
             })
-            .finally(() => {
+            .catch((err) => {
+              if (qualityRunTokenRef.current !== token) return
               setCritiquing(false)
+              setExportErr((err as Error).message)
             })
         }}
         onExportMp4={() => {

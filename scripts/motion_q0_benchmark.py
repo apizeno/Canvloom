@@ -403,8 +403,308 @@ def collect_usage(api, route_parameters, prior_ids):
             "source": "existing usage API, one matching new record during serial generation"}
 
 
-def live_sample(context, origin, root, directory, request):
-    api = context.request
+CAPTURE_EVENT_AWARE = """async ({html, durationSec, aspectRatio, spec, samplingPlan, mode}) => {
+    const {captureEventAwareKeyframes} =
+        await import('/src/features/motion/motionExporter.ts');
+    return await captureEventAwareKeyframes({
+        html, durationSec, aspectRatio, spec, samplingPlan, mode
+    });
+}"""
+
+
+def capture_event_aware(context, origin, html, metadata, mode="standard"):
+    page = context.new_page()
+    try:
+        page.goto(origin, wait_until="domcontentloaded", timeout=30_000)
+        return page.evaluate(CAPTURE_EVENT_AWARE, {
+            "html": html,
+            "durationSec": metadata.get("durationSec") or 8,
+            "aspectRatio": metadata.get("aspectRatio") or "16:9",
+            "spec": metadata.get("spec"),
+            "samplingPlan": metadata.get("samplingPlan"),
+            "mode": mode,
+        })
+    except (BrowserError, ValueError) as error:
+        return {
+            "status": "capture_failed",
+            "frames": [],
+            "blankFrames": 0,
+            "durationMs": 0,
+            "failureReason": sanitize_diagnostic_text(str(error))[:240],
+        }
+    finally:
+        page.close()
+
+
+def apply_run_report_usage(generation_rec, run_report, report_complete=True):
+    """Maps cumulative RunReport calls/tokens/cost into generation stats without forging unknowns."""
+    if not isinstance(run_report, dict):
+        return
+    generation_rec["runReport"] = run_report
+    if run_report.get("totalCalls") is not None:
+        generation_rec["totalCalls"] = run_report.get("totalCalls")
+    usage = generation_rec.setdefault("usage", {
+        "inputTokens": None, "outputTokens": None, "totalTokens": None,
+        "reasoningTokens": None, "estimatedCostUsd": None,
+    })
+    for report_key, usage_key in (
+        ("totalInputTokens", "inputTokens"),
+        ("totalOutputTokens", "outputTokens"),
+        ("totalTokens", "totalTokens"),
+        ("totalReasoningTokens", "reasoningTokens"),
+        ("estimatedCostUsd", "estimatedCostUsd"),
+    ):
+        if run_report.get(report_key) is not None:
+            usage[usage_key] = run_report.get(report_key)
+
+    unk_usage = int(run_report.get("unknownUsageCalls") or 0)
+    unk_pricing = int(run_report.get("unknownPricingCalls") or 0)
+    cost_status = run_report.get("costEnforcementStatus") or ""
+    if not report_complete:
+        usage["usageCompleteness"] = "incomplete_missing_final_report"
+        usage["costCompleteness"] = "incomplete_missing_final_report" if usage.get("estimatedCostUsd") is not None else "unknown"
+    else:
+        usage["usageCompleteness"] = "partial_unknown_usage" if unk_usage > 0 else "complete"
+        if usage.get("estimatedCostUsd") is None:
+            usage["costCompleteness"] = "unknown"
+        elif unk_usage > 0:
+            usage["costCompleteness"] = "partial_unknown_usage"
+        elif unk_pricing > 0 or "partial_unknown_pricing" in cost_status:
+            usage["costCompleteness"] = "partial_unknown_pricing"
+        else:
+            usage["costCompleteness"] = "complete"
+    usage["unknownUsageCalls"] = unk_usage
+    usage["unknownPricingCalls"] = unk_pricing
+    usage["source"] = "authoritative_run_report" if report_complete else "latest_known_pre_finalize_run_report"
+
+
+def save_critique_evidence_frames(root, directory, rnd, revision_id, html_sha256, frames):
+    """Writes actual rendered screenshots sent to VisualCritic as standalone evidence files (never Base64 in logs)."""
+    evidence = []
+    if not frames:
+        return evidence
+    out_dir = directory / "critique-frames" / f"round-{rnd:02d}-{revision_id}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for idx, frame in enumerate(frames, start=1):
+        f_idx = int(frame.get("index") or idx)
+        data_url = frame.get("dataUrl") or ""
+        ext = "jpg"
+        raw_bytes = None
+        if isinstance(data_url, str) and ";base64," in data_url:
+            header, b64 = data_url.split(";base64,", 1)
+            if "image/png" in header:
+                ext = "png"
+            elif "image/webp" in header:
+                ext = "webp"
+            try:
+                raw_bytes = base64.b64decode(b64)
+            except Exception:
+                raw_bytes = None
+        rec = {
+            "index": f_idx,
+            "timeSec": frame.get("timeSec"),
+            "sceneId": frame.get("sceneId"),
+            "event": frame.get("event"),
+            "revisionId": revision_id,
+            "htmlSha256": html_sha256,
+            "isBlank": bool(frame.get("isBlank")),
+        }
+        if raw_bytes:
+            path = out_dir / f"frame-{f_idx:02d}.{ext}"
+            path.write_bytes(raw_bytes)
+            rec.update(artifact(root, path))
+        evidence.append(rec)
+    return evidence
+
+
+def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode="standard", api_request=None):
+    """Drives the unified production Q2 QualityLoop APIs with resilient error capture, evidence frames, and cumulative RunReport preservation."""
+    api = api_request if api_request is not None else context.request
+    run_id = metadata.get("runId")
+    ql_meta = metadata.get("qualityLoop") or {}
+    if not run_id or not ql_meta.get("enabled"):
+        return None
+
+    ql_start = time.perf_counter()
+    timings = {
+        "captureMs": 0,
+        "critiqueMs": 0,
+        "repairMs": 0,
+        "reverifyMs": 0,
+        "qualityLoopTotalMs": 0,
+    }
+    current_rev = metadata.get("revisionId") or "rev-000"
+    current_html = metadata.get("html") or ""
+    current_sha = metadata.get("htmlSha256") or hashlib.sha256(current_html.encode("utf-8")).hexdigest()
+    current_plan = metadata.get("samplingPlan")
+    max_rounds = int(ql_meta.get("maxRepairRounds") or 0)
+    round_logs = []
+    loop_error = None
+    latest_run_report = metadata.get("runReport") if isinstance(metadata.get("runReport"), dict) else None
+
+    for rnd in range(max_rounds + 1):
+        cap_t0 = time.perf_counter()
+        cap = capture_event_aware(context, origin, current_html, {
+            **metadata, "samplingPlan": current_plan
+        }, mode=mode)
+        timings["captureMs"] += round((time.perf_counter() - cap_t0) * 1000)
+
+        evidence_frames = save_critique_evidence_frames(
+            root, directory, rnd, current_rev, current_sha, cap.get("frames") or []
+        )
+
+        crit_t0 = time.perf_counter()
+        crit_status = None
+        crit_ok = False
+        crit_body = {}
+        try:
+            crit_resp = api.post(
+                f"/api/v1/motion/runs/{run_id}/critique",
+                data={
+                    "revisionId": current_rev,
+                    "htmlSha256": current_sha,
+                    "idempotencyKey": f"bench-crit-r{rnd}",
+                    "capture": cap,
+                },
+                timeout=600_000,
+                max_redirects=0,
+            )
+            crit_status = crit_resp.status
+            crit_ok = crit_resp.ok
+            try:
+                crit_body = crit_resp.json()
+            except Exception:
+                crit_body = {"status": "failed", "stopReason": f"non-JSON critique response (HTTP {crit_status})"}
+        except (BrowserError, ValueError, OSError) as err:
+            loop_error = sanitize_diagnostic_text(f"critique request failed: {err}")[:240]
+            crit_body = {"status": "failed", "stopReason": loop_error}
+        crit_elapsed = round((time.perf_counter() - crit_t0) * 1000)
+        if rnd == 0:
+            timings["critiqueMs"] += crit_elapsed
+        else:
+            timings["reverifyMs"] += crit_elapsed
+
+        if isinstance(crit_body.get("runReport"), dict):
+            latest_run_report = sanitize_diagnostic_value(crit_body["runReport"])
+
+        crit_obj = crit_body.get("critique") if isinstance(crit_body.get("critique"), dict) else {}
+        defects = sanitize_diagnostic_value(crit_obj.get("defects") or [])
+        round_entry = {
+            "round": rnd,
+            "revisionId": current_rev,
+            "htmlSha256": current_sha,
+            "captureStatus": cap.get("status"),
+            "capturedFrames": len(cap.get("frames") or []),
+            "evidenceFrames": evidence_frames,
+            "sampledTimestamps": [f.get("timeSec") for f in (cap.get("frames") or []) if f.get("timeSec") is not None],
+            "sampledScenes": cap.get("sampledScenes") or [],
+            "uncoveredScenes": cap.get("uncoveredScenes") or [],
+            "blankFrames": cap.get("blankFrames", 0),
+            "critiqueHttpStatus": crit_status,
+            "evaluationStatus": crit_obj.get("evaluationStatus"),
+            "artisticScore": crit_obj.get("artisticScore"),
+            "coverage": crit_obj.get("coverage") or [],
+            "missingDimensions": crit_obj.get("missingDimensions") or [],
+            "defects": defects,
+            "shouldRepair": bool(crit_body.get("shouldRepair")),
+            "promoted": crit_body.get("promoted"),
+            "rolledBack": bool(crit_body.get("rolledBack")),
+            "selectionReason": sanitize_diagnostic_text(crit_body.get("selectionReason") or "") or None,
+            "stopReason": sanitize_diagnostic_text(crit_body.get("stopReason") or "") or None,
+        }
+        round_logs.append(round_entry)
+
+        if not crit_ok or not crit_body.get("shouldRepair") or rnd >= max_rounds:
+            break
+
+        rep_t0 = time.perf_counter()
+        rep_status = None
+        rep_ok = False
+        rep_body = {}
+        try:
+            rep_resp = api.post(
+                f"/api/v1/motion/runs/{run_id}/repair",
+                data={
+                    "parentRevisionId": current_rev,
+                    "idempotencyKey": f"bench-rep-r{rnd + 1}",
+                },
+                timeout=600_000,
+                max_redirects=0,
+            )
+            rep_status = rep_resp.status
+            rep_ok = rep_resp.ok
+            try:
+                rep_body = rep_resp.json()
+            except Exception:
+                rep_body = {"eligible": False, "stopReason": f"non-JSON repair response (HTTP {rep_status})"}
+        except (BrowserError, ValueError, OSError) as err:
+            loop_error = sanitize_diagnostic_text(f"repair request failed: {err}")[:240]
+            rep_body = {"eligible": False, "stopReason": loop_error}
+        timings["repairMs"] += round((time.perf_counter() - rep_t0) * 1000)
+
+        if isinstance(rep_body.get("runReport"), dict):
+            latest_run_report = sanitize_diagnostic_value(rep_body["runReport"])
+
+        round_entry["repairHttpStatus"] = rep_status
+        round_entry["repairRevisionId"] = rep_body.get("revisionId")
+        round_entry["repairEligible"] = bool(rep_body.get("eligible"))
+        round_entry["repairTruncated"] = bool(rep_body.get("truncated"))
+        if rep_body.get("stopReason"):
+            round_entry["repairStopReason"] = sanitize_diagnostic_text(rep_body["stopReason"])
+        if not rep_ok or not rep_body.get("eligible") or not rep_body.get("shouldRecapture") or not rep_body.get("html"):
+            break
+        current_rev = rep_body["revisionId"]
+        current_html = rep_body["html"]
+        current_sha = rep_body.get("htmlSha256") or hashlib.sha256(current_html.encode("utf-8")).hexdigest()
+        if rep_body.get("samplingPlan"):
+            current_plan = rep_body["samplingPlan"]
+
+    fin_status = None
+    fin_ok = False
+    fin_body = {}
+    try:
+        fin_resp = api.post(
+            f"/api/v1/motion/runs/{run_id}/finalize",
+            data={"action": "finalize"},
+            timeout=60_000,
+            max_redirects=0,
+        )
+        fin_status = fin_resp.status
+        fin_ok = fin_resp.ok
+        try:
+            fin_body = fin_resp.json()
+        except Exception:
+            fin_body = {"status": "failed", "stopReason": f"non-JSON finalize response (HTTP {fin_status})"}
+    except (BrowserError, ValueError, OSError) as err:
+        loop_error = sanitize_diagnostic_text(f"finalize request failed: {err}")[:240]
+        fin_body = {"status": "failed", "stopReason": loop_error}
+
+    final_report_complete = bool(fin_ok and isinstance(fin_body.get("runReport"), dict))
+    effective_run_report = sanitize_diagnostic_value(fin_body["runReport"]) if final_report_complete else latest_run_report
+
+    timings["qualityLoopTotalMs"] = round((time.perf_counter() - ql_start) * 1000)
+    ql_summary = {
+        "runId": run_id,
+        "finalizeHttpStatus": fin_status,
+        "status": fin_body.get("status") or "failed",
+        "qualityLoopStatus": fin_body.get("qualityLoopStatus"),
+        "statsCompleteness": "complete" if final_report_complete else "incomplete_finalize_failed",
+        "selectedRevisionId": fin_body.get("selectedRevisionId"),
+        "rolledBack": bool(fin_body.get("rolledBack")),
+        "selectionReason": sanitize_diagnostic_text(fin_body.get("selectionReason") or "") or None,
+        "stopReason": sanitize_diagnostic_text(fin_body.get("stopReason") or loop_error or "") or None,
+        "timingsMs": timings,
+        "rounds": round_logs,
+    }
+    if effective_run_report is not None:
+        ql_summary["runReport"] = effective_run_report
+    write_json(directory / "quality-loop.json", ql_summary)
+    return ql_summary, fin_ok, fin_body, final_report_complete
+
+
+def live_sample(context, origin, root, directory, request, enable_quality_loop=False, api_request=None):
+    sample_start = time.perf_counter()
+    api = api_request if api_request is not None else context.request
     response = api.get("/api/v1/usage")
     prior = {row["id"] for row in response.json().get("records", [])} if response.ok else None
     write_json(directory / "request.json", request)
@@ -424,8 +724,6 @@ def live_sample(context, origin, root, directory, request):
             write_json(directory / "response.json", metadata)
             request_succeeded = True
         else:
-            # Upstream error bodies may contain local/provider details; keep only whitelisted
-            # sanitized structured diagnostic fields, and never persist raw error payloads.
             http_record["failureReason"] = f"generation API returned HTTP {response.status}"
             raw_payload = None
             try:
@@ -437,14 +735,22 @@ def live_sample(context, origin, root, directory, request):
             failure_diag_written = True
             if metadata.get("errorSummary"):
                 print(f"  [diagnostic] HTTP {response.status}: {metadata['errorSummary']}", file=sys.stderr, flush=True)
-    except (BrowserError, ValueError):
+    except (BrowserError, ValueError, OSError):
         http_record["failureReason"] = "generation request or response decoding failed"
         metadata = {"status": "failed"}
-    http_record["latencyMs"] = round((time.perf_counter() - start) * 1000)
+    initial_gen_ms = round((time.perf_counter() - start) * 1000)
+    http_record["latencyMs"] = initial_gen_ms
     write_json(directory / "http.json", http_record)
+    timings = {
+        "initialGenerateMs": initial_gen_ms,
+        "draftExportMs": None,
+        "finalExportMs": None,
+        "sampleTotalMs": None,
+    }
     result = {
         "generation": task_record(metadata),
         "http": {**http_record, "generateRequests": 1},
+        "timingsMs": timings,
         "artifacts": {
             key: artifact(root, directory / name)
             for key, name in (("request", "request.json"), ("http", "http.json"))
@@ -452,38 +758,246 @@ def live_sample(context, origin, root, directory, request):
     }
     if failure_diag_written:
         result["artifacts"]["failureDiagnostics"] = artifact(root, directory / "failure-diagnostics.json")
-    if prior is not None:
+    if isinstance(metadata.get("runReport"), dict):
+        apply_run_report_usage(result["generation"], metadata["runReport"])
+    elif prior is not None:
         usage = collect_usage(api, request, prior)
         if usage:
             existing_reasoning = result["generation"]["usage"].get("reasoningTokens")
             if usage.get("reasoningTokens") is None and existing_reasoning is not None:
                 usage["reasoningTokens"] = existing_reasoning
             result["generation"]["usage"] = usage
+
     if request_succeeded and metadata.get("html") and result["generation"].get("status") != "failed":
-        (directory / "source.html").write_text(metadata["html"], encoding="utf-8")
+        draft_html = metadata["html"]
+        final_html = draft_html
+        if enable_quality_loop and metadata.get("runId") and (metadata.get("qualityLoop") or {}).get("enabled"):
+            # Preserve immutable initial draft for Q2 paired blind review (draft vs final).
+            (directory / "draft.html").write_text(draft_html, encoding="utf-8")
+            result["artifacts"]["draftHtml"] = artifact(root, directory / "draft.html")
+            ql_outcome = run_quality_loop_for_sample(context, origin, root, directory, metadata, mode=request.get("mode", "standard"), api_request=api)
+            if ql_outcome is not None:
+                ql_summary, fin_ok, fin_body, final_report_complete = ql_outcome
+                result["qualityLoop"] = ql_summary
+                result["artifacts"]["qualityLoop"] = artifact(root, directory / "quality-loop.json")
+                timings.update(ql_summary.get("timingsMs") or {})
+                if ql_summary.get("runReport"):
+                    apply_run_report_usage(result["generation"], ql_summary["runReport"], report_complete=final_report_complete)
+                elif not final_report_complete:
+                    result["generation"]["usage"]["usageCompleteness"] = "incomplete_missing_final_report"
+                    result["generation"]["usage"]["costCompleteness"] = "incomplete_missing_final_report"
+                result["generation"]["status"] = ql_summary.get("status") or result["generation"].get("status")
+                if not fin_ok or ql_summary.get("status") == "failed" or not fin_body.get("html"):
+                    result["render"] = {
+                        "status": "not_run",
+                        "failureReason": ql_summary.get("stopReason") or "quality loop finalized with no eligible candidate",
+                    }
+                    timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
+                    return result
+                final_html = fin_body["html"]
+
+            # Render independent real MP4 for draft (zero extra LLM calls) and compare hashes honestly.
+            draft_dir = directory / "draft"
+            draft_dir.mkdir(exist_ok=True)
+            t_draft = time.perf_counter()
+            draft_render = render(context, origin, root, draft_dir, draft_html, metadata)
+            timings["draftExportMs"] = round((time.perf_counter() - t_draft) * 1000)
+            result["draftRender"] = draft_render
+
+            draft_sha = hashlib.sha256(draft_html.encode("utf-8")).hexdigest()
+            final_sha = hashlib.sha256(final_html.encode("utf-8")).hexdigest()
+            identical = (draft_sha == final_sha)
+            result["pairedComparison"] = {
+                "draftHtmlSha256": draft_sha,
+                "finalHtmlSha256": final_sha,
+                "draftAndFinalIdentical": identical,
+            }
+            (directory / "source.html").write_text(final_html, encoding="utf-8")
+            write_json(directory / "motion-spec.json", metadata.get("spec"))
+            result["artifacts"].update({
+                key: artifact(root, directory / name) for key, name in (
+                    ("response", "response.json"), ("html", "source.html"), ("spec", "motion-spec.json"))
+            })
+            if identical:
+                # Explicitly reuse identical artifact without fabricating separate improvement.
+                result["render"] = draft_render
+                timings["finalExportMs"] = 0
+            else:
+                t_final = time.perf_counter()
+                result["render"] = render(context, origin, root, directory, final_html, metadata)
+                timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+            timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
+            return result
+
+        (directory / "source.html").write_text(final_html, encoding="utf-8")
         write_json(directory / "motion-spec.json", metadata.get("spec"))
         result["artifacts"].update({
             key: artifact(root, directory / name) for key, name in (
                 ("response", "response.json"), ("html", "source.html"), ("spec", "motion-spec.json"))
         })
-        result["render"] = render(context, origin, root, directory, metadata["html"], metadata)
+        t_final = time.perf_counter()
+        result["render"] = render(context, origin, root, directory, final_html, metadata)
+        timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
     else:
         result["render"] = {
             "status": "not_run",
             "failureReason": http_record.get("failureReason") or "generation produced no renderable HTML",
         }
+    timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
     return result
+
+
+def check_vite_capture_module(context, render_origin):
+    """Verify the Vite render origin serves /src/features/motion/motionExporter.ts cleanly."""
+    page = context.new_page()
+    try:
+        page.goto(render_origin, wait_until="domcontentloaded", timeout=30_000)
+        ok = page.evaluate("""async () => {
+            const mod = await import('/src/features/motion/motionExporter.ts');
+            return Boolean(mod && typeof mod.planAdaptiveKeyframeTimestamps === 'function');
+        }""")
+        return bool(ok), ""
+    except (BrowserError, ValueError) as exc:
+        return False, sanitize_diagnostic_text(str(exc))[:240]
+    finally:
+        page.close()
+
+
+def run_environment_preflight(context, api_request, render_origin, api_base, root,
+                              draft_html_path=None, repaired_html_path=None, spec_path=None):
+    """Zero-paid-call preflight verifying Vite TS dynamic module loading, Go backend API
+    separation, Chromium capture/MP4 export, and comparable timestamps before any paid run."""
+    checks = {
+        "renderOrigin": render_origin,
+        "apiBase": api_base,
+        "viteCaptureModuleOk": False,
+        "backendApiHealthOk": False,
+        "qualityLoopAuditEndpointOk": False,
+        "paidModelCalls": 0,
+    }
+    mod_ok, mod_err = check_vite_capture_module(context, render_origin)
+    checks["viteCaptureModuleOk"] = mod_ok
+    if not mod_ok:
+        checks["viteCaptureModuleError"] = mod_err or "captureEventAwareFrames not exported by /src/utils/motionCapture.ts"
+        return False, checks
+
+    health_resp = api_request.get("/api/v1/health")
+    checks["backendApiHealthOk"] = bool(health_resp.ok)
+    if not health_resp.ok:
+        checks["backendApiHealthError"] = f"HTTP {health_resp.status}"
+        return False, checks
+
+    # Verify /api/v1/motion/runs/audit -> /finalize round-trip with 0 paid calls.
+    probe_html = "<!doctype html><html><head><title>Preflight</title></head><body><div>OK</div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>"
+    spec_data = None
+    if spec_path and Path(spec_path).exists():
+        spec_data = read_json(Path(spec_path))
+    if draft_html_path and Path(draft_html_path).exists():
+        probe_html = Path(draft_html_path).read_text(encoding="utf-8")
+
+    aud_resp = api_request.post("/api/v1/motion/runs/audit", data={
+        "currentHtml": probe_html,
+        "prompt": "preflight zero-cost check",
+        "spec": spec_data,
+        "aspectRatio": "16:9",
+        "durationSec": 8,
+        "language": "zh",
+        "mode": "standard",
+        "routeMode": "auto",
+        "budget": {"maxCalls": 1, "maxWallTimeSeconds": 60},
+    }, timeout=30_000)
+    try:
+        aud_data = aud_resp.json()
+    except Exception:
+        aud_data = None
+    # Note: if no provider is configured in a clean CI env, audit may return 400 (route resolution);
+    # when a provider IS configured, audit returns 200 with runId & samplingPlan and we finalize immediately (0 LLM calls).
+    sampling_plan = None
+    if aud_resp.ok and isinstance(aud_data, dict) and aud_data.get("runId"):
+        checks["qualityLoopAuditEndpointOk"] = True
+        sampling_plan = aud_data.get("samplingPlan")
+        fin_resp = api_request.post(f"/api/v1/motion/runs/{aud_data['runId']}/finalize",
+                                    data={"action": "finalize"}, timeout=30_000)
+        checks["qualityLoopFinalizeEndpointOk"] = bool(fin_resp.ok)
+    else:
+        checks["qualityLoopAuditEndpointOk"] = False
+        checks["qualityLoopAuditError"] = f"HTTP {aud_resp.status}: {sanitize_diagnostic_text(str((aud_data or {}).get('error', '')))[:160]}"
+        return False, checks
+
+    # Optional full Chromium capture + MP4 export check on paired draft & repaired HTML.
+    if draft_html_path and Path(draft_html_path).exists():
+        meta = {
+            "durationSec": 8,
+            "aspectRatio": "16:9",
+            "spec": spec_data,
+            "samplingPlan": sampling_plan,
+            "technicalReport": {"passed": True, "score": 100},
+        }
+        d_html = Path(draft_html_path).read_text(encoding="utf-8")
+        d_cap = capture_event_aware(context, render_origin, d_html, meta, mode="standard")
+        d_dir = root / "preflight-draft"
+        d_dir.mkdir(parents=True, exist_ok=True)
+        d_ren = render(context, render_origin, root, d_dir, d_html, meta)
+        d_ts = [round(float(f.get("timeSec", 0.0)), 2) for f in d_cap.get("frames", [])]
+        checks["draftCapture"] = {
+            "status": d_cap.get("status"),
+            "frames": len(d_cap.get("frames", [])),
+            "blankFrames": d_cap.get("blankFrames"),
+            "timestamps": d_ts,
+        }
+        checks["draftRenderStatus"] = d_ren.get("status")
+        if d_cap.get("status") not in ("succeeded", "partial") or not d_ts or d_ren.get("status") != "succeeded":
+            return False, checks
+
+        if repaired_html_path and Path(repaired_html_path).exists():
+            r_html = Path(repaired_html_path).read_text(encoding="utf-8")
+            r_cap = capture_event_aware(context, render_origin, r_html, meta, mode="standard")
+            r_dir = root / "preflight-repaired"
+            r_dir.mkdir(parents=True, exist_ok=True)
+            r_ren = render(context, render_origin, root, r_dir, r_html, meta)
+            r_ts = [round(float(f.get("timeSec", 0.0)), 2) for f in r_cap.get("frames", [])]
+            comparable = len(d_ts) == len(r_ts) and all(abs(a - b) <= 0.1 for a, b in zip(d_ts, r_ts))
+            checks["repairedCapture"] = {
+                "status": r_cap.get("status"),
+                "frames": len(r_cap.get("frames", [])),
+                "blankFrames": r_cap.get("blankFrames"),
+                "timestamps": r_ts,
+            }
+            checks["repairedRenderStatus"] = r_ren.get("status")
+            checks["timestampsComparable"] = comparable
+            if r_cap.get("status") not in ("succeeded", "partial") or not comparable or r_ren.get("status") != "succeeded":
+                return False, checks
+
+    return True, checks
 
 
 def run(args, suite, root):
     commit = suite["baselineCommit"]
     report_path = root / "report.json"
+    checkout_sha = command("git", "rev-parse", "HEAD").decode().strip()
+    run_config = {
+        "checkoutCommit": checkout_sha,
+        "model": suite["model"],
+        "mode": suite["mode"],
+        "qualityLoopEnabled": bool(args.quality_loop and not args.disable_quality_loop),
+        "providerId": args.provider,
+        "channelId": args.channel,
+    }
     if args.resume and report_path.exists():
         report = read_json(report_path)
+        prev_cfg = report.get("runConfig")
+        if args.track == "live" and isinstance(prev_cfg, dict):
+            mismatches = [
+                f"{k}: {prev_cfg.get(k)!r} -> {v!r}"
+                for k, v in run_config.items()
+                if prev_cfg.get(k) != v
+            ]
+            if mismatches:
+                raise ValueError("resume configuration drift detected: " + "; ".join(mismatches))
         report["resumedAtUtc"] = datetime.now(timezone.utc).isoformat()
     else:
         report = {"schemaVersion": "1.0", "commit": commit, "track": args.track,
-                  "checkoutCommit": command("git", "rev-parse", "HEAD").decode().strip(),
+                  "checkoutCommit": checkout_sha, "runConfig": run_config,
                   "startedAtUtc": datetime.now(timezone.utc).isoformat(), "samples": [],
                   "renderInput": "archived_inline_runtime" if args.archive_screenshot else "original_html",
                   "frameCapture": "chromium_screenshot" if args.archive_screenshot else "motion_exporter"}
@@ -491,12 +1005,14 @@ def run(args, suite, root):
         manifest, report["sourceArchive"] = archive(commit, root)
     write_json(report_path, report)
 
+    api_base = getattr(args, "api_base", None) or args.origin
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
         context = browser.new_context(base_url=args.origin, service_workers="block",
                                       viewport={"width": 960, "height": 540})
+        api_ctx = playwright.request.new_context(base_url=api_base) if api_base != args.origin else None
         with context:
-            api = context.request
+            api = api_ctx if api_ctx is not None else context.request
             capabilities = api.get("/api/v1/motion/capabilities")
             if not capabilities.ok or not capabilities.json().get("ffmpegAvailable"):
                 raise ValueError("Canvloom MP4 export unavailable")
@@ -506,10 +1022,12 @@ def run(args, suite, root):
                 "ffmpeg": command("ffmpeg", "-version").decode().splitlines()[0],
                 "profile": "540p24", "capabilities": capabilities.json(),
                 "canvloomVersion": api.get("/api/v1/health").json()["version"],
+                "renderOrigin": args.origin,
+                "apiBase": api_base,
             }
             runtime_matches = {}
             for name in RUNTIME_FILES:
-                response = api.get("/motion/" + name)
+                response = context.request.get("/motion/" + name)
                 matches = response.ok and response.body().replace(b"\r\n", b"\n") == git_blob(
                     commit, PUBLIC + name
                 )
@@ -518,6 +1036,21 @@ def run(args, suite, root):
                     raise ValueError(f"served runtime differs from baseline: {name}")
             report["environment"] = {**report.get("environment", {}),
                                      "baselineRuntimeMatch": runtime_matches}
+            if args.track == "preflight":
+                ok, pf = run_environment_preflight(
+                    context, api, args.origin, api_base, root,
+                    draft_html_path=getattr(args, "draft_html", None),
+                    repaired_html_path=getattr(args, "repaired_html", None),
+                    spec_path=getattr(args, "spec_json", None),
+                )
+                report["preflight"] = pf
+                report["summary"] = {"preflightPassed": ok, "paidModelCalls": 0}
+                write_json(report_path, report)
+                if api_ctx is not None:
+                    api_ctx.dispose()
+                browser.close()
+                print(report_path)
+                return 0 if ok else 1
             if args.track == "archive":
                 tasks = {item.get("exampleId"): item for item in suite["tasks"]}
                 for example in manifest["examples"]:
@@ -543,6 +1076,12 @@ def run(args, suite, root):
                     report["samples"].append(result)
                     write_json(report_path, report)
             else:
+                if args.quality_loop and not args.disable_quality_loop:
+                    pf_ok, pf_checks = run_environment_preflight(context, api, args.origin, api_base, root)
+                    report["preflight"] = pf_checks
+                    if not pf_ok:
+                        write_json(report_path, report)
+                        raise ValueError(f"QualityLoop environment preflight failed before any paid call: {pf_checks}")
                 report["authorizedCostCeilingUsd"] = args.approved_budget_usd
                 providers = api.get("/api/v1/providers").json()["providers"]
                 if not any(p["id"] == args.provider and p["enabled"] and any(
@@ -551,33 +1090,82 @@ def run(args, suite, root):
                     ) for ch in p["channels"]) for p in providers):
                     raise ValueError("specified enabled text provider and channel were not found")
                 done_ids = {s["id"] for s in report.get("samples", [])}
+                target_ids = None
+                if args.sample_ids:
+                    target_ids = {s.strip() for s in args.sample_ids.split(",") if s.strip()}
                 executed = 0
                 for task in suite["tasks"]:
                     for attempt in range(1, task["initialSamples"] + 1):
                         sample_id = f"{task['id']}-{attempt:02d}"
                         if sample_id in done_ids:
                             continue
+                        if target_ids is not None and sample_id not in target_ids:
+                            continue
                         if args.max_samples is not None and executed >= args.max_samples:
                             break
                         directory = root / sample_id
-                        directory.mkdir()
+                        directory.mkdir(exist_ok=True)
                         print(f"Generating {sample_id}", flush=True)
                         request = {"prompt": task["prompt"], "durationSec": task["durationSec"],
                                    "aspectRatio": suite["aspectRatio"], "language": suite["language"],
                                    "mode": suite["mode"], "stylePreset": task["stylePreset"],
                                    "routeMode": "manual", "providerId": args.provider,
-                                   "channelId": args.channel, "model": suite["model"]}
-                        sample = live_sample(context, args.origin, root, directory, request)
+                                   "channelId": args.channel, "model": suite["model"],
+                                   "disableQualityLoop": bool(args.disable_quality_loop)}
+                        try:
+                            sample = live_sample(context, args.origin, root, directory, request,
+                                                 enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
+                                                 api_request=api)
+                        except Exception as sample_err:
+                            # Isolate per-sample failures while preserving any already-persisted usage/diagnostics on disk.
+                            recovered_gen = task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]})
+                            ql_path = directory / "quality-loop.json"
+                            resp_path = directory / "response.json"
+                            if ql_path.exists():
+                                ql_disk = read_json(ql_path)
+                                if isinstance(ql_disk.get("runReport"), dict):
+                                    apply_run_report_usage(recovered_gen, ql_disk["runReport"], report_complete=False)
+                            elif resp_path.exists():
+                                resp_disk = read_json(resp_path)
+                                if isinstance(resp_disk.get("runReport"), dict):
+                                    apply_run_report_usage(recovered_gen, resp_disk["runReport"], report_complete=False)
+                            sample = {
+                                "generation": recovered_gen,
+                                "http": {"generateRequests": 1, "failureReason": sanitize_diagnostic_text(str(sample_err))[:240]},
+                                "render": {"status": "not_run", "failureReason": "sample execution raised exception"},
+                            }
                         report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
                         executed += 1
                         write_json(report_path, report)
                     if args.max_samples is not None and executed >= args.max_samples:
                         break
+            known_costs = [
+                s["generation"]["usage"]["estimatedCostUsd"]
+                for s in report["samples"]
+                if isinstance((s.get("generation") or {}).get("usage"), dict)
+                and s["generation"]["usage"].get("estimatedCostUsd") is not None
+            ]
+            has_unknown_cost = any(
+                (s.get("generation") or {}).get("usage", {}).get("costCompleteness") in (None, "unknown", "partial_unknown_usage", "partial_unknown_pricing")
+                for s in report["samples"]
+            )
             report["summary"] = {
                 "attempts": len(report["samples"]),
                 "movies": sum(s["render"]["status"] == "succeeded" for s in report["samples"]),
+                "succeeded": sum((s.get("generation") or {}).get("status") == "succeeded" for s in report["samples"]),
+                "degraded": sum((s.get("generation") or {}).get("status") == "degraded" for s in report["samples"]),
+                "failed": sum((s.get("generation") or {}).get("status") == "failed" for s in report["samples"]),
             }
+            if args.track == "live":
+                report["budgetSummary"] = {
+                    "authorizedProviderCeilingUsd": args.approved_budget_usd,
+                    "knownCumulativeCostUsd": round(sum(known_costs), 6) if known_costs else None,
+                    "hasUnknownCostSamples": has_unknown_cost,
+                    "localStopRules": "per-run BudgetTracker (MaxCalls/MaxWallTimeSeconds/post-call MaxCostUSD) + provider-side account ceiling",
+                }
             write_json(report_path, report)
+        if api_ctx is not None:
+            api_ctx.dispose()
         browser.close()
     print(report_path)
     return 0 if all(s["render"]["status"] == "succeeded" for s in report["samples"]) else 1
@@ -585,9 +1173,15 @@ def run(args, suite, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("track", choices=["archive", "live"])
+    parser.add_argument("track", choices=["archive", "live", "preflight"])
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--origin", default="http://127.0.0.1:5173")
+    parser.add_argument("--origin", default="http://127.0.0.1:5173",
+                        help="Vite frontend render origin serving /src/utils/motionCapture.ts")
+    parser.add_argument("--api-base", default=None,
+                        help="Optional Go backend API base URL (defaults to --origin via Vite proxy)")
+    parser.add_argument("--draft-html", type=Path, help="Preflight draft HTML path")
+    parser.add_argument("--repaired-html", type=Path, help="Preflight repaired HTML path")
+    parser.add_argument("--spec-json", type=Path, help="Preflight MotionSpec JSON path")
     parser.add_argument("--task", help="render one bundled task during diagnostics")
     parser.add_argument("--archive-screenshot", action="store_true",
                         help="capture bundled examples with the pinned runtime using Chromium screenshots")
@@ -599,14 +1193,26 @@ def main():
                         help="authorized cap enforced on the provider account")
     parser.add_argument("--max-samples", type=int,
                         help="optional cap on new live samples to execute in this invocation")
+    parser.add_argument("--sample-ids",
+                        help="comma-separated sample IDs to run in this batch (e.g. B01-01,B02-01,B03-01)")
     parser.add_argument("--resume", action="store_true",
                         help="resume an existing live output directory, skipping already recorded samples")
+    parser.add_argument("--quality-loop", action="store_true",
+                        help="enable Q2 QualityLoop (capture -> critique -> repair -> re-verify -> finalize)")
+    parser.add_argument("--disable-quality-loop", action="store_true",
+                        help="explicitly disable Q2 QualityLoop for ablation comparisons")
     args = parser.parse_args()
     origin = urlsplit(args.origin)
     if origin.hostname not in ("127.0.0.1", "localhost", "::1") or origin.scheme != "http" or (
         origin.path or origin.query or origin.fragment or origin.username
     ):
         parser.error("--origin must be a loopback Vite origin")
+    if args.api_base:
+        ab = urlsplit(args.api_base)
+        if ab.hostname not in ("127.0.0.1", "localhost", "::1") or ab.scheme != "http" or (
+            ab.path or ab.query or ab.fragment or ab.username
+        ):
+            parser.error("--api-base must be a loopback http URL")
     if args.track == "live" and not (args.provider and args.channel and
                                     0 < (args.approved_budget_usd or 0) < float("inf")):
         parser.error("live requires --provider, --channel and a positive provider-side budget cap")

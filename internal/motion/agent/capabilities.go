@@ -14,6 +14,7 @@ type ModelCapabilities struct {
 	SupportsTools            bool   `json:"supportsTools"`
 	SupportsStreaming        bool   `json:"supportsStreaming"`
 	SupportsVision           bool   `json:"supportsVision"`
+	VisionEnabled            *bool  `json:"visionEnabled,omitempty"` // explicit true/false override (allows disabling vision on inferred VLM)
 	SupportsVideoInput       bool   `json:"supportsVideoInput"`
 	SupportsImageGen         bool   `json:"supportsImageGen"`
 	SupportsAudioGen         bool   `json:"supportsAudioGen"`
@@ -107,7 +108,11 @@ func ResolveModelCapabilities(modelID, protocolType string, override *ModelCapab
 		}
 		caps.SupportsStructuredOutput = override.SupportsStructuredOutput || caps.SupportsStructuredOutput
 		caps.SupportsTools = override.SupportsTools || caps.SupportsTools
-		caps.SupportsVision = override.SupportsVision || caps.SupportsVision
+		if override.VisionEnabled != nil {
+			caps.SupportsVision = *override.VisionEnabled
+		} else if override.SupportsVision {
+			caps.SupportsVision = true
+		}
 		caps.SupportsVideoInput = override.SupportsVideoInput || caps.SupportsVideoInput
 		caps.SupportsReasoning = override.SupportsReasoning || caps.SupportsReasoning
 		caps.BillingObservable = override.BillingObservable || caps.BillingObservable

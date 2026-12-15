@@ -33,6 +33,10 @@ type openAIResponsesInputItem struct {
 	Content any    `json:"content"`
 }
 
+type openAIResponsesTextConfig struct {
+	Format map[string]any `json:"format,omitempty"`
+}
+
 type openAIResponsesRequest struct {
 	Model           string                     `json:"model"`
 	Instructions    string                     `json:"instructions,omitempty"`
@@ -40,6 +44,7 @@ type openAIResponsesRequest struct {
 	Stream          bool                       `json:"stream"`
 	Temperature     *float64                   `json:"temperature,omitempty"`
 	MaxOutputTokens *int                       `json:"max_output_tokens,omitempty"`
+	Text            *openAIResponsesTextConfig `json:"text,omitempty"`
 }
 
 // StreamChat invokes OpenAI /v1/responses in streaming mode and forwards text deltas.
@@ -101,6 +106,31 @@ func (a *ResponsesAdapter) StreamChat(
 		Temperature:     req.Temperature,
 		MaxOutputTokens: req.MaxTokens,
 	}
+	if req.ResponseFormat != nil {
+		switch strings.ToLower(strings.TrimSpace(req.ResponseFormat.Type)) {
+		case "json_schema":
+			if len(req.ResponseFormat.Schema) > 0 {
+				name := strings.TrimSpace(req.ResponseFormat.Name)
+				if name == "" {
+					name = "structured_response"
+				}
+				payload.Text = &openAIResponsesTextConfig{
+					Format: map[string]any{
+						"type":   "json_schema",
+						"name":   name,
+						"schema": req.ResponseFormat.Schema,
+						"strict": req.ResponseFormat.Strict,
+					},
+				}
+			}
+		case "json_object":
+			payload.Text = &openAIResponsesTextConfig{
+				Format: map[string]any{
+					"type": "json_object",
+				},
+			}
+		}
+	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("marshal responses request: %w", err)
@@ -140,7 +170,16 @@ func (a *ResponsesAdapter) StreamChat(
 	}
 
 	var fullText strings.Builder
+	var fullRefusal strings.Builder
 	result := &protocol.ChatResult{Model: req.Model}
+	seenTypes := map[string]bool{}
+	recordType := func(t string) {
+		t = strings.TrimSpace(t)
+		if t != "" && !seenTypes[t] {
+			seenTypes[t] = true
+			result.ContentTypes = append(result.ContentTypes, t)
+		}
+	}
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -158,12 +197,21 @@ func (a *ResponsesAdapter) StreamChat(
 		var ev struct {
 			Type     string `json:"type"`
 			Delta    string `json:"delta"`
+			Refusal  string `json:"refusal"`
 			Response *struct {
 				Model             string `json:"model"`
 				Status            string `json:"status"`
 				IncompleteDetails *struct {
 					Reason string `json:"reason"`
 				} `json:"incomplete_details"`
+				Output []struct {
+					Type    string `json:"type"`
+					Content []struct {
+						Type    string `json:"type"`
+						Text    string `json:"text"`
+						Refusal string `json:"refusal"`
+					} `json:"content"`
+				} `json:"output"`
 				Usage *struct {
 					InputTokens         int `json:"input_tokens"`
 					OutputTokens        int `json:"output_tokens"`
@@ -189,6 +237,7 @@ func (a *ResponsesAdapter) StreamChat(
 		switch ev.Type {
 		case "response.output_text.delta":
 			if ev.Delta != "" {
+				recordType("output_text")
 				fullText.WriteString(ev.Delta)
 				if onDelta != nil {
 					if err := onDelta(ev.Delta); err != nil {
@@ -196,10 +245,38 @@ func (a *ResponsesAdapter) StreamChat(
 					}
 				}
 			}
+		case "response.refusal.delta":
+			if ev.Delta != "" {
+				recordType("refusal")
+				fullRefusal.WriteString(ev.Delta)
+			}
+		case "response.refusal.done":
+			if ev.Refusal != "" && fullRefusal.Len() == 0 {
+				recordType("refusal")
+				fullRefusal.WriteString(ev.Refusal)
+			}
+		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+			recordType("reasoning")
 		case "response.completed", "response.incomplete":
 			if ev.Response != nil {
 				if ev.Response.Model != "" {
 					result.Model = ev.Response.Model
+				}
+				for _, item := range ev.Response.Output {
+					if item.Type == "reasoning" {
+						recordType("reasoning")
+					}
+					for _, part := range item.Content {
+						if part.Type != "" {
+							recordType(part.Type)
+						}
+						if part.Type == "output_text" && part.Text != "" && fullText.Len() == 0 {
+							fullText.WriteString(part.Text)
+						}
+						if part.Type == "refusal" && part.Refusal != "" && fullRefusal.Len() == 0 {
+							fullRefusal.WriteString(part.Refusal)
+						}
+					}
 				}
 				if ev.Type == "response.incomplete" || strings.EqualFold(ev.Response.Status, "incomplete") {
 					if ev.Response.IncompleteDetails != nil && strings.TrimSpace(ev.Response.IncompleteDetails.Reason) != "" {
@@ -254,5 +331,6 @@ func (a *ResponsesAdapter) StreamChat(
 	}
 
 	result.Text = fullText.String()
+	result.Refusal = fullRefusal.String()
 	return result, nil
 }
