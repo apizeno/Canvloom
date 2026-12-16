@@ -1,0 +1,125 @@
+{
+  "schemaVersion": "q5-round2-ablation-index/v1",
+  "createdAt": "2026-12-16T08:47:44Z",
+  "evalBinaryCommit": "909457c866e04b41b3edf5ae36fb84ddcbdcaa79",
+  "repoHeadAtStart": "b1760a30b4ea4ccac35893bc327a0467ae18e5f0",
+  "frozenG0ReferenceIndex": "docs/motion-quality/Q5-round1-model-eval-index.json",
+  "servedRuntimeSha256": {
+    "gsap.min.js": "3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a0a190c1b",
+    "canvloom-runtime.js": "f52e1c2caaf59d2434f43601a63f81a205c2d8a9ee74fb25d928aecc440cb05f",
+    "canvloom-primitives.js": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022"
+  },
+  "unifiedLedger": {
+    "path": "data/motion-quality/q5-round2-ablation-ledger.json",
+    "sha256": "c9884ecbd1bac04c8d8d0f7d0ee83351a66ca75df9cb5d465e8876113535e17f"
+  },
+  "honestDisclosures": {
+    "g1VisualReferenceAttached": false,
+    "g1FallbackMode": "no_admitted_reference_fallback",
+    "g1RootCause": "CANVLOOM_STATIC_DIR pointed to stale frontend/dist built prior to 6dc59514 (stale manifest contentSha256 34d25967cf04 vs LF-normalized 7715b7e67df4); 6-gate admission guard rejected stale manifest and fell back honestly",
+    "g2PrimitivesContractInjected": [
+      "pathFlow",
+      "calloutLeader",
+      "safeTypeReveal",
+      "cameraFocus"
+    ],
+    "g2Q5PrimitivesCalledInRuntime": [],
+    "g2BasePrimitivesEffectivelyAnimated": [
+      "drawSvgPath",
+      "maskReveal",
+      "splitTextReveal",
+      "wipeTransition",
+      "staggerCards"
+    ],
+    "g2QualityLoopOutcome": "rolledBack=true (repair failed Layer-1 technical hard-gate score=10; retained rev-000)"
+  },
+  "groups": [
+    {
+      "group": "G1",
+      "caseId": "B02-01",
+      "dir": "data/motion-quality/q5-round2-b02-g1-visual-ref",
+      "artifacts": {
+        "report.json": {
+          "bytes": 93761,
+          "sha256": "79707751cc44d0e06e278fc8dadaa40e83505a54ce5baa92cfaafba0759746cb"
+        },
+        "B02-01/motion-spec.json": {
+          "bytes": 5243,
+          "sha256": "5fed64b9491ebca4ad2d87d5122eadb8791240d84caca0d246eaf2fef8e1fec6"
+        },
+        "B02-01/draft.html": {
+          "bytes": 42747,
+          "sha256": "9a5de32f7386ee4012507e901ce365bc871c05f61d06a931954dc05151fe9143"
+        },
+        "B02-01/source.html": {
+          "bytes": 42747,
+          "sha256": "9a5de32f7386ee4012507e901ce365bc871c05f61d06a931954dc05151fe9143"
+        },
+        "B02-01/draft/video.mp4": {
+          "bytes": 395568,
+          "sha256": "dfdd51447712531b02f511dd1e60475fea3922575f5cb100848854ee8e865814"
+        },
+        "B02-01/quality-loop.json": {
+          "bytes": 28360,
+          "sha256": "1ae90c0b61f6d0a59925a2191d75864912c0aa68a6d4b29fd923e40d11c3035d"
+        }
+      }
+    },
+    {
+      "group": "G2",
+      "caseId": "B02-01",
+      "dir": "data/motion-quality/q5-round2-b02-g2-primitives",
+      "artifacts": {
+        "report.json": {
+          "bytes": 107618,
+          "sha256": "a901e52e18043be10d822545e274ac7bb0d3d72e34c887bf48765ee52e337865"
+        },
+        "B02-01/motion-spec.json": {
+          "bytes": 5803,
+          "sha256": "07992cacaec75401f1159aa21b2c89aa8a6e5669fc3c4c172961d0680edc122b"
+        },
+        "B02-01/draft.html": {
+          "bytes": 36345,
+          "sha256": "11d9b31e4f12b107f970c77691e6e53d1293d891ed46fc044e167cfe1b1dae38"
+        },
+        "B02-01/source.html": {
+          "bytes": 36345,
+          "sha256": "11d9b31e4f12b107f970c77691e6e53d1293d891ed46fc044e167cfe1b1dae38"
+        },
+        "B02-01/draft/video.mp4": {
+          "bytes": 280183,
+          "sha256": "c80a29e56f59bbceeb797466d846a8f3c7c7e856ed41e24b649830fd2cc9c724"
+        },
+        "B02-01/quality-loop.json": {
+          "bytes": 36218,
+          "sha256": "1a5b65614a0f29a6e453d26bb6d6d508f0b81288c9aaf873fb76628e7678e326"
+        }
+      }
+    }
+  ],
+  "blindPack": {
+    "root": "data/motion-quality/q5-round2-ablation-blind-pack",
+    "artifacts": {
+      "unblind-key-DO-NOT-OPEN-BEFORE-SCORING.json": {
+        "bytes": 2457,
+        "sha256": "9d54362d0389b6bb85c5bf7168d64bfbd78b12f4bfca5a25ff5b18517fa1addf"
+      },
+      "media/R2-A-Option-1.mp4": {
+        "bytes": 280183,
+        "sha256": "c80a29e56f59bbceeb797466d846a8f3c7c7e856ed41e24b649830fd2cc9c724"
+      },
+      "media/R2-A-Option-2.mp4": {
+        "bytes": 280099,
+        "sha256": "a8ca64a2cecea855d1b265a52f45db10b9824d1913e8699aeea5ad5e154dcc2e"
+      },
+      "media/R2-A-Option-3.mp4": {
+        "bytes": 395568,
+        "sha256": "dfdd51447712531b02f511dd1e60475fea3922575f5cb100848854ee8e865814"
+      },
+      "media/R2-B-Clip-1.mp4": {
+        "bytes": 278268,
+        "sha256": "02b06f2134a04e9f8321a380fad0bc64ca20b1f0916a805710f1e460763929a2"
+      }
+    }
+  }
+}

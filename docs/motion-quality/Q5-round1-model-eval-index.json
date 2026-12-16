@@ -1,0 +1,171 @@
+{
+  "schemaVersion": "q5-round1-model-eval-index/v1",
+  "createdAt": "2026-12-16T08:25:15Z",
+  "evalHeadCommit": "909457c866e04b41b3edf5ae36fb84ddcbdcaa79",
+  "archiveHeadCommit": "b1760a30b4ea4ccac35893bc327a0467ae18e5f0",
+  "protectedBaselineTag": "motion-m8-quality-baseline",
+  "protectedBaselineCommit": "95592a3403943779755f6af807ec2935e3f146df",
+  "servedRuntimeSha256": {
+    "gsap.min.js": "ca7d6163d088cba657d68151e2140a3408263ae1d9ded6d3e39da7ec4c7f99da",
+    "canvloom-runtime.js": "7218e41ed97c89afd7d795249dacf6ab1d8b234ee93253d392c319d06c6c0a05",
+    "canvloom-primitives.js": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022"
+  },
+  "m8ApprovedKnowledgeCount": 0,
+  "billing": {
+    "provider": "api-zeno",
+    "localPriceConfigured": false,
+    "actualBilledUsd": "unknown",
+    "notes": "Pending maintainer confirmation from api-zeno billing console"
+  },
+  "unifiedLedger": {
+    "path": "data/motion-quality/q5-model-eval-batch-ledger.json",
+    "sha256": "aded6ef6109f8d7d213c72609fc4fefd191176e324ef1bad7b241527e964912b"
+  },
+  "humanBlindScores": {
+    "path": "docs/motion-quality/Q5-model-eval-blind-scores.json",
+    "sha256": "5833c42a0bcd160659d947b2f76dafa818185af9f0c6ecba4a9db9ec325159a2"
+  },
+  "blindPackAndSupplementaryRenders": {
+    "root": "data/motion-quality/q5-model-eval-blind-pack",
+    "artifacts": {
+      "unblind-key-DO-NOT-OPEN-BEFORE-SCORING.json": {
+        "bytes": 2691,
+        "sha256": "e04383ebda4b4e8388a5ba160ea49c2c617524d778a1a61dbc4e2d9a2b6ced1d"
+      },
+      "media/A-B02-Option-1.mp4": {
+        "bytes": 88435,
+        "sha256": "11a21d45efed4aa08f4066caf4f528c83b53d979fef72ef973a9563731fd8f04"
+      },
+      "media/A-B02-Option-2.mp4": {
+        "bytes": 280099,
+        "sha256": "a8ca64a2cecea855d1b265a52f45db10b9824d1913e8699aeea5ad5e154dcc2e"
+      },
+      "media/B-B01-Clip-1.mp4": {
+        "bytes": 619825,
+        "sha256": "8aa1001c316cafb1c7058c33097b35ea2febc749cb5a71236ad7dd1ab126bada"
+      },
+      "media/B-B02-Clip-1.mp4": {
+        "bytes": 278268,
+        "sha256": "02b06f2134a04e9f8321a380fad0bc64ca20b1f0916a805710f1e460763929a2"
+      }
+    }
+  },
+  "samples": [
+    {
+      "sampleId": "01-b01-gpt",
+      "caseId": "B01-01",
+      "dir": "data/motion-quality/q5-model-eval-01-b01-gpt",
+      "artifacts": {
+        "report.json": {
+          "bytes": 21562,
+          "sha256": "a40b7f690b080556492ea7c9fbf2b39c4449dca4cd62ed1bac74912acc555af9"
+        },
+        "B01-01/failure-diagnostics.json": {
+          "bytes": 12541,
+          "sha256": "39fb65b27a636d27830e9d15e9e5bb10a17fb0dd997762e1d55e1d037f6dc1dd"
+        }
+      }
+    },
+    {
+      "sampleId": "02-b01-gemini",
+      "caseId": "B01-01",
+      "dir": "data/motion-quality/q5-model-eval-02-b01-gemini",
+      "artifacts": {
+        "report.json": {
+          "bytes": 118020,
+          "sha256": "af493222ff73dc8817c38f8b45b76a81e70b12a023de25dce9932e59171cb2bb"
+        },
+        "B01-01/motion-spec.json": {
+          "bytes": 5792,
+          "sha256": "acb594da8a73345ccd77d47e4148ce2450dbbf22b57fcb8a220f1a3e334c2efb"
+        },
+        "B01-01/draft.html": {
+          "bytes": 56797,
+          "sha256": "6cc4845ff3350f06daa92cfe79674207f7b25d34574ac6cb5fa25979f49dba1e"
+        },
+        "B01-01/source.html": {
+          "bytes": 56902,
+          "sha256": "84095549b8315790a01d191659c6163a7933c7031b3052fc57113633a18370c9"
+        },
+        "B01-01/revisions/rev-001/source.html": {
+          "bytes": 56902,
+          "sha256": "84095549b8315790a01d191659c6163a7933c7031b3052fc57113633a18370c9"
+        },
+        "B01-01/video.mp4": {
+          "bytes": 619825,
+          "sha256": "8aa1001c316cafb1c7058c33097b35ea2febc749cb5a71236ad7dd1ab126bada"
+        },
+        "B01-01/quality-loop.json": {
+          "bytes": 45441,
+          "sha256": "bd2f9b85cc9dc6eed7e2bd7bb0f81105c9a14acd16c128afb99d3bbf09dca719"
+        }
+      }
+    },
+    {
+      "sampleId": "03-b02-gemini",
+      "caseId": "B02-01",
+      "dir": "data/motion-quality/q5-model-eval-03-b02-gemini",
+      "artifacts": {
+        "report.json": {
+          "bytes": 114119,
+          "sha256": "8ade0b658b0aec1b2549489589b943056b19d8c500d1dd5198bf659521cf3b01"
+        },
+        "B02-01/motion-spec.json": {
+          "bytes": 5474,
+          "sha256": "d15ebbf542d2527327aef618f19fabffc6f0a65b1621de90fcffbe73aae3d9f1"
+        },
+        "B02-01/draft.html": {
+          "bytes": 38249,
+          "sha256": "297c4ef8039ffa8f6eb425985bb75b2586db489e0a604088817c4e5913fb6223"
+        },
+        "B02-01/source.html": {
+          "bytes": 38540,
+          "sha256": "a9ef7f61d732e9d1cbe79d10318def7c358bae2c605ed05b5a4d0d7a27109dd1"
+        },
+        "B02-01/revisions/rev-001/source.html": {
+          "bytes": 38540,
+          "sha256": "a9ef7f61d732e9d1cbe79d10318def7c358bae2c605ed05b5a4d0d7a27109dd1"
+        },
+        "B02-01/draft/video.mp4": {
+          "bytes": 280099,
+          "sha256": "a8ca64a2cecea855d1b265a52f45db10b9824d1913e8699aeea5ad5e154dcc2e"
+        },
+        "B02-01/quality-loop.json": {
+          "bytes": 42276,
+          "sha256": "ef4275d8e5ba50125954ea88f8e6cd1810f04e6a508e0bb8e2b7f952d0df388f"
+        }
+      }
+    },
+    {
+      "sampleId": "04-b02-gpt",
+      "caseId": "B02-01",
+      "dir": "data/motion-quality/q5-model-eval-04-b02-gpt",
+      "artifacts": {
+        "report.json": {
+          "bytes": 81723,
+          "sha256": "6aa049b2f71271a8dee5e1a47c898a42f0ca1db1289b12e0618990db7d0f481b"
+        },
+        "B02-01/motion-spec.json": {
+          "bytes": 4450,
+          "sha256": "b500a0b6b67e9cbb765616bf146a8223c111a53592211b4831efcb334dd242f1"
+        },
+        "B02-01/draft.html": {
+          "bytes": 7746,
+          "sha256": "bb8756c7ed3d5b51495df40e1be742328929b0cbdbedea191255d6644590db53"
+        },
+        "B02-01/source.html": {
+          "bytes": 7746,
+          "sha256": "bb8756c7ed3d5b51495df40e1be742328929b0cbdbedea191255d6644590db53"
+        },
+        "B02-01/draft/video.mp4": {
+          "bytes": 88435,
+          "sha256": "11a21d45efed4aa08f4066caf4f528c83b53d979fef72ef973a9563731fd8f04"
+        },
+        "B02-01/quality-loop.json": {
+          "bytes": 29920,
+          "sha256": "b2f94b234e2c69c3832e90b9b7d231fc4fbe300574b11fbe3bb7b3a2bc03d3fb"
+        }
+      }
+    }
+  ]
+}
