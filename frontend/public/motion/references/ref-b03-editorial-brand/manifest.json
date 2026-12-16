@@ -159,7 +159,7 @@
     "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
     "reviewedAt": "2026-12-16T04:02:41.049Z",
     "reviewedVersion": "1.0.0",
-    "reviewedContentSha256": "decc7963c03892b4e73a846c4c50e0c1d4c7410e085013a1d84412c09e6452a0",
+    "reviewedContentSha256": "ec1b5895175ca1123934b96684205058af8f7b8996e1dd77b018357f52715a2f",
     "rubricScores": {
       "aesthetics": 4,
       "craft": 4,
@@ -188,6 +188,6 @@
   "designAnalysisPath": "ref-b03-editorial-brand/design-analysis.md",
   "motionAnalysisPath": "ref-b03-editorial-brand/motion-analysis.md",
   "structuredTextSummary": "16:9 3-act Swiss magazine brand story: Act I alabaster (#F5F4F0) oversized asymmetric manifesto -\u003e diagonal shapeMaskTransition -\u003e Act II charcoal (#14171A) sculptural SVG arc proof -\u003e left wipe -\u003e Act III poised architectural lockup held \u003e=1.3s.",
-  "contentSha256": "decc7963c03892b4e73a846c4c50e0c1d4c7410e085013a1d84412c09e6452a0",
+  "contentSha256": "ec1b5895175ca1123934b96684205058af8f7b8996e1dd77b018357f52715a2f",
   "productionAdmitted": true
 }

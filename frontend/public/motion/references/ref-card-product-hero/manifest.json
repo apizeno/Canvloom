@@ -160,7 +160,7 @@
     "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
     "reviewedAt": "2026-12-16T04:02:41.049Z",
     "reviewedVersion": "1.0.0",
-    "reviewedContentSha256": "b253497673b7b70faaebd00c520e223b278d85297ff96afc2788ecd2bc9291fa",
+    "reviewedContentSha256": "5e97314531f0e03d2755846976b9547f687e94bcb284bd707033dca75a85c4a7",
     "rubricScores": {
       "aesthetics": 4,
       "craft": 4,
@@ -189,6 +189,6 @@
   "designAnalysisPath": "ref-card-product-hero/design-analysis.md",
   "motionAnalysisPath": "ref-card-product-hero/motion-analysis.md",
   "structuredTextSummary": "16:9 studio pearl (#F1F3F6) with single left hero product card (55% width) + 3 restrained right-rail floating metric pills (#FFFFFF, accent #0F766E). Specular lightSweep, staggered pill entrance, tabular countUp, and gentle heroParallax drift.",
-  "contentSha256": "b253497673b7b70faaebd00c520e223b278d85297ff96afc2788ecd2bc9291fa",
+  "contentSha256": "5e97314531f0e03d2755846976b9547f687e94bcb284bd707033dca75a85c4a7",
   "productionAdmitted": true
 }

@@ -18,14 +18,14 @@
 
 | 编号 | 案例 ID | 5 维原始评分 | 均分 | 原始结论 | 生产准入状态 | 绑定 `ContentSHA256`（前 16 位） |
 | --- | --- | :---: | ---: | --- | --- | --- |
-| **C08** | `ref-b01-exploded-energy-core` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `d9068f659ad6ba81` |
-| **C02** | `ref-b02-diagram-mechanism` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `34d25967cf04c067` |
-| **C03** | `ref-b03-editorial-brand` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `decc7963c03892b4` |
-| **C04** | `ref-card-product-hero` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `b253497673b7b70f` |
-| **C05** | `ref-festive-ceremonial-card` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `9bedc152dcb55a51` |
-| **C07** | `ref-web-portfolio-recap` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `43aab1be7e0648ed` |
-| **C01** | `ref-b01-optical-cutaway` | `3/4/4/4/4` | `3.8` | `approved` | `candidate_unreviewed`（保留原审核记录，v1.1 配色精修待复审） | `0e17f53274f8bf4e`（v1.0） |
-| **C06** | `ref-papercraft-diorama` | `3/3/3/3/3` | `3.0` | `needs_revision` | `candidate_unreviewed`（v1.1 空间融合精修待复审） | `c33d5a47e3d8c1a8`（v1.0） |
+| **C08** | `ref-b01-exploded-energy-core` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `c6a280dbfa44c175` |
+| **C02** | `ref-b02-diagram-mechanism` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `7715b7e67df4c290` |
+| **C03** | `ref-b03-editorial-brand` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `ec1b5895175ca112` |
+| **C04** | `ref-card-product-hero` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `5e97314531f0e03d` |
+| **C05** | `ref-festive-ceremonial-card` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `6b2b308ebb2a6f68` |
+| **C07** | `ref-web-portfolio-recap` | `4/4/4/4/4` | `4.0` | `approved` | **`curated_approved`（已准入）** | `46266bb9e766c9f5` |
+| **C01** | `ref-b01-optical-cutaway` | `3/4/4/4/4` | `3.8` | `approved` | `candidate_unreviewed`（保留原审核记录，v1.1 配色精修待复审） | `0b65dd6c38ff6aca`（v1.0） |
+| **C06** | `ref-papercraft-diorama` | `3/3/3/3/3` | `3.0` | `needs_revision` | `candidate_unreviewed`（v1.1 空间融合精修待复审） | `d42a9a5966aba8f8`（v1.0） |
 
 - **C01 / C06 v1.1 定向修订材料**：独立保存于本地 `data/motion-quality/q5-m3-c01-c06-revisions/`（含 `index.html` 前后对比台、`c01-v1.1/preview.mp4` SHA `41f95715635b`、`c06-v1.1/preview.mp4` SHA `fe34ccf81aff`、完整 HTML 与 4 关键帧），**绝不覆盖 v1.0 原始产物，且未经重新确认绝不进入生产索引**。
 - **`recipe-miniature-diorama` 诚实降级**：在 C06 未通过复审前，系统检测到该配方无已准入视觉参考时，明确返回 `visualReferenceMode: "no_admitted_reference_fallback"`，不强行填补不相关案例。

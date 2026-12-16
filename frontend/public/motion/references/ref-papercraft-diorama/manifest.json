@@ -159,7 +159,7 @@
     "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
     "reviewedAt": "2026-12-16T04:02:41.049Z",
     "reviewedVersion": "1.0.0",
-    "reviewedContentSha256": "c33d5a47e3d8c1a841fe6b826fa982553d126b15602d67922bb0c0bd288bb03d",
+    "reviewedContentSha256": "d42a9a5966aba8f808d2a5e16b4491407374d148def1c40991a90a97dd54bf51",
     "rubricScores": {
       "aesthetics": 3,
       "craft": 3,
@@ -188,7 +188,7 @@
   "designAnalysisPath": "ref-papercraft-diorama/design-analysis.md",
   "motionAnalysisPath": "ref-papercraft-diorama/motion-analysis.md",
   "structuredTextSummary": "16:9 honest 2.5D layered SVG paper-craft diorama with 5 tonal depth planes (ivory sky #F6EFE4 -\u003e sage far -\u003e ochre mid -\u003e slate pavilion hero #2B4C59 -\u003e deep pine foreground #162932) separated by soft paper shadows. Staggered rise, multi-speed heroParallax, and gentle cameraFocus.",
-  "contentSha256": "c33d5a47e3d8c1a841fe6b826fa982553d126b15602d67922bb0c0bd288bb03d",
+  "contentSha256": "d42a9a5966aba8f808d2a5e16b4491407374d148def1c40991a90a97dd54bf51",
   "admissionReasons": [
     "maturity \"candidate_unreviewed\" is not curated_approved",
     "humanReview status is \"needs_revision\" (must be approved)"

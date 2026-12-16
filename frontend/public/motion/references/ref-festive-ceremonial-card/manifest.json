@@ -160,7 +160,7 @@
     "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
     "reviewedAt": "2026-12-16T04:02:41.049Z",
     "reviewedVersion": "1.0.0",
-    "reviewedContentSha256": "9bedc152dcb55a5142c1c09e0b90082eaa96bc6673d07b562a630a49db5ed99b",
+    "reviewedContentSha256": "6b2b308ebb2a6f68e2562f7f5c237647ff55848c000251f0f9fb08d9c97e5458",
     "rubricScores": {
       "aesthetics": 4,
       "craft": 4,
@@ -188,6 +188,6 @@
   "designAnalysisPath": "ref-festive-ceremonial-card/design-analysis.md",
   "motionAnalysisPath": "ref-festive-ceremonial-card/motion-analysis.md",
   "structuredTextSummary": "16:9 ceremonial greeting card (theme-parameterizable; shown in pine-indigo #10242B + champagne gold #DFB874 + ivory #FAF6EE). Symmetrical SVG border pathFlow, low-opacity sunburst emblem bloom, centered safeTypeReveal greeting with 11% breathing room, and subtle lightSweep.",
-  "contentSha256": "9bedc152dcb55a5142c1c09e0b90082eaa96bc6673d07b562a630a49db5ed99b",
+  "contentSha256": "6b2b308ebb2a6f68e2562f7f5c237647ff55848c000251f0f9fb08d9c97e5458",
   "productionAdmitted": true
 }

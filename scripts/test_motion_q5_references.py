@@ -24,11 +24,10 @@ EXTERNAL_URL_RE = re.compile(r'https?://', re.IGNORECASE)
 
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    raw = path.read_bytes()
+    if path.suffix.lower() in {".md", ".html", ".json", ".txt"}:
+        raw = raw.replace(b"\r\n", b"\n")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def main() -> int:

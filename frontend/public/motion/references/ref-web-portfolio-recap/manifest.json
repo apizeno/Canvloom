@@ -160,7 +160,7 @@
     "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
     "reviewedAt": "2026-12-16T04:02:41.049Z",
     "reviewedVersion": "1.0.0",
-    "reviewedContentSha256": "43aab1be7e0648edf48400d393b9898d5d402a5a8e0ea383f2ed24a8acbe21f7",
+    "reviewedContentSha256": "46266bb9e766c9f567a5c51ac39630bc25731798877512c505bfac7bcfd54e4f",
     "rubricScores": {
       "aesthetics": 4,
       "craft": 4,
@@ -189,6 +189,6 @@
   "designAnalysisPath": "ref-web-portfolio-recap/design-analysis.md",
   "motionAnalysisPath": "ref-web-portfolio-recap/motion-analysis.md",
   "structuredTextSummary": "16:9 Swiss web-editorial recap (#FAFAFA / #111827 / cobalt #2563EB) with minimal top progress bar. Ch1 pairs 3 tabular KPI counters + 4-bar growth chart; upward scroll shapeMaskTransition reveals Ch2's 3 spacious highlight cards; Ch3 settles on clean signature lockup.",
-  "contentSha256": "43aab1be7e0648edf48400d393b9898d5d402a5a8e0ea383f2ed24a8acbe21f7",
+  "contentSha256": "46266bb9e766c9f567a5c51ac39630bc25731798877512c505bfac7bcfd54e4f",
   "productionAdmitted": true
 }

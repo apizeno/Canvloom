@@ -160,7 +160,7 @@
     "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
     "reviewedAt": "2026-12-16T04:02:41.049Z",
     "reviewedVersion": "1.0.0",
-    "reviewedContentSha256": "0e17f53274f8bf4e627a0eeae0ff1bdb274a028ca0f9f4e4978a0254efe67967",
+    "reviewedContentSha256": "0b65dd6c38ff6acaa5da8ef021c10b55add7e97d5845f8ccaa3de8182f18b421",
     "rubricScores": {
       "aesthetics": 3,
       "craft": 4,
@@ -189,7 +189,7 @@
   "designAnalysisPath": "ref-b01-optical-cutaway/design-analysis.md",
   "motionAnalysisPath": "ref-b01-optical-cutaway/motion-analysis.md",
   "structuredTextSummary": "16:9 warm drafting paper (#F4F2EB) + deep slate (#182A34) + teal (#006B65) + copper (#A34A21). Single coordinated SVG with 7% safe margin; left 52% isometric stack holds assembled first (internals hidden), explodes vertically, draws 4 non-crossing right-rail elbow callouts, then reassembles cleanly.",
-  "contentSha256": "0e17f53274f8bf4e627a0eeae0ff1bdb274a028ca0f9f4e4978a0254efe67967",
+  "contentSha256": "0b65dd6c38ff6acaa5da8ef021c10b55add7e97d5845f8ccaa3de8182f18b421",
   "admissionReasons": [
     "maturity \"candidate_unreviewed\" is not curated_approved"
   ]

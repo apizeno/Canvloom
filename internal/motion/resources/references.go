@@ -257,6 +257,22 @@ func FileSHA256Hex(absPath string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// FileTextNormalizedSHA256Hex computes a cross-platform SHA-256 for text files
+// (.md, .html, .json, .txt) normalizing CRLF -> LF so Windows and Linux checkouts
+// produce identical digests.
+func FileTextNormalizedSHA256Hex(absPath string) (string, error) {
+	raw, err := os.ReadFile(absPath)
+	if err != nil {
+		return "", err
+	}
+	ext := strings.ToLower(filepath.Ext(absPath))
+	if ext == ".md" || ext == ".html" || ext == ".json" || ext == ".txt" {
+		raw = []byte(strings.ReplaceAll(string(raw), "\r\n", "\n"))
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // ComputeReferenceContentSHA256 computes a deterministic content digest binding
 // version, design/motion metadata, analysis files, preview, keyframes, and source code.
 // Any material change invalidates prior human review approval.
@@ -275,7 +291,7 @@ func ComputeReferenceContentSHA256(entry CaseEntry, rootDir string) (string, err
 		if err != nil {
 			return err
 		}
-		sum, err := FileSHA256Hex(absPath)
+		sum, err := FileTextNormalizedSHA256Hex(absPath)
 		if err != nil {
 			return fmt.Errorf("hash %s (%s): %w", role, relPath, err)
 		}
@@ -426,7 +442,7 @@ func EvaluateProductionAdmission(entry CaseEntry, rootDir string) ReferenceAdmis
 		} else if rootDir != "" {
 			if absHTML, err := ValidateReferencePath(rootDir, entry.Implementation.EntryHTMLPath); err != nil {
 				res.Reasons = append(res.Reasons, "invalid implementation path: "+err.Error())
-			} else if actual, err := FileSHA256Hex(absHTML); err != nil {
+			} else if actual, err := FileTextNormalizedSHA256Hex(absHTML); err != nil {
 				res.Reasons = append(res.Reasons, "implementation unreadable: "+err.Error())
 			} else if !strings.EqualFold(actual, entry.Implementation.EntryHTMLSHA256) {
 				res.Reasons = append(res.Reasons, "implementation sha256 mismatch")
