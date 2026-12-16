@@ -1,6 +1,6 @@
 {
   "id": "ref-web-portfolio-recap",
-  "title": "Editorial Web Portfolio & Year-in-Review Recap",
+  "title": "Editorial Web Portfolio \u0026 Year-in-Review Recap",
   "titleZh": "编辑感网页式年度作品回顾",
   "category": "portfolio",
   "workTypes": [
@@ -25,10 +25,10 @@
   "durationSec": 8,
   "concept": "16:9 Swiss web-editorial recap (#FAFAFA / #111827 / cobalt #2563EB) with minimal top progress bar. Ch1 pairs 3 tabular KPI counters + 4-bar growth chart; upward scroll shapeMaskTransition reveals Ch2's 3 spacious highlight cards; Ch3 settles on clean signature lockup.",
   "composition": "minimal-browser-chrome-plus-3-scrolling-chapters",
-  "motionLanguage": "kpi-and-bars -> upward-scroll-wipe -> 3-work-cards -> upward-scroll-wipe -> closing-hold",
+  "motionLanguage": "kpi-and-bars -\u003e upward-scroll-wipe -\u003e 3-work-cards -\u003e upward-scroll-wipe -\u003e closing-hold",
   "transitions": "snappy-web-scroll-power3-inOut",
   "sceneBlueprint": [
-    "kf-01 (1.6s): Chapter 01 crisp web-editorial KPI cards with countUp & growing Q1-Q4 bar chart",
+    "kf-01 (1.6s): Chapter 01 crisp web-editorial KPI cards with countUp \u0026 growing Q1-Q4 bar chart",
     "kf-02 (3.2s): Upward scroll-style shapeMaskTransition gliding cleanly into dark Chapter 02",
     "kf-03 (4.6s): Chapter 02 showcasing 3 curated highlight frames with generous spacing",
     "kf-04 (7.3s): Chapter 03 signature closing lockup with full top progress bar"
@@ -47,9 +47,9 @@
   "engine": "gsap-html",
   "version": "1.0.0",
   "license": "MIT",
-  "validationStatus": "candidate_unreviewed",
+  "validationStatus": "curated_approved",
   "resourceKind": "executable_case",
-  "maturity": "candidate_unreviewed",
+  "maturity": "curated_approved",
   "visualTraits": {
     "paletteRoles": [
       "#FAFAFA",
@@ -62,7 +62,7 @@
     "safeMarginPercent": 7
   },
   "motionTraits": {
-    "pacingProfile": "kpi-and-bars -> upward-scroll-wipe -> 3-work-cards -> upward-scroll-wipe -> closing-hold",
+    "pacingProfile": "kpi-and-bars -\u003e upward-scroll-wipe -\u003e 3-work-cards -\u003e upward-scroll-wipe -\u003e closing-hold",
     "easingCharacter": "snappy-web-scroll-power3-inOut",
     "cameraLanguage": "vertical-scroll-chapter-wipes"
   },
@@ -84,7 +84,7 @@
       "sha256": "47ef834be4d90621b8098ed94d1893bf1ed888345bb4bada80b9c87388c0022b",
       "width": 960,
       "height": 540,
-      "caption": "Chapter 01 crisp web-editorial KPI cards with countUp & growing Q1-Q4 bar chart"
+      "caption": "Chapter 01 crisp web-editorial KPI cards with countUp \u0026 growing Q1-Q4 bar chart"
     },
     {
       "id": "kf-02",
@@ -135,7 +135,6 @@
         "bundled": false
       }
     ],
-    "assets": [],
     "externalNetworkRequired": false
   },
   "provenance": {
@@ -157,14 +156,19 @@
     "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'staggerCards', 'countUp', 'barChartGrow', 'shapeMaskTransition']"
   },
   "humanReview": {
-    "status": "pending",
-    "reviewer": "",
-    "reviewedAt": "",
-    "reviewedVersion": "",
-    "reviewedContentSha256": "",
-    "rubricScores": {},
-    "hasSevereDefect": false,
-    "notes": "Awaiting maintainer human review at M3 gate."
+    "status": "approved",
+    "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
+    "reviewedAt": "2026-12-16T04:02:41.049Z",
+    "reviewedVersion": "1.0.0",
+    "reviewedContentSha256": "43aab1be7e0648edf48400d393b9898d5d402a5a8e0ea383f2ed24a8acbe21f7",
+    "rubricScores": {
+      "aesthetics": 4,
+      "craft": 4,
+      "layout": 4,
+      "motion": 4,
+      "subject": 4
+    },
+    "notes": "这个动效做出来有一般的专业工程师的水准了，感觉素材给到位的话，做出来的东西会很完美"
   },
   "reuseBoundary": {
     "applicableScope": [
@@ -184,5 +188,7 @@
   },
   "designAnalysisPath": "ref-web-portfolio-recap/design-analysis.md",
   "motionAnalysisPath": "ref-web-portfolio-recap/motion-analysis.md",
-  "structuredTextSummary": "16:9 Swiss web-editorial recap (#FAFAFA / #111827 / cobalt #2563EB) with minimal top progress bar. Ch1 pairs 3 tabular KPI counters + 4-bar growth chart; upward scroll shapeMaskTransition reveals Ch2's 3 spacious highlight cards; Ch3 settles on clean signature lockup."
+  "structuredTextSummary": "16:9 Swiss web-editorial recap (#FAFAFA / #111827 / cobalt #2563EB) with minimal top progress bar. Ch1 pairs 3 tabular KPI counters + 4-bar growth chart; upward scroll shapeMaskTransition reveals Ch2's 3 spacious highlight cards; Ch3 settles on clean signature lockup.",
+  "contentSha256": "43aab1be7e0648edf48400d393b9898d5d402a5a8e0ea383f2ed24a8acbe21f7",
+  "productionAdmitted": true
 }

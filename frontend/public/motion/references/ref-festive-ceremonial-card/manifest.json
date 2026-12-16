@@ -25,13 +25,13 @@
   "durationSec": 8,
   "concept": "16:9 ceremonial greeting card (theme-parameterizable; shown in pine-indigo #10242B + champagne gold #DFB874 + ivory #FAF6EE). Symmetrical SVG border pathFlow, low-opacity sunburst emblem bloom, centered safeTypeReveal greeting with 11% breathing room, and subtle lightSweep.",
   "composition": "symmetrical-ceremonial-border-centered-blessing",
-  "motionLanguage": "border-draw -> emblem-bloom -> typography-reveal -> gold-sheen-hold",
+  "motionLanguage": "border-draw -\u003e emblem-bloom -\u003e typography-reveal -\u003e gold-sheen-hold",
   "transitions": "graceful-power2-and-power3-out",
   "sceneBlueprint": [
-    "kf-01 (1.0s): Architectural gold border & corner ornaments drawing smoothly on deep pine-indigo ground",
+    "kf-01 (1.0s): Architectural gold border \u0026 corner ornaments drawing smoothly on deep pine-indigo ground",
     "kf-02 (2.4s): Geometric sunburst emblem blooms behind centered ceremonial greeting reveal",
     "kf-03 (5.0s): Champagne gold specular lightSweep gliding across complete greeting composition",
-    "kf-04 (7.4s): Complete festive greeting & signature held cleanly with >=12% frame breathing room"
+    "kf-04 (7.4s): Complete festive greeting \u0026 signature held cleanly with \u003e=12% frame breathing room"
   ],
   "recommendedPrimitives": [
     "pathFlow",
@@ -47,9 +47,9 @@
   "engine": "gsap-svg",
   "version": "1.0.0",
   "license": "MIT",
-  "validationStatus": "candidate_unreviewed",
+  "validationStatus": "curated_approved",
   "resourceKind": "executable_case",
-  "maturity": "candidate_unreviewed",
+  "maturity": "curated_approved",
   "visualTraits": {
     "paletteRoles": [
       "#10242B",
@@ -62,7 +62,7 @@
     "safeMarginPercent": 11
   },
   "motionTraits": {
-    "pacingProfile": "border-draw -> emblem-bloom -> typography-reveal -> gold-sheen-hold",
+    "pacingProfile": "border-draw -\u003e emblem-bloom -\u003e typography-reveal -\u003e gold-sheen-hold",
     "easingCharacter": "graceful-power2-and-power3-out",
     "cameraLanguage": "poised-centered-ceremonial-framing"
   },
@@ -78,13 +78,13 @@
   "keyframes": [
     {
       "id": "kf-01",
-      "timeSec": 1.0,
+      "timeSec": 1,
       "role": "frame_draw",
       "path": "ref-festive-ceremonial-card/keyframes/kf-01-1.0s.jpg",
       "sha256": "4b13cf17c23b1b527b49e52f87cbad0836ad0cce7a33b4ddd78f3e1273849765",
       "width": 960,
       "height": 540,
-      "caption": "Architectural gold border & corner ornaments drawing smoothly on deep pine-indigo ground"
+      "caption": "Architectural gold border \u0026 corner ornaments drawing smoothly on deep pine-indigo ground"
     },
     {
       "id": "kf-02",
@@ -98,7 +98,7 @@
     },
     {
       "id": "kf-03",
-      "timeSec": 5.0,
+      "timeSec": 5,
       "role": "specular_sweep",
       "path": "ref-festive-ceremonial-card/keyframes/kf-03-5.0s.jpg",
       "sha256": "647ee90f78edce69d736835ccf214417713ab9d78a1133be461b7043cbc0136b",
@@ -114,7 +114,7 @@
       "sha256": "e16d7a8f41a3dedf4736c433bf8ce8a0e61b1d021203e49d59639f1b0acd7f4a",
       "width": 960,
       "height": 540,
-      "caption": "Complete festive greeting & signature held cleanly with >=12% frame breathing room"
+      "caption": "Complete festive greeting \u0026 signature held cleanly with \u003e=12% frame breathing room"
     }
   ],
   "implementation": {
@@ -135,7 +135,6 @@
         "bundled": false
       }
     ],
-    "assets": [],
     "externalNetworkRequired": false
   },
   "provenance": {
@@ -157,14 +156,19 @@
     "notes": "Primitives executed in Chromium: ['pathFlow', 'drawSvgPath', 'safeTypeReveal', 'maskReveal', 'lightSweep', 'glowPulse']"
   },
   "humanReview": {
-    "status": "pending",
-    "reviewer": "",
-    "reviewedAt": "",
-    "reviewedVersion": "",
-    "reviewedContentSha256": "",
-    "rubricScores": {},
-    "hasSevereDefect": false,
-    "notes": "Awaiting maintainer human review at M3 gate."
+    "status": "approved",
+    "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
+    "reviewedAt": "2026-12-16T04:02:41.049Z",
+    "reviewedVersion": "1.0.0",
+    "reviewedContentSha256": "9bedc152dcb55a5142c1c09e0b90082eaa96bc6673d07b562a630a49db5ed99b",
+    "rubricScores": {
+      "aesthetics": 4,
+      "craft": 4,
+      "layout": 4,
+      "motion": 4,
+      "subject": 4
+    },
+    "notes": "动画流畅，符合主题，这个质量可以的"
   },
   "reuseBoundary": {
     "applicableScope": [
@@ -183,5 +187,7 @@
   },
   "designAnalysisPath": "ref-festive-ceremonial-card/design-analysis.md",
   "motionAnalysisPath": "ref-festive-ceremonial-card/motion-analysis.md",
-  "structuredTextSummary": "16:9 ceremonial greeting card (theme-parameterizable; shown in pine-indigo #10242B + champagne gold #DFB874 + ivory #FAF6EE). Symmetrical SVG border pathFlow, low-opacity sunburst emblem bloom, centered safeTypeReveal greeting with 11% breathing room, and subtle lightSweep."
+  "structuredTextSummary": "16:9 ceremonial greeting card (theme-parameterizable; shown in pine-indigo #10242B + champagne gold #DFB874 + ivory #FAF6EE). Symmetrical SVG border pathFlow, low-opacity sunburst emblem bloom, centered safeTypeReveal greeting with 11% breathing room, and subtle lightSweep.",
+  "contentSha256": "9bedc152dcb55a5142c1c09e0b90082eaa96bc6673d07b562a630a49db5ed99b",
+  "productionAdmitted": true
 }

@@ -25,7 +25,7 @@
   "durationSec": 8,
   "concept": "16:9 warm drafting paper (#F4F2EB) + deep slate (#182A34) + teal (#006B65) + copper (#A34A21). Single coordinated SVG with 7% safe margin; left 52% isometric stack holds assembled first (internals hidden), explodes vertically, draws 4 non-crossing right-rail elbow callouts, then reassembles cleanly.",
   "composition": "left-52pct-isometric-hero-right-32pct-callout-rail",
-  "motionLanguage": "assembled-hold -> staged-explode -> optical-beam-callouts -> reassemble",
+  "motionLanguage": "assembled-hold -\u003e staged-explode -\u003e optical-beam-callouts -\u003e reassemble",
   "transitions": "mechanical-power3-inOut-firm-settle",
   "sceneBlueprint": [
     "kf-01 (0.6s): Assembled aluminum optical housing on warm drafting paper; internals strictly hidden",
@@ -62,7 +62,7 @@
     "safeMarginPercent": 7
   },
   "motionTraits": {
-    "pacingProfile": "assembled-hold -> staged-explode -> optical-beam-callouts -> reassemble",
+    "pacingProfile": "assembled-hold -\u003e staged-explode -\u003e optical-beam-callouts -\u003e reassemble",
     "easingCharacter": "mechanical-power3-inOut-firm-settle",
     "cameraLanguage": "subtle-rig-push-0.96-to-1.03"
   },
@@ -135,7 +135,6 @@
         "bundled": false
       }
     ],
-    "assets": [],
     "externalNetworkRequired": false
   },
   "provenance": {
@@ -157,14 +156,19 @@
     "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'stagedExplode', 'pathFlow', 'calloutLeader', 'cameraPush']"
   },
   "humanReview": {
-    "status": "pending",
-    "reviewer": "",
-    "reviewedAt": "",
-    "reviewedVersion": "",
-    "reviewedContentSha256": "",
-    "rubricScores": {},
-    "hasSevereDefect": false,
-    "notes": "Awaiting maintainer human review at M3 gate."
+    "status": "approved",
+    "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
+    "reviewedAt": "2026-12-16T04:02:41.049Z",
+    "reviewedVersion": "1.0.0",
+    "reviewedContentSha256": "0e17f53274f8bf4e627a0eeae0ff1bdb274a028ca0f9f4e4978a0254efe67967",
+    "rubricScores": {
+      "aesthetics": 3,
+      "craft": 4,
+      "layout": 4,
+      "motion": 4,
+      "subject": 4
+    },
+    "notes": "产品的颜色略微有些丑陋，但是没有出现说文字遮挡，动画卡顿的问题"
   },
   "reuseBoundary": {
     "applicableScope": [
@@ -184,5 +188,9 @@
   },
   "designAnalysisPath": "ref-b01-optical-cutaway/design-analysis.md",
   "motionAnalysisPath": "ref-b01-optical-cutaway/motion-analysis.md",
-  "structuredTextSummary": "16:9 warm drafting paper (#F4F2EB) + deep slate (#182A34) + teal (#006B65) + copper (#A34A21). Single coordinated SVG with 7% safe margin; left 52% isometric stack holds assembled first (internals hidden), explodes vertically, draws 4 non-crossing right-rail elbow callouts, then reassembles cleanly."
+  "structuredTextSummary": "16:9 warm drafting paper (#F4F2EB) + deep slate (#182A34) + teal (#006B65) + copper (#A34A21). Single coordinated SVG with 7% safe margin; left 52% isometric stack holds assembled first (internals hidden), explodes vertically, draws 4 non-crossing right-rail elbow callouts, then reassembles cleanly.",
+  "contentSha256": "0e17f53274f8bf4e627a0eeae0ff1bdb274a028ca0f9f4e4978a0254efe67967",
+  "admissionReasons": [
+    "maturity \"candidate_unreviewed\" is not curated_approved"
+  ]
 }

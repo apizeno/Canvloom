@@ -25,12 +25,12 @@
   "durationSec": 8,
   "concept": "16:9 cool studio blueprint (#EDF2F5) + carbon (#121E26) + emerald (#0D9488) + amber (#D97706). Distinct from C01: dual-viewport layout with left horizontal axial slide-out cutaway, right magnified concentric cross-section with dual ring pathFlow, and bottom 3-metric tabular telemetry strip.",
   "composition": "dual-viewport-ortho-left-radial-right-plus-3-col-telemetry",
-  "motionLanguage": "viewport-enter -> horizontal-axial-explode -> radial-flow-and-kpi -> reassemble",
+  "motionLanguage": "viewport-enter -\u003e horizontal-axial-explode -\u003e radial-flow-and-kpi -\u003e reassemble",
   "transitions": "precision-power3-inOut-horizontal-slide",
   "sceneBlueprint": [
     "kf-01 (0.7s): Dual-viewport studio layout with closed axial capsule on left and radial section on right",
-    "kf-02 (2.4s): Left viewport outer caps slide horizontally revealing thermal sleeve & solid-state core",
-    "kf-03 (4.2s): Counter-rotating thermal & charge ring pulses active with live bottom telemetry KPIs",
+    "kf-02 (2.4s): Left viewport outer caps slide horizontally revealing thermal sleeve \u0026 solid-state core",
+    "kf-03 (4.2s): Counter-rotating thermal \u0026 charge ring pulses active with live bottom telemetry KPIs",
     "kf-04 (7.5s): Outer capsule re-sealed cleanly with final telemetry held legible"
   ],
   "recommendedPrimitives": [
@@ -48,9 +48,9 @@
   "engine": "gsap-svg",
   "version": "1.0.0",
   "license": "MIT",
-  "validationStatus": "candidate_unreviewed",
+  "validationStatus": "curated_approved",
   "resourceKind": "executable_case",
-  "maturity": "candidate_unreviewed",
+  "maturity": "curated_approved",
   "visualTraits": {
     "paletteRoles": [
       "#EDF2F5",
@@ -63,7 +63,7 @@
     "safeMarginPercent": 6
   },
   "motionTraits": {
-    "pacingProfile": "viewport-enter -> horizontal-axial-explode -> radial-flow-and-kpi -> reassemble",
+    "pacingProfile": "viewport-enter -\u003e horizontal-axial-explode -\u003e radial-flow-and-kpi -\u003e reassemble",
     "easingCharacter": "precision-power3-inOut-horizontal-slide",
     "cameraLanguage": "locked-dual-engineering-viewports"
   },
@@ -95,7 +95,7 @@
       "sha256": "321890ac1a2ec665d5dcb20f58021f5b556f1048c8a3a7f5027886cdabd04601",
       "width": 960,
       "height": 540,
-      "caption": "Left viewport outer caps slide horizontally revealing thermal sleeve & solid-state core"
+      "caption": "Left viewport outer caps slide horizontally revealing thermal sleeve \u0026 solid-state core"
     },
     {
       "id": "kf-03",
@@ -105,7 +105,7 @@
       "sha256": "ac07afcb59681b404d29375727510907a2b03180c7818635cf4b60e3693dbdd5",
       "width": 960,
       "height": 540,
-      "caption": "Counter-rotating thermal & charge ring pulses active with live bottom telemetry KPIs"
+      "caption": "Counter-rotating thermal \u0026 charge ring pulses active with live bottom telemetry KPIs"
     },
     {
       "id": "kf-04",
@@ -136,7 +136,6 @@
         "bundled": false
       }
     ],
-    "assets": [],
     "externalNetworkRequired": false
   },
   "provenance": {
@@ -158,14 +157,19 @@
     "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'staggerCards', 'stagedExplode', 'pathFlow', 'glowPulse', 'countUp']"
   },
   "humanReview": {
-    "status": "pending",
-    "reviewer": "",
-    "reviewedAt": "",
-    "reviewedVersion": "",
-    "reviewedContentSha256": "",
-    "rubricScores": {},
-    "hasSevereDefect": false,
-    "notes": "Awaiting maintainer human review at M3 gate."
+    "status": "approved",
+    "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
+    "reviewedAt": "2026-12-16T04:02:41.049Z",
+    "reviewedVersion": "1.0.0",
+    "reviewedContentSha256": "d9068f659ad6ba812bb695ae200d37e17aac4881b2e526dd92e0fdeca8184e0e",
+    "rubricScores": {
+      "aesthetics": 4,
+      "craft": 4,
+      "layout": 4,
+      "motion": 4,
+      "subject": 4
+    },
+    "notes": "这个做的也很好，数据清晰，没有遮挡，还是颜色问题，我觉得颜色弄得更好看点"
   },
   "reuseBoundary": {
     "applicableScope": [
@@ -185,5 +189,7 @@
   },
   "designAnalysisPath": "ref-b01-exploded-energy-core/design-analysis.md",
   "motionAnalysisPath": "ref-b01-exploded-energy-core/motion-analysis.md",
-  "structuredTextSummary": "16:9 cool studio blueprint (#EDF2F5) + carbon (#121E26) + emerald (#0D9488) + amber (#D97706). Distinct from C01: dual-viewport layout with left horizontal axial slide-out cutaway, right magnified concentric cross-section with dual ring pathFlow, and bottom 3-metric tabular telemetry strip."
+  "structuredTextSummary": "16:9 cool studio blueprint (#EDF2F5) + carbon (#121E26) + emerald (#0D9488) + amber (#D97706). Distinct from C01: dual-viewport layout with left horizontal axial slide-out cutaway, right magnified concentric cross-section with dual ring pathFlow, and bottom 3-metric tabular telemetry strip.",
+  "contentSha256": "d9068f659ad6ba812bb695ae200d37e17aac4881b2e526dd92e0fdeca8184e0e",
+  "productionAdmitted": true
 }

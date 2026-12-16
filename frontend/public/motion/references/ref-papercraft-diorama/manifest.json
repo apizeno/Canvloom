@@ -23,9 +23,9 @@
     "16:9"
   ],
   "durationSec": 8,
-  "concept": "16:9 honest 2.5D layered SVG paper-craft diorama with 5 tonal depth planes (ivory sky #F6EFE4 -> sage far -> ochre mid -> slate pavilion hero #2B4C59 -> deep pine foreground #162932) separated by soft paper shadows. Staggered rise, multi-speed heroParallax, and gentle cameraFocus.",
+  "concept": "16:9 honest 2.5D layered SVG paper-craft diorama with 5 tonal depth planes (ivory sky #F6EFE4 -\u003e sage far -\u003e ochre mid -\u003e slate pavilion hero #2B4C59 -\u003e deep pine foreground #162932) separated by soft paper shadows. Staggered rise, multi-speed heroParallax, and gentle cameraFocus.",
   "composition": "5-plane-layered-depth-silhouettes-with-open-upper-left-sky",
-  "motionLanguage": "staggered-plane-rise -> multi-speed-parallax -> cameraFocus-pavilion -> wide-return",
+  "motionLanguage": "staggered-plane-rise -\u003e multi-speed-parallax -\u003e cameraFocus-pavilion -\u003e wide-return",
   "transitions": "buoyant-power3-out-and-sine-parallax",
   "sceneBlueprint": [
     "kf-01 (0.9s): Staggered paper-craft terrain planes rising with soft directional shadows",
@@ -61,7 +61,7 @@
     "safeMarginPercent": 7
   },
   "motionTraits": {
-    "pacingProfile": "staggered-plane-rise -> multi-speed-parallax -> cameraFocus-pavilion -> wide-return",
+    "pacingProfile": "staggered-plane-rise -\u003e multi-speed-parallax -\u003e cameraFocus-pavilion -\u003e wide-return",
     "easingCharacter": "buoyant-power3-out-and-sine-parallax",
     "cameraLanguage": "2.5d-depth-parallax-plus-gentle-focus-push"
   },
@@ -134,7 +134,6 @@
         "bundled": false
       }
     ],
-    "assets": [],
     "externalNetworkRequired": false
   },
   "provenance": {
@@ -156,14 +155,19 @@
     "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'heroParallax', 'cameraFocus']"
   },
   "humanReview": {
-    "status": "pending",
-    "reviewer": "",
-    "reviewedAt": "",
-    "reviewedVersion": "",
-    "reviewedContentSha256": "",
-    "rubricScores": {},
-    "hasSevereDefect": false,
-    "notes": "Awaiting maintainer human review at M3 gate."
+    "status": "needs_revision",
+    "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
+    "reviewedAt": "2026-12-16T04:02:41.049Z",
+    "reviewedVersion": "1.0.0",
+    "reviewedContentSha256": "c33d5a47e3d8c1a841fe6b826fa982553d126b15602d67922bb0c0bd288bb03d",
+    "rubricScores": {
+      "aesthetics": 3,
+      "craft": 3,
+      "layout": 3,
+      "motion": 3,
+      "subject": 3
+    },
+    "notes": "这个做场景还是差点意思，感觉都不能融合在一起，做出来的感觉很粗糙，但是现在已经很棒了"
   },
   "reuseBoundary": {
     "applicableScope": [
@@ -183,5 +187,10 @@
   },
   "designAnalysisPath": "ref-papercraft-diorama/design-analysis.md",
   "motionAnalysisPath": "ref-papercraft-diorama/motion-analysis.md",
-  "structuredTextSummary": "16:9 honest 2.5D layered SVG paper-craft diorama with 5 tonal depth planes (ivory sky #F6EFE4 -> sage far -> ochre mid -> slate pavilion hero #2B4C59 -> deep pine foreground #162932) separated by soft paper shadows. Staggered rise, multi-speed heroParallax, and gentle cameraFocus."
+  "structuredTextSummary": "16:9 honest 2.5D layered SVG paper-craft diorama with 5 tonal depth planes (ivory sky #F6EFE4 -\u003e sage far -\u003e ochre mid -\u003e slate pavilion hero #2B4C59 -\u003e deep pine foreground #162932) separated by soft paper shadows. Staggered rise, multi-speed heroParallax, and gentle cameraFocus.",
+  "contentSha256": "c33d5a47e3d8c1a841fe6b826fa982553d126b15602d67922bb0c0bd288bb03d",
+  "admissionReasons": [
+    "maturity \"candidate_unreviewed\" is not curated_approved",
+    "humanReview status is \"needs_revision\" (must be approved)"
+  ]
 }
