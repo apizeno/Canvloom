@@ -275,3 +275,69 @@ func TestQ4_ServerSideStyleframeBlankDetection(t *testing.T) {
 		t.Fatalf("expected non-blank 128x72 image, got %+v", decRich)
 	}
 }
+
+func TestQ4_B01B02ZeroPaidRoutingPreflight(t *testing.T) {
+	cases := []struct {
+		id              string
+		mode            string
+		prompt          string
+		preset          string
+		wantExplore     bool
+		wantMinSF       int
+		wantMaxCallsCap int
+	}{
+		{
+			id:              "B01-01 Pro",
+			mode:            "pro",
+			prompt:          "用 3D 分层爆炸动画讲清智能硬件内部光学镜头、核心芯片与电池架构原理",
+			preset:          "3d-product-explainer",
+			wantExplore:     true,
+			wantMinSF:       1,
+			wantMaxCallsCap: 9,
+		},
+		{
+			id:              "B02-01 Standard",
+			mode:            "standard",
+			prompt:          "用极简纸墨风格做一段高质感知识科普开场，强调节奏感与大字排印",
+			preset:          "ink-knowledge",
+			wantExplore:     false,
+			wantMinSF:       1,
+			wantMaxCallsCap: 6,
+		},
+	}
+	for _, tc := range cases {
+		in := GenerateInput{
+			Prompt:      tc.prompt,
+			StylePreset: tc.preset,
+			AspectRatio: "16:9",
+			DurationSec: 8,
+			Language:    "zh",
+			Mode:        tc.mode,
+			ModelID:     "gpt-6.2-sol",
+		}
+		ta := AnalyzeTask(in)
+		caps := ResolveModelCapabilities("gpt-6.2-sol", "openai.responses", nil)
+		plan := (BudgetPlanner{}).Resolve(BudgetRequest{
+			Mode:            tc.mode,
+			Complexity:      ta.Complexity,
+			DurationSeconds: 8,
+		}, caps)
+		explore := ShouldRunMultiCandidateExplorer(tc.mode, ta, plan.MaxCalls, true, caps.SupportsVision)
+		remAfterPlan := plan.MaxCalls - 1
+		if explore {
+			remAfterPlan--
+		}
+		sfCount := TargetStyleframeCount(tc.mode, ta, remAfterPlan, true, caps.SupportsVision)
+		t.Logf("%s: WorkType=%s Complexity=%s MaxCalls=%d Explore=%v RemAfterPlan=%d TargetStyleframes=%d",
+			tc.id, ta.WorkType, ta.Complexity, plan.MaxCalls, explore, remAfterPlan, sfCount)
+		if plan.MaxCalls != tc.wantMaxCallsCap {
+			t.Fatalf("%s: expected MaxCalls=%d, got %d", tc.id, tc.wantMaxCallsCap, plan.MaxCalls)
+		}
+		if explore != tc.wantExplore {
+			t.Fatalf("%s: expected explore=%v, got %v (complexity=%s)", tc.id, tc.wantExplore, explore, ta.Complexity)
+		}
+		if sfCount < tc.wantMinSF {
+			t.Fatalf("%s: expected TargetStyleframeCount >= %d, got %d (complexity=%s rem=%d)", tc.id, tc.wantMinSF, sfCount, ta.Complexity, remAfterPlan)
+		}
+	}
+}

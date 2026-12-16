@@ -1107,7 +1107,7 @@ def live_sample_q4(context, origin, root, directory, request, enable_quality_loo
     design_body = {}
     design_ok = False
     try:
-        design_resp = api.post("/api/v1/motion/runs/design", data=request, timeout=600_000, max_redirects=0)
+        design_resp = api.post("/api/v1/motion/runs/design", data=request, timeout=1_500_000, max_redirects=0)
         http_record["designHttpStatus"] = design_resp.status
         design_ok = design_resp.ok
         try:
@@ -1191,7 +1191,7 @@ def live_sample_q4(context, origin, root, directory, request, enable_quality_loo
                             "failureReason": rendered.get("failureReason"),
                             "idempotencyKey": f"bench-{sf_id}-v{ver}",
                         },
-                        timeout=600_000,
+                        timeout=900_000,
                         max_redirects=0,
                     )
                     try:
