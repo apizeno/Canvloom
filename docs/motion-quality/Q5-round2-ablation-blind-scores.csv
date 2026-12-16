@@ -1,0 +1,5 @@
+slotId,aesthetics,designQuality,layoutTypography,subjectIntegrity,motionTiming,promptFaithfulness,overallFinish,textOverlap,elementOcclusion,strictUsable,comment
+R2-A-Option-1,5,5,5,3,5,5,5,"none","none","Y","暂无问题，已经完成任务所交代的内容，但不知道具体在说什么东西没有主体性主题"
+R2-A-Option-2,5,5,5,4,5,5,5,"none","none","Y","具体不知道你在将说什么东西，感觉文字内容太笼统了，没有很让人感觉醍醐灌顶的感觉，用词过于学术，有阅读门槛"
+R2-A-Option-3,5,5,5,4,5,5,5,"none","none","Y","动画流畅性及整体美感度都已经做到了，但是整体的内容表达上仍然还是笼统的，不够真知灼见"
+R2-B-Clip-1,5,5,5,4,5,5,5,"none","none","Y","你的视频没有起承转合，有点不知道让人怎么没看懂，不要默认每个人都懂你的名词"
