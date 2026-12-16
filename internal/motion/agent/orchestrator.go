@@ -22,23 +22,28 @@ type TextInvoker func(ctx context.Context, req protocol.ChatRequest) (*protocol.
 
 // GenerateInput captures a user's motion creation request.
 type GenerateInput struct {
-	Prompt                string
-	StylePreset           string
-	AspectRatio           string
-	DurationSec           int
-	LogoURL               string
-	Language              string
-	Mode                  string // fast | standard | pro
-	ModelID               string
-	ProtocolType          string
-	Budget                *BudgetRequest
-	Capabilities          *ModelCapabilities
-	DisableDynamicBudget  bool
-	DisableQualityLoop    bool
-	EnableTaskRouting     bool
-	DisableTaskRouting    bool
-	EnableCreativeDesign  bool
-	DisableCreativeDesign bool
+	Prompt                  string
+	StylePreset             string
+	AspectRatio             string
+	DurationSec             int
+	LogoURL                 string
+	Language                string
+	Mode                    string // fast | standard | pro
+	ModelID                 string
+	ProtocolType            string
+	Budget                  *BudgetRequest
+	Capabilities            *ModelCapabilities
+	DisableDynamicBudget    bool
+	DisableQualityLoop      bool
+	EnableTaskRouting       bool
+	DisableTaskRouting      bool
+	EnableCreativeDesign    bool
+	DisableCreativeDesign   bool
+	EnableVisualReferences  bool
+	DisableVisualReferences bool
+	EnableQ5Primitives      bool
+	DisableQ5Primitives     bool
+	ReferenceIDs            []string
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -247,6 +252,36 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 	taskRoutingEnabled := ResolveTaskRoutingEnabled(in.EnableTaskRouting, in.DisableTaskRouting)
 	disableTaskRouting := !taskRoutingEnabled
+	visualRefsEnabled := ResolveVisualReferencesEnabled(in.EnableVisualReferences, in.DisableVisualReferences)
+	q5PrimitivesEnabled := ResolveQ5PrimitivesEnabled(in.EnableQ5Primitives, in.DisableQ5Primitives)
+
+	// Q5 deterministic visual reference selection (zero extra LLM calls, strict 6-gate admission)
+	planVisRef := SelectVisualReferences(
+		o.resources,
+		visualRefsEnabled,
+		caps.SupportsVision,
+		"planning",
+		analysis.WorkType,
+		in.Prompt,
+		in.ReferenceIDs,
+		MaxQ5VisualRefImages,
+	)
+	implVisRef := SelectVisualReferences(
+		o.resources,
+		visualRefsEnabled,
+		caps.SupportsVision,
+		"implementing",
+		analysis.WorkType,
+		in.Prompt,
+		in.ReferenceIDs,
+		1, // Implementing stage receives at most 1 primary reference image
+	)
+	q5PrimBlock, q5PrimIDs, q5PrimTokens := BuildQ5PrimitivesPromptBlock(
+		o.resources,
+		q5PrimitivesEnabled,
+		analysis.WorkType,
+		in.Prompt,
+	)
 
 	var recipeRoute resources.RecipeRouteResult
 	if disableTaskRouting {
@@ -269,20 +304,26 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	retrievalTrace := &RetrievalTrace{
-		SchemaVersion:        "1.0",
-		TaskRoutingEnabled:   !disableTaskRouting,
-		WorkType:             analysis.WorkType,
-		SecondaryWorkTypes:   analysis.SecondaryWorkTypes,
-		StylePreset:          strings.TrimSpace(in.StylePreset),
-		NegatedConcepts:      analysis.NegatedConcepts,
-		RecipeMatched:        recipeRoute.Matched,
-		RecipeID:             recipeID,
-		RecipeVersion:        recipeVersion,
-		RecipeFallbackReason: recipeRoute.FallbackReason,
-		Gaps:                 appendUnique(append([]string(nil), analysis.CapabilityGaps...), recipeRoute.Gaps...),
-		Stages:               make([]StageRetrievalTrace, 0, 3),
-		ReferenceSemantics:   "static_code_or_spec_mention_only",
-		ActualQualityBenefit: "not_evaluated_offline",
+		SchemaVersion:            "1.1",
+		TaskRoutingEnabled:       !disableTaskRouting,
+		VisualReferencesEnabled:  visualRefsEnabled,
+		Q5PrimitivesEnabled:      q5PrimitivesEnabled,
+		VisualReferenceMode:      planVisRef.Mode,
+		SelectedVisualReferences: planVisRef.SelectedIDs,
+		RejectedVisualReferences: planVisRef.RejectedIDs,
+		InjectedQ5Primitives:     q5PrimIDs,
+		WorkType:                 analysis.WorkType,
+		SecondaryWorkTypes:       analysis.SecondaryWorkTypes,
+		StylePreset:              strings.TrimSpace(in.StylePreset),
+		NegatedConcepts:          analysis.NegatedConcepts,
+		RecipeMatched:            recipeRoute.Matched,
+		RecipeID:                 recipeID,
+		RecipeVersion:            recipeVersion,
+		RecipeFallbackReason:     recipeRoute.FallbackReason,
+		Gaps:                     appendUnique(append([]string(nil), analysis.CapabilityGaps...), recipeRoute.Gaps...),
+		Stages:                   make([]StageRetrievalTrace, 0, 3),
+		ReferenceSemantics:       "static_code_or_spec_mention_only",
+		ActualQualityBenefit:     "not_evaluated_offline",
 	}
 
 	profile := o.resources.ResolveProfile(in.StylePreset)
@@ -376,7 +417,14 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, planSkRes.Gaps...)
 		retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, planResSel.Gaps...)
 
-		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, planResSel.RenderedText, analysis)
+		planResCtx := planResSel.RenderedText
+		if planVisRef.PromptText != "" {
+			if planResCtx != "" {
+				planResCtx += "\n\n"
+			}
+			planResCtx += planVisRef.PromptText
+		}
+		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, planResCtx, analysis)
 		basePlanUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
 
 		maxPlanAttempts := plan.Planning.MaxAttempts
@@ -424,6 +472,19 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 			if attempt == 1 {
 				retrievalTrace.Stages[planTraceIdx] = BuildStageTrace("planning", planSkRes, planResSel, true)
+				if len(planVisRef.AttachedImages) > 0 {
+					retrievalTrace.AttachedVisualReferences = append(retrievalTrace.AttachedVisualReferences, planVisRef.AttachedImages...)
+				}
+				report.PromptFootprints = append(report.PromptFootprints, PromptFootprint{
+					Stage:                    "planning",
+					SystemChars:              len(planSys),
+					UserChars:                len(planUser),
+					EstimatedResourceTokens:  planSkRes.BudgetUsed + planResSel.ResourcesTokens + planVisRef.EstimatedTextTokens,
+					EstimatedTotalInputToken: resources.EstimateTokens(planSys) + resources.EstimateTokens(planUser),
+					VisualRefImagesAttached:  len(planVisRef.ProtocolImages),
+					ImageAttachmentBytes:     planVisRef.TotalImageBytes,
+					AttachedVisualReferences: planVisRef.AttachedImages,
+				})
 			}
 			planStart := time.Now()
 			planRes, err := invoke(jobCtx, protocol.ChatRequest{
@@ -431,7 +492,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				MaxTokens: intPtr(resv.GrantedOutputTokens),
 				Messages: []protocol.ChatMessage{
 					{Role: "system", Content: planSys},
-					{Role: "user", Content: planUser},
+					{Role: "user", Content: planUser, Images: planVisRef.ProtocolImages},
 				},
 			})
 			elapsed := time.Since(planStart).Milliseconds()
@@ -582,6 +643,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		InjectedSkillTopics:    implSkillTopics,
 		InjectedSkillRuleLines: implSkillLines,
 		DisableTaskRouting:     disableTaskRouting,
+		EnableQ5Primitives:     q5PrimitivesEnabled,
 	})
 	implSkillCtx := implSkRes.RenderedText
 	implIDs := implSkRes.SelectedIDs
@@ -597,7 +659,21 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, implSkRes.Gaps...)
 	retrievalTrace.Gaps = appendUnique(retrievalTrace.Gaps, implResSel.Gaps...)
 
-	implSys := buildImplementingSystemPrompt(mode, lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, implResSel.RenderedText, analysis, !plan.DynamicEnabled)
+	implResCtx := implResSel.RenderedText
+	if q5PrimBlock != "" {
+		if implResCtx != "" {
+			implResCtx += "\n\n"
+		}
+		implResCtx += q5PrimBlock
+		out.PrimitiveRefs = appendUnique(out.PrimitiveRefs, q5PrimIDs...)
+	}
+	if implVisRef.PromptText != "" {
+		if implResCtx != "" {
+			implResCtx += "\n\n"
+		}
+		implResCtx += implVisRef.PromptText
+	}
+	implSys := buildImplementingSystemPrompt(mode, lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, implResCtx, analysis, !plan.DynamicEnabled)
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
 
 	if jobCtx.Err() != nil {
@@ -618,13 +694,27 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	retrievalTrace.Stages[implTraceIdx] = BuildStageTrace("implementing", implSkRes, implResSel, true)
+	if len(implVisRef.AttachedImages) > 0 {
+		retrievalTrace.AttachedVisualReferences = append(retrievalTrace.AttachedVisualReferences, implVisRef.AttachedImages...)
+	}
+	report.PromptFootprints = append(report.PromptFootprints, PromptFootprint{
+		Stage:                    "implementing",
+		SystemChars:              len(implSys),
+		UserChars:                len(implUser),
+		EstimatedResourceTokens:  implSkRes.BudgetUsed + implResSel.ResourcesTokens + q5PrimTokens + implVisRef.EstimatedTextTokens,
+		EstimatedTotalInputToken: resources.EstimateTokens(implSys) + resources.EstimateTokens(implUser),
+		VisualRefImagesAttached:  len(implVisRef.ProtocolImages),
+		ImageAttachmentBytes:     implVisRef.TotalImageBytes,
+		AttachedVisualReferences: implVisRef.AttachedImages,
+		InjectedQ5Primitives:     q5PrimIDs,
+	})
 	implStart := time.Now()
 	implRes, err := invoke(jobCtx, protocol.ChatRequest{
 		Model:     in.ModelID,
 		MaxTokens: intPtr(implResv.GrantedOutputTokens),
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: implSys},
-			{Role: "user", Content: implUser},
+			{Role: "user", Content: implUser, Images: implVisRef.ProtocolImages},
 		},
 	})
 	implElapsed := time.Since(implStart).Milliseconds()
@@ -779,6 +869,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	hardFailed := finalTruncated || !finalTech.Passed
 	finalizeRunReport(report, tracker, finalTruncated, finalTech.Passed, hardFailed)
 	retrievalTrace.ReferencedInOutput = ExtractReferencedResources(out.HTML, out.Spec, out.PrimitiveRefs)
+	retrievalTrace.ReferencedPrimitivesCode = ScanReferencedPrimitivesInHTML(out.HTML, o.resources)
 	out.Status = report.Status
 	out.RunReport = report
 

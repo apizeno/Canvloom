@@ -28,10 +28,21 @@ func (h *Handlers) ListMotionSkills(c *gin.Context) {
 	})
 }
 
-// ListMotionResources returns the curated M4 knowledge, reference cases, style profiles, and primitives.
+// ListMotionResources returns the curated knowledge, reference cases, style profiles,
+// primitives, and production-admitted Reference Library 2.0 visual references.
 func (h *Handlers) ListMotionResources(c *gin.Context) {
 	h.syncApprovedMotionKnowledge(c)
-	c.JSON(http.StatusOK, defaultMotionOrchestrator.Resources().Catalog())
+	reg := defaultMotionOrchestrator.Resources()
+	cat := reg.Catalog()
+	admitted := reg.ProductionVisualReferences()
+	c.JSON(http.StatusOK, gin.H{
+		"profiles":         cat.Profiles,
+		"recipes":          cat.Recipes,
+		"knowledge":        cat.Knowledge,
+		"cases":            cat.Cases,
+		"primitives":       cat.Primitives,
+		"visualReferences": admitted,
+	})
 }
 
 func (h *Handlers) syncApprovedMotionKnowledge(c *gin.Context) {
@@ -116,22 +127,27 @@ type motionBudgetReq struct {
 }
 
 type motionGenerateReq struct {
-	Prompt             string           `json:"prompt"`
-	StylePreset        string           `json:"stylePreset"`
-	AspectRatio        string           `json:"aspectRatio"`
-	DurationSec        int              `json:"durationSec"`
-	LogoURL            string           `json:"logoUrl"`
-	Language           string           `json:"language"`
-	Mode               string           `json:"mode"` // fast | standard | pro
-	RouteMode          string           `json:"routeMode"`
-	ProviderID         string           `json:"providerId"`
-	ChannelID          string           `json:"channelId"`
-	Model              string           `json:"model"`
-	VisionEnabled      *bool            `json:"visionEnabled,omitempty"`
-	DisableQualityLoop bool             `json:"disableQualityLoop,omitempty"`
-	EnableTaskRouting  bool             `json:"enableTaskRouting,omitempty"`
-	DisableTaskRouting bool             `json:"disableTaskRouting,omitempty"`
-	Budget             *motionBudgetReq `json:"budget,omitempty"`
+	Prompt                  string           `json:"prompt"`
+	StylePreset             string           `json:"stylePreset"`
+	AspectRatio             string           `json:"aspectRatio"`
+	DurationSec             int              `json:"durationSec"`
+	LogoURL                 string           `json:"logoUrl"`
+	Language                string           `json:"language"`
+	Mode                    string           `json:"mode"` // fast | standard | pro
+	RouteMode               string           `json:"routeMode"`
+	ProviderID              string           `json:"providerId"`
+	ChannelID               string           `json:"channelId"`
+	Model                   string           `json:"model"`
+	VisionEnabled           *bool            `json:"visionEnabled,omitempty"`
+	DisableQualityLoop      bool             `json:"disableQualityLoop,omitempty"`
+	EnableTaskRouting       bool             `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting      bool             `json:"disableTaskRouting,omitempty"`
+	EnableVisualReferences  bool             `json:"enableVisualReferences,omitempty"`
+	DisableVisualReferences bool             `json:"disableVisualReferences,omitempty"`
+	EnableQ5Primitives      bool             `json:"enableQ5Primitives,omitempty"`
+	DisableQ5Primitives     bool             `json:"disableQ5Primitives,omitempty"`
+	ReferenceIDs            []string         `json:"referenceIds,omitempty"`
+	Budget                  *motionBudgetReq `json:"budget,omitempty"`
 }
 
 type motionRefineReq struct {
@@ -246,20 +262,25 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	orchOut, err := defaultMotionOrchestrator.Generate(
 		c.Request.Context(),
 		motionagent.GenerateInput{
-			Prompt:             prompt,
-			StylePreset:        strings.TrimSpace(body.StylePreset),
-			AspectRatio:        ratio,
-			DurationSec:        dur,
-			LogoURL:            strings.TrimSpace(body.LogoURL),
-			Language:           lang,
-			Mode:               body.Mode,
-			ModelID:            decision.ProviderModelID,
-			ProtocolType:       decision.ProtocolType,
-			Budget:             budgetReq,
-			Capabilities:       capOverride,
-			DisableQualityLoop: disableQL,
-			EnableTaskRouting:  enableTRParam,
-			DisableTaskRouting: disableTRParam,
+			Prompt:                  prompt,
+			StylePreset:             strings.TrimSpace(body.StylePreset),
+			AspectRatio:             ratio,
+			DurationSec:             dur,
+			LogoURL:                 strings.TrimSpace(body.LogoURL),
+			Language:                lang,
+			Mode:                    body.Mode,
+			ModelID:                 decision.ProviderModelID,
+			ProtocolType:            decision.ProtocolType,
+			Budget:                  budgetReq,
+			Capabilities:            capOverride,
+			DisableQualityLoop:      disableQL,
+			EnableTaskRouting:       enableTRParam,
+			DisableTaskRouting:      disableTRParam,
+			EnableVisualReferences:  body.EnableVisualReferences,
+			DisableVisualReferences: body.DisableVisualReferences,
+			EnableQ5Primitives:      body.EnableQ5Primitives,
+			DisableQ5Primitives:     body.DisableQ5Primitives,
+			ReferenceIDs:            body.ReferenceIDs,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)

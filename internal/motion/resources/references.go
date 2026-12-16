@@ -513,8 +513,8 @@ func ResolveReferenceRootDir(configuredRoot string) string {
 		cur := wd
 		for i := 0; i < 6; i++ {
 			candidates = append(candidates,
-				filepath.Join(cur, "frontend", "dist", "motion", "references"),
 				filepath.Join(cur, "frontend", "public", "motion", "references"),
+				filepath.Join(cur, "frontend", "dist", "motion", "references"),
 			)
 			parent := filepath.Dir(cur)
 			if parent == cur {
