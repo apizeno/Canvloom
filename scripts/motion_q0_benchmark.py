@@ -1732,6 +1732,15 @@ def run(args, suite, root):
                 consecutive_upstream = 0
                 not_attempted = list(report.get("notAttemptedSamples") or [])
 
+                if bool(getattr(args, "enable_visual_references", False) and not getattr(args, "disable_visual_references", False)):
+                    vpf_ok, vpf_report = run_visual_reference_preflight(api, args.origin, planned_pairs)
+                    report["visualReferencePreflight"] = vpf_report
+                    write_json(report_path, report)
+                    if not vpf_ok:
+                        raise ValueError(
+                            f"Strict visual reference preflight failed before any paid call: {vpf_report['errors']}"
+                        )
+
                 for idx, (task, sample_id) in enumerate(planned_pairs):
                     directory = root / sample_id
                     directory.mkdir(exist_ok=True)
@@ -1841,6 +1850,113 @@ def run(args, suite, root):
         browser.close()
     print(report_path)
     return 0 if all(s["render"]["status"] == "succeeded" for s in report["samples"]) else 1
+
+
+def infer_benchmark_work_type(task_id: str) -> str:
+    tid = (task_id or "").upper()
+    if tid.startswith("B01"):
+        return "industrial-breakdown"
+    if tid.startswith("B02"):
+        return "knowledge-explainer"
+    if tid.startswith("B03"):
+        return "brand-narrative"
+    return ""
+
+
+def run_visual_reference_preflight(api, origin: str, planned_pairs: list) -> tuple[bool, dict]:
+    """Strict preflight for --enable-visual-references before any paid LLM call.
+
+    Verifies that the LIVE Go server actually loaded production-admitted curated
+    references (6-gate + disk SHA-256 verified), that every planned benchmark task
+    has at least one relevant admitted reference, and that keyframe images are
+    actually served with HTTP 200 and non-empty bytes.
+    """
+    result = {
+        "passed": False,
+        "admittedCount": 0,
+        "matchedByTask": {},
+        "errors": [],
+    }
+    try:
+        resp = api.get("/api/v1/motion/resources")
+        if not resp.ok:
+            result["errors"].append(f"GET /api/v1/motion/resources failed: HTTP {resp.status}")
+            return False, result
+        payload = resp.json()
+    except Exception as exc:
+        result["errors"].append(f"GET /api/v1/motion/resources exception: {exc}")
+        return False, result
+
+    admitted = payload.get("visualReferences") or []
+    result["admittedCount"] = len(admitted)
+    if not admitted:
+        result["errors"].append(
+            "Live server returned 0 production-admitted visualReferences "
+            "(check that frontend/dist is freshly built and manifest contentSha256 matches disk)."
+        )
+        return False, result
+
+    for task, sample_id in planned_pairs:
+        wt = infer_benchmark_work_type(task.get("id", ""))
+        matches = []
+        for ref in admitted:
+            if not isinstance(ref, dict):
+                continue
+            if ref.get("productionAdmitted") is not True or ref.get("maturity") != "curated_approved":
+                continue
+            if not ref.get("contentSha256") or not ref.get("version"):
+                continue
+            work_types = [str(w).lower() for w in (ref.get("workTypes") or [])]
+            if not wt or wt in work_types:
+                matches.append(ref)
+        if not matches:
+            result["errors"].append(
+                f"No production-admitted curated_approved visual reference matches {sample_id} (workType={wt})."
+            )
+            continue
+
+        top = matches[0]
+        keyframes = top.get("keyframes") or []
+        if not keyframes:
+            result["errors"].append(f"Matched reference {top.get('id')} has no keyframes.")
+            continue
+
+        kf_path = keyframes[0].get("path") or ""
+        if not kf_path:
+            result["errors"].append(f"Matched reference {top.get('id')} keyframe[0] missing path.")
+            continue
+
+        ref_id = top.get("id")
+        preview_url = str(top.get("previewVideoPath") or top.get("thumbnailPath") or "")
+        if preview_url.startswith("/"):
+            base_prefix = preview_url.rsplit("/", 1)[0]
+            kf_url = f"{origin.rstrip('/')}{base_prefix}/{kf_path.lstrip('/')}"
+        else:
+            kf_url = f"{origin.rstrip('/')}/motion/references/{ref_id}/{kf_path.lstrip('/')}"
+
+        try:
+            img_resp = api.get(kf_url)
+            img_bytes = img_resp.body() if img_resp.ok else b""
+            if not img_resp.ok or len(img_bytes) < 500:
+                result["errors"].append(
+                    f"Served keyframe fetch failed for {ref_id}: {kf_url} (HTTP {img_resp.status}, {len(img_bytes)} bytes)"
+                )
+                continue
+        except Exception as exc:
+            result["errors"].append(f"Served keyframe fetch exception for {ref_id} ({kf_url}): {exc}")
+            continue
+
+        result["matchedByTask"][sample_id] = {
+            "workType": wt,
+            "referenceId": ref_id,
+            "version": top.get("version"),
+            "contentSha256": top.get("contentSha256"),
+            "verifiedKeyframeUrl": kf_url,
+            "verifiedKeyframeBytes": len(img_bytes),
+        }
+
+    result["passed"] = len(result["errors"]) == 0 and len(result["matchedByTask"]) == len(planned_pairs)
+    return result["passed"], result
 
 
 def main():

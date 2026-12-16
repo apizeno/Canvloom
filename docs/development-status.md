@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q5-references-primitives` (Q5 M1-M5 offline engineering + Round-1 model comparison unblinded + Round-2 G1/G2 B02-01 ablation unblinded; Draft PR #47 open, awaiting advisor analysis & next authorization)
+- Current branch: `antigravity/motion-q5-references-primitives` (Q5 final closeout complete: `frontend/dist` synced, strict visual-ref preflight + Gemini real-asset inlineData mock test verified, Q6 roadmap recommendations & final single G1 prep ready; Draft PR #47 open, awaiting final single G1 authorization)
 - Base main commit: `5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b` (PR #46 Q4 closeout squash-merged to `main`)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 M1-M5 Engineering Complete, Round-1 & Round-2 Unblinded** (`Q5 Offline Engineering Acceptance: PASS` / `M3 Curated Cases: 6/8 formally promoted to curated_approved, C01 & C06 v1.1 revisions awaiting review` / `Q5 Round-1 Model Comparison (GPT-6.2-sol vs Gemini 4 Neon, G0, HEAD 909457c8): UNBLINDED (16/24 calls, 491,907 tokens, B02 draft 4.000 vs 2.286, Gemini final 4.143 & 4.000 with 2/2 strict usable)` / `Q5 Round-2 Ablation (B02-01 Gemini 4 Neon G1/G2): UNBLINDED — Q5 G1/G2 Lift UNPROVEN (7/12 calls, 106,530 tokens; G0 4.857, G1 4.857 [0 refs attached due to stale frontend/dist hash], G2 4.714 [4 Q5 contracts injected, 0/4 called]; all 3/3 strict usable Y, maintainer comments converge on narrative clarity/story arc as next bottleneck)` / `Default Strategy: Static Compatibility`; see `docs/motion-quality/Q5-round2-ablation-eval-report.md`, `docs/motion-quality/Q5-round2-ablation-blind-scores.csv`, `docs/motion-quality/Q5-round1-model-eval-index.json`, and `docs/motion-quality/Q5-round2-ablation-index.json`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 Round-1 & Round-2 Unblinded
-- Status: Q5 Round-2 Ablation Unblinded — Awaiting Advisor Decision (Draft PR #47)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 Final Closeout Ready for Last Single G1 Verification** (`Q5 Offline Engineering Acceptance: PASS` / `M3 Curated Cases: 6/8 formally promoted to curated_approved, C01 & C06 v1.1 revisions awaiting review` / `Q5 Round-1 Model Comparison (HEAD 909457c8): UNBLINDED` / `Q5 Round-2 Ablation: UNBLINDED — Q5 Quality Lift UNPROVEN` / `Strict Visual-Ref Preflight + Gemini inlineData Mock E2E: PASS` / `Default Strategy: Static Compatibility`; see `docs/motion-quality/Q5-final-g1-eval-prep.md`, `docs/motion-quality/Q6-roadmap-revision-recommendations.md`, `docs/motion-quality/Q5-round2-ablation-eval-report.md`, and `docs/motion-quality/Q5-model-comparison-live-eval-report.md`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 Final Closeout Ready (Awaiting Last Single G1 Authorization)
+- Status: Q5 Final Closeout Ready — Zero Paid Calls (Draft PR #47)
 - Last verified at: 2026-12-16 America/Los_Angeles
 
 ## Baselines and protected history

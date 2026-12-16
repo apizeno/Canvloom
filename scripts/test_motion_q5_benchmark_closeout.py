@@ -283,7 +283,89 @@ def main() -> int:
             assert r_rt.returncode != 0 and "resume configuration drift detected" in (r_rt.stderr + r_rt.stdout), "runtimeSha256 drift not rejected!"
             print("  PASS: All 4 --resume drift checks (model, visualReferences, q5Primitives, runtimeSha256) rejected drift cleanly.")
 
-            print("[4/4] ALL Q5 PR #47 CLOSEOUT END-TO-END CHECKS PASSED.")
+            # 4. Verify strict visual-reference preflight (both positive live pass AND zero-call abort on stale references)
+            print("[4/5] Testing strict --enable-visual-references preflight (positive pass + stale-manifest zero-call abort)...")
+            mode_state["contaminated"] = False
+            out_g1_ok = tmp / "run-g1-preflight-ok"
+            cmd_g1_ok = [
+                sys.executable, str(BENCH), "live",
+                "--out", str(out_g1_ok), "--origin", vite_base, "--api-base", go_base,
+                "--provider", prov_id, "--channel", chan_id,
+                "--model", "mock-gpt-6.2-sol", "--mode", "standard",
+                "--disable-quality-loop", "--disable-task-routing", "--disable-creative-design",
+                "--enable-visual-references", "--disable-q5-primitives",
+                "--sample-ids", "B02-01", "--approved-budget-usd", "1.0", "--allow-runtime-drift",
+            ]
+            r_g1_ok = subprocess.run(cmd_g1_ok, cwd=ROOT, capture_output=True, text=True)
+            assert r_g1_ok.returncode == 0, f"G1 preflight positive run failed:\nSTDOUT: {r_g1_ok.stdout}\nSTDERR: {r_g1_ok.stderr}"
+            rep_g1 = json.loads((out_g1_ok / "report.json").read_text(encoding="utf-8"))
+            vpf = rep_g1.get("visualReferencePreflight") or {}
+            assert vpf.get("passed") is True and vpf.get("admittedCount", 0) >= 6, f"Expected passed preflight with >=6 admitted refs: {vpf}"
+            b02_match = (vpf.get("matchedByTask") or {}).get("B02-01") or {}
+            assert b02_match.get("referenceId") == "ref-b02-diagram-mechanism" and b02_match.get("verifiedKeyframeBytes", 0) > 500, f"Unexpected B02 match: {b02_match}"
+
+            # Negative test: start a Go server with a stale/tampered references dir and confirm abort BEFORE any LLM call
+            stale_static = tmp / "stale-static"
+            stale_ref_root = stale_static / "motion" / "references"
+            stale_ref_dir = stale_ref_root / "ref-b02-diagram-mechanism"
+            stale_ref_dir.mkdir(parents=True, exist_ok=True)
+            (stale_ref_root / "index.json").write_text(json.dumps({"references": ["ref-b02-diagram-mechanism"]}), encoding="utf-8")
+            stale_manifest = json.loads((ROOT / "frontend" / "public" / "motion" / "references" / "ref-b02-diagram-mechanism" / "manifest.json").read_text(encoding="utf-8"))
+            stale_manifest["contentSha256"] = "0" * 64
+            (stale_ref_dir / "manifest.json").write_text(json.dumps(stale_manifest), encoding="utf-8")
+
+            stale_port = free_port()
+            stale_base = f"http://127.0.0.1:{stale_port}"
+            stale_env = os.environ.copy()
+            stale_env["CANVLOOM_ADDR"] = f"127.0.0.1:{stale_port}"
+            stale_env["CANVLOOM_DATA_DIR"] = str(tmp / "stale-go-data")
+            stale_env["CANVLOOM_STATIC_DIR"] = str(stale_static)
+            stale_env["CANVLOOM_MOTION_REFERENCES_DIR"] = str(stale_static / "motion" / "references")
+            stale_env["CANVLOOM_ALLOW_PRIVATE_NETWORK_UPSTREAM"] = "1"
+            stale_proc = subprocess.Popen([str(bin_path)], cwd=ROOT, env=stale_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                for _ in range(40):
+                    try:
+                        api_json(stale_base, "GET", "/api/v1/health")
+                        break
+                    except Exception:
+                        time.sleep(0.3)
+                else:
+                    raise RuntimeError("Stale Go server did not become healthy")
+                stale_prov = api_json(stale_base, "POST", "/api/v1/providers", {
+                    "name": "stale-mock-provider",
+                    "baseUrl": f"http://127.0.0.1:{mock_port}",
+                    "apiKey": "sk-test-mock-key-0000",
+                    "enabled": True,
+                    "channels": [{"protocolType": "openai.chat", "baseUrlMode": "root", "timeoutMs": 30000, "enabled": True}],
+                })
+                stale_prov_id = stale_prov["id"]
+                stale_chan_id = stale_prov["channels"][0]["id"]
+                calls_before = len(captured_requests)
+                out_g1_fail = tmp / "run-g1-preflight-fail"
+                cmd_g1_fail = [
+                    sys.executable, str(BENCH), "live",
+                    "--out", str(out_g1_fail), "--origin", vite_base, "--api-base", stale_base,
+                    "--provider", stale_prov_id, "--channel", stale_chan_id,
+                    "--model", "mock-gpt-6.2-sol", "--mode", "standard",
+                    "--disable-quality-loop", "--disable-task-routing", "--disable-creative-design",
+                    "--enable-visual-references", "--disable-q5-primitives",
+                    "--sample-ids", "B02-01", "--approved-budget-usd", "1.0", "--allow-runtime-drift",
+                ]
+                r_g1_fail = subprocess.run(cmd_g1_fail, cwd=ROOT, capture_output=True, text=True)
+                assert r_g1_fail.returncode != 0 and "Strict visual reference preflight failed before any paid call" in (r_g1_fail.stderr + r_g1_fail.stdout), (
+                    f"Stale references were NOT blocked by strict preflight! rc={r_g1_fail.returncode} out={r_g1_fail.stdout} err={r_g1_fail.stderr}"
+                )
+                assert len(captured_requests) == calls_before, f"Expected ZERO LLM calls after strict preflight failure, got {len(captured_requests) - calls_before}"
+            finally:
+                stale_proc.terminate()
+                try:
+                    stale_proc.wait(timeout=5)
+                except Exception:
+                    stale_proc.kill()
+            print("  PASS: Strict visual-reference preflight passed on fresh assets and blocked stale manifest with ZERO LLM calls.")
+
+            print("[5/5] ALL Q5 PR #47 CLOSEOUT END-TO-END CHECKS PASSED.")
             return 0
         finally:
             go_proc.terminate()

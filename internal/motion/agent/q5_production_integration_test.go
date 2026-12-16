@@ -3,8 +3,11 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +15,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/motion/resources"
 	"github.com/apizeno/Canvloom/internal/motion/skills"
 	"github.com/apizeno/Canvloom/internal/protocol"
+	geminiadapter "github.com/apizeno/Canvloom/internal/protocol/adapters/gemini"
 	openaiadapter "github.com/apizeno/Canvloom/internal/protocol/adapters/openai"
 )
 
@@ -269,5 +273,169 @@ func TestQ5_FourGroupAblationRealHTTPCaptureAndGuards(t *testing.T) {
 	})
 	if reqsDiorama[0].HasImageURL || outDiorama.RetrievalTrace.VisualReferenceMode != "no_admitted_reference_fallback" {
 		t.Fatalf("diorama without admitted reference must honestly fall back without forcing unrelated case: %+v", outDiorama.RetrievalTrace)
+	}
+}
+
+// TestQ5VisualReferenceGeminiProtocolRealAssetAttachment verifies end-to-end that:
+// 1. Real curated visual references loaded from frontend/public/motion/references (and frontend/dist when present)
+//    pass all 6 production admission gates including LF-normalized content SHA-256 verification.
+// 2. The actual gemini.generate HTTP request payload sent to a mock Gemini upstream carries real
+//    inlineData (mimeType + base64 JPEG bytes) for B02-01 (knowledge-explainer -> ref-b02-diagram-mechanism).
+func TestQ5VisualReferenceGeminiProtocolRealAssetAttachment(t *testing.T) {
+	roots := []struct {
+		name     string
+		relPath  string
+		optional bool
+	}{
+		{name: "public", relPath: filepath.Join("..", "..", "..", "frontend", "public", "motion", "references"), optional: false},
+		{name: "dist", relPath: filepath.Join("..", "..", "..", "frontend", "dist", "motion", "references"), optional: true},
+	}
+
+	b02Prompt := "做一个纸墨科普风格的知识图解动画，直观解释固态电池的工作原理和充放电过程"
+
+	for _, rt := range roots {
+		absRoot, err := filepath.Abs(rt.relPath)
+		if err != nil {
+			t.Fatalf("abs path %s: %v", rt.relPath, err)
+		}
+		if _, err := os.Stat(absRoot); err != nil {
+			if rt.optional {
+				t.Logf("skipping optional root %s (%s not present)", rt.name, absRoot)
+				continue
+			}
+			t.Fatalf("required reference root missing: %s", absRoot)
+		}
+
+		t.Run(rt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			type capturedGeminiReq struct {
+				Path            string
+				InlineDataCount int
+				MimeTypes       []string
+				MaxBase64Len    int
+			}
+			var captured []capturedGeminiReq
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Contents []struct {
+						Role  string `json:"role"`
+						Parts []struct {
+							Text       string `json:"text"`
+							InlineData *struct {
+								MimeType string `json:"mimeType"`
+								Data     string `json:"data"`
+							} `json:"inlineData"`
+						} `json:"parts"`
+					} `json:"contents"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decode gemini request: %v", err)
+				}
+				rec := capturedGeminiReq{Path: r.URL.Path}
+				for _, c := range body.Contents {
+					for _, p := range c.Parts {
+						if p.InlineData != nil {
+							rec.InlineDataCount++
+							rec.MimeTypes = append(rec.MimeTypes, p.InlineData.MimeType)
+							if len(p.InlineData.Data) > rec.MaxBase64Len {
+								rec.MaxBase64Len = len(p.InlineData.Data)
+							}
+						}
+					}
+				}
+				mu.Lock()
+				callIdx := len(captured)
+				captured = append(captured, rec)
+				mu.Unlock()
+
+				reply := validMockSpecJSON
+				if callIdx >= 1 {
+					reply = validMockHTML
+				}
+				chunkPayload, _ := json.Marshal(map[string]any{
+					"modelVersion": "gemini-4-neon",
+					"candidates": []map[string]any{{
+						"content":      map[string]any{"parts": []map[string]any{{"text": reply}}},
+						"finishReason": "STOP",
+					}},
+					"usageMetadata": map[string]any{
+						"promptTokenCount":     200,
+						"candidatesTokenCount": 120,
+						"totalTokenCount":      320,
+					},
+				})
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprintf(w, "data: %s\n\n", string(chunkPayload))
+			}))
+			defer srv.Close()
+
+			orch := NewOrchestrator(skills.NewBuiltinRegistry())
+			if err := orch.Resources().SetReferencesRoot(absRoot); err != nil {
+				t.Fatalf("SetReferencesRoot(%s): %v", absRoot, err)
+			}
+			admitted := orch.Resources().ProductionVisualReferences()
+			if len(admitted) != 6 {
+				t.Fatalf("expected 6 admitted production visual references in %s, got %d", absRoot, len(admitted))
+			}
+
+			adapter := geminiadapter.NewGenerateAdapter(srv.Client())
+			chCfg := protocol.ChannelConfig{
+				BaseURL:     srv.URL,
+				BaseURLMode: protocol.ModeRoot,
+				APIKey:      "AIza-test",
+			}
+			callFn := func(ctx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
+				return adapter.StreamChat(ctx, chCfg, req, nil)
+			}
+
+			caps := ResolveModelCapabilities("gemini-4-neon", geminiadapter.ProtocolGenerate, nil)
+			out, err := orch.Generate(context.Background(), GenerateInput{
+				Prompt:                 b02Prompt,
+				StylePreset:            "ink-knowledge",
+				AspectRatio:            "16:9",
+				DurationSec:            8,
+				Language:               "zh",
+				Mode:                   "standard",
+				ModelID:                "gemini-4-neon",
+				ProtocolType:           geminiadapter.ProtocolGenerate,
+				Capabilities:           &caps,
+				DisableTaskRouting:     true,
+				EnableVisualReferences: true,
+				EnableQ5Primitives:     false,
+			}, callFn)
+			if err != nil {
+				t.Fatalf("Generate(gemini G1) error: %v", err)
+			}
+			if out.RetrievalTrace == nil {
+				t.Fatalf("expected non-nil RetrievalTrace")
+			}
+			if out.RetrievalTrace.VisualReferenceMode != "vision_images" {
+				t.Fatalf("expected VisualReferenceMode=vision_images, got %q", out.RetrievalTrace.VisualReferenceMode)
+			}
+			if len(out.RetrievalTrace.AttachedVisualReferences) < 1 {
+				t.Fatalf("expected >=1 attached visual reference, got 0")
+			}
+			foundC02 := false
+			for _, att := range out.RetrievalTrace.AttachedVisualReferences {
+				if att.ReferenceID == "ref-b02-diagram-mechanism" && att.SHA256 != "" && att.Bytes > 0 {
+					foundC02 = true
+				}
+			}
+			if !foundC02 {
+				t.Fatalf("expected ref-b02-diagram-mechanism with verified hashes, got %+v", out.RetrievalTrace.AttachedVisualReferences)
+			}
+			if len(captured) < 2 {
+				t.Fatalf("expected >=2 Gemini HTTP calls (planning+implementing), got %d", len(captured))
+			}
+			for i, rec := range captured {
+				if !strings.Contains(rec.Path, "gemini-4-neon:streamGenerateContent") {
+					t.Errorf("call %d unexpected Gemini path: %s", i, rec.Path)
+				}
+				if rec.InlineDataCount < 1 || rec.MaxBase64Len < 1000 {
+					t.Errorf("call %d missing real Gemini inlineData image payload: %+v", i, rec)
+				}
+			}
+		})
 	}
 }
