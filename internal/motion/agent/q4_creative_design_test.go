@@ -341,3 +341,100 @@ func TestQ4_B01B02ZeroPaidRoutingPreflight(t *testing.T) {
 		}
 	}
 }
+
+func TestQ4_CloseoutUnreviewedBudgetStyleframeExcludedFromFreeze(t *testing.T) {
+	brief := &CreativeBrief{
+		SchemaVersion: "1.0",
+		Version:       1,
+		CandidateID:   "concept-a",
+		CoreConcept:   "Optical cutaway",
+		Composition:   CompositionPlan{SafeMarginPercent: 8},
+	}
+	sfUnreviewed := StyleframeArtifact{
+		Spec:         StyleframeSpec{StyleframeID: "sf-01", SceneID: "s01", TargetTimeSec: 0.75, Usage: "reference_only"},
+		Version:      2,
+		RenderStatus: "rendered",
+		ReviewStatus: "not_evaluated_budget",
+		AssetID:      "ast_v2",
+		ImageSHA256:  "hash_v2",
+	}
+	sfPassed := StyleframeArtifact{
+		Spec:         StyleframeSpec{StyleframeID: "sf-02", SceneID: "s04", TargetTimeSec: 7.25, Usage: "reference_only"},
+		Version:      1,
+		RenderStatus: "rendered",
+		ReviewStatus: "passed",
+		AssetID:      "ast_sf2",
+		ImageSHA256:  "hash_sf2",
+	}
+
+	// 1. B01 regression: sf-01 v2 (not_evaluated_budget) MUST be excluded while VLM-passed sf-02 v1 is kept!
+	fMixed := FreezeArtDirection(1, brief, nil, []StyleframeArtifact{sfUnreviewed, sfPassed}, "")
+	if fMixed.DegradedWithoutVisual {
+		t.Fatalf("expected sf-02 v1 to satisfy visual freeze, got DegradedWithoutVisual=true")
+	}
+	if len(fMixed.StyleframeEvidence) != 1 || fMixed.StyleframeEvidence[0].StyleframeID != "sf-02" {
+		t.Fatalf("expected only VLM-passed sf-02 in FrozenArtDirection, got %+v", fMixed.StyleframeEvidence)
+	}
+	if !strings.Contains(fMixed.DegradationReason, "sf-01 v2 excluded") {
+		t.Fatalf("expected explicit exclusion note for sf-01 v2, got %q", fMixed.DegradationReason)
+	}
+
+	// 2. Only unreviewed_budget styleframe -> MUST degrade to Brief-only!
+	fOnlyBudget := FreezeArtDirection(1, brief, nil, []StyleframeArtifact{sfUnreviewed}, "")
+	if !fOnlyBudget.DegradedWithoutVisual || len(fOnlyBudget.StyleframeEvidence) != 0 {
+		t.Fatalf("expected Brief-only degradation when only not_evaluated_budget styleframe exists, got %+v", fOnlyBudget)
+	}
+
+	// 3. Explicit user confirmation allows it while recording UserConfirmed=true separately from VisualReviewStatus!
+	sfUserConf := sfUnreviewed
+	sfUserConf.UserConfirmed = true
+	fConf := FreezeArtDirection(1, brief, nil, []StyleframeArtifact{sfUserConf}, "")
+	if fConf.DegradedWithoutVisual || len(fConf.StyleframeEvidence) != 1 || !fConf.StyleframeEvidence[0].UserConfirmed || fConf.StyleframeEvidence[0].VisualReviewStatus != "not_evaluated_budget" {
+		t.Fatalf("expected distinct UserConfirmed=true with VisualReviewStatus=not_evaluated_budget, got %+v", fConf.StyleframeEvidence)
+	}
+
+	// 4. Non-vision model (not_evaluated_no_vision) remains legal.
+	sfNoVis := sfUnreviewed
+	sfNoVis.ReviewStatus = "not_evaluated_no_vision"
+	fNoVis := FreezeArtDirection(1, brief, nil, []StyleframeArtifact{sfNoVis}, "")
+	if fNoVis.DegradedWithoutVisual || len(fNoVis.StyleframeEvidence) != 1 {
+		t.Fatalf("expected not_evaluated_no_vision to remain legal, got %+v", fNoVis)
+	}
+}
+
+func TestQ4_CloseoutProDualStyleframeSamplingSlotAllocation(t *testing.T) {
+	sp := &spec.MotionSpec{
+		SchemaVersion: "1.0",
+		Title:         "B01 Pro Cutaway",
+		Canvas:        spec.CanvasSpec{Width: 1920, Height: 1080, FPS: 60, Duration: 8},
+		Scenes: []spec.Scene{
+			{ID: "s01", Start: 0, End: 2, Purpose: "hook", Visual: "establish", Primitives: []string{"cameraPush"}},
+			{ID: "s02", Start: 2, End: 4.5, Purpose: "breakdown", Visual: "explode", Primitives: []string{"explodeLayers"}},
+			{ID: "s03", Start: 4.5, End: 6.5, Purpose: "signal", Visual: "pulse", Primitives: []string{"glowPulse"}},
+			{ID: "s04", Start: 6.5, End: 8, Purpose: "lockup", Visual: "reassemble", Primitives: []string{"cameraPush"}},
+		},
+	}
+	anchors := []spec.StyleframeRef{
+		{StyleframeID: "sf-01", Version: 1, SceneID: "s01", TargetTimeSec: 0.75, AssetID: "ast_1", ImageSHA256: "h1"},
+		{StyleframeID: "sf-02", Version: 1, SceneID: "s04", TargetTimeSec: 7.25, AssetID: "ast_2", ImageSHA256: "h2"},
+	}
+	plan := critic.BuildSamplingPlanWithAnchors(8, sp, "pro", anchors)
+	if plan.MaxFrames != critic.MaxFramesPro-2 {
+		t.Fatalf("expected Pro video frame cap = %d (reserving 2 slots for Styleframe refs), got %d", critic.MaxFramesPro-2, plan.MaxFrames)
+	}
+	if len(plan.PlannedFrames)+len(anchors) > critic.MaxFramesPro {
+		t.Fatalf("total multimodal images (%d + %d) exceeded MaxFramesPro (%d)", len(plan.PlannedFrames), len(anchors), critic.MaxFramesPro)
+	}
+	foundSF1, foundSF2 := false, false
+	for _, pf := range plan.PlannedFrames {
+		if pf.StyleframeID == "sf-01" && pf.Event == "styleframe_anchor" {
+			foundSF1 = true
+		}
+		if pf.StyleframeID == "sf-02" && pf.Event == "styleframe_anchor" {
+			foundSF2 = true
+		}
+	}
+	if !foundSF1 || !foundSF2 {
+		t.Fatalf("expected both sf-01 and sf-02 anchors in Pro SamplingPlan, got %+v", plan.PlannedFrames)
+	}
+}

@@ -4,10 +4,13 @@
 - **开发分支**：`antigravity/motion-q4-creative-design`
 - **基线提交**：`main` = `e686b306c39f1c61f014da1d645eecdfe8cf3699`（PR #45 Q3 结项合并提交）
 - **保护基线**：`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`（未改动）
-- **当前验收状态**：
-  - **Q4 Offline Engineering Acceptance**：**`PASS`**（待 GitHub 5/5 CI 与独立代码复审确认）
-  - **Q4 Quality Improvement Target**：**`NOT ACHIEVED (BATCH 1 PRELIMINARY, n=2/group)`**（首批 4 样本已按固定评测版本 `668b223779795ae2ce941f375a60e2292788e0c3` 完成 4/4 成片、23/30 次调用、0 次上游 EOF 并完成人工盲评解盲，详见 [Q4-batch1-live-eval-report.md](Q4-batch1-live-eval-report.md)：CTRL 7 维均分 `3.643/5` vs Q4 `2.571/5`，但评审 C 验证 Styleframe → 成片还原度与运动保留均达 `4.0/5`，核心瓶颈在静态样稿自身审美质量；保持 `Static Compatibility` 默认路径不变）
-  - **Default Strategy**：保持 Q3 结项的 **`Static Compatibility`** 默认路径（`enableCreativeDesign` 默认 `false`，仅通过显式开关启用 Q4）
+- **当前验收状态（Q4 正式工程结项口径）**：
+  - **Q4 Offline Engineering Acceptance**：**`PASS`**（Q4-01～Q4-14 + PR #46 五项复审收尾 + 最终三项定向收尾修复全部通过离线回归与 5/5 CI）
+  - **Q4 Batch 1 Quality Improvement Target**：**`NOT ACHIEVED`**（固定评测版本 `668b223779795ae2ce941f375a60e2292788e0c3`，4/4 成片、23/30 次调用、168,339 tokens、0 EOF；CTRL 均分 `3.643/5` vs Q4 `2.571/5`，详见 [Q4-batch1-live-eval-report.md](Q4-batch1-live-eval-report.md) 与冻结索引 [Q4-live-baseline-index.json](Q4-live-baseline-index.json)）
+  - **Styleframe Conditioning Mechanism**：**`PARTIALLY VALIDATED`**（B01 Pro Q4 实际附带 2 张样稿进入 Implementer，人工评审 C 还原度与运动保留均为 `4/5`；B02 属 Brief-only 降级）
+  - **Q4.4 Full Live Acceptance**：**`INCOMPLETE`**（B03 真实对照与真实纯文本模型配置验证明确暂缓，不伪造通过、不降低 Q4.4 / Q8.4 原有门槛）
+  - **Default Strategy**：保持 **`Static Compatibility`**（`enableCreativeDesign` 默认 `false`，Q4 保持 **`Experimental Opt-in`**）
+  - **相关归档**：正面与失败案例分析见 [cases/q4-batch1-case-studies.md](cases/q4-batch1-case-studies.md)；Q0～Q4 整体复盘与 Q5～Q7 重点建议见 [Q0-Q4-quality-retrospective.md](Q0-Q4-quality-retrospective.md)。
 
 ---
 

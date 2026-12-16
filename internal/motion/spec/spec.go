@@ -58,7 +58,8 @@ type StyleframeRef struct {
 	ImageSHA256        string  `json:"imageSha256,omitempty"`
 	HTMLSHA256         string  `json:"htmlSha256,omitempty"`
 	Usage              string  `json:"usage,omitempty"`              // reference_only | production_asset
-	VisualReviewStatus string  `json:"visualReviewStatus,omitempty"` // passed | revised_passed | not_evaluated_no_vision | user_confirmed
+	VisualReviewStatus string  `json:"visualReviewStatus,omitempty"` // passed | revised_passed | not_evaluated_no_vision | not_evaluated_budget | user_confirmed
+	UserConfirmed      bool    `json:"userConfirmed,omitempty"`
 }
 
 // MotionSpec is the versioned intermediate protocol connecting creative direction,

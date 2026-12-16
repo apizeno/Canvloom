@@ -1,12 +1,12 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q4-creative-design` (Q4 offline engineering implementation & verification complete; Draft PR awaiting independent review & paid evaluation authorization)
+- Current branch: `antigravity/motion-q4-creative-design` (Q4 engineering closeout complete; authorized for PR #46 squash-merge to `main`)
 - Base main commit: `e686b306c39f1c61f014da1d645eecdfe8cf3699` (PR #45 Q3 closeout squash-merged to `main`)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q4 IN PROGRESS** (`Offline Engineering Acceptance: PASS` / `Quality Improvement Target: NOT RUN (zero paid calls executed)` / `Default Routing Strategy: Static Compatibility` / `Q4 Creative Design: Experimental Opt-in`; details in `docs/motion-quality/Q4-creative-styleframe-report.md`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q4 IN PROGRESS (Offline Engineering PASS, Live Eval Pending Authorization)
-- Status: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 IN PROGRESS
-- Last verified at: 2026-12-15 America/Los_Angeles
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q4 CLOSED (Engineering)** (`Q4 Offline Engineering Acceptance: PASS` / `Q4 Batch 1 Quality Improvement Target: NOT ACHIEVED` / `Styleframe Conditioning Mechanism: PARTIALLY VALIDATED` / `Q4.4 Full Live Acceptance: INCOMPLETE` / `Default Strategy: Static Compatibility` / `Creative Design: Experimental Opt-in`; see `docs/motion-quality/Q4-creative-styleframe-report.md`, `docs/motion-quality/Q4-live-baseline-index.json`, and `docs/motion-quality/Q0-Q4-quality-retrospective.md`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q4 CLOSED (Offline Engineering PASS, Batch 1 Quality NOT ACHIEVED, Q4.4 INCOMPLETE)
+- Status: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED (awaiting Q5 authorization)
+- Last verified at: 2026-12-16 America/Los_Angeles
 
 ## Baselines and protected history
 
@@ -19,7 +19,7 @@
 - PR #42 merged Q2 QualityLoop at `6c199a760658292ba6f8a8c17fb2aea2c71d3f47`.
 - PR #43 merged Q3-Q8 roadmap alignment at `85e588d2671aca4db03adbb3aba20ccfa1844da9`.
 - PR #44 merged Motion Studio Style DNA UI & scrollbar fix at `61ea766953905bc36105a5a906780560ffbad974`.
-- Frozen SHA-256 indexes remain intact under `docs/motion-quality/` (`Q0-live-baseline-index.json`, `Q1-live-baseline-index.json`, `Q2-live-baseline-index.json`, `Q3-live-baseline-index.json`).
+- Frozen SHA-256 indexes remain intact under `docs/motion-quality/` (`Q0-live-baseline-index.json`, `Q1-live-baseline-index.json`, `Q2-live-baseline-index.json`, `Q3-live-baseline-index.json`, `Q4-live-baseline-index.json`).
 - Local MP4, keyframes, archive ZIP files and test databases remain ignored under `data/`.
 
 ## Q3 Closeout Summary
@@ -31,11 +31,21 @@
 - **Default Strategy Adjustment** — Default routing switched to **Static Compatibility** (`enableTaskRouting` is strictly experimental opt-in with global disable > request disable > explicit opt-in > default false precedence) across all generation and repair entrypoints.
 - **Positive Study Case Archived** — `docs/motion-quality/cases/q3-b01-ctrl-reference-study.md` records zero-paid static analysis of the `4.286/5` B01-01 Control artifact.
 
+## Q4 Closeout Summary
+
+- **Q4 Offline Engineering Acceptance: `PASS`** — Q4-01～Q4-14, PR #46 5-item review closeout, and final 3 targeted fixes (excluding budget-unreviewed styleframes from automatic freeze, reserving Pro dual-styleframe consistency image slots inside `MaxFrames=12`, and B02 static blank-rejection root-cause verification + preventing unapproved SVG snippet leakage).
+- **Q4 Batch 1 Quality Improvement Target: `NOT ACHIEVED`** (`668b2237`, 4/4 movies, 23/30 calls, 168,339 tokens, 0 EOF, cost=`unknown`):
+  - CTRL draft mean **`3.643/5`** (`B01 Pro: 3.857`, `B02 Std: 3.429`; raw usable `1/2`, 8 calls / 61,680 tokens) vs Q4 **`2.571/5`** (`B01 Pro: 3.143`, `B02 Std Brief-only: 2.000`; raw usable `0/2`, 15 calls / 106,659 tokens).
+  - **Styleframe Conditioning Mechanism: `PARTIALLY VALIDATED`** — Pack C scored `4/5` faithful preservation & `4/5` motion retention (only 2 styleframes on B01 actually attached; B02 degraded to Brief-only), showing the primary bottleneck is static LLM-authored Styleframe aesthetic quality rather than transmission.
+- **Q4.4 Full Live Acceptance: `INCOMPLETE`** — B03 live pair and pure-text model verification explicitly deferred (no lowered thresholds).
+- **Default Strategy**: Remains **`Static Compatibility`**; Q4 Creative Design remains **`Experimental Opt-in`**.
+- **Retrospective & Case Studies**: `docs/motion-quality/Q0-Q4-quality-retrospective.md` and `docs/motion-quality/cases/q4-batch1-case-studies.md`.
+
 ## Next approved order
 
-1. Squash-merge PR #45 (`antigravity/motion-q3-task-routing`) with Q3 closeout report, frozen index, default static compatibility strategy, and 5/5 CI green.
-2. Await maintainer authorization to initialize **Q4** (Creative Explorer, Creative Brief, Prompt Builder, lightweight Asset Planner & Styleframe), applying the Q3 lessons learned (keep Implementer prompts concise; route knowledge into creative planning & Styleframe decisions rather than repeating raw knowledge text into code generation; use Static Compatibility mode as the primary Q4 baseline).
+1. Squash-merge PR #46 (`antigravity/motion-q4-creative-design`) to `main` and verify 5/5 `main` CI green.
+2. Await maintainer authorization to initialize **Q5** (Reference Library 2.0: curated visual references, real keyframes, executable composable primitives, and license-clean design patterns targeting B01/B02/B03).
 
 ## Handoff notes
 
-Read `docs/engineering/agent-handoff.md` and `docs/motion-quality/Q3-retrieval-routing-report.md` before changing the repository. Keep `motion-m8-quality-baseline` immutable and preserve all frozen Q0～Q3 evidence indexes.
+Read `docs/engineering/agent-handoff.md`, `docs/motion-quality/Q4-creative-styleframe-report.md`, and `docs/motion-quality/Q0-Q4-quality-retrospective.md` before changing the repository. Keep `motion-m8-quality-baseline` immutable and preserve all frozen Q0～Q4 evidence indexes. All PR titles and bodies must be written in Simplified Chinese.

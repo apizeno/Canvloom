@@ -246,7 +246,7 @@ func (PromptBuilder) BuildStyleframePrompts(
 Output ONLY a single complete, self-contained HTML5 document (<!doctype html> ... </html>) that renders ONE crisp, static keyframe composition at %dx%d (%s).
 %s%s
 Rules:
-- This is a STATIC Styleframe for scene %s at t=%.2fs — do NOT write a full animation loop or external network requests.
+- This is a STATIC Styleframe for scene %s at t=%.2fs — do NOT write a GSAP animation loop, opacity:0/height:0 hidden initial states, or external network/font requests. All hero visuals and typography MUST be 100%% visible immediately on initial static paint.
 - Use a single coordinated <svg viewBox="0 0 %d %d"> (or crisp HTML/Canvas 2D) with rich, accurate subject geometry, clear key parts, disciplined spatial zones, >=6%% safe margins, high foreground/background contrast, and ZERO text overlap or clipping.
 - Every label/callout must sit in a dedicated non-overlapping track and point accurately to its target component.
 - Follow the CreativeBrief palette, typography, materials, and explicit Avoid rules strictly.`,
@@ -434,9 +434,16 @@ Mandatory Script Structure:
 	if attachImages && attachedImageCount > 0 {
 		injected = append(injected, fmt.Sprintf("styleframe_images:%d", attachedImageCount))
 		ub.WriteString(fmt.Sprintf("\nVisual Styleframe Reference: %d real rendered Styleframe image(s) are attached to this message. Match their subject geometry, proportions, spatial zones, palette, and typography hierarchy at the corresponding scene timestamps while animating smoothly.\n", attachedImageCount))
-	} else {
-		// Text-only guidance: provide compact verified SVG subject snippet when available (bounded).
+	} else if frozen != nil && len(frozen.StyleframeEvidence) > 0 {
+		// Text-only guidance: provide compact verified SVG subject snippet ONLY from styleframes approved in FrozenArtDirection.
+		approvedKeys := make(map[string]bool, len(frozen.StyleframeEvidence))
+		for _, ref := range frozen.StyleframeEvidence {
+			approvedKeys[fmt.Sprintf("%s@v%d", ref.StyleframeID, ref.Version)] = true
+		}
 		for _, sf := range styleframes {
+			if !approvedKeys[fmt.Sprintf("%s@v%d", sf.Spec.StyleframeID, sf.Version)] {
+				continue
+			}
 			if snip := ExtractBoundedSVGSubjectSnippet(sf, 1400); snip != "" {
 				injected = append(injected, "styleframe_svg_snippet:"+sf.Spec.StyleframeID)
 				ub.WriteString(fmt.Sprintf("\nVerified Styleframe %s Structure Reference (usage=%s, scene=%s t=%.2fs):\n```html\n%s\n```\n",

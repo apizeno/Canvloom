@@ -32,7 +32,7 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - `antigravity/motion-q1-budget-planner`（PR #41）已完成 Q1-01～Q1-11、Q0 vs Q1 对照评测与三态状态分类收尾，已合并到 `main`（`f9dd401`），冻结索引位于 `docs/motion-quality/Q1-live-baseline-index.json`。
 - `antigravity/motion-q2-quality-loop`（PR #42）已完成 Q2 结项并合并到 `main`（`6c199a7`），Engineering Acceptance `PASS` / Quality Improvement Target `NOT ACHIEVED`，冻结索引位于 `docs/motion-quality/Q2-live-baseline-index.json`。
 - `antigravity/motion-q3-task-routing`（PR #45）已完成 Q3 结项并合并到 `main`（`e686b30`），Engineering Acceptance `PASS` / Quality Improvement Target `NOT ACHIEVED`，默认策略调整为 Static Compatibility，冻结索引位于 `docs/motion-quality/Q3-live-baseline-index.json`。
-- `antigravity/motion-q4-creative-design` 已完成 Q4-01～Q4-14 零付费工程实现与离线验收（详见 `docs/motion-quality/Q4-creative-styleframe-report.md`），待独立代码复审及后续另行授权真实付费对照评测。
+- `antigravity/motion-q4-creative-design`（PR #46）已完成 Q4 工程结项：Q4 Offline Engineering Acceptance `PASS` / Q4 Batch 1 Quality Improvement Target `NOT ACHIEVED`（CTRL `3.643/5` vs Q4 `2.571/5`，4/4 成片、23/30 次调用、168,339 tokens、0 EOF）/ Styleframe Conditioning Mechanism `PARTIALLY VALIDATED` / Q4.4 Full Live Acceptance `INCOMPLETE`（B03 与纯文本模型实测暂缓）；默认保持 `Static Compatibility`、`enableCreativeDesign` 保持 `Experimental Opt-in`；冻结索引见 `docs/motion-quality/Q4-live-baseline-index.json`，Q0～Q4 整体复盘与 Q5～Q7 重点见 `docs/motion-quality/Q0-Q4-quality-retrospective.md`。
 - Q5-Q8 和 Style DNA 2.0 尚未实施。
 
 ## Q0 验收结论与边界

@@ -3,10 +3,13 @@
 - **阶段**：Q4 Batch 1 初步受控真实质量评测（4 条样本）
 - **固定评测 HEAD SHA**：`668b223779795ae2ce941f375a60e2292788e0c3`（[PR #46](https://github.com/apizeno/Canvloom/pull/46) Draft，5/5 CI PASS）
 - **保护基线**：`motion-m8-quality-baseline` → `95592a3403943779755f6af807ec2935e3f146df`（未改动）
-- **当前验收状态**：
-  - **Q4 Batch 1 真实执行状态**：**`COMPLETED (4/4 成片，0 次上游 EOF)`**
-  - **人工盲评状态**：**`COMPLETED & UNBLINDED`**（维护者已完成 A/C 评分，B1 与 A1 去重、B2 维护者实测与 A2 视觉一致未重复打分；解盲汇总保存于本地 `unblinded-summary.json`，SHA-256 `e9693e63e5b90383...`）
-  - **Q4 Batch 1 初步质量结论**：**`NOT ACHIEVED (PRELIMINARY, n=2/group)`**（CTRL 7 维初稿均分 **`3.643/5`** vs Q4 **`2.571/5`**；原始严格可用 CTRL `1/2` vs Q4 `0/2`；但评审 C 证实 **Styleframe → 成片还原度达到 `4.0/5`、合理运动保留 `4.0/5`**，瓶颈在于**样稿自身静态审美/配色/排版质量偏低（`2～3/5`）**被成片忠实复现）
+- **当前验收状态（最终结项口径）**：
+  - **Q4 Batch 1 Quality Improvement Target**：**`NOT ACHIEVED`**（CTRL 初稿均分 `3.643/5` vs Q4 `2.571/5`；CTRL 原始严格可用 `1/2` vs Q4 `0/2`）
+  - **Q4 Offline Engineering Acceptance**：**`PASS`**（含最终三项定向收尾修复与回归测试）
+  - **Styleframe Conditioning Mechanism**：**`PARTIALLY VALIDATED`**（评审 C 4 项还原度均为 `4/5`，但仅 B01 单任务 2 张样稿实际附带进入 Implementer，B02 属 Brief-only 降级）
+  - **Q4.4 Full Live Acceptance**：**`INCOMPLETE`**（B03 真实对照与真实纯文本模型配置验证明确暂缓，不降低 Q4.4/Q8.4 门槛）
+  - **Default Strategy / Creative Design**：**`Static Compatibility`** / **`Experimental Opt-in`**
+  - **冻结证据与复盘**：[Q4-live-baseline-index.json](Q4-live-baseline-index.json) · [cases/q4-batch1-case-studies.md](cases/q4-batch1-case-studies.md) · [Q0-Q4-quality-retrospective.md](Q0-Q4-quality-retrospective.md)
 
 ---
 

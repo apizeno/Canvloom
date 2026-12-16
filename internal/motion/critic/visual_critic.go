@@ -267,8 +267,26 @@ func BuildSamplingPlanWithAnchors(durationSec int, sp *spec.MotionSpec, mode str
 	if strings.EqualFold(strings.TrimSpace(mode), "pro") {
 		maxFrames = MaxFramesPro
 	}
+	// Q4 Closeout #4: Reserve up to 2 image slots inside the existing multimodal cap
+	// for frozen Styleframe reference images so consistency checks can pair real
+	// Styleframes with matched video frames without raising MaxFrames or adding calls.
+	reservedRefSlots := 0
+	seenRefIDs := map[string]bool{}
+	for _, anc := range anchors {
+		if strings.TrimSpace(anc.StyleframeID) != "" && strings.TrimSpace(anc.AssetID) != "" && !seenRefIDs[anc.StyleframeID] {
+			seenRefIDs[anc.StyleframeID] = true
+			reservedRefSlots++
+			if reservedRefSlots >= 2 {
+				break
+			}
+		}
+	}
+	videoFrameCap := maxFrames - reservedRefSlots
+	if videoFrameCap < 4 {
+		videoFrameCap = maxFrames
+	}
 	plan := SamplingPlan{
-		MaxFrames:     maxFrames,
+		MaxFrames:     videoFrameCap,
 		MaxLongEdgePx: 768,
 		JPEGQuality:   0.80,
 	}
@@ -360,11 +378,11 @@ func BuildSamplingPlanWithAnchors(durationSec int, sp *spec.MotionSpec, mode str
 		}
 	}
 
-	// Clamp, deduplicate (min gap 0.25s, preserving higher priority), and cap at maxFrames.
-	selected := make([]rawCandidate, 0, maxFrames)
-	for prio := 0; prio <= 4 && len(selected) < maxFrames; prio++ {
+	// Clamp, deduplicate (min gap 0.25s, preserving higher priority), and cap at videoFrameCap.
+	selected := make([]rawCandidate, 0, videoFrameCap)
+	for prio := 0; prio <= 4 && len(selected) < videoFrameCap; prio++ {
 		for _, c := range cands {
-			if c.priority != prio || len(selected) >= maxFrames {
+			if c.priority != prio || len(selected) >= videoFrameCap {
 				continue
 			}
 			t := math.Round(math.Max(0.05, math.Min(dur-0.05, c.timeSec))*100) / 100

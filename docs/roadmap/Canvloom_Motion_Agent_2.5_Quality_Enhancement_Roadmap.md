@@ -512,10 +512,13 @@ type TaskContext struct {
 
 **第一轮质量门槛：** Q0～Q4 完成后，组织一次真实成片复盘。若仍看不到可辨识的创意或艺术提升，优先分析失败案例（审片质量、样稿/成片差异、检索缺口、渲染能力），不要立即扩充几十个风格。通过质量与成本评估后，按证据批准 Q5～Q7 的范围。
 
-> **Q4 离线工程验收记录（2026-12-15，分支 `antigravity/motion-q4-creative-design`）：**
-> - **Q4 Offline Engineering Acceptance：`PASS`**（Q4-01～Q4-14 全部离线实现：`CreativeExplorer` 确定性硬门禁筛选、`CreativeBrief` 与 `PromptBuilder`、轻量 `AssetPlanner`、真实隔离渲染 Styleframe + 服务端像素空白检测 + `asset.Service` 持久化、VLM 审片与 `not_evaluated_no_vision`、`FrozenArtDirection` 规范哈希冻结与 Implementer 真实图像/结构透传、`styleframe_anchor` 同时间点一致性核验、两段式 `QualityRun` API 与共享预算预留、前端最小 opt-in 交互与 Chromium 18/18 + E2E 回归通过）。
-> - **Q4 Quality Improvement Target：`NOT RUN`**（零付费模型调用；真实质量提升验收待独立代码复审后另行授权 B01～B03 受控对照评测与人工盲评，详见 `docs/motion-quality/Q4-creative-styleframe-report.md`）。
-> - 默认策略保持 Q3 结项的 **`Static Compatibility`**（`enableCreativeDesign` 默认 `false`）。
+> **Q4 最终工程结项记录（2026-12-16，PR #46，`antigravity/motion-q4-creative-design`）：**
+> - **Q4 Offline Engineering Acceptance：`PASS`**（Q4-01～Q4-14、PR #46 复审五项收尾及最终三项定向修复全部通过离线回归与 5/5 CI）。
+> - **Q4 Batch 1 Quality Improvement Target：`NOT ACHIEVED`**（固定评测版本 `668b223779795ae2ce941f375a60e2292788e0c3`，4/4 成片、23/30 次调用、168,339 tokens、0 EOF，CTRL `3.643/5` vs Q4 `2.571/5`；冻结索引 `docs/motion-quality/Q4-live-baseline-index.json`）。
+> - **Styleframe Conditioning Mechanism：`PARTIALLY VALIDATED`**（B01 Pro Q4 实际附带 2 张样稿进入 Implementer，人工评审 C 还原度与运动保留均为 `4/5`；B02 因静态样稿初始隐藏被空白拦截降级为 Brief-only）。
+> - **Q4.4 Full Live Acceptance：`INCOMPLETE`**（B03 真实对照与真实纯文本模型实测明确暂缓，不降低 Q4.4 / Q8.4 门槛）。
+> - **Default Strategy / Creative Design**：保持 **`Static Compatibility`** / **`Experimental Opt-in`**。
+> - **Q0～Q4 复盘与 Q5～Q7 重点建议**：详见 `docs/motion-quality/Q0-Q4-quality-retrospective.md`（Q5 优先建设高质量人工审核视觉参考、可执行示例与可组合原语，优先覆盖 B01/B02/B03；Q6 聚焦对象级关系、时序与分场景可靠实现；Q7 聚焦高质量图片样稿、素材生产与 `reference_only`/`production_asset` 边界）。
 
 ---
 

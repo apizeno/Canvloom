@@ -722,13 +722,25 @@ func (h *Handlers) SubmitStyleframeRender(c *gin.Context) {
 			run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, "styleframe critique failed: "+sf.Critique.Summary)
 		} else {
 			sf.Critique = critReport
+			// Count other active styleframes still pending VLM critique so parallel styleframes
+			// never steal each other's reserved critique budget when deciding on optional V2 revision.
+			otherPendingCritiques := 0
+			for _, other := range run.ActiveStyleframesLocked() {
+				if other.Spec.StyleframeID == sfID {
+					continue
+				}
+				if other.RenderStatus == "pending" || other.ReviewStatus == "pending" {
+					otherPendingCritiques++
+				}
+			}
+			revisionNeededCalls := 2 + otherPendingCritiques + downstreamMin
 			if critReport.Passed && !critReport.HasBlockingDefects {
 				if sf.Version > 1 {
 					sf.ReviewStatus = "revised_passed"
 				} else {
 					sf.ReviewStatus = "passed"
 				}
-			} else if critReport.HasBlockingDefects && sf.Version == 1 && run.Tracker.CanAffordCalls(2+downstreamMin) {
+			} else if critReport.HasBlockingDefects && sf.Version == 1 && run.Tracker.CanAffordCalls(revisionNeededCalls) {
 				// P0 #2 & P1 #5: Append a BRAND-NEW immutable V2 artifact (NEVER mutating V1's HTML/asset/critique!),
 				// and only revise if budget covers V2 gen + V2 critique + mandatory downstream calls!
 				defectsText := make([]string, 0, len(critReport.Defects))

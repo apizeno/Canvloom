@@ -75,6 +75,7 @@ type StyleframeArtifact struct {
 	ServerBlankChk    bool                      `json:"serverBlankChecked,omitempty"`
 	Technical         critic.TechnicalReport    `json:"technical"`
 	ReviewStatus      string                    `json:"reviewStatus"` // pending | passed | revised_passed | needs_revision | not_evaluated_no_vision | not_evaluated_budget | user_confirmed | failed
+	UserConfirmed     bool                      `json:"userConfirmed,omitempty"`
 	Critique          *StyleframeCritiqueReport `json:"critique,omitempty"`
 }
 

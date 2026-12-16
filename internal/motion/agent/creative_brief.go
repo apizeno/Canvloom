@@ -360,7 +360,9 @@ func FreezeArtDirection(
 		out.CameraAndMotionRules = appendUnique(out.CameraAndMotionRules, sp.ArtDirection.MotionLanguage)
 	}
 
-	renderedApprovedCount := 0
+	// Separate VLM-approved styleframes first so they always take priority, while
+	// blocking failed/blocking-defect and budget-unreviewed styleframes from automatic freeze.
+	eligible := make([]StyleframeArtifact, 0, len(styleframes))
 	rejectedReasons := make([]string, 0)
 	for _, sf := range styleframes {
 		if sf.RenderStatus != "rendered" || strings.TrimSpace(sf.AssetID) == "" || strings.TrimSpace(sf.ImageSHA256) == "" {
@@ -372,10 +374,34 @@ func FreezeArtDirection(
 			rejectedReasons = append(rejectedReasons, fmt.Sprintf("%s v%d excluded due to blocking defects or failed review", sf.Spec.StyleframeID, sf.Version))
 			continue
 		}
-		if sf.ReviewStatus != "passed" && sf.ReviewStatus != "revised_passed" && sf.ReviewStatus != "not_evaluated_no_vision" && sf.ReviewStatus != "not_evaluated_budget" && sf.ReviewStatus != "user_confirmed" {
+		// Hard gate (Q4 Closeout #3): when VLM is available but review was skipped due to budget,
+		// NEVER automatically treat the unreviewed revision as approved unless explicitly user-confirmed.
+		if sf.ReviewStatus == "not_evaluated_budget" && !sf.UserConfirmed {
+			rejectedReasons = append(rejectedReasons, fmt.Sprintf("%s v%d excluded: VLM review skipped due to budget (not approved for automatic freeze)", sf.Spec.StyleframeID, sf.Version))
+			continue
+		}
+		if sf.ReviewStatus != "passed" && sf.ReviewStatus != "revised_passed" && sf.ReviewStatus != "not_evaluated_no_vision" && !sf.UserConfirmed && sf.ReviewStatus != "user_confirmed" {
 			rejectedReasons = append(rejectedReasons, fmt.Sprintf("%s v%d excluded due to reviewStatus=%s", sf.Spec.StyleframeID, sf.Version, sf.ReviewStatus))
 			continue
 		}
+		eligible = append(eligible, sf)
+	}
+	// Prefer VLM-approved (passed / revised_passed) before user_confirmed / not_evaluated_no_vision.
+	sort.SliceStable(eligible, func(i, j int) bool {
+		rank := func(s StyleframeArtifact) int {
+			if s.ReviewStatus == "passed" || s.ReviewStatus == "revised_passed" {
+				return 0
+			}
+			if s.UserConfirmed || s.ReviewStatus == "user_confirmed" {
+				return 1
+			}
+			return 2
+		}
+		return rank(eligible[i]) < rank(eligible[j])
+	})
+
+	renderedApprovedCount := 0
+	for _, sf := range eligible {
 		renderedApprovedCount++
 		usage := strings.TrimSpace(sf.Spec.Usage)
 		if usage == "" {
@@ -391,6 +417,7 @@ func FreezeArtDirection(
 			HTMLSHA256:         sf.HTMLSHA256,
 			Usage:              usage,
 			VisualReviewStatus: sf.ReviewStatus,
+			UserConfirmed:      sf.UserConfirmed || sf.ReviewStatus == "user_confirmed",
 		})
 		// Distill concrete visual constraints from the actual rendered Styleframe.
 		note := buildStyleframeDesignNote(sf)
