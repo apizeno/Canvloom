@@ -40,6 +40,9 @@ RENDER = """async ({html, durationSec, aspectRatio, spec, title}) => {
             evidence.runtime.push({
                 origin: event.origin, sandbox: frame.getAttribute('sandbox'),
                 hasBridge: event.data.hasBridge, durationSec: event.data.durationSec,
+                primitivesVersion: event.data.primitivesVersion || '',
+                primitivesExecuted: Array.isArray(event.data.primitivesExecuted) ? event.data.primitivesExecuted : [],
+                runtimeWarnings: Array.isArray(event.data.runtimeWarnings) ? event.data.runtimeWarnings : [],
             });
         }
         if (event.data?.type === 'canvloom-frame-data' &&
@@ -280,10 +283,16 @@ def render(context, origin, root, directory, html, metadata, archived=False, scr
         if not export or export["format"] != "mp4" or export_headers.get("httpStatus") != 201:
             raise ValueError("Canvloom did not export an MP4")
         if not first or not keyframes or len(evidence["runtime"]) != (1 if screenshot else 2) or any(
-            ack != {"origin": "null", "sandbox": "allow-scripts",
-                    "hasBridge": True, "durationSec": duration} for ack in evidence["runtime"]
+            {
+                "origin": ack.get("origin"),
+                "sandbox": ack.get("sandbox"),
+                "hasBridge": ack.get("hasBridge"),
+                "durationSec": ack.get("durationSec"),
+            } != {"origin": "null", "sandbox": "allow-scripts",
+                  "hasBridge": True, "durationSec": duration} for ack in evidence["runtime"]
         ):
             raise ValueError("missing frame evidence or runtime bridge acknowledgement")
+        result["runtimePrimitivesEvidence"] = summarize_runtime_primitives(evidence["runtime"])
         if blocked or browser_errors:
             raise ValueError("browser reported blocked requests or script errors")
         video_url = urlsplit(export["downloadUrl"])
@@ -304,6 +313,154 @@ def render(context, origin, root, directory, html, metadata, archived=False, scr
         result["browserErrors"] = browser_errors
         page.close()
     return result
+
+
+Q5_PRO_PRIMITIVE_IDS = frozenset({
+    "safeTypeReveal", "calloutLeader", "stagedExplode",
+    "pathFlow", "shapeMaskTransition", "cameraFocus",
+})
+
+
+def summarize_runtime_primitives(runtime_acks):
+    """Aggregate bounded client-side runtime primitive execution evidence from canvloom-ready ACKs."""
+    called = []
+    effectively_animated = []
+    degraded = []
+    warnings = []
+    raw_by_id = {}
+    primitives_version = ""
+    for ack in runtime_acks or []:
+        if ack.get("primitivesVersion"):
+            primitives_version = ack["primitivesVersion"]
+        for w in ack.get("runtimeWarnings") or []:
+            if w not in warnings and len(warnings) < 32:
+                warnings.append(str(w))
+        for item in ack.get("primitivesExecuted") or []:
+            if not isinstance(item, dict) or not item.get("id"):
+                continue
+            pid = str(item["id"])
+            matched = int(item.get("matchedCount") or 0)
+            animated = bool(item.get("animated")) and matched > 0
+            deg = bool(item.get("degraded")) or matched == 0
+            if pid not in called:
+                called.append(pid)
+            if animated and pid not in effectively_animated:
+                effectively_animated.append(pid)
+            if deg and pid not in degraded:
+                degraded.append(pid)
+            raw_by_id[pid] = {
+                "id": pid,
+                "version": item.get("version", ""),
+                "tier": item.get("tier", ""),
+                "callCount": int(item.get("callCount") or 0),
+                "matchedCount": matched,
+                "animated": animated,
+                "degraded": deg,
+                "warnings": list(item.get("warnings") or [])[:4],
+            }
+    q5_called = [pid for pid in called if pid in Q5_PRO_PRIMITIVE_IDS]
+    q5_animated = [pid for pid in effectively_animated if pid in Q5_PRO_PRIMITIVE_IDS]
+    return {
+        "evidenceScope": "client_runtime_reported_not_server_unforgeable",
+        "primitivesVersion": primitives_version,
+        "called": called,
+        "effectivelyAnimated": effectively_animated,
+        "degraded": degraded,
+        "q5ProCalled": q5_called,
+        "q5ProEffectivelyAnimated": q5_animated,
+        "rawExecuted": list(raw_by_id.values())[:64],
+        "runtimeWarnings": warnings,
+    }
+
+
+def build_sample_primitive_audit(metadata, render_result, q5_primitives_enabled):
+    """Separate L1-L5 primitive evidence and detect unexpected Q5 primitive contamination on G0/G1."""
+    rt = (metadata or {}).get("retrievalTrace") or {}
+    if not rt and isinstance((metadata or {}).get("runReport"), dict):
+        rt = metadata["runReport"].get("retrievalTrace") or {}
+    injected_q5 = list(rt.get("injectedQ5Primitives") or [])
+    code_refs = list(rt.get("referencedPrimitivesInCode") or [])
+    runtime_ev = (render_result or {}).get("runtimePrimitivesEvidence") or {}
+    called = list(runtime_ev.get("called") or [])
+    animated = list(runtime_ev.get("effectivelyAnimated") or [])
+    degraded = list(runtime_ev.get("degraded") or [])
+    q5_in_code = [pid for pid in code_refs if pid in Q5_PRO_PRIMITIVE_IDS]
+    q5_in_runtime = list(runtime_ev.get("q5ProCalled") or [])
+    contaminated = (not bool(q5_primitives_enabled)) and (bool(q5_in_code) or bool(q5_in_runtime))
+    return {
+        "q5PrimitivesEnabled": bool(q5_primitives_enabled),
+        "primitivesContractInjected": injected_q5,
+        "primitivesReferencedInCode": code_refs,
+        "primitivesCalledInRuntime": called,
+        "primitivesEffectivelyAnimated": animated,
+        "primitivesDegradedInRuntime": degraded,
+        "q5PrimitiveContamination": contaminated,
+        "q5ContaminationDetail": (
+            f"unexpected Q5 primitives used while disabled: code={q5_in_code}, runtime={q5_in_runtime}"
+            if contaminated else None
+        ),
+        "humanQualityBenefit": "not_evaluated",
+    }
+
+
+def build_model_routing_audit(request, metadata, channel_info, resolved_model_row):
+    """Record complete model routing, capabilities, and upstream identity verification."""
+    req_model = request.get("model")
+    run_rep = (metadata or {}).get("runReport") if isinstance(metadata, dict) else {}
+    if not isinstance(run_rep, dict):
+        run_rep = {}
+    returned = run_rep.get("providerReturnedModel") or (metadata or {}).get("model") or None
+    if not returned:
+        identity_status = "unconfirmed_upstream"
+    elif str(returned).strip().lower() == str(req_model or "").strip().lower():
+        identity_status = "matched"
+    else:
+        identity_status = "mismatch_or_alias"
+    caps = run_rep.get("capabilities") if isinstance(run_rep.get("capabilities"), dict) else {}
+    return {
+        "modelRequested": req_model,
+        "providerId": request.get("providerId"),
+        "channelId": request.get("channelId"),
+        "protocolType": (channel_info or {}).get("protocolType"),
+        "channelTimeoutMs": (channel_info or {}).get("timeoutMs"),
+        "providerModelId": (resolved_model_row or {}).get("providerModelId") or req_model,
+        "modelReturned": returned,
+        "modelIdentityStatus": identity_status,
+        "capabilities": caps,
+        "maxOutputTokens": caps.get("maxOutputTokens"),
+        "reasoningSupported": caps.get("supportsReasoning"),
+    }
+
+
+def compute_local_runtime_sha256():
+    out = {}
+    for name in RUNTIME_FILES:
+        p = ROOT / PUBLIC / name
+        if p.is_file():
+            out[name] = hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    return out
+
+
+def compute_admitted_reference_digests():
+    idx_path = ROOT / PUBLIC / "references" / "index.json"
+    if not idx_path.is_file():
+        return {}
+    try:
+        idx = read_json(idx_path)
+    except Exception:
+        return {}
+    digests = {}
+    for item in idx.get("entries") or []:
+        if item.get("maturity") != "curated_approved":
+            continue
+        man_path = ROOT / PUBLIC / "references" / item["manifestPath"]
+        if man_path.is_file():
+            man = read_json(man_path)
+            digests[man["id"]] = {
+                "version": man.get("version"),
+                "contentSha256": man.get("contentSha256"),
+            }
+    return digests
 
 
 REDACT_URL_RE = re.compile(r"https?://\S+")
@@ -1401,13 +1558,23 @@ def run(args, suite, root):
     report_path = root / "report.json"
     checkout_sha = command("git", "rev-parse", "HEAD").decode().strip()
     effective_mode = getattr(args, "mode", None) or suite["mode"]
+    model_override = getattr(args, "model", None)
+    effective_model = model_override.strip() if isinstance(model_override, str) and model_override.strip() else suite["model"]
+    visual_refs_enabled = bool(getattr(args, "enable_visual_references", False) and not getattr(args, "disable_visual_references", False))
+    q5_primitives_enabled = bool(getattr(args, "enable_q5_primitives", False) and not getattr(args, "disable_q5_primitives", False))
+    runtime_sha256 = compute_local_runtime_sha256()
     run_config = {
         "checkoutCommit": checkout_sha,
-        "model": suite["model"],
+        "model": effective_model,
+        "modelOverride": model_override.strip() if isinstance(model_override, str) and model_override.strip() else None,
         "mode": effective_mode,
         "qualityLoopEnabled": bool(args.quality_loop and not args.disable_quality_loop),
         "taskRoutingEnabled": bool(getattr(args, "enable_task_routing", False) and not getattr(args, "disable_task_routing", False)),
         "creativeDesignEnabled": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False)),
+        "visualReferencesEnabled": visual_refs_enabled,
+        "q5PrimitivesEnabled": q5_primitives_enabled,
+        "referenceDigests": compute_admitted_reference_digests() if visual_refs_enabled else {},
+        "runtimeSha256": runtime_sha256,
         "visionDisabled": bool(getattr(args, "disable_vision", False)),
         "providerId": args.provider,
         "channelId": args.channel,
@@ -1513,11 +1680,31 @@ def run(args, suite, root):
                         raise ValueError(f"QualityLoop environment preflight failed before any paid call: {pf_checks}")
                 report["authorizedCostCeilingUsd"] = args.approved_budget_usd
                 providers = api.get("/api/v1/providers").json()["providers"]
-                if not any(p["id"] == args.provider and p["enabled"] and any(
-                    ch["id"] == args.channel and ch["enabled"] and ch["protocolType"] in (
-                        "openai.chat", "openai.responses", "anthropic.messages", "gemini.generate"
-                    ) for ch in p["channels"]) for p in providers):
+                selected_channel = None
+                for p in providers:
+                    if p["id"] == args.provider and p["enabled"]:
+                        for ch in p["channels"]:
+                            if ch["id"] == args.channel and ch["enabled"] and ch["protocolType"] in (
+                                "openai.chat", "openai.responses", "anthropic.messages", "gemini.generate"
+                            ):
+                                selected_channel = ch
+                                break
+                if selected_channel is None:
                     raise ValueError("specified enabled text provider and channel were not found")
+                resolved_model_row = None
+                try:
+                    models_resp = api.get("/api/v1/models")
+                    if models_resp.ok:
+                        for m in models_resp.json().get("models") or []:
+                            if m.get("providerId") == args.provider and (
+                                m.get("providerModelId") == effective_model or m.get("id") == effective_model
+                            ):
+                                resolved_model_row = m
+                                break
+                except Exception:
+                    pass
+                report["runConfig"]["protocolType"] = selected_channel.get("protocolType")
+                report["runConfig"]["channelTimeoutMs"] = selected_channel.get("timeoutMs")
                 done_ids = {s["id"] for s in report.get("samples", [])}
                 target_ids = None
                 if args.sample_ids:
@@ -1548,7 +1735,7 @@ def run(args, suite, root):
                                "aspectRatio": suite["aspectRatio"], "language": suite["language"],
                                "mode": effective_mode, "stylePreset": task["stylePreset"],
                                "routeMode": "manual", "providerId": args.provider,
-                               "channelId": args.channel, "model": suite["model"],
+                               "channelId": args.channel, "model": effective_model,
                                "disableQualityLoop": bool(args.disable_quality_loop),
                                "enableTaskRouting": bool(getattr(args, "enable_task_routing", False)),
                                "disableTaskRouting": bool(getattr(args, "disable_task_routing", False)),
@@ -1586,6 +1773,9 @@ def run(args, suite, root):
                             "http": {"generateRequests": 1, "failureReason": sanitize_diagnostic_text(str(sample_err))[:240]},
                             "render": {"status": "not_run", "failureReason": "sample execution raised exception"},
                         }
+                    resp_disk_meta = read_json(directory / "response.json") if (directory / "response.json").exists() else {}
+                    sample["modelRouting"] = build_model_routing_audit(request, resp_disk_meta, selected_channel, resolved_model_row)
+                    sample["primitiveAudit"] = build_sample_primitive_audit(resp_disk_meta, sample.get("render"), q5_primitives_enabled)
                     report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
 
                     is_up_fail, up_reason = is_systematic_upstream_failure(sample)
@@ -1696,6 +1886,8 @@ def main():
                         help="explicitly force-disable Q5 primitive contracts")
     parser.add_argument("--mode", choices=["fast", "standard", "pro"], default=None,
                         help="override suite mode (fast|standard|pro) for controlled Q4 Pro/Standard pairs")
+    parser.add_argument("--model", default=None,
+                        help="explicitly override suite model ID in API requests without mutating motion_q0.json")
     parser.add_argument("--disable-vision", action="store_true",
                         help="explicitly pass visionEnabled=false to test non-vision branch")
     parser.add_argument("--max-consecutive-upstream-failures", type=int, default=2,

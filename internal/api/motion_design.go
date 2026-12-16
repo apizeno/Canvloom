@@ -44,6 +44,11 @@ type motionDesignCreateReq struct {
 	DisableTaskRouting       bool             `json:"disableTaskRouting,omitempty"`
 	EnableCreativeDesign     bool             `json:"enableCreativeDesign,omitempty"`
 	DisableCreativeDesign    bool             `json:"disableCreativeDesign,omitempty"`
+	EnableVisualReferences   bool             `json:"enableVisualReferences,omitempty"`
+	DisableVisualReferences  bool             `json:"disableVisualReferences,omitempty"`
+	EnableQ5Primitives       bool             `json:"enableQ5Primitives,omitempty"`
+	DisableQ5Primitives      bool             `json:"disableQ5Primitives,omitempty"`
+	ReferenceIDs             []string         `json:"referenceIds,omitempty"`
 	InteractiveConceptSelect bool             `json:"interactiveConceptSelect,omitempty"`
 	IdempotencyKey           string           `json:"idempotencyKey,omitempty"`
 	Budget                   *motionBudgetReq `json:"budget,omitempty"`
@@ -243,6 +248,8 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 	}
 
 	taskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(body.EnableTaskRouting, body.DisableTaskRouting)
+	visualRefsEnabled := motionagent.ResolveVisualReferencesEnabled(body.EnableVisualReferences, body.DisableVisualReferences)
+	q5PrimsEnabled := motionagent.ResolveQ5PrimitivesEnabled(body.EnableQ5Primitives, body.DisableQ5Primitives)
 
 	run := &motionagent.QualityRun{
 		Source:                   "q4_design",
@@ -255,6 +262,9 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		Language:                 lang,
 		Mode:                     mode,
 		DisableTaskRouting:       !taskRoutingEnabled,
+		VisualReferencesEnabled:  visualRefsEnabled,
+		Q5PrimitivesEnabled:      q5PrimsEnabled,
+		ReferenceIDs:             append([]string(nil), body.ReferenceIDs...),
 		GenProviderID:            decision.ProviderID,
 		GenChannelID:             decision.ChannelID,
 		GenModelID:               decision.ProviderModelID,
@@ -983,25 +993,81 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		AvailableTools:     run.BaseReport.TaskAnalysis.AvailableTools,
 		StageBudgetTokens:  motionagent.TargetImplementingResourceTokens,
 		DisableTaskRouting: true, // Q4 rule: never restore Q3 heavy text dump in Implementer
+		EnableQ5Primitives: run.Q5PrimitivesEnabled,
 	}).RenderedText
 
+	q5PrimBlock, q5PrimIDs, _ := motionagent.BuildQ5PrimitivesPromptBlock(
+		defaultMotionOrchestrator.Resources(),
+		run.Q5PrimitivesEnabled,
+		run.BaseReport.TaskAnalysis.WorkType,
+		run.Prompt,
+	)
+	if q5PrimBlock != "" {
+		if primCtx != "" {
+			primCtx += "\n\n"
+		}
+		primCtx += q5PrimBlock
+	}
+
+	// Unified multimodal image budget: Styleframes + Q5 Visual References share a strict cap of 2 images
+	const maxCombinedImplImages = 2
+	remainingImgSlots := maxCombinedImplImages - len(sfImages)
+	if remainingImgSlots < 0 {
+		remainingImgSlots = 0
+	}
+	q5VisSel := motionagent.SelectVisualReferences(
+		defaultMotionOrchestrator.Resources(),
+		run.VisualReferencesEnabled,
+		run.GenCapabilities.SupportsVision,
+		"implementing",
+		run.BaseReport.TaskAnalysis.WorkType,
+		run.Prompt,
+		run.ReferenceIDs,
+		remainingImgSlots,
+	)
+	if q5VisSel.PromptText != "" {
+		if primCtx != "" {
+			primCtx += "\n\n"
+		}
+		primCtx += q5VisSel.PromptText
+	}
+	combinedImages := append([]protocol.ImageInput(nil), sfImages...)
+	attachedVisRefs := make([]motionagent.AttachedVisualReference, 0, len(q5VisSel.AttachedImages))
+	for i, img := range q5VisSel.ProtocolImages {
+		if i < len(q5VisSel.AttachedImages) {
+			if attachedBytes+q5VisSel.AttachedImages[i].Bytes > critic.MaxTotalDecodedBytes/2 {
+				break
+			}
+			attachedBytes += q5VisSel.AttachedImages[i].Bytes
+			attachedVisRefs = append(attachedVisRefs, q5VisSel.AttachedImages[i])
+		}
+		combinedImages = append(combinedImages, img)
+	}
+	run.AttachedVisualReferences = attachedVisRefs
+
 	genIn := motionagent.GenerateInput{
-		Prompt:      run.Prompt,
-		StylePreset: run.StylePreset,
-		AspectRatio: run.AspectRatio,
-		DurationSec: run.DurationSec,
-		LogoURL:     run.LogoURL,
-		Language:    run.Language,
-		Mode:        run.Mode,
-		ModelID:     decision.ProviderModelID,
+		Prompt:                 run.Prompt,
+		StylePreset:            run.StylePreset,
+		AspectRatio:            run.AspectRatio,
+		DurationSec:            run.DurationSec,
+		LogoURL:                run.LogoURL,
+		Language:               run.Language,
+		Mode:                   run.Mode,
+		ModelID:                decision.ProviderModelID,
+		EnableVisualReferences: run.VisualReferencesEnabled,
+		EnableQ5Primitives:     run.Q5PrimitivesEnabled,
+		ReferenceIDs:           run.ReferenceIDs,
 	}
 
 	sysPrompt, userPrompt, fp := (motionagent.PromptBuilder{}).BuildImplementingPrompts(
 		genIn, run.BaseReport.TaskAnalysis, engSkillCtx, primCtx,
 		run.CreativeBrief, frozen, run.Spec, activeSFs,
-		len(sfImages) > 0, len(sfImages), attachedBytes,
+		len(combinedImages) > 0, len(sfImages), attachedBytes,
 	)
 	fp.AttachedStyleframes = attachedRefs
+	fp.VisualRefImagesAttached = len(attachedVisRefs)
+	fp.AttachedVisualReferences = attachedVisRefs
+	fp.InjectedQ5Primitives = q5PrimIDs
 	run.PromptFootprints = append(run.PromptFootprints, fp)
 
 	implTokens := run.Tracker.Plan().Implementing.MaxOutputTokens
@@ -1030,7 +1096,7 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		MaxTokens: &maxTok,
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: sysPrompt},
-			{Role: "user", Content: userPrompt, Images: sfImages},
+			{Role: "user", Content: userPrompt, Images: combinedImages},
 		},
 	}, nil)
 	elapsedMs := time.Since(start).Milliseconds()

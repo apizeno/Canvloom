@@ -108,3 +108,5 @@ jobs:
         run: python scripts/test_motion_render_scenarios.py
       - name: Run Q5 primitive fixes & 6 new primitives Chromium matrix
         run: python scripts/test_motion_q5_primitives.py
+      - name: Run Q5 benchmark closeout E2E (model override, drift guard, runtime evidence & contamination)
+        run: python scripts/test_motion_q5_benchmark_closeout.py
