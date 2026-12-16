@@ -43,6 +43,7 @@ type TaskRetrievalRequest struct {
 	InjectedSkillTopics    []string `json:"injectedSkillTopics,omitempty"`
 	InjectedSkillRuleLines []string `json:"-"`
 	DisableTaskRouting     bool     `json:"disableTaskRouting,omitempty"`
+	EnableQ5Primitives     bool     `json:"enableQ5Primitives,omitempty"`
 }
 
 // ResourceDecision records why a knowledge, case, or primitive item was selected or excluded.
@@ -626,6 +627,14 @@ func (r *Registry) SelectForTaskStage(req TaskRetrievalRequest) StageSelectionRe
 		}
 		primCands := make([]scoredPrim, 0, len(allPrims))
 		for _, p := range allPrims {
+			if p.IsQ5Pro() && !req.EnableQ5Primitives {
+				decisions = append(decisions, ResourceDecision{
+					Kind: "primitive", ID: p.ID, Version: p.Version, Source: "builtin",
+					Selected: false, Injected: false, Score: 0, EstimatedTokens: EstimateTokens(formatPrimitiveLine(p)),
+					ExcludedReason: "q5_primitives_disabled",
+				})
+				continue
+			}
 			sc, reasons := ScoreDocumentFields(qp, p.ID, p.Tags, p.Description, nil)
 			if recipePrims[p.ID] {
 				sc += 4.5
@@ -1393,6 +1402,9 @@ func (r *Registry) rankPrimitivesLegacy(query string, cases []CaseEntry, limit i
 	}
 	list := make([]scored, 0, len(r.primitives))
 	for _, p := range r.primitives {
+		if p.IsQ5Pro() {
+			continue
+		}
 		sc := 1 + caseBoost[p.ID]
 		for _, tag := range p.Tags {
 			if strings.Contains(query, strings.ToLower(tag)) {
