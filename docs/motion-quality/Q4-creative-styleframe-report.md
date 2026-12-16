@@ -6,7 +6,7 @@
 - **保护基线**：`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`（未改动）
 - **当前验收状态**：
   - **Q4 Offline Engineering Acceptance**：**`PASS`**（待 GitHub 5/5 CI 与独立代码复审确认）
-  - **Q4 Quality Improvement Target**：**`IN PROGRESS (PENDING HUMAN BLIND REVIEW)`**（首批 4 样本已按固定评测版本 `668b223779795ae2ce941f375a60e2292788e0c3` 完成 4/4 成片、23/30 次调用、0 次上游 EOF，详见 [Q4-batch1-live-eval-report.md](Q4-batch1-live-eval-report.md)；等待人工盲评 A/B/C 与独立技术顾问复审，绝不以离线测试或模型自评替代人工质量结论）
+  - **Q4 Quality Improvement Target**：**`NOT ACHIEVED (BATCH 1 PRELIMINARY, n=2/group)`**（首批 4 样本已按固定评测版本 `668b223779795ae2ce941f375a60e2292788e0c3` 完成 4/4 成片、23/30 次调用、0 次上游 EOF 并完成人工盲评解盲，详见 [Q4-batch1-live-eval-report.md](Q4-batch1-live-eval-report.md)：CTRL 7 维均分 `3.643/5` vs Q4 `2.571/5`，但评审 C 验证 Styleframe → 成片还原度与运动保留均达 `4.0/5`，核心瓶颈在静态样稿自身审美质量；保持 `Static Compatibility` 默认路径不变）
   - **Default Strategy**：保持 Q3 结项的 **`Static Compatibility`** 默认路径（`enableCreativeDesign` 默认 `false`，仅通过显式开关启用 Q4）
 
 ---
