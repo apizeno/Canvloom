@@ -356,6 +356,40 @@ func (t *BudgetTracker) RemainingWallTime() (time.Duration, bool) {
 	return rem, true
 }
 
+// RemainingCalls returns the number of unused calls left under MaxCalls (or -1 if unlimited).
+func (t *BudgetTracker) RemainingCalls() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.plan.MaxCalls <= 0 {
+		return -1
+	}
+	rem := t.plan.MaxCalls - t.callsStarted
+	if rem < 0 {
+		return 0
+	}
+	return rem
+}
+
+// CanAffordCalls checks whether at least n additional model calls can be started
+// under the current MaxCalls, wall-time, and known cost caps without mutating state.
+func (t *BudgetTracker) CanAffordCalls(n int) bool {
+	if n <= 0 {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.plan.MaxCalls > 0 && t.callsStarted+n > t.plan.MaxCalls {
+		return false
+	}
+	if t.plan.MaxWallTimeSeconds > 0 && time.Since(t.startedAt) >= time.Duration(t.plan.MaxWallTimeSeconds)*time.Second {
+		return false
+	}
+	if t.plan.MaxCostUSD != nil && t.knownCostUSD != nil && *t.knownCostUSD >= *t.plan.MaxCostUSD {
+		return false
+	}
+	return true
+}
+
 // Reserve atomically checks call, wall-time, cost, and token caps before issuing a call.
 func (t *BudgetTracker) Reserve(stage string, requestedOutputTokens int) (BudgetReservation, error) {
 	t.mu.Lock()

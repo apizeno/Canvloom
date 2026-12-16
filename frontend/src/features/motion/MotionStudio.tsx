@@ -26,19 +26,28 @@ import {
 } from 'lucide-react'
 import {
   createManualAuditRunApi,
+  createMotionDesignRunApi,
   fetchProviderModels,
   finalizeMotionRunApi,
   generateMotionApi,
+  implementMotionRunApi,
   importAsset,
   listAssets,
   refineMotionApi,
+  selectMotionConceptApi,
+  submitStyleframeRenderApi,
   uploadAsset,
   type AssetItem,
+  type MotionCreativeBrief,
+  type MotionCreativeExploration,
   type MotionCritiqueResult,
+  type MotionDesignRunResponse,
+  type MotionFrozenArtDirection,
   type MotionMode,
   type MotionSamplingPlan,
   type MotionSpec,
   type MotionStageTrace,
+  type MotionStyleframeArtifact,
   type Provider,
   type RegisteredModel,
   type RouteMode,
@@ -47,6 +56,7 @@ import { useI18nStore, useT } from '../../i18n'
 import { filterModelsByModality } from '../models/modalityFilter'
 import {
   exportMotionVideo,
+  renderStyleframeInSandbox,
   type MotionExportOutcome,
   type MotionExportProfile,
 } from './motionExporter'
@@ -244,6 +254,16 @@ export function MotionStudio({
   const [refining, setRefining] = useState(false)
   const [refineInput, setRefineInput] = useState('')
   const [motionErr, setMotionErr] = useState<string | null>(null)
+  // Q4 Creative Design & Styleframe experimental opt-in state (default false -> Static Compatibility)
+  const [enableCreativeDesign, setEnableCreativeDesign] = useState(false)
+  const [interactiveConceptSelect, setInteractiveConceptSelect] = useState(false)
+  const [q4RunId, setQ4RunId] = useState<string | null>(null)
+  const [q4Phase, setQ4Phase] = useState<string>('')
+  const [q4Exploration, setQ4Exploration] = useState<MotionCreativeExploration | null>(null)
+  const [q4Brief, setQ4Brief] = useState<MotionCreativeBrief | null>(null)
+  const [q4Styleframes, setQ4Styleframes] = useState<MotionStyleframeArtifact[]>([])
+  const [q4FrozenArt, setQ4FrozenArt] = useState<MotionFrozenArtDirection | null>(null)
+  const [q4Expanded, setQ4Expanded] = useState(true)
   const qualityLoopAbortRef = useRef<AbortController | null>(null)
   const qualityRunTokenRef = useRef<number>(0)
   const qualityStopIntentRef = useRef<'accept_draft' | 'cancel' | null>(null)
@@ -483,7 +503,150 @@ export function MotionStudio({
     const controller = new AbortController()
     genAbortRef.current = controller
     setGenerating(true)
+
+    const finishQ4AfterDesign = async (designRes: MotionDesignRunResponse) => {
+      setQ4RunId(designRes.runId)
+      setQ4Phase(designRes.designPhase)
+      setQ4Exploration(designRes.exploration ?? null)
+      setQ4Brief(designRes.creativeBrief ?? null)
+      setQ4Styleframes(designRes.styleframes ?? [])
+      setQ4FrozenArt(designRes.frozenArtDirection ?? null)
+      if (designRes.spec) setAiSpec(designRes.spec)
+
+      if (designRes.nextAction === 'select_concept') {
+        setCritiqueBanner({
+          status: 'needs_review',
+          message:
+            locale === 'zh'
+              ? '已生成多个差异化创意概念，请在左侧选择方案后继续生成样稿与动效。'
+              : 'Multiple creative concepts ready; pick one in the left panel to continue.',
+        })
+        return
+      }
+
+      // Render any pending static Styleframes inside the strict null-origin sandbox.
+      let pending = (designRes.styleframePayloads ?? []).filter(
+        (p) => p.renderStatus === 'pending' && p.html,
+      )
+      let safetyLoop = 0
+      while (pending.length > 0 && safetyLoop < 4) {
+        safetyLoop++
+        const nextPending: typeof pending = []
+        for (const sf of pending) {
+          setQ4Phase(`rendering:${sf.styleframeId}`)
+          const rendered = await renderStyleframeInSandbox({
+            html: sf.html!,
+            width: sf.spec.width || 960,
+            height: sf.spec.height || 540,
+            signal: controller.signal,
+          })
+          const subRes = await submitStyleframeRenderApi(
+            designRes.runId,
+            sf.styleframeId,
+            {
+              version: sf.version,
+              htmlSha256: sf.htmlSha256,
+              renderStatus: rendered.renderStatus,
+              dataUrl: rendered.dataUrl,
+              clientIsBlank: rendered.clientIsBlank,
+              failureReason: rendered.failureReason,
+              idempotencyKey: `${sf.styleframeId}-v${sf.version}`,
+            },
+            controller.signal,
+          )
+          setQ4Styleframes((prev) => {
+            const others = prev.filter((x) => x.spec.styleframeId !== subRes.styleframe.spec.styleframeId)
+            return [...others, subRes.styleframe]
+          })
+          if (subRes.needsRevision && subRes.revisedHtml) {
+            nextPending.push({
+              ...sf,
+              version: subRes.styleframe.version,
+              htmlSha256: subRes.styleframe.htmlSha256,
+              html: subRes.revisedHtml,
+              renderStatus: 'pending',
+            })
+          }
+        }
+        pending = nextPending
+      }
+
+      setQ4Phase('implementing')
+      const implRes = await implementMotionRunApi(
+        designRes.runId,
+        { idempotencyKey: 'impl-1' },
+        controller.signal,
+      )
+      setQ4Phase('implemented')
+      setQ4FrozenArt(implRes.frozenArtDirection ?? null)
+      setAiHtml(implRes.html)
+      setAiSpec(implRes.spec ?? null)
+      setAiSkillRefs(implRes.skillRefs ?? [])
+      setAiVersion(1)
+      setAiModelUsed(implRes.model || null)
+      setTargetScene(null)
+      setVersionHistory([
+        {
+          version: 1,
+          label: `v1 · q4-${motionMode}`,
+          html: implRes.html,
+          spec: implRes.spec ?? null,
+          model: implRes.model || null,
+        },
+      ])
+      if (implRes.runId && implRes.qualityLoop?.enabled) {
+        startUnifiedQualityLoop(
+          {
+            runId: implRes.runId,
+            revisionId: implRes.revisionId || 'rev-000',
+            html: implRes.html,
+            htmlSha256: implRes.htmlSha256,
+            samplingPlan: implRes.samplingPlan ?? null,
+            maxRepairRounds: implRes.qualityLoop.maxRepairRounds,
+            mode: motionMode,
+            durationSec: implRes.durationSec || scene.durationSec,
+            aspectRatio: (implRes.aspectRatio as MotionAspectRatio) || scene.aspectRatio,
+            spec: implRes.spec ?? null,
+          },
+          implRes.spec ?? null,
+          implRes.model || null,
+        )
+      } else {
+        setCritiqueBanner({
+          status: 'needs_review',
+          message:
+            locale === 'zh'
+              ? 'Q4 初稿已生成（快速模式或未启用自动审片）'
+              : 'Q4 draft ready (fast mode or quality loop disabled)',
+        })
+      }
+    }
+
     try {
+      if (enableCreativeDesign) {
+        setQ4Phase('designing')
+        const designRes = await createMotionDesignRunApi(
+          {
+            prompt: effectivePrompt,
+            stylePreset: activePreset.id,
+            aspectRatio: scene.aspectRatio,
+            durationSec: scene.durationSec,
+            logoUrl: logoAsset?.url,
+            language: locale,
+            mode: motionMode,
+            routeMode,
+            providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
+            channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
+            model: routeMode === 'manual' ? modelId.trim() : undefined,
+            enableCreativeDesign: true,
+            interactiveConceptSelect: motionMode === 'pro' && interactiveConceptSelect,
+          },
+          controller.signal,
+        )
+        await finishQ4AfterDesign(designRes)
+        return
+      }
+
       const res = await generateMotionApi(
         {
           prompt: effectivePrompt,
@@ -1510,6 +1673,195 @@ export function MotionStudio({
               ))}
             </div>
           </div>
+
+          {/* 2.55 Optional Q4 Creative Brief & Styleframe opt-in toggle (default off) */}
+          <div className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]">
+            <label className="flex cursor-pointer items-center justify-between gap-2 text-[var(--cv-text-secondary)]">
+              <span className="truncate font-medium">{t('motion.q4DesignToggle')}</span>
+              <input
+                type="checkbox"
+                data-testid="q4-creative-design-toggle"
+                checked={enableCreativeDesign}
+                onChange={(e) => setEnableCreativeDesign(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+              />
+            </label>
+            {enableCreativeDesign && motionMode === 'pro' && (
+              <label className="flex cursor-pointer items-center justify-between gap-2 text-[var(--cv-text-muted)]">
+                <span className="truncate">{t('motion.q4InteractiveToggle')}</span>
+                <input
+                  type="checkbox"
+                  checked={interactiveConceptSelect}
+                  onChange={(e) => setInteractiveConceptSelect(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+            )}
+            {q4Phase && generating && (
+              <div className="font-mono text-[9px] text-[var(--cv-accent-text)]">
+                Q4: {q4Phase}
+              </div>
+            )}
+          </div>
+
+          {/* 2.58 Collapsible Q4 Creative Brief & Styleframe Inspector */}
+          {(q4Brief || q4Styleframes.length > 0 || q4Exploration?.status === 'awaiting_user_selection') && (
+            <div
+              data-testid="q4-design-inspector"
+              className="overflow-hidden rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)]"
+            >
+              <button
+                type="button"
+                onClick={() => setQ4Expanded((v) => !v)}
+                className="flex w-full items-center justify-between px-2.5 py-2 text-left transition hover:bg-[var(--cv-hover)]"
+              >
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--cv-text)]">
+                  <Palette className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
+                  <span>{t('motion.q4InspectorTitle')}</span>
+                </span>
+                <span className="flex items-center gap-1 text-[10px] text-[var(--cv-text-muted)]">
+                  {q4FrozenArt?.hash && (
+                    <span className="font-mono">#{q4FrozenArt.hash.slice(0, 6)}</span>
+                  )}
+                  {q4Expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </span>
+              </button>
+              {q4Expanded && (
+                <div className="space-y-2 border-t border-[var(--cv-border)] px-2.5 py-2 text-[10px]">
+                  {q4Exploration?.status === 'awaiting_user_selection' && q4RunId && (
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-[var(--cv-text)]">{t('motion.q4PickConcept')}</div>
+                      {(q4Exploration.candidates ?? []).map((cand) => (
+                        <div
+                          key={cand.candidateId}
+                          className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-2 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-semibold text-[var(--cv-text)]">{cand.title}</span>
+                            <span className="font-mono text-[9px] text-[var(--cv-text-muted)]">
+                              {cand.feasibility.status}
+                            </span>
+                          </div>
+                          <p className="text-[var(--cv-text-secondary)]">{cand.visualMetaphor}</p>
+                          <button
+                            type="button"
+                            disabled={generating || cand.feasibility.status === 'infeasible'}
+                            onClick={async () => {
+                              setGenerating(true)
+                              setMotionErr(null)
+                              try {
+                                const nextRes = await selectMotionConceptApi(q4RunId, {
+                                  candidateId: cand.candidateId,
+                                })
+                                setQ4Exploration(nextRes.exploration ?? null)
+                                setQ4Brief(nextRes.creativeBrief ?? null)
+                                setQ4Styleframes(nextRes.styleframes ?? [])
+                                setQ4Phase(nextRes.designPhase)
+                                const pending = (nextRes.styleframePayloads ?? []).filter(
+                                  (p) => p.renderStatus === 'pending' && p.html,
+                                )
+                                for (const sf of pending) {
+                                  const rendered = await renderStyleframeInSandbox({
+                                    html: sf.html!,
+                                    width: sf.spec.width || 960,
+                                    height: sf.spec.height || 540,
+                                  })
+                                  const subRes = await submitStyleframeRenderApi(q4RunId, sf.styleframeId, {
+                                    version: sf.version,
+                                    htmlSha256: sf.htmlSha256,
+                                    renderStatus: rendered.renderStatus,
+                                    dataUrl: rendered.dataUrl,
+                                    clientIsBlank: rendered.clientIsBlank,
+                                    failureReason: rendered.failureReason,
+                                  })
+                                  setQ4Styleframes((prev) => [
+                                    ...prev.filter((x) => x.spec.styleframeId !== subRes.styleframe.spec.styleframeId),
+                                    subRes.styleframe,
+                                  ])
+                                }
+                                const implRes = await implementMotionRunApi(q4RunId)
+                                setQ4FrozenArt(implRes.frozenArtDirection ?? null)
+                                setQ4Phase('implemented')
+                                setAiHtml(implRes.html)
+                                setAiSpec(implRes.spec ?? null)
+                                setAiVersion(1)
+                                setAiModelUsed(implRes.model || null)
+                              } catch (err) {
+                                setMotionErr((err as Error).message)
+                              } finally {
+                                setGenerating(false)
+                              }
+                            }}
+                            className="rounded-md bg-[var(--cv-accent)] px-2 py-1 text-[10px] font-medium text-[var(--cv-accent-fg)] disabled:opacity-40"
+                          >
+                            {t('motion.q4ConfirmConcept')}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {q4Brief && (
+                    <div className="space-y-1">
+                      <p className="font-medium text-[var(--cv-text)]">{q4Brief.coreConcept}</p>
+                      {q4Brief.artDirection?.palette && q4Brief.artDirection.palette.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {q4Brief.artDirection.palette.map((p, idx) => (
+                            <span
+                              key={`${p.role}-${idx}`}
+                              className="inline-flex items-center gap-1 rounded bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text-secondary)]"
+                            >
+                              <span className="h-2.5 w-2.5 rounded-full border border-black/20" style={{ backgroundColor: p.hex }} />
+                              {p.role}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {q4Brief.assetPlan && q4Brief.assetPlan.items.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {q4Brief.assetPlan.items.map((it) => (
+                            <span
+                              key={it.id}
+                              className="rounded bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)]"
+                            >
+                              {it.name} · {it.category}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {q4Styleframes.length > 0 && (
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {q4Styleframes.map((sf) => (
+                        <div
+                          key={sf.spec.styleframeId}
+                          className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-1.5 space-y-1"
+                        >
+                          <div className="flex items-center justify-between font-mono text-[9px] text-[var(--cv-text-muted)]">
+                            <span>
+                              {sf.spec.styleframeId} · {sf.spec.sceneId}@{sf.spec.targetTimeSec}s
+                            </span>
+                            <span>
+                              {sf.renderStatus} / {sf.reviewStatus}
+                            </span>
+                          </div>
+                          {sf.assetUrl && sf.renderStatus === 'rendered' && (
+                            <img
+                              src={sf.assetUrl}
+                              alt={sf.spec.visualSubject}
+                              className="w-full rounded border border-[var(--cv-border)] object-contain"
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 2.6 Collapsible MotionSpec & Injected Skills Inspector */}
           {(aiSpec || aiSkillRefs.length > 0) && (

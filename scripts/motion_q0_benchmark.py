@@ -5,6 +5,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -73,6 +74,12 @@ RENDER = """async ({html, durationSec, aspectRatio, spec, title}) => {
     return evidence;
 }"""
 
+
+RENDER_STYLEFRAME = """async ({html, width, height}) => {
+    const {renderStyleframeInSandbox} =
+        await import('/src/features/motion/motionExporter.ts');
+    return await renderStyleframeInSandbox({html, width, height});
+}"""
 
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -1073,16 +1080,335 @@ def run_environment_preflight(context, api_request, render_origin, api_base, roo
     return True, checks
 
 
+def write_text_lf(path, text):
+    """Write UTF-8 text with explicit LF newlines so disk SHA-256 matches Go backend HashHTML across OSes."""
+    path.write_bytes((text or "").replace("\r\n", "\n").encode("utf-8"))
+
+
+def live_sample_q4(context, origin, root, directory, request, enable_quality_loop=False, api_request=None):
+    """Execute the Q4 two-phase production API (Design -> Styleframe -> Implement -> MP4 -> QualityLoop -> Finalize)."""
+    sample_start = time.perf_counter()
+    api = api_request if api_request is not None else context.request
+    write_json(directory / "request.json", {**request, "providerId": "configured", "channelId": "configured"})
+
+    timings = {
+        "designMs": None,
+        "styleframeRenderMs": 0,
+        "implementMs": None,
+        "draftExportMs": None,
+        "finalExportMs": None,
+        "sampleTotalMs": None,
+    }
+    http_record = {"designRequests": 1, "styleframeRequests": 0, "implementRequests": 0}
+    artifacts_map = {"request": artifact(root, directory / "request.json")}
+
+    # 1. Design stage (Explorer / Fused Planning + Styleframe HTML gen)
+    t_design = time.perf_counter()
+    design_body = {}
+    design_ok = False
+    try:
+        design_resp = api.post("/api/v1/motion/runs/design", data=request, timeout=1_500_000, max_redirects=0)
+        http_record["designHttpStatus"] = design_resp.status
+        design_ok = design_resp.ok
+        try:
+            design_body = design_resp.json()
+        except Exception:
+            design_body = {"status": "failed", "error": f"non-JSON design response (HTTP {design_resp.status})"}
+    except (BrowserError, ValueError, OSError) as err:
+        http_record["failureReason"] = sanitize_diagnostic_text(f"design request failed: {err}")[:240]
+        design_body = {"status": "failed", "error": http_record["failureReason"]}
+    timings["designMs"] = round((time.perf_counter() - t_design) * 1000)
+    write_json(directory / "design-response.json", sanitize_diagnostic_value(design_body))
+    artifacts_map["designResponse"] = artifact(root, directory / "design-response.json")
+
+    if not design_ok or not isinstance(design_body, dict) or not design_body.get("runId"):
+        http_record["httpStatus"] = http_record.get("designHttpStatus")
+        http_record["failureReason"] = http_record.get("failureReason") or f"design API returned HTTP {http_record.get('designHttpStatus')}"
+        write_json(directory / "http.json", http_record)
+        artifacts_map["http"] = artifact(root, directory / "http.json")
+        fail_diag = extract_failure_diagnostics(design_body)
+        write_json(directory / "failure-diagnostics.json", fail_diag)
+        artifacts_map["failureDiagnostics"] = artifact(root, directory / "failure-diagnostics.json")
+        rec = task_record(fail_diag)
+        if isinstance(design_body.get("runReport"), dict):
+            apply_run_report_usage(rec, design_body["runReport"], report_complete=False)
+        timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
+        return {
+            "generation": rec,
+            "http": http_record,
+            "timingsMs": timings,
+            "artifacts": artifacts_map,
+            "render": {"status": "not_run", "failureReason": http_record["failureReason"]},
+        }
+
+    run_id = design_body["runId"]
+    sf_dir = directory / "styleframes"
+    sf_dir.mkdir(exist_ok=True)
+    sf_records = []
+    styleframe_submit_failed = False
+    styleframe_fail_reason = None
+
+    # 2. Isolated Chromium Styleframe rendering & per-version evidence persistence
+    pending = [p for p in (design_body.get("styleframePayloads") or []) if p.get("renderStatus") == "pending" and p.get("html")]
+    if pending:
+        page = context.new_page()
+        try:
+            page.goto(origin, wait_until="domcontentloaded")
+            safety = 0
+            while pending and safety < 4:
+                safety += 1
+                next_pending = []
+                for sf in pending:
+                    sf_id = sf["styleframeId"]
+                    ver = sf["version"]
+                    html_path = sf_dir / f"{sf_id}-v{ver}.html"
+                    write_text_lf(html_path, sf["html"])
+
+                    t_sf = time.perf_counter()
+                    rendered = page.evaluate(RENDER_STYLEFRAME, {
+                        "html": sf["html"],
+                        "width": sf["spec"].get("width", 960),
+                        "height": sf["spec"].get("height", 540),
+                    })
+                    timings["styleframeRenderMs"] += round((time.perf_counter() - t_sf) * 1000)
+
+                    img_art = None
+                    if rendered.get("dataUrl") and ";base64," in rendered["dataUrl"]:
+                        img_bytes = base64.b64decode(rendered["dataUrl"].split(";base64,", 1)[1])
+                        img_path = sf_dir / f"{sf_id}-v{ver}.jpg"
+                        img_path.write_bytes(img_bytes)
+                        img_art = artifact(root, img_path)
+
+                    http_record["styleframeRequests"] += 1
+                    sub_resp = api.post(
+                        f"/api/v1/motion/runs/{run_id}/styleframes/{sf_id}/render",
+                        data={
+                            "version": ver,
+                            "htmlSha256": sf["htmlSha256"],
+                            "renderStatus": rendered["renderStatus"],
+                            "dataUrl": rendered.get("dataUrl"),
+                            "clientIsBlank": bool(rendered.get("clientIsBlank")),
+                            "failureReason": rendered.get("failureReason"),
+                            "idempotencyKey": f"bench-{sf_id}-v{ver}",
+                        },
+                        timeout=900_000,
+                        max_redirects=0,
+                    )
+                    try:
+                        sub_body = sub_resp.json()
+                    except Exception:
+                        sub_body = {"status": "failed", "error": f"non-JSON styleframe submit response (HTTP {sub_resp.status})"}
+
+                    rev_path = sf_dir / f"{sf_id}-v{ver}-review.json"
+                    write_json(rev_path, sanitize_diagnostic_value(sub_body))
+
+                    # Find exact version record in allStyleframes (immutable per-version evidence)
+                    ver_meta = None
+                    for item in (sub_body.get("allStyleframes") or []):
+                        if (item.get("spec") or {}).get("styleframeId") == sf_id and item.get("version") == ver:
+                            ver_meta = item
+                            break
+                    if ver_meta is None:
+                        ver_meta = sub_body.get("styleframe") or {}
+
+                    sf_records.append({
+                        "styleframeId": sf_id,
+                        "version": ver,
+                        "httpStatus": sub_resp.status,
+                        "html": artifact(root, html_path),
+                        "image": img_art,
+                        "reviewJson": artifact(root, rev_path),
+                        "renderStatus": ver_meta.get("renderStatus"),
+                        "persistenceStatus": ver_meta.get("persistenceStatus"),
+                        "reviewStatus": ver_meta.get("reviewStatus"),
+                        "assetId": ver_meta.get("assetId"),
+                        "imageSha256": ver_meta.get("imageSha256"),
+                    })
+
+                    if not sub_resp.ok:
+                        styleframe_submit_failed = True
+                        styleframe_fail_reason = sanitize_diagnostic_text(sub_body.get("error") or f"styleframe submit HTTP {sub_resp.status}")[:240]
+                        break
+
+                    if sub_body.get("needsRevision") and sub_body.get("revisedHtml"):
+                        next_sf = sub_body.get("styleframe") or {}
+                        next_pending.append({
+                            **sf,
+                            "version": next_sf.get("version", ver + 1),
+                            "htmlSha256": next_sf.get("htmlSha256"),
+                            "html": sub_body["revisedHtml"],
+                            "renderStatus": "pending",
+                        })
+                if styleframe_submit_failed:
+                    break
+                pending = next_pending
+        finally:
+            page.close()
+
+    if styleframe_submit_failed:
+        http_record["httpStatus"] = 502
+        http_record["failureReason"] = styleframe_fail_reason
+        write_json(directory / "http.json", http_record)
+        artifacts_map["http"] = artifact(root, directory / "http.json")
+        rec = task_record({"status": "failed", "errorSummary": styleframe_fail_reason})
+        if isinstance(design_body.get("runReport"), dict):
+            apply_run_report_usage(rec, design_body["runReport"], report_complete=False)
+        timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
+        return {
+            "generation": rec,
+            "http": http_record,
+            "timingsMs": timings,
+            "artifacts": artifacts_map,
+            "q4Design": {"styleframes": sf_records, "failedReason": styleframe_fail_reason},
+            "render": {"status": "not_run", "failureReason": styleframe_fail_reason},
+        }
+
+    # 3. Implement stage (freezes FrozenArtDirection + generates final motion HTML)
+    t_impl = time.perf_counter()
+    http_record["implementRequests"] = 1
+    metadata = {}
+    impl_ok = False
+    try:
+        impl_resp = api.post(f"/api/v1/motion/runs/{run_id}/implement", data={"idempotencyKey": "bench-impl-1"}, timeout=600_000, max_redirects=0)
+        http_record["httpStatus"] = impl_resp.status
+        impl_ok = impl_resp.ok
+        try:
+            metadata = impl_resp.json()
+        except Exception:
+            metadata = {"status": "failed", "error": f"non-JSON implement response (HTTP {impl_resp.status})"}
+    except (BrowserError, ValueError, OSError) as err:
+        http_record["failureReason"] = sanitize_diagnostic_text(f"implement request failed: {err}")[:240]
+        metadata = {"status": "failed", "error": http_record["failureReason"]}
+    timings["implementMs"] = round((time.perf_counter() - t_impl) * 1000)
+    http_record["latencyMs"] = (timings["designMs"] or 0) + (timings["implementMs"] or 0)
+    write_json(directory / "http.json", http_record)
+    artifacts_map["http"] = artifact(root, directory / "http.json")
+
+    if not impl_ok or not isinstance(metadata, dict) or not metadata.get("html"):
+        fail_diag = extract_failure_diagnostics(metadata)
+        write_json(directory / "failure-diagnostics.json", fail_diag)
+        artifacts_map["failureDiagnostics"] = artifact(root, directory / "failure-diagnostics.json")
+        rec = task_record(fail_diag)
+        if isinstance(metadata.get("runReport"), dict):
+            apply_run_report_usage(rec, metadata["runReport"], report_complete=False)
+        timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
+        return {
+            "generation": rec,
+            "http": http_record,
+            "timingsMs": timings,
+            "artifacts": artifacts_map,
+            "q4Design": {"styleframes": sf_records},
+            "render": {"status": "not_run", "failureReason": http_record.get("failureReason") or metadata.get("error") or "implement failed"},
+        }
+
+    write_json(directory / "response.json", sanitize_diagnostic_value(metadata))
+    artifacts_map["response"] = artifact(root, directory / "response.json")
+
+    result = {
+        "generation": task_record(metadata),
+        "http": http_record,
+        "timingsMs": timings,
+        "artifacts": artifacts_map,
+        "q4Design": {
+            "artDirectionHash": (metadata.get("frozenArtDirection") or {}).get("hash"),
+            "degradedWithoutVisual": bool((metadata.get("frozenArtDirection") or {}).get("degradedWithoutVisual")),
+            "styleframeImagesAttached": metadata.get("styleframeImagesAttached", 0),
+            "attachedStyleframes": metadata.get("attachedStyleframes") or [],
+            "designEvidenceAssetId": metadata.get("designEvidenceAssetId"),
+            "styleframes": sf_records,
+        },
+    }
+    if isinstance(metadata.get("runReport"), dict):
+        apply_run_report_usage(result["generation"], metadata["runReport"])
+
+    draft_html = metadata["html"]
+    final_html = draft_html
+    write_text_lf(directory / "draft.html", draft_html)
+    artifacts_map["draftHtml"] = artifact(root, directory / "draft.html")
+
+    # 4. Seamless handoff to existing Q2 QualityLoop + MP4 export (reusing verified render & run_quality_loop_for_sample!)
+    if enable_quality_loop and metadata.get("runId") and (metadata.get("qualityLoop") or {}).get("enabled"):
+        ql_outcome = run_quality_loop_for_sample(
+            context, origin, root, directory, metadata,
+            mode=request.get("mode", "standard"), api_request=api,
+        )
+        if ql_outcome is not None:
+            ql_summary, fin_ok, fin_body, final_report_complete = ql_outcome
+            result["qualityLoop"] = ql_summary
+            artifacts_map["qualityLoop"] = artifact(root, directory / "quality-loop.json")
+            timings.update(ql_summary.get("timingsMs") or {})
+            if ql_summary.get("runReport"):
+                apply_run_report_usage(result["generation"], ql_summary["runReport"], report_complete=final_report_complete)
+            elif not final_report_complete:
+                result["generation"]["usage"]["usageCompleteness"] = "incomplete_missing_final_report"
+                result["generation"]["usage"]["costCompleteness"] = "incomplete_missing_final_report"
+            result["generation"]["status"] = ql_summary.get("status") or result["generation"].get("status")
+            if not fin_ok or ql_summary.get("status") == "failed" or not fin_body.get("html"):
+                result["render"] = {
+                    "status": "not_run",
+                    "failureReason": ql_summary.get("stopReason") or "quality loop finalized with no eligible candidate",
+                }
+                timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
+                return result
+            final_html = fin_body["html"]
+
+        draft_dir = directory / "draft"
+        draft_dir.mkdir(exist_ok=True)
+        t_draft = time.perf_counter()
+        draft_render = render(context, origin, root, draft_dir, draft_html, metadata)
+        timings["draftExportMs"] = round((time.perf_counter() - t_draft) * 1000)
+        result["draftRender"] = draft_render
+
+        draft_sha = hashlib.sha256(draft_html.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+        final_sha = hashlib.sha256(final_html.replace("\r\n", "\n").encode("utf-8")).hexdigest()
+        identical = (draft_sha == final_sha)
+        result["pairedComparison"] = {
+            "draftHtmlSha256": draft_sha,
+            "finalHtmlSha256": final_sha,
+            "draftAndFinalIdentical": identical,
+        }
+        write_text_lf(directory / "source.html", final_html)
+        write_json(directory / "motion-spec.json", metadata.get("spec"))
+        artifacts_map["html"] = artifact(root, directory / "source.html")
+        artifacts_map["spec"] = artifact(root, directory / "motion-spec.json")
+        if identical:
+            result["render"] = draft_render
+            timings["finalExportMs"] = 0
+        else:
+            t_final = time.perf_counter()
+            result["render"] = render(context, origin, root, directory, final_html, metadata)
+            timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+
+        if isinstance(result.get("qualityLoop"), dict):
+            persist_rolled_back_candidate_renders(
+                context, origin, root, directory, result["qualityLoop"], final_sha, metadata,
+            )
+    else:
+        write_text_lf(directory / "source.html", final_html)
+        write_json(directory / "motion-spec.json", metadata.get("spec"))
+        artifacts_map["html"] = artifact(root, directory / "source.html")
+        artifacts_map["spec"] = artifact(root, directory / "motion-spec.json")
+        t_final = time.perf_counter()
+        result["render"] = render(context, origin, root, directory, final_html, metadata)
+        timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+
+    timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
+    return result
+
+
 def run(args, suite, root):
     commit = suite["baselineCommit"]
     report_path = root / "report.json"
     checkout_sha = command("git", "rev-parse", "HEAD").decode().strip()
+    effective_mode = getattr(args, "mode", None) or suite["mode"]
     run_config = {
         "checkoutCommit": checkout_sha,
         "model": suite["model"],
-        "mode": suite["mode"],
+        "mode": effective_mode,
         "qualityLoopEnabled": bool(args.quality_loop and not args.disable_quality_loop),
         "taskRoutingEnabled": bool(getattr(args, "enable_task_routing", False) and not getattr(args, "disable_task_routing", False)),
+        "creativeDesignEnabled": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False)),
+        "visionDisabled": bool(getattr(args, "disable_vision", False)),
         "providerId": args.provider,
         "channelId": args.channel,
     }
@@ -1110,7 +1436,7 @@ def run(args, suite, root):
 
     api_base = getattr(args, "api_base", None) or args.origin
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, chromium_sandbox=True)
+        browser = playwright.chromium.launch(headless=True, chromium_sandbox=(os.environ.get("CI", "").lower() != "true"))
         context = browser.new_context(base_url=args.origin, service_workers="block",
                                       viewport={"width": 960, "height": 540})
         api_ctx = playwright.request.new_context(base_url=api_base) if api_base != args.origin else None
@@ -1220,16 +1546,24 @@ def run(args, suite, root):
                     print(f"Generating {sample_id}", flush=True)
                     request = {"prompt": task["prompt"], "durationSec": task["durationSec"],
                                "aspectRatio": suite["aspectRatio"], "language": suite["language"],
-                               "mode": suite["mode"], "stylePreset": task["stylePreset"],
+                               "mode": effective_mode, "stylePreset": task["stylePreset"],
                                "routeMode": "manual", "providerId": args.provider,
                                "channelId": args.channel, "model": suite["model"],
                                "disableQualityLoop": bool(args.disable_quality_loop),
                                "enableTaskRouting": bool(getattr(args, "enable_task_routing", False)),
-                               "disableTaskRouting": bool(getattr(args, "disable_task_routing", False))}
+                               "disableTaskRouting": bool(getattr(args, "disable_task_routing", False)),
+                               "enableCreativeDesign": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False))}
+                    if getattr(args, "disable_vision", False):
+                        request["visionEnabled"] = False
                     try:
-                        sample = live_sample(context, args.origin, root, directory, request,
-                                             enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
-                                             api_request=api)
+                        if request["enableCreativeDesign"]:
+                            sample = live_sample_q4(context, args.origin, root, directory, request,
+                                                    enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
+                                                    api_request=api)
+                        else:
+                            sample = live_sample(context, args.origin, root, directory, request,
+                                                 enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
+                                                 api_request=api)
                     except Exception as sample_err:
                         # Isolate per-sample failures while preserving any already-persisted usage/diagnostics on disk.
                         recovered_gen = task_record({"status": "failed", "errorSummary": sanitize_diagnostic_text(str(sample_err))[:240]})
@@ -1344,6 +1678,14 @@ def main():
                         help="explicitly opt-in to experimental Q3 task-level knowledge routing (default is static compatibility mode)")
     parser.add_argument("--disable-task-routing", action="store_true",
                         help="explicitly force-disable Q3 task-level routing (takes precedence over --enable-task-routing)")
+    parser.add_argument("--enable-creative-design", action="store_true",
+                        help="explicitly opt-in to Q4 Creative Explorer / Brief / Styleframe two-phase workflow")
+    parser.add_argument("--disable-creative-design", action="store_true",
+                        help="explicitly force-disable Q4 Creative Design workflow")
+    parser.add_argument("--mode", choices=["fast", "standard", "pro"], default=None,
+                        help="override suite mode (fast|standard|pro) for controlled Q4 Pro/Standard pairs")
+    parser.add_argument("--disable-vision", action="store_true",
+                        help="explicitly pass visionEnabled=false to test non-vision branch")
     parser.add_argument("--max-consecutive-upstream-failures", type=int, default=2,
                         help="stop live batch after N consecutive systematic upstream EOF/5xx failures (default 2, 0 disables)")
     args = parser.parse_args()

@@ -340,11 +340,12 @@ type QualityRun struct {
 
 	// Lock-free cancellation primitives so cancel/accept_draft aborts in-flight LLM calls
 	// immediately without waiting for run.mu, while preserving the exact user stop intent.
-	cancelMu   sync.Mutex
-	runCtx     context.Context
-	runCancel  context.CancelFunc
-	stopIntent string // "" | "cancel" | "accept_draft"
-	canceledAt atomic.Bool
+	cancelMu       sync.Mutex
+	runCtx         context.Context
+	runCancel      context.CancelFunc
+	stopIntent     string // "" | "cancel" | "accept_draft"
+	canceledAt     atomic.Bool
+	hasImplemented atomic.Bool
 
 	RunID     string
 	Source    string // generate | manual_audit
@@ -394,8 +395,101 @@ type QualityRun struct {
 	StopReason         string
 	QualityLoopStatus  string
 
+	// Q4 Creative Design & Styleframe authoritative state
+	CreativeDesignEnabled      bool
+	InteractiveConceptSelect   bool
+	DesignPhase                string // "" | awaiting_user_selection | awaiting_styleframes | ready_to_implement | implemented | failed
+	Exploration                *CreativeExplorationRecord
+	CreativeBrief              *CreativeBrief
+	FrozenArtDirection         *FrozenArtDirection
+	Styleframes                []StyleframeArtifact
+	DesignRevisions            []DesignRevisionEvent
+	ConsistencyReport          *StyleframeConsistencyReport
+	PromptFootprints           []PromptFootprint
+	DesignEvidenceAssetID      string
+	DesignEvidencePersistState string // persisted | failed | not_configured
+	StyleframeImagesAttached   int
+	AttachedStyleframes        []AttachedStyleframeRef
+
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
 	IdempotencyCache map[string]CachedHTTPResponse
+}
+
+// HasImplementedMotion returns true (lock-free) once at least one motion HTML revision exists.
+func (r *QualityRun) HasImplementedMotion() bool {
+	return r.hasImplemented.Load()
+}
+
+// MarkImplementedMotion records (lock-free) that a motion HTML revision now exists.
+func (r *QualityRun) MarkImplementedMotion() {
+	r.hasImplemented.Store(true)
+}
+
+// HasImplementedMotionLocked returns true once at least one final motion HTML
+// candidate revision has been created (distinguishes pre-implementation Q4 design
+// phases from post-implementation runs).
+func (r *QualityRun) HasImplementedMotionLocked() bool {
+	if len(r.Revisions) > 0 {
+		r.hasImplemented.Store(true)
+		return true
+	}
+	return false
+}
+
+// FindStyleframeLocked returns the latest immutable version for a StyleframeID.
+func (r *QualityRun) FindStyleframeLocked(sfID string) *StyleframeArtifact {
+	var best *StyleframeArtifact
+	for i := range r.Styleframes {
+		if r.Styleframes[i].Spec.StyleframeID == sfID {
+			if best == nil || r.Styleframes[i].Version >= best.Version {
+				best = &r.Styleframes[i]
+			}
+		}
+	}
+	return best
+}
+
+// FindStyleframeVersionLocked returns the exact immutable version of a StyleframeID.
+func (r *QualityRun) FindStyleframeVersionLocked(sfID string, version int) *StyleframeArtifact {
+	for i := range r.Styleframes {
+		if r.Styleframes[i].Spec.StyleframeID == sfID && r.Styleframes[i].Version == version {
+			return &r.Styleframes[i]
+		}
+	}
+	return nil
+}
+
+// HasPendingStyleframeLocked returns true if any Styleframe's latest version is still pending render.
+func (r *QualityRun) HasPendingStyleframeLocked() bool {
+	latest := r.ActiveStyleframesLocked()
+	for _, sf := range latest {
+		if sf.RenderStatus == "pending" {
+			return true
+		}
+	}
+	return false
+}
+
+// ActiveStyleframesLocked returns the latest version for each distinct StyleframeID,
+// while run.Styleframes preserves the complete immutable version history (V1, V2, ...).
+func (r *QualityRun) ActiveStyleframesLocked() []StyleframeArtifact {
+	order := make([]string, 0, len(r.Styleframes))
+	byID := make(map[string]StyleframeArtifact, len(r.Styleframes))
+	for _, sf := range r.Styleframes {
+		id := sf.Spec.StyleframeID
+		prev, ok := byID[id]
+		if !ok {
+			order = append(order, id)
+			byID[id] = sf
+		} else if sf.Version >= prev.Version {
+			byID[id] = sf
+		}
+	}
+	out := make([]StyleframeArtifact, 0, len(order))
+	for _, id := range order {
+		out = append(out, byID[id])
+	}
+	return out
 }
 
 // InitLifecycle initializes the run-scoped cancellable context (bounded by Deadline if set).
@@ -629,8 +723,34 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 		Revisions:          revs,
 	}
 
+	if r.CreativeDesignEnabled {
+		rep.CreativeDesignEnabled = true
+		rep.Exploration = r.Exploration
+		rep.CreativeBrief = r.CreativeBrief
+		rep.FrozenArtDirection = r.FrozenArtDirection
+		if len(r.Styleframes) > 0 {
+			rep.Styleframes = append([]StyleframeArtifact(nil), r.Styleframes...)
+		}
+		if len(r.DesignRevisions) > 0 {
+			rep.DesignRevisions = append([]DesignRevisionEvent(nil), r.DesignRevisions...)
+		}
+		rep.ConsistencyReport = r.ConsistencyReport
+		if len(r.PromptFootprints) > 0 {
+			rep.PromptFootprints = append([]PromptFootprint(nil), r.PromptFootprints...)
+		}
+		rep.DesignEvidenceAssetID = r.DesignEvidenceAssetID
+	}
+
 	best := r.SelectedRevision()
 	if best == nil || !best.Eligible {
+		// During pre-implementation Q4 design phases, no motion revision exists yet;
+		// report in-progress/degraded honestly rather than failing prematurely unless design failed.
+		if r.CreativeDesignEnabled && r.DesignPhase != "" && r.DesignPhase != "implemented" && r.DesignPhase != "failed" {
+			rep.TechnicalPassed = false
+			rep.Truncated = false
+			rep.Status = RunStatusDegraded
+			return &rep
+		}
 		rep.TechnicalPassed = false
 		rep.Truncated = best != nil && best.Truncated
 		rep.Status = RunStatusFailed
@@ -670,13 +790,22 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 	return &rep
 }
 
+// CreateIdemEntry coordinates atomic create-request deduplication across concurrent HTTP callers.
+type CreateIdemEntry struct {
+	RequestHash string
+	ReadyCh     chan struct{}
+	Done        bool
+	Resp        *CachedHTTPResponse
+}
+
 // QualityRunStore is a lightweight, bounded, TTL-evicting in-memory store for active QualityRuns.
 type QualityRunStore struct {
-	mu      sync.Mutex
-	runs    map[string]*QualityRun
-	order   []string
-	maxRuns int
-	ttl     time.Duration
+	mu         sync.Mutex
+	runs       map[string]*QualityRun
+	createIdem map[string]*CreateIdemEntry
+	order      []string
+	maxRuns    int
+	ttl        time.Duration
 }
 
 func NewQualityRunStore(maxRuns int, ttl time.Duration) *QualityRunStore {
@@ -687,9 +816,84 @@ func NewQualityRunStore(maxRuns int, ttl time.Duration) *QualityRunStore {
 		ttl = defaultRunTTL
 	}
 	return &QualityRunStore{
-		runs:    make(map[string]*QualityRun),
-		maxRuns: maxRuns,
-		ttl:     ttl,
+		runs:       make(map[string]*QualityRun),
+		createIdem: make(map[string]*CreateIdemEntry),
+		maxRuns:    maxRuns,
+		ttl:        ttl,
+	}
+}
+
+// AcquireCreateIdempotency atomically checks and reserves a create idempotencyKey.
+// - If the key is new, reserves it and returns (owner=true, nil, nil); caller MUST call CompleteCreateIdempotency.
+// - If the key exists with a different reqHash, returns ErrIdempotencyConflict immediately.
+// - If the key is in-flight, blocks until the owner finishes (or ctx cancels) and returns the owner's cached response.
+func (s *QualityRunStore) AcquireCreateIdempotency(ctx context.Context, key, reqHash string) (owner bool, cached *CachedHTTPResponse, err error) {
+	if strings.TrimSpace(key) == "" {
+		return true, nil, nil
+	}
+	s.mu.Lock()
+	if s.createIdem == nil {
+		s.createIdem = make(map[string]*CreateIdemEntry)
+	}
+	if existing, ok := s.createIdem[key]; ok {
+		if existing.RequestHash != reqHash {
+			s.mu.Unlock()
+			return false, nil, ErrIdempotencyConflict
+		}
+		if existing.Done && existing.Resp != nil {
+			respCopy := *existing.Resp
+			s.mu.Unlock()
+			return false, &respCopy, nil
+		}
+		ready := existing.ReadyCh
+		s.mu.Unlock()
+		select {
+		case <-ready:
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if existing.Resp != nil {
+				respCopy := *existing.Resp
+				return false, &respCopy, nil
+			}
+			return false, nil, errors.New("concurrent create request aborted without cached response")
+		case <-ctx.Done():
+			return false, nil, ctx.Err()
+		}
+	}
+	s.createIdem[key] = &CreateIdemEntry{
+		RequestHash: reqHash,
+		ReadyCh:     make(chan struct{}),
+	}
+	s.mu.Unlock()
+	return true, nil, nil
+}
+
+// CompleteCreateIdempotency publishes the terminal response for a reserved create idempotencyKey
+// and wakes any concurrent waiters.
+func (s *QualityRunStore) CompleteCreateIdempotency(key string, resp CachedHTTPResponse) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry, ok := s.createIdem[key]; ok && !entry.Done {
+		respCopy := resp
+		entry.Resp = &respCopy
+		entry.Done = true
+		close(entry.ReadyCh)
+	}
+}
+
+// AbortCreateIdempotency releases a reserved key if the owner aborted before producing a response.
+func (s *QualityRunStore) AbortCreateIdempotency(key string) {
+	if strings.TrimSpace(key) == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if entry, ok := s.createIdem[key]; ok && !entry.Done {
+		delete(s.createIdem, key)
+		close(entry.ReadyCh)
 	}
 }
 
@@ -702,6 +906,9 @@ func (s *QualityRunStore) Create(run *QualityRun) string {
 
 	if run.RunID == "" {
 		run.RunID = "qrun-" + uuid.NewString()
+	} else if _, exists := s.runs[run.RunID]; exists {
+		// Never overwrite an active existing QualityRun with the same RunID.
+		run.RunID = run.RunID + "-" + uuid.NewString()[:8]
 	}
 	if run.CreatedAt.IsZero() {
 		run.CreatedAt = now
@@ -713,6 +920,9 @@ func (s *QualityRunStore) Create(run *QualityRun) string {
 		run.IdempotencyCache = make(map[string]CachedHTTPResponse)
 	}
 	run.InitLifecycle()
+	if len(run.Revisions) > 0 {
+		run.MarkImplementedMotion()
+	}
 	s.runs[run.RunID] = run
 	s.order = append(s.order, run.RunID)
 	s.evictLocked(now)

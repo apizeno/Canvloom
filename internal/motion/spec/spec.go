@@ -48,19 +48,36 @@ type Scene struct {
 	Transition string   `json:"transition,omitempty"`
 }
 
+// StyleframeRef links a MotionSpec to a real rendered & persisted Q4 Styleframe asset.
+type StyleframeRef struct {
+	StyleframeID       string  `json:"styleframeId"`
+	Version            int     `json:"version,omitempty"`
+	SceneID            string  `json:"sceneId"`
+	TargetTimeSec      float64 `json:"targetTimeSec"`
+	AssetID            string  `json:"assetId,omitempty"`
+	ImageSHA256        string  `json:"imageSha256,omitempty"`
+	HTMLSHA256         string  `json:"htmlSha256,omitempty"`
+	Usage              string  `json:"usage,omitempty"`              // reference_only | production_asset
+	VisualReviewStatus string  `json:"visualReviewStatus,omitempty"` // passed | revised_passed | not_evaluated_no_vision | not_evaluated_budget | user_confirmed
+	UserConfirmed      bool    `json:"userConfirmed,omitempty"`
+}
+
 // MotionSpec is the versioned intermediate protocol connecting creative direction,
 // deterministic code implementation, visual critique, and localized scene refinement.
 type MotionSpec struct {
-	SchemaVersion       string       `json:"schemaVersion"`
-	Title               string       `json:"title"`
-	Intent              Intent       `json:"intent"`
-	Canvas              CanvasSpec   `json:"canvas"`
-	Seed                int          `json:"seed"`
-	ArtDirection        ArtDirection `json:"artDirection"`
-	Scenes              []Scene      `json:"scenes"`
-	QualityRequirements []string     `json:"qualityRequirements,omitempty"`
-	SkillRefs           []string     `json:"skillRefs,omitempty"`
-	PrimitiveRefs       []string     `json:"primitiveRefs,omitempty"`
+	SchemaVersion        string          `json:"schemaVersion"`
+	Title                string          `json:"title"`
+	Intent               Intent          `json:"intent"`
+	Canvas               CanvasSpec      `json:"canvas"`
+	Seed                 int             `json:"seed"`
+	ArtDirection         ArtDirection    `json:"artDirection"`
+	ArtDirectionHash     string          `json:"artDirectionHash,omitempty"`
+	CreativeBriefVersion int             `json:"creativeBriefVersion,omitempty"`
+	StyleframeRefs       []StyleframeRef `json:"styleframeRefs,omitempty"`
+	Scenes               []Scene         `json:"scenes"`
+	QualityRequirements  []string        `json:"qualityRequirements,omitempty"`
+	SkillRefs            []string        `json:"skillRefs,omitempty"`
+	PrimitiveRefs        []string        `json:"primitiveRefs,omitempty"`
 }
 
 var allowedEngines = map[string]bool{

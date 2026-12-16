@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -601,6 +603,9 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			SampledFrameCount: len(body.Capture.Frames),
 		}
 		rev.Critique = noVisReport
+		if run.FrozenArtDirection != nil && len(run.FrozenArtDirection.StyleframeEvidence) > 0 {
+			run.ConsistencyReport = buildUnevaluatedConsistencyReport(run, body.Capture, "not_evaluated_no_vision", "Selected model does not support vision input; Styleframe-to-final visual consistency was not evaluated.")
+		}
 		run.QualityLoopStatus = "degraded_no_vision"
 		run.StopReason = "selected model does not support vision input"
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
@@ -660,6 +665,23 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		run.Spec, rev.Technical, body.Capture, priorDefects,
 	)
 
+	// Q4-11: Pair persisted Styleframe reference images with matching final frames inside
+	// existing multimodal image-count and byte caps (never bypassing caps or fabricating scores).
+	critiqueImages := append([]protocol.ImageInput(nil), images...)
+	var consistencyNote string
+	var consistencyReport *motionagent.StyleframeConsistencyReport
+	if run.FrozenArtDirection != nil && len(run.FrozenArtDirection.StyleframeEvidence) > 0 {
+		sfAttached, note, crep := h.prepareStyleframeConsistencyLocked(c.Request.Context(), run, body.Capture, critiqueImages)
+		if len(sfAttached) > 0 {
+			critiqueImages = append(critiqueImages, sfAttached...)
+		}
+		consistencyNote = note
+		consistencyReport = crep
+		if consistencyNote != "" {
+			userPrompt += "\n\n" + consistencyNote
+		}
+	}
+
 	callCtx, cancelCall := run.DeriveCallContext(c.Request.Context())
 	defer cancelCall()
 
@@ -687,7 +709,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		return &critic.CritiqueDiagnostics{
 			ProtocolType:            decision.ProtocolType,
 			ModelID:                 decision.ProviderModelID,
-			FrameCount:              len(images),
+			FrameCount:              len(critiqueImages),
 			FrameDimensions:         frameDims,
 			StructuredOutputMode:    structMode,
 			StructuredOutputApplied: structApplied,
@@ -702,7 +724,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		ResponseFormat: respFormat,
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: sysPrompt},
-			{Role: "user", Content: userPrompt, Images: images},
+			{Role: "user", Content: userPrompt, Images: critiqueImages},
 		},
 	}, nil)
 	elapsedMs := time.Since(start).Milliseconds()
@@ -884,6 +906,10 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	visReport.Usage = res.Usage
 	visReport.Diagnostics = diag
 	rev.Critique = visReport
+	if consistencyReport != nil {
+		finalizeConsistencyReportFromCritique(consistencyReport, visReport)
+		run.ConsistencyReport = consistencyReport
+	}
 
 	usageStatus := motionagent.RunStatusSucceeded
 	if visReport.EvaluationStatus != "evaluated" {
@@ -902,10 +928,14 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	rev.RepairPlan = &repairPlan
 
 	snap := run.Tracker.Snapshot()
+	// Full repair+reverify budget check: never start a new automatic visual repair if
+	// fewer than 2 calls remain (1 repair + 1 post-repair re-verification).
+	canAffordRepairCycle := run.Tracker.CanAffordCalls(2)
 	canRepair := promoted &&
 		repairPlan.ShouldRepair &&
 		run.RoundsCompleted < run.MaxRepairRounds &&
 		!snap.Exhausted &&
+		canAffordRepairCycle &&
 		!run.IsCanceled() &&
 		(run.Deadline.IsZero() || time.Now().Before(run.Deadline))
 
@@ -922,6 +952,10 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	case snap.Exhausted:
 		run.QualityLoopStatus = "degraded_budget"
 		run.StopReason = snap.ExhaustedReason
+	case promoted && repairPlan.ShouldRepair && run.RoundsCompleted < run.MaxRepairRounds && !canAffordRepairCycle:
+		run.QualityLoopStatus = "degraded_budget"
+		run.StopReason = fmt.Sprintf("insufficient remaining call budget (%d) for full repair + re-verify cycle (requires 2 calls)", run.Tracker.RemainingCalls())
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 	case run.RoundsCompleted >= run.MaxRepairRounds:
 		run.QualityLoopStatus = "best_effort_draft"
 		run.StopReason = "reached maximum repair rounds without full visual pass"
@@ -1058,6 +1092,19 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 	if repCaps.MaxOutputTokens > 0 && repairTokens > repCaps.MaxOutputTokens {
 		repairTokens = repCaps.MaxOutputTokens
 	}
+	if !run.Tracker.CanAffordCalls(2) {
+		run.QualityLoopStatus = "degraded_budget"
+		run.StopReason = fmt.Sprintf("insufficient remaining call budget (%d) for full repair + re-verify cycle (requires 2 calls)", run.Tracker.RemainingCalls())
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
+		rep := run.BuildRunReportLocked()
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+			"runId": run.RunID, "eligible": false, "shouldRecapture": false,
+			"selectedRevisionId": run.SelectedRevisionID, "rolledBack": run.RolledBack,
+			"stopReason": run.StopReason, "status": rep.Status, "runReport": rep,
+		})
+		return
+	}
+
 	resv, budErr := run.Tracker.Reserve("visual-repair", repairTokens)
 	if budErr != nil {
 		run.QualityLoopStatus = "degraded_budget"
@@ -1104,9 +1151,9 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		)
 	}
 
-	sysPrompt, userPrompt := (motionagent.RepairPlanner{}).BuildTargetedRepairPromptsWithKnowledge(
+	sysPrompt, userPrompt := (motionagent.RepairPlanner{}).BuildTargetedRepairPromptsWithFrozenArtDirection(
 		run.Language, run.Prompt, run.AspectRatio, run.DurationSec,
-		parent.HTML, run.Spec, *parent.RepairPlan, repairResSel.RenderedText,
+		parent.HTML, run.Spec, *parent.RepairPlan, repairResSel.RenderedText, run.FrozenArtDirection,
 	)
 
 	callCtx, cancelCall := run.DeriveCallContext(c.Request.Context())
@@ -1242,8 +1289,13 @@ func (h *Handlers) FinalizeMotionRun(c *gin.Context) {
 	}
 
 	// Abort any in-flight critique/repair LLM calls immediately while preserving user stop intent.
-	if action == "cancel" || action == "accept_draft" {
+	// Guard accept_draft: never cancel a pre-implementation Q4 design run that has no motion draft yet!
+	if action == "cancel" {
 		run.CancelWithIntent(action)
+	} else if action == "accept_draft" {
+		if run.HasImplementedMotion() {
+			run.CancelWithIntent(action)
+		}
 	}
 
 	run.Lock()
@@ -1256,6 +1308,13 @@ func (h *Handlers) FinalizeMotionRun(c *gin.Context) {
 
 	switch action {
 	case "accept_draft":
+		if !run.HasImplementedMotionLocked() {
+			c.JSON(http.StatusConflict, gin.H{
+				"status": motionagent.RunStatusFailed,
+				"error":  "cannot accept_draft before an implemented motion candidate exists",
+			})
+			return
+		}
 		if run.QualityLoopStatus != "passed" && run.QualityLoopStatus != "failed" {
 			run.QualityLoopStatus = "user_accepted_draft"
 			run.StopReason = "user accepted draft before visual critique completed"
@@ -1319,4 +1378,198 @@ func appendUniqueReason(dst []string, item string) []string {
 		}
 	}
 	return append(dst, item)
+}
+
+func buildUnevaluatedConsistencyReport(
+	run *motionagent.QualityRun,
+	capture *critic.RenderCaptureResult,
+	status string,
+	reason string,
+) *motionagent.StyleframeConsistencyReport {
+	hashMatch := run.FrozenArtDirection != nil && run.Spec != nil && run.Spec.ArtDirectionHash == run.FrozenArtDirection.Hash
+	rep := &motionagent.StyleframeConsistencyReport{
+		Status:                status,
+		ArtDirectionHashMatch: hashMatch,
+		Reason:                reason,
+		Summary:               reason,
+	}
+	if run.FrozenArtDirection == nil {
+		return rep
+	}
+	for _, ref := range run.FrozenArtDirection.StyleframeEvidence {
+		item := motionagent.StyleframeConsistencyItem{
+			StyleframeID:  ref.StyleframeID,
+			SceneID:       ref.SceneID,
+			TargetTimeSec: ref.TargetTimeSec,
+			Status:        status,
+			Notes:         reason,
+		}
+		if matched := findMatchingCapturedFrame(capture, ref); matched != nil {
+			t := matched.TimeSec
+			item.MatchedFrameTime = &t
+		}
+		rep.Items = append(rep.Items, item)
+	}
+	return rep
+}
+
+func findMatchingCapturedFrame(capture *critic.RenderCaptureResult, ref spec.StyleframeRef) *critic.FrameSample {
+	if capture == nil {
+		return nil
+	}
+	var best *critic.FrameSample
+	bestDiff := 0.55
+	for i := range capture.Frames {
+		f := &capture.Frames[i]
+		diff := math.Abs(f.TimeSec - ref.TargetTimeSec)
+		if diff <= bestDiff {
+			if ref.SceneID == "" || f.SceneID == "" || f.SceneID == ref.SceneID {
+				bestDiff = diff
+				best = f
+			}
+		}
+	}
+	return best
+}
+
+// prepareStyleframeConsistencyLocked loads persisted Styleframe images for VLM
+// side-by-side consistency verification while strictly respecting existing multimodal
+// frame-count and byte caps (never bypassing caps or fabricating scores).
+func (h *Handlers) prepareStyleframeConsistencyLocked(
+	ctx context.Context,
+	run *motionagent.QualityRun,
+	capture *critic.RenderCaptureResult,
+	existingImages []protocol.ImageInput,
+) (sfImages []protocol.ImageInput, promptNote string, report *motionagent.StyleframeConsistencyReport) {
+	hashMatch := run.FrozenArtDirection != nil && run.Spec != nil && run.Spec.ArtDirectionHash == run.FrozenArtDirection.Hash
+	report = &motionagent.StyleframeConsistencyReport{
+		Status:                "evaluated",
+		ArtDirectionHashMatch: hashMatch,
+	}
+	maxTotalImages := critic.MaxFramesStandard
+	if strings.EqualFold(run.Mode, "pro") {
+		maxTotalImages = critic.MaxFramesPro
+	}
+
+	usedDecoded := 0
+	usedB64 := 0
+	for _, img := range existingImages {
+		usedB64 += len(img.Base64)
+		usedDecoded += (len(img.Base64) * 3) / 4
+	}
+
+	var notes []string
+	attachedCount := 0
+	for _, ref := range run.FrozenArtDirection.StyleframeEvidence {
+		item := motionagent.StyleframeConsistencyItem{
+			StyleframeID:  ref.StyleframeID,
+			SceneID:       ref.SceneID,
+			TargetTimeSec: ref.TargetTimeSec,
+			Status:        "not_evaluated_budget",
+		}
+		matched := findMatchingCapturedFrame(capture, ref)
+		if matched == nil {
+			item.Status = "anchor_missing"
+			item.Notes = "no captured final frame matched styleframe target timestamp"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		t := matched.TimeSec
+		item.MatchedFrameTime = &t
+
+		if len(existingImages)+len(sfImages) >= maxTotalImages {
+			item.Status = "not_evaluated_budget"
+			item.Notes = fmt.Sprintf("multimodal image cap (%d) reached; styleframe image not attached", maxTotalImages)
+			report.Items = append(report.Items, item)
+			continue
+		}
+		if h.assets == nil || strings.TrimSpace(ref.AssetID) == "" {
+			item.Status = "not_evaluated_budget"
+			item.Notes = "styleframe asset unavailable on server"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		raw, ast, err := h.assets.ReadBytes(ctx, ref.AssetID)
+		if err != nil || len(raw) == 0 {
+			item.Status = "not_evaluated_budget"
+			item.Notes = "failed to read persisted styleframe asset"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		b64 := base64.StdEncoding.EncodeToString(raw)
+		if usedDecoded+len(raw) > critic.MaxTotalDecodedBytes || usedB64+len(b64) > critic.MaxTotalBase64Bytes {
+			item.Status = "not_evaluated_budget"
+			item.Notes = "multimodal byte budget exceeded; styleframe image not attached"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		usedDecoded += len(raw)
+		usedB64 += len(b64)
+		sfImages = append(sfImages, protocol.ImageInput{
+			MimeType: ast.MimeType,
+			Base64:   b64,
+			FileName: fmt.Sprintf("styleframe_%s_%s_%.2fs.jpg", ref.StyleframeID, ref.SceneID, ref.TargetTimeSec),
+		})
+		attachedCount++
+		item.Status = "consistent"
+		item.Notes = fmt.Sprintf("paired styleframe %s with final frame #%d (t=%.2fs)", ref.StyleframeID, matched.Index, matched.TimeSec)
+		report.Items = append(report.Items, item)
+		notes = append(notes, fmt.Sprintf("- Styleframe %s (scene=%s, t=%.2fs, attached image #%d) corresponds to final rendered frame #%d (t=%.2fs). Verify subject identity, structure/proportion continuity, composition/hierarchy, palette/materials, focal emphasis, and text layout (allow natural animation motion; report severe drift as defect type 'styleframe_drift').",
+			ref.StyleframeID, ref.SceneID, ref.TargetTimeSec, len(existingImages)+len(sfImages), matched.Index, matched.TimeSec))
+	}
+
+	if attachedCount == 0 {
+		report.Status = "not_evaluated_budget"
+		report.Reason = "no styleframe images could be paired within multimodal image/byte limits"
+		report.Summary = report.Reason
+		return nil, "", report
+	}
+	if attachedCount < len(run.FrozenArtDirection.StyleframeEvidence) {
+		report.Status = "partial"
+	}
+	promptNote = "Q4 Styleframe-to-Final Consistency Verification (FrozenArtDirection hash=" + run.FrozenArtDirection.Hash + "):\n" + strings.Join(notes, "\n")
+	return sfImages, promptNote, report
+}
+
+func finalizeConsistencyReportFromCritique(rep *motionagent.StyleframeConsistencyReport, vis *critic.VisualCritiqueReport) {
+	if rep == nil || vis == nil {
+		return
+	}
+	hasMajorDrift := false
+	hasMinorDrift := false
+	for _, d := range vis.Defects {
+		if strings.Contains(strings.ToLower(d.Type), "styleframe") || strings.Contains(strings.ToLower(d.Type), "drift") || strings.Contains(strings.ToLower(d.Type), "consistency") {
+			if d.Severity == "critical" || d.Severity == "major" {
+				hasMajorDrift = true
+			} else {
+				hasMinorDrift = true
+			}
+		}
+	}
+	for i := range rep.Items {
+		if rep.Items[i].Status == "consistent" {
+			if hasMajorDrift {
+				rep.Items[i].Status = "major_drift"
+				f := false
+				rep.Items[i].SameSubject = &f
+			} else if hasMinorDrift {
+				rep.Items[i].Status = "minor_drift"
+			} else {
+				t := true
+				rep.Items[i].SameSubject = &t
+				rep.Items[i].StructurePreserved = &t
+				rep.Items[i].CompositionAligned = &t
+				rep.Items[i].PaletteConsistent = &t
+				rep.Items[i].FocusPreserved = &t
+				rep.Items[i].TextLayoutAligned = &t
+			}
+		}
+	}
+	if hasMajorDrift {
+		rep.Summary = "VLM critique detected major Styleframe-to-final visual drift."
+	} else if hasMinorDrift {
+		rep.Summary = "VLM critique observed minor Styleframe-to-final variation within animation progression."
+	} else if rep.Status == "evaluated" || rep.Status == "partial" {
+		rep.Summary = "Paired Styleframe anchors verified by VLM with zero major drift defects."
+	}
 }

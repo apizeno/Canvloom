@@ -36,11 +36,12 @@ const (
 
 // PlannedFrame describes a deterministic sampling point before browser capture.
 type PlannedFrame struct {
-	Index   int     `json:"index"`
-	TimeSec float64 `json:"timeSec"`
-	SceneID string  `json:"sceneId,omitempty"`
-	Event   string  `json:"event"` // opening | scene_entry | scene_mid | transition_pre | transition_post | motion_burst | ending | uniform_fill
-	Reason  string  `json:"reason,omitempty"`
+	Index        int     `json:"index"`
+	TimeSec      float64 `json:"timeSec"`
+	SceneID      string  `json:"sceneId,omitempty"`
+	StyleframeID string  `json:"styleframeId,omitempty"`
+	Event        string  `json:"event"` // styleframe_anchor | opening | scene_entry | scene_mid | transition_pre | transition_post | motion_burst | ending | uniform_fill
+	Reason       string  `json:"reason,omitempty"`
 }
 
 // SamplingPlan defines bounded, scene- and event-aware keyframe sampling parameters.
@@ -251,6 +252,13 @@ func SanitizeSnippet(s string, maxRunes int) string {
 // BuildSamplingPlan computes a deterministic scene- and event-aware sampling plan
 // bounded by mode hard caps (standard <= 8, pro <= 12).
 func BuildSamplingPlan(durationSec int, sp *spec.MotionSpec, mode string) SamplingPlan {
+	return BuildSamplingPlanWithAnchors(durationSec, sp, mode, nil)
+}
+
+// BuildSamplingPlanWithAnchors extends BuildSamplingPlan by injecting frozen Q4
+// Styleframe (sceneId, targetTimeSec) anchors at highest priority so final rendered
+// frames can be paired directly with their corresponding Styleframes (Q4-11).
+func BuildSamplingPlanWithAnchors(durationSec int, sp *spec.MotionSpec, mode string, anchors []spec.StyleframeRef) SamplingPlan {
 	dur := float64(durationSec)
 	if dur < 1 {
 		dur = 8
@@ -259,20 +267,54 @@ func BuildSamplingPlan(durationSec int, sp *spec.MotionSpec, mode string) Sampli
 	if strings.EqualFold(strings.TrimSpace(mode), "pro") {
 		maxFrames = MaxFramesPro
 	}
+	// Q4 Closeout #4: Reserve up to 2 image slots inside the existing multimodal cap
+	// for frozen Styleframe reference images so consistency checks can pair real
+	// Styleframes with matched video frames without raising MaxFrames or adding calls.
+	reservedRefSlots := 0
+	seenRefIDs := map[string]bool{}
+	for _, anc := range anchors {
+		if strings.TrimSpace(anc.StyleframeID) != "" && strings.TrimSpace(anc.AssetID) != "" && !seenRefIDs[anc.StyleframeID] {
+			seenRefIDs[anc.StyleframeID] = true
+			reservedRefSlots++
+			if reservedRefSlots >= 2 {
+				break
+			}
+		}
+	}
+	videoFrameCap := maxFrames - reservedRefSlots
+	if videoFrameCap < 4 {
+		videoFrameCap = maxFrames
+	}
 	plan := SamplingPlan{
-		MaxFrames:     maxFrames,
+		MaxFrames:     videoFrameCap,
 		MaxLongEdgePx: 768,
 		JPEGQuality:   0.80,
 	}
 
 	type rawCandidate struct {
-		timeSec  float64
-		sceneID  string
-		event    string
-		priority int
-		reason   string
+		timeSec      float64
+		sceneID      string
+		styleframeID string
+		event        string
+		priority     int
+		reason       string
 	}
 	var cands []rawCandidate
+
+	// Priority 0: Q4 frozen Styleframe anchors always come first so exact scene/timestamp pairs exist.
+	for _, anc := range anchors {
+		if anc.StyleframeID == "" {
+			continue
+		}
+		cands = append(cands, rawCandidate{
+			timeSec:      anc.TargetTimeSec,
+			sceneID:      anc.SceneID,
+			styleframeID: anc.StyleframeID,
+			event:        "styleframe_anchor",
+			priority:     0,
+			reason:       fmt.Sprintf("styleframe %s consistency anchor (scene %s)", anc.StyleframeID, anc.SceneID),
+		})
+	}
 
 	// Opening & ending anchors always have highest priority.
 	cands = append(cands, rawCandidate{
@@ -336,11 +378,11 @@ func BuildSamplingPlan(durationSec int, sp *spec.MotionSpec, mode string) Sampli
 		}
 	}
 
-	// Clamp, deduplicate (min gap 0.25s, preserving higher priority), and cap at maxFrames.
-	selected := make([]rawCandidate, 0, maxFrames)
-	for prio := 1; prio <= 4 && len(selected) < maxFrames; prio++ {
+	// Clamp, deduplicate (min gap 0.25s, preserving higher priority), and cap at videoFrameCap.
+	selected := make([]rawCandidate, 0, videoFrameCap)
+	for prio := 0; prio <= 4 && len(selected) < videoFrameCap; prio++ {
 		for _, c := range cands {
-			if c.priority != prio || len(selected) >= maxFrames {
+			if c.priority != prio || len(selected) >= videoFrameCap {
 				continue
 			}
 			t := math.Round(math.Max(0.05, math.Min(dur-0.05, c.timeSec))*100) / 100
@@ -371,11 +413,12 @@ func BuildSamplingPlan(durationSec int, sp *spec.MotionSpec, mode string) Sampli
 	plan.PlannedFrames = make([]PlannedFrame, 0, len(selected))
 	for i, c := range selected {
 		plan.PlannedFrames = append(plan.PlannedFrames, PlannedFrame{
-			Index:   i + 1,
-			TimeSec: c.timeSec,
-			SceneID: c.sceneID,
-			Event:   c.event,
-			Reason:  c.reason,
+			Index:        i + 1,
+			TimeSec:      c.timeSec,
+			SceneID:      c.sceneID,
+			StyleframeID: c.styleframeID,
+			Event:        c.event,
+			Reason:       c.reason,
 		})
 		if c.sceneID != "" {
 			sampledSet[c.sceneID] = true
@@ -571,6 +614,114 @@ func parseImageDataURL(dataURL string) (string, string, error) {
 		mime = "image/jpeg"
 	}
 	return mime, s[idx+len(";base64,"):], nil
+}
+
+// DecodedStyleframeImage holds server-verified Styleframe image bytes, dimensions,
+// and server-computed blank/solid-color detection (never trusting client isBlank alone).
+type DecodedStyleframeImage struct {
+	Bytes        []byte
+	Base64       string
+	MimeType     string
+	Width        int
+	Height       int
+	IsBlank      bool
+	LumaVariance float64
+}
+
+// ValidateAndDecodeStyleframeImage independently decodes a client-captured Styleframe
+// image, validates MIME/format/size/pixel bounds, and computes server-side luminance
+// variance to reject blank or flat solid-color screenshots (Q4 req #6).
+func ValidateAndDecodeStyleframeImage(dataURL, rawB64, declaredMime string) (*DecodedStyleframeImage, error) {
+	b64 := strings.TrimSpace(rawB64)
+	mime := strings.TrimSpace(declaredMime)
+	if b64 == "" && strings.TrimSpace(dataURL) != "" {
+		m, parsed, err := parseImageDataURL(dataURL)
+		if err != nil {
+			return nil, fmt.Errorf("invalid styleframe dataUrl: %w", err)
+		}
+		mime = m
+		b64 = parsed
+	}
+	if b64 == "" {
+		return nil, fmt.Errorf("styleframe image payload is required")
+	}
+	if len(b64) > MaxTotalBase64Bytes {
+		return nil, fmt.Errorf("styleframe base64 payload exceeds limit")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid styleframe base64: %w", err)
+	}
+	if len(decoded) == 0 || len(decoded) > MaxFrameDecodedBytes {
+		return nil, fmt.Errorf("styleframe decoded size (%d bytes) out of bounds (max %d)", len(decoded), MaxFrameDecodedBytes)
+	}
+	actualMime, actualW, actualH, dimErr := inspectEncodedImage(decoded)
+	if dimErr != nil {
+		return nil, fmt.Errorf("invalid or unsupported styleframe image: %w", dimErr)
+	}
+	if actualW < 64 || actualH < 64 || actualW > MaxFramePixelDimension || actualH > MaxFramePixelDimension {
+		return nil, fmt.Errorf("styleframe dimensions (%dx%d) out of bounds [64..%d]", actualW, actualH, MaxFramePixelDimension)
+	}
+	if mime != "" && mime != actualMime {
+		return nil, fmt.Errorf("styleframe declared mimeType %q does not match actual %q", mime, actualMime)
+	}
+
+	isBlank, variance := computeServerImageBlankCheck(decoded)
+	return &DecodedStyleframeImage{
+		Bytes:        decoded,
+		Base64:       b64,
+		MimeType:     actualMime,
+		Width:        actualW,
+		Height:       actualH,
+		IsBlank:      isBlank,
+		LumaVariance: variance,
+	}, nil
+}
+
+// computeServerImageBlankCheck decodes actual JPEG/PNG pixels on the server and
+// samples a grid to compute luminance variance. Variance < 2.0 indicates a blank
+// or solid-color frame (matches browser analyzeFrameLuminance threshold).
+func computeServerImageBlankCheck(data []byte) (isBlank bool, variance float64) {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		// If format is WebP (header-validated only without stdlib decoder), do not falsely reject.
+		return false, -1
+	}
+	b := img.Bounds()
+	w := b.Dx()
+	h := b.Dy()
+	if w <= 0 || h <= 0 {
+		return true, 0
+	}
+	stepX := maxIntCritic(1, w/32)
+	stepY := maxIntCritic(1, h/18)
+	var sum, sumSq float64
+	var count int
+	for y := b.Min.Y; y < b.Max.Y; y += stepY {
+		for x := b.Min.X; x < b.Max.X; x += stepX {
+			r16, g16, b16, _ := img.At(x, y).RGBA()
+			r := float64(r16 >> 8)
+			g := float64(g16 >> 8)
+			bl := float64(b16 >> 8)
+			luma := 0.2126*r + 0.7152*g + 0.0722*bl
+			sum += luma
+			sumSq += luma * luma
+			count++
+		}
+	}
+	if count == 0 {
+		return true, 0
+	}
+	mean := sum / float64(count)
+	variance = math.Max(0, sumSq/float64(count)-mean*mean)
+	return variance < 2.0, math.Round(variance*100) / 100
+}
+
+func maxIntCritic(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 // ComputeArtisticScore calculates the authoritative backend artistic score ONLY when

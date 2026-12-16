@@ -1270,6 +1270,242 @@ export async function finalizeMotionRunApi(
   )
 }
 
+export interface MotionCreativeConcept {
+  candidateId: string
+  title: string
+  objective: string
+  visualMetaphor: string
+  differentiator: string
+  subjectDesign: string
+  composition?: string
+  motionLanguage: string
+  requiredEngines: string[]
+  feasibility: {
+    meetsUserConstraints: boolean
+    respectsNegations: boolean
+    enginesSupported: boolean
+    budgetCompatible: boolean
+    status: string
+    notes?: string[]
+  }
+}
+
+export interface MotionCreativeExploration {
+  schemaVersion: string
+  version: number
+  status: string
+  selectionMode: string
+  candidates?: MotionCreativeConcept[]
+  selectedCandidateId?: string
+  selectionRationale?: string
+}
+
+export interface MotionCreativeBrief {
+  schemaVersion: string
+  version: number
+  candidateId: string
+  userOriginalPrompt: string
+  userHardConstraints?: string[]
+  objective: string
+  coreConcept: string
+  visualMetaphor?: string
+  artDirection?: {
+    visualGoal: string
+    palette?: Array<{ role: string; hex: string; note?: string }>
+    materials?: string
+  }
+  assetPlan?: {
+    hasUserAssets: boolean
+    hasUnmetNeeds: boolean
+    pureTextViable: boolean
+    items: Array<{
+      id: string
+      name: string
+      category: string
+      role: string
+      feasibility: string
+      fallbackStrategy: string
+    }>
+  }
+  avoid?: string[]
+}
+
+export interface MotionStyleframeArtifact {
+  spec: {
+    styleframeId: string
+    candidateId: string
+    sceneId: string
+    targetTimeSec: number
+    aspectRatio: string
+    width: number
+    height: number
+    visualSubject: string
+    composition: string
+    renderMethod: string
+    usage: string
+    feasibility: string
+  }
+  version: number
+  htmlSha256: string
+  renderStatus: string
+  assetId?: string
+  assetUrl?: string
+  imageSha256?: string
+  reviewStatus: string
+  critique?: {
+    evaluationStatus: string
+    passed: boolean
+    hasBlockingDefects?: boolean
+    summary: string
+  }
+}
+
+export interface MotionFrozenArtDirection {
+  version: number
+  frozenAt: string
+  hash: string
+  sourceCandidateId: string
+  visualGoal: string
+  palette?: Array<{ role: string; hex: string }>
+  materials?: string
+  degradedWithoutVisual?: boolean
+  degradationReason?: string
+}
+
+export interface MotionDesignRunResponse {
+  runId: string
+  status: string
+  designPhase: string
+  nextAction: 'select_concept' | 'render_styleframes' | 'implement'
+  exploration?: MotionCreativeExploration
+  creativeBrief?: MotionCreativeBrief
+  spec?: MotionSpec | null
+  styleframes?: MotionStyleframeArtifact[]
+  styleframePayloads?: Array<{
+    styleframeId: string
+    version: number
+    htmlSha256: string
+    renderStatus: string
+    html?: string
+    spec: MotionStyleframeArtifact['spec']
+  }>
+  frozenArtDirection?: MotionFrozenArtDirection
+  designEvidenceAssetId?: string
+  runReport?: Record<string, unknown>
+}
+
+export interface MotionStyleframeRenderResponse {
+  runId: string
+  styleframe: MotionStyleframeArtifact
+  needsRevision: boolean
+  revisedHtml?: string
+  nextAction: 'render_styleframes' | 'implement'
+  designPhase: string
+  runReport?: Record<string, unknown>
+}
+
+export interface MotionImplementResponse {
+  status: string
+  runId: string
+  revisionId: string
+  htmlSha256: string
+  html: string
+  spec?: MotionSpec | null
+  skillRefs?: string[]
+  technicalReport?: MotionTechReport
+  mode: MotionMode
+  durationSec: number
+  aspectRatio: string
+  model?: string
+  routeMode?: string
+  samplingPlan?: MotionSamplingPlan
+  frozenArtDirection?: MotionFrozenArtDirection
+  styleframeImagesAttached?: number
+  designEvidenceAssetId?: string
+  qualityLoop?: MotionQualityLoopInfo
+  runReport?: Record<string, unknown>
+}
+
+export async function createMotionDesignRunApi(
+  params: {
+    prompt: string
+    stylePreset?: string
+    aspectRatio?: string
+    durationSec?: number
+    logoUrl?: string
+    language?: 'zh' | 'en'
+    mode?: MotionMode
+    routeMode?: RouteMode
+    providerId?: string
+    channelId?: string
+    model?: string
+    enableCreativeDesign: boolean
+    interactiveConceptSelect?: boolean
+    idempotencyKey?: string
+  },
+  signal?: AbortSignal,
+): Promise<MotionDesignRunResponse> {
+  return apiJson<MotionDesignRunResponse>('/api/v1/motion/runs/design', {
+    method: 'POST',
+    body: JSON.stringify(params),
+    signal,
+  })
+}
+
+export async function selectMotionConceptApi(
+  runId: string,
+  params: { candidateId: string; idempotencyKey?: string },
+  signal?: AbortSignal,
+): Promise<MotionDesignRunResponse> {
+  return apiJson<MotionDesignRunResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/select-concept`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+      signal,
+    },
+  )
+}
+
+export async function submitStyleframeRenderApi(
+  runId: string,
+  styleframeId: string,
+  params: {
+    version: number
+    htmlSha256: string
+    renderStatus: 'rendered' | 'blank_rejected' | 'render_failed'
+    dataUrl?: string
+    clientIsBlank?: boolean
+    failureReason?: string
+    idempotencyKey?: string
+  },
+  signal?: AbortSignal,
+): Promise<MotionStyleframeRenderResponse> {
+  return apiJson<MotionStyleframeRenderResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/styleframes/${encodeURIComponent(styleframeId)}/render`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+      signal,
+    },
+  )
+}
+
+export async function implementMotionRunApi(
+  runId: string,
+  params: { idempotencyKey?: string } = {},
+  signal?: AbortSignal,
+): Promise<MotionImplementResponse> {
+  return apiJson<MotionImplementResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/implement`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+      signal,
+    },
+  )
+}
+
 export function previewEndpointUrl(
   baseUrl: string,
   mode: URLMode,

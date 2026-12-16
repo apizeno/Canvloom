@@ -30,8 +30,10 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - E0-E8 工程治理（PR #38）与安全报告通道确认（PR #39）已合并到 main，主分支 CI 已通过。
 - `antigravity/motion-q0-followup`（PR #40）已完成 Q0-A、Q0-B、Q0-C 与 Q0-D 并已合并到 `main`。
 - `antigravity/motion-q1-budget-planner`（PR #41）已完成 Q1-01～Q1-11、Q0 vs Q1 对照评测与三态状态分类收尾，已合并到 `main`（`f9dd401`），冻结索引位于 `docs/motion-quality/Q1-live-baseline-index.json`。
-- `antigravity/motion-q2-quality-loop` 已完成 Q2 QualityLoop 工程实现与零付费离线验收（含服务端权威 `QualityRun`、跨请求共享预算与多模型独立计费、场景/事件感知抽帧、`VisualCritic` 可空艺术维度、`RepairPlanner`、`CandidateSelector` 回退、统一生产 API、前端自动触发、Python 评测 runner 与 14 项真实 Chromium 渲染/安全回归），待独立审查及后续单独授权真实评测预算。
-- Q3-Q8 和 Style DNA 2.0 尚未实施。
+- `antigravity/motion-q2-quality-loop`（PR #42）已完成 Q2 结项并合并到 `main`（`6c199a7`），Engineering Acceptance `PASS` / Quality Improvement Target `NOT ACHIEVED`，冻结索引位于 `docs/motion-quality/Q2-live-baseline-index.json`。
+- `antigravity/motion-q3-task-routing`（PR #45）已完成 Q3 结项并合并到 `main`（`e686b30`），Engineering Acceptance `PASS` / Quality Improvement Target `NOT ACHIEVED`，默认策略调整为 Static Compatibility，冻结索引位于 `docs/motion-quality/Q3-live-baseline-index.json`。
+- `antigravity/motion-q4-creative-design`（PR #46）已完成 Q4 工程结项：Q4 Offline Engineering Acceptance `PASS` / Q4 Batch 1 Quality Improvement Target `NOT ACHIEVED`（CTRL `3.643/5` vs Q4 `2.571/5`，4/4 成片、23/30 次调用、168,339 tokens、0 EOF）/ Styleframe Conditioning Mechanism `PARTIALLY VALIDATED` / Q4.4 Full Live Acceptance `INCOMPLETE`（B03 与纯文本模型实测暂缓）；默认保持 `Static Compatibility`、`enableCreativeDesign` 保持 `Experimental Opt-in`；冻结索引见 `docs/motion-quality/Q4-live-baseline-index.json`，Q0～Q4 整体复盘与 Q5～Q7 重点见 `docs/motion-quality/Q0-Q4-quality-retrospective.md`。
+- Q5-Q8 和 Style DNA 2.0 尚未实施。
 
 ## Q0 验收结论与边界
 
@@ -89,3 +91,11 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 - 不在缺乏真实证据时更改阶段状态，不伪造模型用量、费用、VLM 评分或人工评审。
 - 不在未获授权时提前实施后续阶段或扩大工程专项范围。
 - 不把 API Key、主密钥、私有供应商地址或生产数据库写入日志、报告或提交。
+
+## 中文 PR 提交规范（强制）
+
+后续所有由 Antigravity 或其他 AI 助手创建与更新的 PR 均须遵守：
+
+- **PR 标题与正文统一使用简体中文**，清晰覆盖：功能变更说明、架构与工作流、工程修复说明、测试验证结果、风险及已知限制、真实质量评测状态。
+- Conventional Commits 前缀（如 `feat(motion):`、`fix(api):`）、代码标识符、技术术语与文件路径允许保留英文。
+- 默认保持 Draft PR 状态，未经维护者明确指令不得自动合并。
