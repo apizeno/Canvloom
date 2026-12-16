@@ -18,6 +18,7 @@
 
 # Motion quality local media and run logs
 *.mp4
+!frontend/public/motion/references/*/preview.mp4
 *.webm
 *.log
 
