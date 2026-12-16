@@ -1076,6 +1076,53 @@ export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
   return data.skills ?? []
 }
 
+export interface MotionVisualReference {
+  id: string
+  version: string
+  title: string
+  titleZh?: string
+  category: string
+  workTypes?: string[]
+  recipeIds?: string[]
+  license: string
+  maturity?: string
+  productionAdmitted?: boolean
+  structuredTextSummary?: string
+  recommendedPrimitives?: string[]
+  preview?: {
+    thumbnailPath?: string
+    videoPath?: string
+    width?: number
+    height?: number
+    fps?: number
+  }
+  keyframes?: Array<{
+    id: string
+    timeSec: number
+    role: string
+    path: string
+    caption?: string
+  }>
+  reuseBoundary?: {
+    reusablePatterns?: string[]
+    forbiddenReuse?: string[]
+  }
+  humanReview?: {
+    status: string
+    reviewedAt?: string
+    rubricScores?: Record<string, number>
+  }
+}
+
+export async function listMotionResourcesApi(): Promise<{
+  visualReferences: MotionVisualReference[]
+}> {
+  const data = await apiJson<{ visualReferences?: MotionVisualReference[] }>(
+    '/api/v1/motion/resources',
+  )
+  return { visualReferences: data.visualReferences ?? [] }
+}
+
 export async function generateMotionApi(
   params: {
     prompt: string
@@ -1089,6 +1136,11 @@ export async function generateMotionApi(
     providerId?: string
     channelId?: string
     model?: string
+    enableVisualReferences?: boolean
+    disableVisualReferences?: boolean
+    enableQ5Primitives?: boolean
+    disableQ5Primitives?: boolean
+    referenceIds?: string[]
   },
   signal?: AbortSignal,
 ): Promise<MotionResult> {

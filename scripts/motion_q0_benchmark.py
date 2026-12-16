@@ -1552,7 +1552,11 @@ def run(args, suite, root):
                                "disableQualityLoop": bool(args.disable_quality_loop),
                                "enableTaskRouting": bool(getattr(args, "enable_task_routing", False)),
                                "disableTaskRouting": bool(getattr(args, "disable_task_routing", False)),
-                               "enableCreativeDesign": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False))}
+                               "enableCreativeDesign": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False)),
+                               "enableVisualReferences": bool(getattr(args, "enable_visual_references", False) and not getattr(args, "disable_visual_references", False)),
+                               "disableVisualReferences": bool(getattr(args, "disable_visual_references", False)),
+                               "enableQ5Primitives": bool(getattr(args, "enable_q5_primitives", False) and not getattr(args, "disable_q5_primitives", False)),
+                               "disableQ5Primitives": bool(getattr(args, "disable_q5_primitives", False))}
                     if getattr(args, "disable_vision", False):
                         request["visionEnabled"] = False
                     try:
@@ -1682,6 +1686,14 @@ def main():
                         help="explicitly opt-in to Q4 Creative Explorer / Brief / Styleframe two-phase workflow")
     parser.add_argument("--disable-creative-design", action="store_true",
                         help="explicitly force-disable Q4 Creative Design workflow")
+    parser.add_argument("--enable-visual-references", action="store_true",
+                        help="explicitly opt-in to Q5 curated visual reference conditioning (G1/G3, default off)")
+    parser.add_argument("--disable-visual-references", action="store_true",
+                        help="explicitly force-disable Q5 visual references")
+    parser.add_argument("--enable-q5-primitives", action="store_true",
+                        help="explicitly opt-in to Q5 composable primitive contracts (G2/G3, default off)")
+    parser.add_argument("--disable-q5-primitives", action="store_true",
+                        help="explicitly force-disable Q5 primitive contracts")
     parser.add_argument("--mode", choices=["fast", "standard", "pro"], default=None,
                         help="override suite mode (fast|standard|pro) for controlled Q4 Pro/Standard pairs")
     parser.add_argument("--disable-vision", action="store_true",

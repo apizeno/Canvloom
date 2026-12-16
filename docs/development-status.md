@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q4-creative-design` (Q4 engineering closeout complete; authorized for PR #46 squash-merge to `main`)
-- Base main commit: `e686b306c39f1c61f014da1d645eecdfe8cf3699` (PR #45 Q3 closeout squash-merged to `main`)
+- Current branch: `antigravity/motion-q5-references-primitives` (Q5 M1-M5 offline engineering complete; Draft PR #47 open, awaiting C01/C06 revision review, independent code review & live ablation authorization)
+- Base main commit: `5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b` (PR #46 Q4 closeout squash-merged to `main`)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q4 CLOSED (Engineering)** (`Q4 Offline Engineering Acceptance: PASS` / `Q4 Batch 1 Quality Improvement Target: NOT ACHIEVED` / `Styleframe Conditioning Mechanism: PARTIALLY VALIDATED` / `Q4.4 Full Live Acceptance: INCOMPLETE` / `Default Strategy: Static Compatibility` / `Creative Design: Experimental Opt-in`; see `docs/motion-quality/Q4-creative-styleframe-report.md`, `docs/motion-quality/Q4-live-baseline-index.json`, and `docs/motion-quality/Q0-Q4-quality-retrospective.md`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q3 CLOSED (Engineering PASS, Quality NOT ACHIEVED) / Q4 CLOSED (Offline Engineering PASS, Batch 1 Quality NOT ACHIEVED, Q4.4 INCOMPLETE)
-- Status: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED (awaiting Q5 authorization)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 M1-M5 Engineering Complete** (`Q5 Offline Engineering Acceptance: PASS` / `M3 Curated Cases: 6/8 formally promoted to curated_approved, C01 & C06 v1.1 revisions awaiting review` / `Q5 Live Quality Improvement Target: NOT RUN` / `Default Strategy: Static Compatibility`; see `docs/motion-quality/Q5-engineering-acceptance-report.md`, `docs/motion-quality/Q5-m3-human-review-scores.json`, and `docs/motion-quality/Q5-third-party-license-audit.md`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 Offline Engineering PASS (awaiting C01/C06 confirmation, independent review & live ablation authorization)
+- Status: Q5 M1-M5 Offline Engineering PASS (Draft PR #47)
 - Last verified at: 2026-12-16 America/Los_Angeles
 
 ## Baselines and protected history
