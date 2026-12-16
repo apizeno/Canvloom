@@ -59,6 +59,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify tracked Motion Q0 deliverables
         run: python3 scripts/test_motion_q0.py
+      - name: Verify Q5 Reference Library 2.0 integrity & licenses
+        run: python3 scripts/test_motion_q5_references.py
 
   engineering-docs:
     runs-on: ubuntu-latest
@@ -104,3 +106,5 @@ jobs:
         run: python scripts/e2e_smoke.py
       - name: Run Motion multi-scene render & lifecycle scenarios
         run: python scripts/test_motion_render_scenarios.py
+      - name: Run Q5 primitive fixes & 6 new primitives Chromium matrix
+        run: python scripts/test_motion_q5_primitives.py

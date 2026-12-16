@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "2.0",
+  "updatedAt": "2026-12-16T03:46:26Z",
+  "entries": [
+    {
+      "id": "ref-b01-optical-cutaway",
+      "version": "1.0.0",
+      "manifestPath": "ref-b01-optical-cutaway/manifest.json",
+      "maturity": "candidate_unreviewed"
+    },
+    {
+      "id": "ref-b01-exploded-energy-core",
+      "version": "1.0.0",
+      "manifestPath": "ref-b01-exploded-energy-core/manifest.json",
+      "maturity": "candidate_unreviewed"
+    },
+    {
+      "id": "ref-b02-diagram-mechanism",
+      "version": "1.0.0",
+      "manifestPath": "ref-b02-diagram-mechanism/manifest.json",
+      "maturity": "candidate_unreviewed"
+    },
+    {
+      "id": "ref-b03-editorial-brand",
+      "version": "1.0.0",
+      "manifestPath": "ref-b03-editorial-brand/manifest.json",
+      "maturity": "candidate_unreviewed"
+    },
+    {
+      "id": "ref-card-product-hero",
+      "version": "1.0.0",
+      "manifestPath": "ref-card-product-hero/manifest.json",
+      "maturity": "candidate_unreviewed"
+    },
+    {
+      "id": "ref-festive-ceremonial-card",
+      "version": "1.0.0",
+      "manifestPath": "ref-festive-ceremonial-card/manifest.json",
+      "maturity": "candidate_unreviewed"
+    },
+    {
+      "id": "ref-papercraft-diorama",
+      "version": "1.0.0",
+      "manifestPath": "ref-papercraft-diorama/manifest.json",
+      "maturity": "candidate_unreviewed"
+    },
+    {
+      "id": "ref-web-portfolio-recap",
+      "version": "1.0.0",
+      "manifestPath": "ref-web-portfolio-recap/manifest.json",
+      "maturity": "candidate_unreviewed"
+    }
+  ]
+}

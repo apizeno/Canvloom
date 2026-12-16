@@ -1,0 +1,187 @@
+{
+  "id": "ref-b02-diagram-mechanism",
+  "title": "Editorial Paper & Ink Thermal Transfer Explainer",
+  "titleZh": "纸墨风知识图解：热传递的三种机制",
+  "category": "explainer",
+  "workTypes": [
+    "knowledge-explainer"
+  ],
+  "recipeIds": [
+    "recipe-knowledge-explainer"
+  ],
+  "tags": [
+    "explainer",
+    "knowledge",
+    "editorial",
+    "paper",
+    "ink",
+    "diagram",
+    "science",
+    "b02"
+  ],
+  "aspectRatio": "16:9",
+  "aspectRatios": [
+    "16:9"
+  ],
+  "durationSec": 8,
+  "concept": "16:9 warm rice-paper (#F7F3EA) + ink (#1A1D20) + vermilion (#C23B22) + slate-teal (#236477). Editorial thesis bar above 3 progressive hairline-separated columns; each column pairs a numbered heading, a framed vector diagram animated via pathFlow, and a 2-line caption. Zero overlap, zero stamps.",
+  "composition": "editorial-thesis-header-plus-3-col-progressive-diagrams",
+  "motionLanguage": "thesis-hook -> step1 -> step2 -> step3 -> summary-hold",
+  "transitions": "deliberate-editorial-power3-out",
+  "sceneBlueprint": [
+    "kf-01 (0.9s): Clean warm-paper thesis header with bold ink contrast and zero clutter",
+    "kf-02 (2.3s): Step 01 Conduction panel reveals with animated atomic energy transfer path",
+    "kf-03 (4.2s): Step 02 Convection reveals with dual rising/sinking fluid circulation loops",
+    "kf-04 (6.8s): All 3 progressive diagram columns & takeaway bar held cleanly with zero overlap"
+  ],
+  "recommendedPrimitives": [
+    "safeTypeReveal",
+    "maskReveal",
+    "pathFlow"
+  ],
+  "antiPatterns": [
+    "verbatim thermal physics copy on non-physics topics",
+    "adding unrequested ink stamps or ghosted duplicate titles"
+  ],
+  "engine": "gsap-svg",
+  "version": "1.0.0",
+  "license": "MIT",
+  "validationStatus": "candidate_unreviewed",
+  "resourceKind": "executable_case",
+  "maturity": "candidate_unreviewed",
+  "visualTraits": {
+    "paletteRoles": [
+      "#F7F3EA",
+      "#1A1D20",
+      "#C23B22",
+      "#236477"
+    ],
+    "compositionPattern": "editorial-thesis-header-plus-3-col-progressive-diagrams",
+    "typographyStyle": "high-contrast-editorial-sans-zero-ghosting",
+    "safeMarginPercent": 7
+  },
+  "motionTraits": {
+    "pacingProfile": "thesis-hook -> step1 -> step2 -> step3 -> summary-hold",
+    "easingCharacter": "deliberate-editorial-power3-out",
+    "cameraLanguage": "steady-editorial-page-progression"
+  },
+  "preview": {
+    "thumbnailPath": "ref-b02-diagram-mechanism/thumbnail.jpg",
+    "thumbnailSha256": "1d0ddabc37912c4460dbbbe7dadd854dc440e12f3c061dc7dfcc1d3351e75f0c",
+    "videoPath": "ref-b02-diagram-mechanism/preview.mp4",
+    "videoSha256": "c595a97da862ccda1d1622bb80750017b713b5ca7052cf1fc6c65c6f3d74fd64",
+    "width": 960,
+    "height": 540,
+    "fps": 24
+  },
+  "keyframes": [
+    {
+      "id": "kf-01",
+      "timeSec": 0.9,
+      "role": "thesis_hook",
+      "path": "ref-b02-diagram-mechanism/keyframes/kf-01-0.9s.jpg",
+      "sha256": "b80049b842395fcbc81f2bfa74e24b762de5dcde6353a0b86f58caad79de0b1a",
+      "width": 960,
+      "height": 540,
+      "caption": "Clean warm-paper thesis header with bold ink contrast and zero clutter"
+    },
+    {
+      "id": "kf-02",
+      "timeSec": 2.3,
+      "role": "step_01_conduction",
+      "path": "ref-b02-diagram-mechanism/keyframes/kf-02-2.3s.jpg",
+      "sha256": "649279f07f9170ff3570d8b4404ddbcd7793b03a2695d6951ba8f94151aab4d5",
+      "width": 960,
+      "height": 540,
+      "caption": "Step 01 Conduction panel reveals with animated atomic energy transfer path"
+    },
+    {
+      "id": "kf-03",
+      "timeSec": 4.2,
+      "role": "step_02_convection",
+      "path": "ref-b02-diagram-mechanism/keyframes/kf-03-4.2s.jpg",
+      "sha256": "5a428e6cbfae089d02bc1a1efb608a81fdcdc355f391936002b317f74b481a62",
+      "width": 960,
+      "height": 540,
+      "caption": "Step 02 Convection reveals with dual rising/sinking fluid circulation loops"
+    },
+    {
+      "id": "kf-04",
+      "timeSec": 6.8,
+      "role": "full_3step_summary",
+      "path": "ref-b02-diagram-mechanism/keyframes/kf-04-6.8s.jpg",
+      "sha256": "3f6c1c5e3896b41af707235d3d7ca8902fc6f8c38edf369acf6987d89fef62ff",
+      "width": 960,
+      "height": 540,
+      "caption": "All 3 progressive diagram columns & takeaway bar held cleanly with zero overlap"
+    }
+  ],
+  "implementation": {
+    "entryHtmlPath": "ref-b02-diagram-mechanism/implementation/index.html",
+    "entryHtmlSha256": "02a343bbe3dc64c9c0b93f844b77e2f9f507682b414f83279c475fa4f7ce4095",
+    "supportedEngines": [
+      "gsap-svg"
+    ],
+    "runtimeVersion": "5.0-m1",
+    "primitivesVersion": "5.1-q5",
+    "selfContained": true
+  },
+  "dependencies": {
+    "fonts": [
+      {
+        "family": "system-ui / PingFang SC / Microsoft YaHei / Segoe UI",
+        "license": "system-fallback",
+        "bundled": false
+      }
+    ],
+    "assets": [],
+    "externalNetworkRequired": false
+  },
+  "provenance": {
+    "sourceType": "original_canvloom",
+    "license": "MIT",
+    "redistributionAllowed": true,
+    "attributionRequired": false,
+    "verifiedAt": "2026-12-15"
+  },
+  "technicalVerification": {
+    "status": "passed",
+    "verifiedAt": "2026-12-16T03:45:31Z",
+    "runtimeSha256": "7218e41ed97c89afd7d795249dacf6ab1d8b234ee93253d392c319d06c6c0a05",
+    "primitivesSha256": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022",
+    "chromiumRendered": true,
+    "seekVerified": true,
+    "zeroExternalRequests": true,
+    "techScore": 100,
+    "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'maskReveal', 'pathFlow']"
+  },
+  "humanReview": {
+    "status": "pending",
+    "reviewer": "",
+    "reviewedAt": "",
+    "reviewedVersion": "",
+    "reviewedContentSha256": "",
+    "rubricScores": {},
+    "hasSevereDefect": false,
+    "notes": "Awaiting maintainer human review at M3 gate."
+  },
+  "reuseBoundary": {
+    "applicableScope": [
+      "science explainer",
+      "3-step mechanism diagram",
+      "editorial knowledge card"
+    ],
+    "reusablePatterns": [
+      "progressive left-to-right 3-column diagram staging",
+      "dedicated framed SVG diagram containers",
+      "zero-seal clean editorial typography"
+    ],
+    "forbiddenReuse": [
+      "verbatim thermal physics copy on non-physics topics",
+      "adding unrequested ink stamps or ghosted duplicate titles"
+    ]
+  },
+  "designAnalysisPath": "ref-b02-diagram-mechanism/design-analysis.md",
+  "motionAnalysisPath": "ref-b02-diagram-mechanism/motion-analysis.md",
+  "structuredTextSummary": "16:9 warm rice-paper (#F7F3EA) + ink (#1A1D20) + vermilion (#C23B22) + slate-teal (#236477). Editorial thesis bar above 3 progressive hairline-separated columns; each column pairs a numbered heading, a framed vector diagram animated via pathFlow, and a 2-line caption. Zero overlap, zero stamps."
+}

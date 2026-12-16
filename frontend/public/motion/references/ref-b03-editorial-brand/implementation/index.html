@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=960, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<title>C03 · 杂志风极简品牌叙事</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 960px; height: 540px; overflow: hidden;
+    background: #F5F4F0; color: #14171A;
+    font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  }
+  #cam { width: 960px; height: 540px; position: relative; overflow: hidden; }
+  .act { position: absolute; inset: 0; width: 960px; height: 540px; }
+
+  /* Act 1: Light Swiss Editorial Manifesto */
+  #act-1 {
+    background: #F5F4F0; padding: 56px 72px;
+    display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .a1-top { display: flex; justify-content: space-between; font-size: 11px; letter-spacing: 0.18em; font-weight: 700; color: #6B7280; }
+  .a1-hero { display: grid; grid-template-columns: 1.3fr 0.7fr; align-items: end; gap: 36px; }
+  .a1-title { font-size: 54px; font-weight: 800; line-height: 1.08; letter-spacing: -0.02em; color: #14171A; }
+  .a1-copy { font-size: 14px; line-height: 1.7; color: #4B5563; border-left: 2px solid #B85D3B; padding-left: 18px; }
+  .a1-rule { height: 2px; width: 100%; background: #14171A; transform-origin: left center; }
+
+  /* Act 2: Dark Sculptural Geometry */
+  #act-2 {
+    background: #14171A; color: #F5F4F0; padding: 54px 72px; opacity: 0;
+    display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 40px;
+  }
+  .a2-kicker { font-size: 11px; letter-spacing: 0.18em; color: #D98B6A; font-weight: 700; margin-bottom: 14px; }
+  .a2-title { font-size: 40px; font-weight: 700; line-height: 1.18; color: #F5F4F0; margin-bottom: 18px; }
+  .a2-sub { font-size: 14px; line-height: 1.65; color: #9CA3AF; max-width: 360px; }
+
+  /* Act 3: Poised Brand Lockup */
+  #act-3 {
+    background: #ECEAE2; color: #14171A; opacity: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  }
+  .a3-mark { margin-bottom: 24px; }
+  .a3-brand { font-size: 44px; font-weight: 800; letter-spacing: 0.22em; color: #14171A; }
+  .a3-tag { font-size: 14px; letter-spacing: 0.16em; color: #57534E; margin-top: 14px; }
+</style>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+</head>
+<body>
+<div id="cam">
+  <!-- Act 1 -->
+  <section class="act" id="act-1">
+    <div class="a1-top">
+      <span>ISSUE 01 · FORM &amp; LIGHT</span>
+      <span>ARCHITECTURAL EDITORIAL</span>
+    </div>
+    <div class="a1-hero">
+      <h1 id="a1-title" class="a1-title">减法之中，<br/>见真实秩序</h1>
+      <p id="a1-copy" class="a1-copy">摒弃冗余装饰，用精准比例、克制色彩与呼吸感节奏构建当代品牌视觉语言。</p>
+    </div>
+    <div id="a1-rule" class="a1-rule"></div>
+  </section>
+
+  <!-- Act 2 -->
+  <section class="act" id="act-2">
+    <div>
+      <div id="a2-kicker" class="a2-kicker">02 · SPATIAL GEOMETRY</div>
+      <h2 id="a2-title" class="a2-title">光影沿结构流动</h2>
+      <p id="a2-sub" class="a2-sub">每一道转场与停顿都服务于视觉焦点，让信息在清晰层级中自然抵达。</p>
+    </div>
+    <svg id="a2-svg" viewBox="0 0 380 380" width="380" height="380">
+      <rect x="44" y="44" width="292" height="292" fill="none" stroke="#F5F4F0" stroke-opacity="0.16" stroke-width="1.5"/>
+      <circle id="geo-circle" cx="190" cy="190" r="112" fill="none" stroke="#D98B6A" stroke-width="3"/>
+      <path id="geo-arc" d="M 78 190 A 112 112 0 0 1 302 190" fill="none" stroke="#F5F4F0" stroke-width="4" stroke-linecap="round"/>
+      <rect id="geo-core" x="152" y="152" width="76" height="76" fill="#D98B6A"/>
+    </svg>
+  </section>
+
+  <!-- Act 3 -->
+  <section class="act" id="act-3">
+    <svg class="a3-mark" viewBox="0 0 96 96" width="84" height="84">
+      <rect x="10" y="10" width="76" height="76" fill="none" stroke="#14171A" stroke-width="3"/>
+      <circle cx="48" cy="48" r="22" fill="#B85D3B"/>
+      <line x1="10" y1="48" x2="86" y2="48" stroke="#ECEAE2" stroke-width="3"/>
+    </svg>
+    <div id="a3-brand" class="a3-brand">ATELIER NORD</div>
+    <div id="a3-tag" class="a3-tag">静谧 · 比例 · 永恒设计</div>
+  </section>
+</div>
+
+<script>
+  var tl = gsap.timeline({ paused: true });
+
+  // Act 1 (0 - 2.6s)
+  CanvloomPrimitives.safeTypeReveal(tl, '#a1-title', 0.1, { maxWidth: 460, minFontPx: 36, maxFontPx: 54, duration: 0.7, stagger: 0.04, y: 26 });
+  tl.fromTo('#a1-copy', { opacity: 0, y: 16 }, { opacity: 1, y: 0, duration: 0.65, ease: 'power3.out' }, 0.55);
+  tl.fromTo('#a1-rule', { scaleX: 0 }, { scaleX: 1, duration: 0.9, ease: 'power3.inOut' }, 0.4);
+
+  // Transition 1 -> 2 (2.5s - 3.2s)
+  CanvloomPrimitives.shapeMaskTransition(tl, '#act-1', '#act-2', 2.5, { shape: 'diagonal', duration: 0.72, ease: 'power3.inOut' });
+
+  // Act 2 (2.9s - 5.4s)
+  CanvloomPrimitives.safeTypeReveal(tl, '#a2-title', 2.95, { maxWidth: 380, minFontPx: 28, maxFontPx: 40, duration: 0.6, stagger: 0.035, y: 20 });
+  tl.fromTo('#a2-sub', { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.55 }, 3.3);
+  CanvloomPrimitives.pathFlow(tl, '#geo-circle, #geo-arc', 3.05, { duration: 1.25, stagger: 0.2, pulse: true, pulseColor: '#F5F4F0', pulseRadius: 5 });
+  tl.fromTo('#geo-core', { scale: 0.6, rotation: -15, opacity: 0, transformOrigin: 'center center' }, { scale: 1, rotation: 0, opacity: 1, duration: 0.85, ease: 'power3.out' }, 3.35);
+
+  // Transition 2 -> 3 (5.35s - 6.05s)
+  CanvloomPrimitives.shapeMaskTransition(tl, '#act-2', '#act-3', 5.35, { shape: 'left', duration: 0.7, ease: 'power3.inOut' });
+
+  // Act 3 Lockup & calm >= 1.3s hold (5.8s - 8.0s)
+  tl.fromTo('.a3-mark', { scale: 0.82, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.65, ease: 'power3.out' }, 5.75);
+  CanvloomPrimitives.safeTypeReveal(tl, '#a3-brand', 5.95, { maxWidth: 640, minFontPx: 28, maxFontPx: 44, mode: 'char', duration: 0.55, stagger: 0.03, y: 18 });
+  tl.fromTo('#a3-tag', { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.55, ease: 'power2.out' }, 6.4);
+
+  CanvloomMotion.registerTimeline(tl, 8);
+</script>
+</body>
+</html>

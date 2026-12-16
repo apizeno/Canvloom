@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=960, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<title>C01 · 精密光学模组等距拆解</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 960px; height: 540px; overflow: hidden;
+    background: #F4F2EB; color: #182A34;
+    font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  }
+  #stage-wrap { width: 960px; height: 540px; position: relative; overflow: hidden; }
+  .header-block {
+    position: absolute; left: 68px; top: 38px; width: 420px; z-index: 5; pointer-events: none;
+  }
+  .eyebrow {
+    font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
+    color: #006B65; font-weight: 700; margin-bottom: 6px;
+  }
+  .headline {
+    font-size: 28px; font-weight: 700; line-height: 1.22; color: #182A34; letter-spacing: -0.01em;
+  }
+  .footer-spec {
+    position: absolute; left: 68px; bottom: 32px; right: 68px;
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; color: #566873; border-top: 1px solid rgba(24,42,52,0.14); padding-top: 10px;
+  }
+</style>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+</head>
+<body>
+<div id="stage-wrap">
+  <div class="header-block">
+    <div id="eyebrow" class="eyebrow">OPTICAL ARCHITECTURE · ISO CUTAWAY</div>
+    <h1 id="title" class="headline">精密光学模组内部架构</h1>
+  </div>
+
+  <svg id="scene-svg" viewBox="0 0 960 540" width="960" height="540" style="position:absolute;inset:0;">
+    <defs>
+      <pattern id="draft-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+        <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#182A34" stroke-opacity="0.045" stroke-width="1"/>
+      </pattern>
+      <linearGradient id="housing-top" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#2A414E"/>
+        <stop offset="100%" stop-color="#182A34"/>
+      </linearGradient>
+      <linearGradient id="lens-glass" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#7EE8DF" stop-opacity="0.88"/>
+        <stop offset="50%" stop-color="#006B65" stop-opacity="0.72"/>
+        <stop offset="100%" stop-color="#0D3B44" stop-opacity="0.9"/>
+      </linearGradient>
+      <linearGradient id="copper-cell" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#C86D41"/>
+        <stop offset="50%" stop-color="#A34A21"/>
+        <stop offset="100%" stop-color="#7B3314"/>
+      </linearGradient>
+      <linearGradient id="pcb-board" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#1E4D4A"/>
+        <stop offset="100%" stop-color="#102C2E"/>
+      </linearGradient>
+      <filter id="soft-shadow" x="-15%" y="-15%" width="130%" height="140%">
+        <feDropShadow dx="0" dy="10" stdDeviation="8" flood-color="#182A34" flood-opacity="0.14"/>
+      </filter>
+    </defs>
+
+    <!-- Drafting paper background & subtle grid -->
+    <rect width="960" height="540" fill="#F4F2EB"/>
+    <rect width="960" height="540" fill="url(#draft-grid)"/>
+
+    <!-- Center-left isometric axis guide -->
+    <line id="iso-axis" x1="320" y1="115" x2="320" y2="460" stroke="#182A34" stroke-opacity="0.16" stroke-width="1" stroke-dasharray="4 5"/>
+
+    <!-- Ground contact shadow -->
+    <ellipse id="ground-shadow" cx="320" cy="395" rx="148" ry="38" fill="#182A34" fill-opacity="0.09"/>
+
+    <!-- Optical signal ray path (animated when exploded) -->
+    <path id="optical-ray" d="M 320 112 L 320 205 L 320 288 L 320 335" fill="none" stroke="#006B65" stroke-width="2.5" stroke-linecap="round"/>
+
+    <!-- Isometric Hardware Stack (centered at x=320, y=288) -->
+    <g id="hardware-rig" filter="url(#soft-shadow)">
+
+      <!-- Layer 4 (Internal): High-Density Battery Core -->
+      <g id="layer-battery">
+        <polygon points="320,256 446,296 320,336 194,296" fill="url(#copper-cell)" stroke="#6B2B10" stroke-width="1.2"/>
+        <polygon points="194,296 320,336 320,356 194,316" fill="#8C3D1A" stroke="#6B2B10" stroke-width="1"/>
+        <polygon points="446,296 320,336 320,356 446,316" fill="#6F2F13" stroke="#59220C" stroke-width="1"/>
+        <!-- Copper terminal tabs -->
+        <polygon points="365,286 392,295 378,301 351,292" fill="#E8B67D"/>
+        <polygon points="266,298 318,315 304,321 252,304" fill="#F2C894" fill-opacity="0.45"/>
+      </g>
+
+      <!-- Layer 3 (Internal): Stacked CMOS Sensor & ISP Mainboard -->
+      <g id="layer-sensor">
+        <polygon points="320,248 452,290 320,332 188,290" fill="url(#pcb-board)" stroke="#0A2022" stroke-width="1.2"/>
+        <polygon points="188,290 320,332 320,342 188,300" fill="#123537"/>
+        <polygon points="452,290 320,332 320,342 452,300" fill="#0B2224"/>
+        <!-- Gold circuit traces -->
+        <polyline points="236,290 278,290 296,296" fill="none" stroke="#E0B167" stroke-width="1.3"/>
+        <polyline points="404,290 362,290 344,296" fill="none" stroke="#E0B167" stroke-width="1.3"/>
+        <!-- Center silicon die -->
+        <polygon points="320,270 362,284 320,298 278,284" fill="#0F172A" stroke="#7EE8DF" stroke-width="1.4"/>
+        <polygon points="320,275 348,284 320,293 292,284" fill="#006B65" fill-opacity="0.85"/>
+      </g>
+
+      <!-- Layer 2 (Internal): 6P Aspherical Optical Lens Group -->
+      <g id="layer-lens">
+        <ellipse cx="320" cy="284" rx="76" ry="30" fill="#1F3440" stroke="#0F1E26" stroke-width="1.3"/>
+        <ellipse cx="320" cy="274" rx="72" ry="28" fill="url(#lens-glass)" stroke="#9CF5EC" stroke-width="1.3"/>
+        <ellipse cx="320" cy="268" rx="48" ry="18" fill="#B8FBF4" fill-opacity="0.34"/>
+        <path d="M 278 265 Q 320 250 362 265" fill="none" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="2" stroke-linecap="round"/>
+      </g>
+
+      <!-- Layer 1 (Outer Housing): Anodized Aluminum Shell (Visible first at t=0) -->
+      <g id="layer-housing">
+        <polygon points="320,224 468,272 320,320 172,272" fill="url(#housing-top)" stroke="#0F1E26" stroke-width="1.5"/>
+        <polygon points="172,272 320,320 320,348 172,300" fill="#1E3440" stroke="#0F1E26" stroke-width="1.2"/>
+        <polygon points="468,272 320,320 320,348 468,300" fill="#13232C" stroke="#0F1E26" stroke-width="1.2"/>
+        <!-- Precision lens aperture bezel on top -->
+        <ellipse cx="320" cy="270" rx="64" ry="25" fill="#0F1D24" stroke="#6FA3A0" stroke-width="1.5"/>
+        <ellipse cx="320" cy="270" rx="46" ry="17" fill="url(#lens-glass)"/>
+        <path d="M 288 264 Q 320 253 352 264" fill="none" stroke="#E0FFFC" stroke-opacity="0.75" stroke-width="1.8" stroke-linecap="round"/>
+      </g>
+    </g>
+  </svg>
+
+  <div class="footer-spec">
+    <span>CANVLOOM REFERENCE · C01</span>
+    <span>6P ASPHERICAL · 1" CMOS · 5200mAh</span>
+    <span>16:9 · 8.0s · 60fps</span>
+  </div>
+</div>
+
+<script>
+  var tl = gsap.timeline({ paused: true });
+
+  // 1. Clean safe typography entry (0.05s - 0.8s)
+  tl.fromTo('#eyebrow', { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.45, ease: 'power2.out' }, 0.05);
+  CanvloomPrimitives.safeTypeReveal(tl, '#title', 0.12, { maxWidth: 420, minFontPx: 20, maxFontPx: 28, duration: 0.6, stagger: 0.028, y: 18 });
+
+  // 2. Staged mechanical explode: assembled housing holds 0 - 1.15s with internals strictly hidden!
+  CanvloomPrimitives.stagedExplode(tl, {
+    housingSelector: '#layer-housing',
+    internalSelectors: ['#layer-lens', '#layer-sensor', '#layer-battery'],
+    layers: [
+      { selector: '#layer-housing', dy: -102, delay: 0.0 },
+      { selector: '#layer-lens', dy: -26, internal: true, delay: 0.14 },
+      { selector: '#layer-sensor', dy: 34, internal: true, delay: 0.24 },
+      { selector: '#layer-battery', dy: 96, internal: true, delay: 0.34 }
+    ],
+    assembledHold: 1.05,
+    explodeDuration: 1.25,
+    reassembleAt: 6.1,
+    reassembleDuration: 1.05,
+    ease: 'power3.inOut'
+  }, 0.1);
+
+  // Subtle ground shadow softening during explode
+  tl.to('#ground-shadow', { scaleX: 0.86, opacity: 0.05, duration: 1.1, transformOrigin: 'center center', ease: 'power2.inOut' }, 1.15);
+  tl.to('#ground-shadow', { scaleX: 1.0, opacity: 0.09, duration: 1.0, transformOrigin: 'center center', ease: 'power2.inOut' }, 6.1);
+
+  // 3. Optical signal beam pathFlow through separated layers (2.45s - 4.0s)
+  CanvloomPrimitives.pathFlow(tl, '#optical-ray', 2.45, {
+    duration: 1.35, pulse: true, pulseColor: '#006B65', pulseRadius: 5, ease: 'power2.inOut'
+  });
+  tl.to('#optical-ray', { opacity: 0, duration: 0.4 }, 5.75);
+
+  // 4. Right-rail non-crossing elbow callouts (2.65s - 5.9s)
+  CanvloomPrimitives.calloutLeader(tl, {
+    svgSelector: '#scene-svg',
+    rail: 'right',
+    railX: 642,
+    startY: 162,
+    endY: 392,
+    fontSize: 15,
+    lineColor: '#182A34',
+    textColor: '#182A34',
+    subColor: '#566873',
+    duration: 0.72,
+    stagger: 0.28,
+    items: [
+      { anchorX: 438, anchorY: 184, label: '阳极氧化镜筒外壳', sublabel: 'CNC 一体成型 · 防尘密封', dotColor: '#182A34' },
+      { anchorX: 394, anchorY: 254, label: '6P 非球面光学镜组', sublabel: 'f/1.8 低色散镀膜', dotColor: '#006B65' },
+      { anchorX: 438, anchorY: 324, label: '堆叠式 CMOS 与 ISP', sublabel: '高速并行影像总线', dotColor: '#006B65' },
+      { anchorX: 432, anchorY: 394, label: '高密度锂电芯模组', sublabel: '独立铜箔散热回路', dotColor: '#A34A21' }
+    ]
+  }, 2.65);
+
+  // Fade callout group cleanly before reassembly
+  tl.to('.cvp-callout-group', { opacity: 0, duration: 0.45, ease: 'power2.in' }, 5.65);
+
+  // 5. Gentle cinematic camera push-in on hardware rig
+  CanvloomPrimitives.cameraPush(tl, '#hardware-rig', 0.2, { fromScale: 0.96, toScale: 1.03, duration: 3.4, ease: 'sine.inOut' });
+  tl.to('#hardware-rig', { scale: 1.0, duration: 1.6, ease: 'sine.inOut' }, 5.8);
+
+  CanvloomMotion.registerTimeline(tl, 8);
+</script>
+</body>
+</html>

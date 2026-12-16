@@ -1,0 +1,188 @@
+{
+  "id": "ref-card-product-hero",
+  "title": "Tactile Hero Product Card Showcase",
+  "titleZh": "触感焦点产品卡片秀",
+  "category": "product",
+  "workTypes": [
+    "card-product-show"
+  ],
+  "recipeIds": [
+    "recipe-card-product-show"
+  ],
+  "tags": [
+    "product",
+    "card",
+    "showcase",
+    "kpi",
+    "parallax",
+    "studio"
+  ],
+  "aspectRatio": "16:9",
+  "aspectRatios": [
+    "16:9"
+  ],
+  "durationSec": 8,
+  "concept": "16:9 studio pearl (#F1F3F6) with single left hero product card (55% width) + 3 restrained right-rail floating metric pills (#FFFFFF, accent #0F766E). Specular lightSweep, staggered pill entrance, tabular countUp, and gentle heroParallax drift.",
+  "composition": "left-55pct-hero-card-right-40pct-3-spec-pills",
+  "motionLanguage": "card-lift-sheen -> staggered-pills-countUp -> subtle-parallax -> settle",
+  "transitions": "tactile-back-out-and-sine-drift",
+  "sceneBlueprint": [
+    "kf-01 (0.9s): Sculpted hero product card lifts into studio frame with specular light sweep",
+    "kf-02 (2.0s): 3 restrained right-rail spec pills stagger in with live countUp metrics",
+    "kf-03 (4.0s): Acoustic wave paths active with subtle studio parallax depth separation",
+    "kf-04 (7.2s): Balanced hero card + 3 completed metrics settled cleanly"
+  ],
+  "recommendedPrimitives": [
+    "safeTypeReveal",
+    "lightSweep",
+    "staggerCards",
+    "countUp",
+    "pathFlow",
+    "heroParallax"
+  ],
+  "antiPatterns": [
+    "verbatim headphone vector or AURA name",
+    "expanding into cluttered 6-card SaaS walls"
+  ],
+  "engine": "gsap-html",
+  "version": "1.0.0",
+  "license": "MIT",
+  "validationStatus": "candidate_unreviewed",
+  "resourceKind": "executable_case",
+  "maturity": "candidate_unreviewed",
+  "visualTraits": {
+    "paletteRoles": [
+      "#F1F3F6",
+      "#FFFFFF",
+      "#111827",
+      "#0F766E"
+    ],
+    "compositionPattern": "left-55pct-hero-card-right-40pct-3-spec-pills",
+    "typographyStyle": "bold-studio-sans-with-tabular-metrics",
+    "safeMarginPercent": 7
+  },
+  "motionTraits": {
+    "pacingProfile": "card-lift-sheen -> staggered-pills-countUp -> subtle-parallax -> settle",
+    "easingCharacter": "tactile-back-out-and-sine-drift",
+    "cameraLanguage": "layered-studio-parallax"
+  },
+  "preview": {
+    "thumbnailPath": "ref-card-product-hero/thumbnail.jpg",
+    "thumbnailSha256": "b1caf35d849e7ee1f6e5cf708b5b13dc21b290d51564867ad069b236a8be57bc",
+    "videoPath": "ref-card-product-hero/preview.mp4",
+    "videoSha256": "82ec3505632b36aa817e76d86deb5c449699c0d576698f43066b37c1b2f474b9",
+    "width": 960,
+    "height": 540,
+    "fps": 24
+  },
+  "keyframes": [
+    {
+      "id": "kf-01",
+      "timeSec": 0.9,
+      "role": "hero_card_lift",
+      "path": "ref-card-product-hero/keyframes/kf-01-0.9s.jpg",
+      "sha256": "1c454a3b929420787aebf73e7994ee0588b757e3aeae8395b5db907f5fae0320",
+      "width": 960,
+      "height": 540,
+      "caption": "Sculpted hero product card lifts into studio frame with specular light sweep"
+    },
+    {
+      "id": "kf-02",
+      "timeSec": 2.0,
+      "role": "pills_stagger_in",
+      "path": "ref-card-product-hero/keyframes/kf-02-2.0s.jpg",
+      "sha256": "74d2570e8ba27d8eab76c3d99a0ff5f2c345058c3ba54477144923f206d1e2b4",
+      "width": 960,
+      "height": 540,
+      "caption": "3 restrained right-rail spec pills stagger in with live countUp metrics"
+    },
+    {
+      "id": "kf-03",
+      "timeSec": 4.0,
+      "role": "parallax_and_waves",
+      "path": "ref-card-product-hero/keyframes/kf-03-4.0s.jpg",
+      "sha256": "a19d6a3a1e78478873f046c2541d0982fe8edc3a1079b0295cf3063045976b18",
+      "width": 960,
+      "height": 540,
+      "caption": "Acoustic wave paths active with subtle studio parallax depth separation"
+    },
+    {
+      "id": "kf-04",
+      "timeSec": 7.2,
+      "role": "settled_lockup",
+      "path": "ref-card-product-hero/keyframes/kf-04-7.2s.jpg",
+      "sha256": "c07989aa506693f8c6527ee4de0864d9a866cacbd79244e128d90419cc3af0f5",
+      "width": 960,
+      "height": 540,
+      "caption": "Balanced hero card + 3 completed metrics settled cleanly"
+    }
+  ],
+  "implementation": {
+    "entryHtmlPath": "ref-card-product-hero/implementation/index.html",
+    "entryHtmlSha256": "7955785fe8edb735f83c93f1215b893cff791677cc5c6ec9da8b5ced3b1966ee",
+    "supportedEngines": [
+      "gsap-html"
+    ],
+    "runtimeVersion": "5.0-m1",
+    "primitivesVersion": "5.1-q5",
+    "selfContained": true
+  },
+  "dependencies": {
+    "fonts": [
+      {
+        "family": "system-ui / PingFang SC / Microsoft YaHei / Segoe UI",
+        "license": "system-fallback",
+        "bundled": false
+      }
+    ],
+    "assets": [],
+    "externalNetworkRequired": false
+  },
+  "provenance": {
+    "sourceType": "original_canvloom",
+    "license": "MIT",
+    "redistributionAllowed": true,
+    "attributionRequired": false,
+    "verifiedAt": "2026-12-15"
+  },
+  "technicalVerification": {
+    "status": "passed",
+    "verifiedAt": "2026-12-16T03:45:52Z",
+    "runtimeSha256": "7218e41ed97c89afd7d795249dacf6ab1d8b234ee93253d392c319d06c6c0a05",
+    "primitivesSha256": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022",
+    "chromiumRendered": true,
+    "seekVerified": true,
+    "zeroExternalRequests": true,
+    "techScore": 100,
+    "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'lightSweep', 'staggerCards', 'countUp', 'pathFlow', 'heroParallax']"
+  },
+  "humanReview": {
+    "status": "pending",
+    "reviewer": "",
+    "reviewedAt": "",
+    "reviewedVersion": "",
+    "reviewedContentSha256": "",
+    "rubricScores": {},
+    "hasSevereDefect": false,
+    "notes": "Awaiting maintainer human review at M3 gate."
+  },
+  "reuseBoundary": {
+    "applicableScope": [
+      "consumer hardware showcase",
+      "focused product feature card",
+      "keynote product launch"
+    ],
+    "reusablePatterns": [
+      "single hero frame + max 3 right-rail spec pills",
+      "tabular-nums metric roll",
+      "subtle specular card sheen"
+    ],
+    "forbiddenReuse": [
+      "verbatim headphone vector or AURA name",
+      "expanding into cluttered 6-card SaaS walls"
+    ]
+  },
+  "designAnalysisPath": "ref-card-product-hero/design-analysis.md",
+  "motionAnalysisPath": "ref-card-product-hero/motion-analysis.md",
+  "structuredTextSummary": "16:9 studio pearl (#F1F3F6) with single left hero product card (55% width) + 3 restrained right-rail floating metric pills (#FFFFFF, accent #0F766E). Specular lightSweep, staggered pill entrance, tabular countUp, and gentle heroParallax drift."
+}

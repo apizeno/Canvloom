@@ -1,0 +1,187 @@
+{
+  "id": "ref-b03-editorial-brand",
+  "title": "Swiss Magazine Minimalist Brand Narrative",
+  "titleZh": "杂志风极简品牌视觉叙事",
+  "category": "brand",
+  "workTypes": [
+    "brand-narrative"
+  ],
+  "recipeIds": [
+    "recipe-brand-narrative"
+  ],
+  "tags": [
+    "brand",
+    "minimal",
+    "magazine",
+    "swiss",
+    "typography",
+    "transition",
+    "narrative",
+    "b03"
+  ],
+  "aspectRatio": "16:9",
+  "aspectRatios": [
+    "16:9"
+  ],
+  "durationSec": 8,
+  "concept": "16:9 3-act Swiss magazine brand story: Act I alabaster (#F5F4F0) oversized asymmetric manifesto -> diagonal shapeMaskTransition -> Act II charcoal (#14171A) sculptural SVG arc proof -> left wipe -> Act III poised architectural lockup held >=1.3s.",
+  "composition": "3-act-swiss-editorial-light-dark-light-cadence",
+  "motionLanguage": "manifesto-hold -> diagonal-wipe -> geometric-proof -> left-wipe -> brand-lockup",
+  "transitions": "crisp-architectural-power3-inOut",
+  "sceneBlueprint": [
+    "kf-01 (1.2s): Act I alabaster Swiss editorial spread with oversized display headline & accent rule",
+    "kf-02 (2.9s): Diagonal shapeMaskTransition sweeping cleanly from Act I into charcoal Act II",
+    "kf-03 (4.5s): Act II dark editorial split pairing sculptural light-arc geometry with concise copy",
+    "kf-04 (7.2s): Act III poised architectural emblem & brand wordmark held steady >=1.3s"
+  ],
+  "recommendedPrimitives": [
+    "safeTypeReveal",
+    "shapeMaskTransition",
+    "pathFlow"
+  ],
+  "antiPatterns": [
+    "verbatim 'ATELIER NORD' brand name",
+    "forcing alabaster/bronze palette when user specifies another brand identity"
+  ],
+  "engine": "gsap-html",
+  "version": "1.0.0",
+  "license": "MIT",
+  "validationStatus": "candidate_unreviewed",
+  "resourceKind": "executable_case",
+  "maturity": "candidate_unreviewed",
+  "visualTraits": {
+    "paletteRoles": [
+      "#F5F4F0",
+      "#14171A",
+      "#B85D3B",
+      "#ECEAE2"
+    ],
+    "compositionPattern": "3-act-swiss-editorial-light-dark-light-cadence",
+    "typographyStyle": "monumental-display-sans-with-generous-negative-space",
+    "safeMarginPercent": 8
+  },
+  "motionTraits": {
+    "pacingProfile": "manifesto-hold -> diagonal-wipe -> geometric-proof -> left-wipe -> brand-lockup",
+    "easingCharacter": "crisp-architectural-power3-inOut",
+    "cameraLanguage": "full-bleed-geometric-scene-transitions"
+  },
+  "preview": {
+    "thumbnailPath": "ref-b03-editorial-brand/thumbnail.jpg",
+    "thumbnailSha256": "928fc457749bc5778bc2da384b98be2f2ed0efc94e30d56e1fcc999fed027c95",
+    "videoPath": "ref-b03-editorial-brand/preview.mp4",
+    "videoSha256": "4691f4bbd06652008f0f21866048cdcd04a903fba836b85ba6ef404a561ce33b",
+    "width": 960,
+    "height": 540,
+    "fps": 24
+  },
+  "keyframes": [
+    {
+      "id": "kf-01",
+      "timeSec": 1.2,
+      "role": "act1_manifesto",
+      "path": "ref-b03-editorial-brand/keyframes/kf-01-1.2s.jpg",
+      "sha256": "b9e2f7037019668403d3ec3bf30f27f5a5ca854d5cd0f0c503caa514806f62d8",
+      "width": 960,
+      "height": 540,
+      "caption": "Act I alabaster Swiss editorial spread with oversized display headline & accent rule"
+    },
+    {
+      "id": "kf-02",
+      "timeSec": 2.9,
+      "role": "diagonal_wipe",
+      "path": "ref-b03-editorial-brand/keyframes/kf-02-2.9s.jpg",
+      "sha256": "448a4f0597ad57f1be44f2d852a22781bcdb3bfce61b0cd480762cd00b673a31",
+      "width": 960,
+      "height": 540,
+      "caption": "Diagonal shapeMaskTransition sweeping cleanly from Act I into charcoal Act II"
+    },
+    {
+      "id": "kf-03",
+      "timeSec": 4.5,
+      "role": "act2_geometry",
+      "path": "ref-b03-editorial-brand/keyframes/kf-03-4.5s.jpg",
+      "sha256": "c6ba108833b723e2c312566e780c04fdde186d87bc61b4029c1d8cc01b518e4d",
+      "width": 960,
+      "height": 540,
+      "caption": "Act II dark editorial split pairing sculptural light-arc geometry with concise copy"
+    },
+    {
+      "id": "kf-04",
+      "timeSec": 7.2,
+      "role": "act3_brand_lockup",
+      "path": "ref-b03-editorial-brand/keyframes/kf-04-7.2s.jpg",
+      "sha256": "dc441184f304dffe9ee0bc08325632eebfce1eb9393e64f5f0dd24ea0254ed37",
+      "width": 960,
+      "height": 540,
+      "caption": "Act III poised architectural emblem & brand wordmark held steady >=1.3s"
+    }
+  ],
+  "implementation": {
+    "entryHtmlPath": "ref-b03-editorial-brand/implementation/index.html",
+    "entryHtmlSha256": "b61cceaa6d9ed94cab8a7faff48914b1b6a8ed6aea68eb9bb8620ce37d78ae44",
+    "supportedEngines": [
+      "gsap-html"
+    ],
+    "runtimeVersion": "5.0-m1",
+    "primitivesVersion": "5.1-q5",
+    "selfContained": true
+  },
+  "dependencies": {
+    "fonts": [
+      {
+        "family": "system-ui / PingFang SC / Microsoft YaHei / Segoe UI",
+        "license": "system-fallback",
+        "bundled": false
+      }
+    ],
+    "assets": [],
+    "externalNetworkRequired": false
+  },
+  "provenance": {
+    "sourceType": "original_canvloom",
+    "license": "MIT",
+    "redistributionAllowed": true,
+    "attributionRequired": false,
+    "verifiedAt": "2026-12-15"
+  },
+  "technicalVerification": {
+    "status": "passed",
+    "verifiedAt": "2026-12-16T03:45:41Z",
+    "runtimeSha256": "7218e41ed97c89afd7d795249dacf6ab1d8b234ee93253d392c319d06c6c0a05",
+    "primitivesSha256": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022",
+    "chromiumRendered": true,
+    "seekVerified": true,
+    "zeroExternalRequests": true,
+    "techScore": 100,
+    "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'shapeMaskTransition', 'pathFlow']"
+  },
+  "humanReview": {
+    "status": "pending",
+    "reviewer": "",
+    "reviewedAt": "",
+    "reviewedVersion": "",
+    "reviewedContentSha256": "",
+    "rubricScores": {},
+    "hasSevereDefect": false,
+    "notes": "Awaiting maintainer human review at M3 gate."
+  },
+  "reuseBoundary": {
+    "applicableScope": [
+      "brand manifesto",
+      "magazine editorial opener",
+      "minimalist keynote story"
+    ],
+    "reusablePatterns": [
+      "light-dark-light 3-act contrast cadence",
+      "zero-black-frame geometric mask transitions",
+      "poised >=1.2s closing lockup"
+    ],
+    "forbiddenReuse": [
+      "verbatim 'ATELIER NORD' brand name",
+      "forcing alabaster/bronze palette when user specifies another brand identity"
+    ]
+  },
+  "designAnalysisPath": "ref-b03-editorial-brand/design-analysis.md",
+  "motionAnalysisPath": "ref-b03-editorial-brand/motion-analysis.md",
+  "structuredTextSummary": "16:9 3-act Swiss magazine brand story: Act I alabaster (#F5F4F0) oversized asymmetric manifesto -> diagonal shapeMaskTransition -> Act II charcoal (#14171A) sculptural SVG arc proof -> left wipe -> Act III poised architectural lockup held >=1.3s."
+}

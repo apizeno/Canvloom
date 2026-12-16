@@ -1,0 +1,187 @@
+{
+  "id": "ref-festive-ceremonial-card",
+  "title": "Ceremonial Festive Greeting Card",
+  "titleZh": "典雅节庆与礼仪动态贺卡",
+  "category": "festive",
+  "workTypes": [
+    "festive-card"
+  ],
+  "recipeIds": [
+    "recipe-festive-card"
+  ],
+  "tags": [
+    "festive",
+    "greeting",
+    "card",
+    "ceremonial",
+    "invitation",
+    "gold",
+    "typography"
+  ],
+  "aspectRatio": "16:9",
+  "aspectRatios": [
+    "16:9"
+  ],
+  "durationSec": 8,
+  "concept": "16:9 ceremonial greeting card (theme-parameterizable; shown in pine-indigo #10242B + champagne gold #DFB874 + ivory #FAF6EE). Symmetrical SVG border pathFlow, low-opacity sunburst emblem bloom, centered safeTypeReveal greeting with 11% breathing room, and subtle lightSweep.",
+  "composition": "symmetrical-ceremonial-border-centered-blessing",
+  "motionLanguage": "border-draw -> emblem-bloom -> typography-reveal -> gold-sheen-hold",
+  "transitions": "graceful-power2-and-power3-out",
+  "sceneBlueprint": [
+    "kf-01 (1.0s): Architectural gold border & corner ornaments drawing smoothly on deep pine-indigo ground",
+    "kf-02 (2.4s): Geometric sunburst emblem blooms behind centered ceremonial greeting reveal",
+    "kf-03 (5.0s): Champagne gold specular lightSweep gliding across complete greeting composition",
+    "kf-04 (7.4s): Complete festive greeting & signature held cleanly with >=12% frame breathing room"
+  ],
+  "recommendedPrimitives": [
+    "pathFlow",
+    "drawSvgPath",
+    "safeTypeReveal",
+    "maskReveal",
+    "lightSweep",
+    "glowPulse"
+  ],
+  "antiPatterns": [
+    "locking into one holiday copy or fixed pine-gold palette when user requests another festival"
+  ],
+  "engine": "gsap-svg",
+  "version": "1.0.0",
+  "license": "MIT",
+  "validationStatus": "candidate_unreviewed",
+  "resourceKind": "executable_case",
+  "maturity": "candidate_unreviewed",
+  "visualTraits": {
+    "paletteRoles": [
+      "#10242B",
+      "#DFB874",
+      "#FAF6EE",
+      "#D7CEBE"
+    ],
+    "compositionPattern": "symmetrical-ceremonial-border-centered-blessing",
+    "typographyStyle": "ceremonial-display-with-generous-letter-spacing",
+    "safeMarginPercent": 11
+  },
+  "motionTraits": {
+    "pacingProfile": "border-draw -> emblem-bloom -> typography-reveal -> gold-sheen-hold",
+    "easingCharacter": "graceful-power2-and-power3-out",
+    "cameraLanguage": "poised-centered-ceremonial-framing"
+  },
+  "preview": {
+    "thumbnailPath": "ref-festive-ceremonial-card/thumbnail.jpg",
+    "thumbnailSha256": "de980f40e0fd8de5529935e28f8d8c346711ee86069ac291623264111d10f837",
+    "videoPath": "ref-festive-ceremonial-card/preview.mp4",
+    "videoSha256": "47cfb928cc1448b54b00a857e7deaeee441c132a481de44fd84acb1e8a0fbe46",
+    "width": 960,
+    "height": 540,
+    "fps": 24
+  },
+  "keyframes": [
+    {
+      "id": "kf-01",
+      "timeSec": 1.0,
+      "role": "frame_draw",
+      "path": "ref-festive-ceremonial-card/keyframes/kf-01-1.0s.jpg",
+      "sha256": "4b13cf17c23b1b527b49e52f87cbad0836ad0cce7a33b4ddd78f3e1273849765",
+      "width": 960,
+      "height": 540,
+      "caption": "Architectural gold border & corner ornaments drawing smoothly on deep pine-indigo ground"
+    },
+    {
+      "id": "kf-02",
+      "timeSec": 2.4,
+      "role": "emblem_and_greeting",
+      "path": "ref-festive-ceremonial-card/keyframes/kf-02-2.4s.jpg",
+      "sha256": "9285a634db1d8193d47a7cc2e0f9a679b2a6187d0d01ecfcb1f228dba2720ffc",
+      "width": 960,
+      "height": 540,
+      "caption": "Geometric sunburst emblem blooms behind centered ceremonial greeting reveal"
+    },
+    {
+      "id": "kf-03",
+      "timeSec": 5.0,
+      "role": "specular_sweep",
+      "path": "ref-festive-ceremonial-card/keyframes/kf-03-5.0s.jpg",
+      "sha256": "647ee90f78edce69d736835ccf214417713ab9d78a1133be461b7043cbc0136b",
+      "width": 960,
+      "height": 540,
+      "caption": "Champagne gold specular lightSweep gliding across complete greeting composition"
+    },
+    {
+      "id": "kf-04",
+      "timeSec": 7.4,
+      "role": "serene_hold",
+      "path": "ref-festive-ceremonial-card/keyframes/kf-04-7.4s.jpg",
+      "sha256": "e16d7a8f41a3dedf4736c433bf8ce8a0e61b1d021203e49d59639f1b0acd7f4a",
+      "width": 960,
+      "height": 540,
+      "caption": "Complete festive greeting & signature held cleanly with >=12% frame breathing room"
+    }
+  ],
+  "implementation": {
+    "entryHtmlPath": "ref-festive-ceremonial-card/implementation/index.html",
+    "entryHtmlSha256": "941dcb214f53cae06f4031f42afef25c3b9f50d92313dc5b947cccb752506a2f",
+    "supportedEngines": [
+      "gsap-svg"
+    ],
+    "runtimeVersion": "5.0-m1",
+    "primitivesVersion": "5.1-q5",
+    "selfContained": true
+  },
+  "dependencies": {
+    "fonts": [
+      {
+        "family": "system-ui / PingFang SC / Microsoft YaHei / Segoe UI",
+        "license": "system-fallback",
+        "bundled": false
+      }
+    ],
+    "assets": [],
+    "externalNetworkRequired": false
+  },
+  "provenance": {
+    "sourceType": "original_canvloom",
+    "license": "MIT",
+    "redistributionAllowed": true,
+    "attributionRequired": false,
+    "verifiedAt": "2026-12-15"
+  },
+  "technicalVerification": {
+    "status": "passed",
+    "verifiedAt": "2026-12-16T03:46:02Z",
+    "runtimeSha256": "7218e41ed97c89afd7d795249dacf6ab1d8b234ee93253d392c319d06c6c0a05",
+    "primitivesSha256": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022",
+    "chromiumRendered": true,
+    "seekVerified": true,
+    "zeroExternalRequests": true,
+    "techScore": 100,
+    "notes": "Primitives executed in Chromium: ['pathFlow', 'drawSvgPath', 'safeTypeReveal', 'maskReveal', 'lightSweep', 'glowPulse']"
+  },
+  "humanReview": {
+    "status": "pending",
+    "reviewer": "",
+    "reviewedAt": "",
+    "reviewedVersion": "",
+    "reviewedContentSha256": "",
+    "rubricScores": {},
+    "hasSevereDefect": false,
+    "notes": "Awaiting maintainer human review at M3 gate."
+  },
+  "reuseBoundary": {
+    "applicableScope": [
+      "holiday greeting card",
+      "anniversary invitation",
+      "ceremonial milestone opener"
+    ],
+    "reusablePatterns": [
+      "symmetrical architectural SVG border draw",
+      "11%+ ceremonial outer breathing room",
+      "subtle diagonal gold sheen"
+    ],
+    "forbiddenReuse": [
+      "locking into one holiday copy or fixed pine-gold palette when user requests another festival"
+    ]
+  },
+  "designAnalysisPath": "ref-festive-ceremonial-card/design-analysis.md",
+  "motionAnalysisPath": "ref-festive-ceremonial-card/motion-analysis.md",
+  "structuredTextSummary": "16:9 ceremonial greeting card (theme-parameterizable; shown in pine-indigo #10242B + champagne gold #DFB874 + ivory #FAF6EE). Symmetrical SVG border pathFlow, low-opacity sunburst emblem bloom, centered safeTypeReveal greeting with 11% breathing room, and subtle lightSweep."
+}
