@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q5-references-primitives` (Q5 M1-M5 offline engineering + 4-sample G0 live model comparison executed; Draft PR #47 open, awaiting human blind review of Pack A/B & advisor analysis)
+- Current branch: `antigravity/motion-q5-references-primitives` (Q5 M1-M5 offline engineering + 4-sample G0 live model comparison executed & human blind review unblinded; Draft PR #47 open, awaiting advisor analysis & next authorization)
 - Base main commit: `5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b` (PR #46 Q4 closeout squash-merged to `main`)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 M1-M5 Engineering Complete & Round-1 4-Sample G0 Model Comparison Executed** (`Q5 Offline Engineering Acceptance: PASS` / `M3 Curated Cases: 6/8 formally promoted to curated_approved, C01 & C06 v1.1 revisions awaiting review` / `Q5 Round-1 Model Comparison (GPT-6.2-sol vs Gemini 4 Neon, G0, HEAD 909457c8): EXECUTED (16/24 calls, 491,907 tokens, cost=unknown pending api-zeno billing, 0/4 Q5 contamination) — PENDING HUMAN BLIND REVIEW` / `Q5 G1/G2/G3 Ablation: NOT RUN` / `Default Strategy: Static Compatibility`; see `docs/motion-quality/Q5-model-comparison-live-eval-report.md`, `docs/motion-quality/Q5-engineering-acceptance-report.md`, `docs/motion-quality/Q5-m3-human-review-scores.json`, and `docs/motion-quality/Q5-third-party-license-audit.md`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 Offline Engineering PASS + Round-1 Model Comparison Pending Human Blind Review
-- Status: Q5 Round-1 4-Sample Model Comparison Pending Human Blind Review (Draft PR #47)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 M1-M5 Engineering Complete & Round-1 4-Sample G0 Model Comparison Unblinded** (`Q5 Offline Engineering Acceptance: PASS` / `M3 Curated Cases: 6/8 formally promoted to curated_approved, C01 & C06 v1.1 revisions awaiting review` / `Q5 Round-1 Model Comparison (GPT-6.2-sol vs Gemini 4 Neon, G0, HEAD 909457c8): UNBLINDED (16/24 calls, 491,907 tokens, cost=unknown pending api-zeno billing, 0/4 Q5 contamination; B02 draft 4.000 vs 2.286, Gemini final 4.143 & 4.000 with 2/2 strict usable)` / `Q5 G1/G2/G3 Ablation: NOT RUN` / `Default Strategy: Static Compatibility`; see `docs/motion-quality/Q5-model-comparison-live-eval-report.md`, `docs/motion-quality/Q5-model-eval-blind-scores.json`, `docs/motion-quality/Q5-engineering-acceptance-report.md`, `docs/motion-quality/Q5-m3-human-review-scores.json`, and `docs/motion-quality/Q5-third-party-license-audit.md`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 Offline Engineering PASS + Round-1 Model Comparison Unblinded
+- Status: Q5 Round-1 4-Sample Model Comparison Unblinded (Draft PR #47)
 - Last verified at: 2026-12-16 America/Los_Angeles
 
 ## Baselines and protected history
