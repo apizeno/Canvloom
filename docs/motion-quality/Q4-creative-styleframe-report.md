@@ -6,7 +6,7 @@
 - **保护基线**：`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`（未改动）
 - **当前验收状态**：
   - **Q4 Offline Engineering Acceptance**：**`PASS`**（待 GitHub 5/5 CI 与独立代码复审确认）
-  - **Q4 Quality Improvement Target**：**`NOT RUN`**（本轮零付费模型调用；真实质量改善结论必须等待后续另行授权的 B01～B03 受控对照评测与人工盲评，绝不以离线测试替代真实质量验收）
+  - **Q4 Quality Improvement Target**：**`IN PROGRESS (PENDING HUMAN BLIND REVIEW)`**（首批 4 样本已按固定评测版本 `668b223779795ae2ce941f375a60e2292788e0c3` 完成 4/4 成片、23/30 次调用、0 次上游 EOF，详见 [Q4-batch1-live-eval-report.md](Q4-batch1-live-eval-report.md)；等待人工盲评 A/B/C 与独立技术顾问复审，绝不以离线测试或模型自评替代人工质量结论）
   - **Default Strategy**：保持 Q3 结项的 **`Static Compatibility`** 默认路径（`enableCreativeDesign` 默认 `false`，仅通过显式开关启用 Q4）
 
 ---
