@@ -58,7 +58,8 @@ type geminiRequest struct {
 }
 
 type geminiChunk struct {
-	Candidates []struct {
+	ModelVersion string `json:"modelVersion"`
+	Candidates   []struct {
 		Content struct {
 			Parts []geminiPart `json:"parts"`
 		} `json:"content"`
@@ -181,7 +182,7 @@ func (a *GenerateAdapter) StreamChat(
 	}
 
 	var fullText strings.Builder
-	result := &protocol.ChatResult{Model: req.Model}
+	result := &protocol.ChatResult{}
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -199,6 +200,9 @@ func (a *GenerateAdapter) StreamChat(
 		var chunk geminiChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
+		}
+		if chunk.ModelVersion != "" {
+			result.Model = chunk.ModelVersion
 		}
 		if chunk.UsageMetadata != nil {
 			result.Usage = &protocol.Usage{

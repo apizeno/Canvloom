@@ -409,7 +409,7 @@ def build_model_routing_audit(request, metadata, channel_info, resolved_model_ro
     run_rep = (metadata or {}).get("runReport") if isinstance(metadata, dict) else {}
     if not isinstance(run_rep, dict):
         run_rep = {}
-    returned = run_rep.get("providerReturnedModel") or (metadata or {}).get("model") or None
+    returned = run_rep.get("providerReturnedModel") or None
     if not returned:
         identity_status = "unconfirmed_upstream"
     elif str(returned).strip().lower() == str(req_model or "").strip().lower():
@@ -1622,16 +1622,21 @@ def run(args, suite, root):
                 "apiBase": api_base,
             }
             runtime_matches = {}
+            served_runtime_sha256 = {}
             for name in RUNTIME_FILES:
                 response = context.request.get("/motion/" + name)
-                matches = response.ok and response.body().replace(b"\r\n", b"\n") == git_blob(
+                body_norm = response.body().replace(b"\r\n", b"\n") if response.ok else b""
+                served_runtime_sha256[name] = hashlib.sha256(body_norm).hexdigest() if response.ok else None
+                matches = response.ok and body_norm == git_blob(
                     commit, PUBLIC + name
                 )
                 runtime_matches[name] = matches
                 if not matches and not args.allow_runtime_drift:
                     raise ValueError(f"served runtime differs from baseline: {name}")
             report["environment"] = {**report.get("environment", {}),
-                                     "baselineRuntimeMatch": runtime_matches}
+                                     "baselineRuntimeMatch": runtime_matches,
+                                     "servedRuntimeSha256": served_runtime_sha256}
+            report["runConfig"]["servedRuntimeSha256"] = served_runtime_sha256
             if args.track == "preflight":
                 ok, pf = run_environment_preflight(
                     context, api, args.origin, api_base, root,

@@ -65,4 +65,45 @@ func TestGeminiStreamChatSuccess(t *testing.T) {
 	if res.Usage == nil || res.Usage.TotalTokens != 11 {
 		t.Fatalf("expected total tokens=11, got %+v", res.Usage)
 	}
+	if res.Model != "" {
+		t.Fatalf("expected empty res.Model when upstream omits modelVersion, got %q", res.Model)
+	}
+}
+
+func TestGeminiStreamChatCapturesUpstreamModelVersion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		chunks := []string{
+			`{"candidates":[{"content":{"parts":[{"text":"ok"}]}}],"modelVersion":"gemini-4-neon-upstream"}`,
+		}
+		for _, c := range chunks {
+			fmt.Fprintf(w, "data: %s\n\n", c)
+			flusher.Flush()
+		}
+	}))
+	defer srv.Close()
+
+	adapter := NewGenerateAdapter(srv.Client())
+	res, err := adapter.StreamChat(
+		context.Background(),
+		protocol.ChannelConfig{
+			BaseURL:     srv.URL,
+			BaseURLMode: protocol.ModeRoot,
+			APIKey:      "AIza-test",
+		},
+		protocol.ChatRequest{
+			Model: "gemini-4-neon",
+			Messages: []protocol.ChatMessage{
+				{Role: "user", Content: "hi"},
+			},
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("StreamChat error: %v", err)
+	}
+	if res.Model != "gemini-4-neon-upstream" {
+		t.Fatalf("expected upstream modelVersion %q, got %q", "gemini-4-neon-upstream", res.Model)
+	}
 }

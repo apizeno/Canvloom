@@ -171,7 +171,7 @@ func (a *ResponsesAdapter) StreamChat(
 
 	var fullText strings.Builder
 	var fullRefusal strings.Builder
-	result := &protocol.ChatResult{Model: req.Model}
+	result := &protocol.ChatResult{}
 	seenTypes := map[string]bool{}
 	recordType := func(t string) {
 		t = strings.TrimSpace(t)
