@@ -61,87 +61,109 @@ def has_systematic_upstream_failure(run_report: dict[str, Any], stderr_text: str
                 reasons.append(f"stderr:{marker}")
                 break
 
-    for item in run_report.get("results") or []:
-        if not isinstance(item, dict):
+    for sample in run_report.get("samples") or []:
+        if not isinstance(sample, dict):
             continue
-        status = str(item.get("status") or "").upper()
-        err = str(item.get("error") or "")
-        failure_kind = str(item.get("failureKind") or "")
-        combined = f"{err} {failure_kind}".lower()
-        if status != "PASS":
-            for marker in SYSTEMATIC_UPSTREAM_MARKERS:
-                if marker in combined:
-                    reasons.append(f"result:{marker}")
-                    break
-        # Also inspect stage-level errors if present
-        meta = item.get("metadata") or {}
-        if isinstance(meta, dict):
-            for key in ("error", "upstreamError", "recoveryError"):
-                val = str(meta.get(key) or "").lower()
-                if val:
-                    for marker in SYSTEMATIC_UPSTREAM_MARKERS:
-                        if marker in val:
-                            reasons.append(f"meta.{key}:{marker}")
-                            break
+        gen = sample.get("generation") or {}
+        if isinstance(gen, dict):
+            err = str(gen.get("error") or "")
+            status = str(gen.get("status") or "").lower()
+            if status in ("failed", "error", "degraded") or err:
+                low = err.lower()
+                for marker in SYSTEMATIC_UPSTREAM_MARKERS:
+                    if marker in low:
+                        reasons.append(f"generation:{marker}")
+                        break
+            ql = gen.get("qualityLoop") or {}
+            if isinstance(ql, dict):
+                ql_err = str(ql.get("error") or "").lower()
+                for marker in SYSTEMATIC_UPSTREAM_MARKERS:
+                    if marker in ql_err:
+                        reasons.append(f"qualityLoop:{marker}")
+                        break
     return (len(reasons) > 0, "; ".join(sorted(set(reasons))))
 
 
 def detect_identity_mismatch(run_report: dict[str, Any]) -> list[str]:
     mismatches: list[str] = []
-    for item in run_report.get("results") or []:
-        if not isinstance(item, dict):
+    for sample in run_report.get("samples") or []:
+        if not isinstance(sample, dict):
             continue
-        audit = item.get("modelRoutingAudit") or {}
-        if isinstance(audit, dict) and audit.get("identityStatus") == "mismatch":
+        routing = sample.get("modelRouting") or {}
+        if isinstance(routing, dict) and routing.get("modelIdentityStatus") == "mismatch":
             mismatches.append(
-                f"{item.get('caseId')}: requested={audit.get('requestedModelId')} "
-                f"providerModel={audit.get('providerModelId')} "
-                f"returned={audit.get('providerReturnedModel')}"
+                f"{sample.get('id')}: requested={routing.get('modelRequested')} "
+                f"providerModel={routing.get('providerModelId')} "
+                f"returned={routing.get('modelReturned')}"
             )
     return mismatches
 
 
 def extract_sample_metrics(run_report: dict[str, Any]) -> dict[str, Any]:
-    results = run_report.get("results") or []
+    samples = run_report.get("samples") or []
     calls = 0
     prompt_tokens = 0
     completion_tokens = 0
+    reasoning_tokens = 0
     total_tokens = 0
     known_cost = 0.0
     cost_unknown = False
     statuses: list[str] = []
+    render_statuses: list[str] = []
     q5_contamination = False
+    identity_statuses: list[str] = []
 
-    for item in results:
-        if not isinstance(item, dict):
+    for sample in samples:
+        if not isinstance(sample, dict):
             continue
-        statuses.append(str(item.get("status") or "UNKNOWN"))
-        meta = item.get("metadata") or {}
-        if isinstance(meta, dict):
-            c = meta.get("modelCalls")
+        gen = sample.get("generation") or {}
+        render = sample.get("render") or {}
+        routing = sample.get("modelRouting") or {}
+        prim_audit = sample.get("primitiveAudit") or {}
+
+        statuses.append(str(gen.get("status") or "UNKNOWN"))
+        render_statuses.append(str(render.get("status") or "UNKNOWN"))
+        if isinstance(routing, dict) and routing.get("modelIdentityStatus"):
+            identity_statuses.append(str(routing.get("modelIdentityStatus")))
+
+        usage = gen.get("usage") if isinstance(gen, dict) else None
+        if isinstance(usage, dict):
+            c = usage.get("modelCalls") or usage.get("calls")
             if isinstance(c, (int, float)):
                 calls += int(c)
-            usage = meta.get("usage") or {}
-            if isinstance(usage, dict):
-                prompt_tokens += int(usage.get("promptTokens") or usage.get("inputTokens") or 0)
-                completion_tokens += int(usage.get("completionTokens") or usage.get("outputTokens") or 0)
-                total_tokens += int(usage.get("totalTokens") or 0)
-            cost = meta.get("estimatedCostUsd")
-            if isinstance(cost, (int, float)) and cost > 0:
+            prompt_tokens += int(usage.get("promptTokens") or usage.get("inputTokens") or 0)
+            completion_tokens += int(usage.get("completionTokens") or usage.get("outputTokens") or 0)
+            reasoning_tokens += int(usage.get("reasoningTokens") or 0)
+            total_tokens += int(usage.get("totalTokens") or 0)
+            cost = usage.get("estimatedCostUsd")
+            completeness = usage.get("costCompleteness")
+            if isinstance(cost, (int, float)) and cost > 0 and completeness == "complete":
                 known_cost += float(cost)
             else:
                 cost_unknown = True
-        if item.get("q5PrimitiveContamination") is True:
+        else:
+            cost_unknown = True
+
+        # Fallback modelCalls from budget / metadata if usage omitted it
+        if calls == 0 and isinstance(gen, dict):
+            ql = gen.get("qualityLoop") or {}
+            if isinstance(ql, dict) and isinstance(ql.get("callsUsed"), (int, float)):
+                calls += int(ql["callsUsed"])
+
+        if isinstance(prim_audit, dict) and prim_audit.get("q5PrimitiveContamination") is True:
             q5_contamination = True
 
-    if not results:
+    if not samples:
         cost_unknown = True
 
     return {
-        "statuses": statuses,
+        "generationStatuses": statuses,
+        "renderStatuses": render_statuses,
+        "identityStatuses": identity_statuses,
         "modelCalls": calls,
         "promptTokens": prompt_tokens,
         "completionTokens": completion_tokens,
+        "reasoningTokens": reasoning_tokens,
         "totalTokens": total_tokens,
         "estimatedCostUsd": None if cost_unknown else round(known_cost, 6),
         "costStatus": "unknown" if cost_unknown else "known",
@@ -149,13 +171,20 @@ def extract_sample_metrics(run_report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def build_sample_plan(gpt_model: str, gemini_model: str, batch_root: Path) -> list[dict[str, Any]]:
+def build_sample_plan(
+    gpt_model: str,
+    gpt_channel: str,
+    gemini_model: str,
+    gemini_channel: str,
+    batch_root: Path,
+) -> list[dict[str, Any]]:
     return [
         {
             "order": 1,
             "sampleId": "01-b01-gpt",
             "caseId": "B01-01",
             "model": gpt_model,
+            "channel": gpt_channel,
             "label": "GPT-6.2-sol",
             "outDir": batch_root / "q5-model-eval-01-b01-gpt",
         },
@@ -164,6 +193,7 @@ def build_sample_plan(gpt_model: str, gemini_model: str, batch_root: Path) -> li
             "sampleId": "02-b01-gemini",
             "caseId": "B01-01",
             "model": gemini_model,
+            "channel": gemini_channel,
             "label": "Gemini 4 Neon",
             "outDir": batch_root / "q5-model-eval-02-b01-gemini",
         },
@@ -172,6 +202,7 @@ def build_sample_plan(gpt_model: str, gemini_model: str, batch_root: Path) -> li
             "sampleId": "03-b02-gemini",
             "caseId": "B02-01",
             "model": gemini_model,
+            "channel": gemini_channel,
             "label": "Gemini 4 Neon",
             "outDir": batch_root / "q5-model-eval-03-b02-gemini",
         },
@@ -180,6 +211,7 @@ def build_sample_plan(gpt_model: str, gemini_model: str, batch_root: Path) -> li
             "sampleId": "04-b02-gpt",
             "caseId": "B02-01",
             "model": gpt_model,
+            "channel": gpt_channel,
             "label": "GPT-6.2-sol",
             "outDir": batch_root / "q5-model-eval-04-b02-gpt",
         },
@@ -187,30 +219,36 @@ def build_sample_plan(gpt_model: str, gemini_model: str, batch_root: Path) -> li
 
 
 def build_benchmark_cmd(args: argparse.Namespace, sample: dict[str, Any]) -> list[str]:
-    return [
+    cmd = [
         sys.executable,
         str(BENCHMARK_SCRIPT),
-        "--api-base",
-        args.api_base,
-        "--frontend-base",
-        args.frontend_base,
-        "--cases",
-        sample["caseId"],
-        "--modes",
-        "standard",
+        "live",
+        "--out",
+        str(sample["outDir"]),
+        "--origin",
+        args.origin,
+        "--provider",
+        args.provider,
+        "--channel",
+        sample["channel"],
         "--model",
         sample["model"],
-        "--out-dir",
-        str(sample["outDir"]),
+        "--mode",
+        "standard",
+        "--quality-loop",
+        "--disable-task-routing",
+        "--disable-creative-design",
+        "--disable-visual-references",
+        "--disable-q5-primitives",
+        "--sample-ids",
+        sample["caseId"],
         "--approved-budget-usd",
         f"{args.per_sample_budget_usd:.2f}",
-        "--width",
-        "960",
-        "--height",
-        "540",
-        "--fps",
-        "24",
+        "--allow-runtime-drift",
     ]
+    if args.api_base:
+        cmd.extend(["--api-base", args.api_base])
+    return cmd
 
 
 def write_ledger(path: Path, ledger: dict[str, Any]) -> None:
@@ -220,10 +258,13 @@ def write_ledger(path: Path, ledger: dict[str, Any]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Q5 4-sample G0 model comparison with unified ledger.")
-    parser.add_argument("--api-base", required=True, help="Canvloom API base URL, e.g. http://127.0.0.1:18088")
-    parser.add_argument("--frontend-base", required=True, help="Canvloom frontend base URL, e.g. http://127.0.0.1:15173")
+    parser.add_argument("--origin", default="http://127.0.0.1:15173", help="Vite frontend render origin")
+    parser.add_argument("--api-base", default="http://127.0.0.1:18088", help="Canvloom Go API base URL")
+    parser.add_argument("--provider", required=True, help="Provider ID (e.g. prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d)")
     parser.add_argument("--gpt-model", default="gpt-6.2-sol", help="Registered GPT model ID")
+    parser.add_argument("--gpt-channel", required=True, help="Channel ID for GPT-6.2-sol")
     parser.add_argument("--gemini-model", required=True, help="Confirmed registered Gemini 4 Neon model ID")
+    parser.add_argument("--gemini-channel", required=True, help="Confirmed Channel ID for Gemini 4 Neon")
     parser.add_argument(
         "--batch-root",
         default=str(REPO_ROOT / "data" / "motion-quality"),
@@ -243,7 +284,7 @@ def main() -> int:
 
     batch_root = Path(args.batch_root).resolve()
     ledger_path = batch_root / "q5-model-eval-batch-ledger.json"
-    plan = build_sample_plan(args.gpt_model, args.gemini_model, batch_root)
+    plan = build_sample_plan(args.gpt_model, args.gpt_channel, args.gemini_model, args.gemini_channel, batch_root)
 
     ledger: dict[str, Any] = {
         "schemaVersion": "q5-model-eval-batch-ledger/v1",
@@ -252,10 +293,13 @@ def main() -> int:
         "status": "RUNNING",
         "stopReason": None,
         "config": {
+            "origin": args.origin,
             "apiBase": args.api_base,
-            "frontendBase": args.frontend_base,
+            "providerId": args.provider,
             "gptModel": args.gpt_model,
+            "gptChannel": args.gpt_channel,
             "geminiModel": args.gemini_model,
+            "geminiChannel": args.gemini_channel,
             "approvedBudgetUsd": args.approved_budget_usd,
             "perSampleBudgetUsd": args.per_sample_budget_usd,
             "maxTotalCalls": args.max_total_calls,
@@ -276,6 +320,7 @@ def main() -> int:
             "totalModelCalls": 0,
             "promptTokens": 0,
             "completionTokens": 0,
+            "reasoningTokens": 0,
             "totalTokens": 0,
             "estimatedCostUsd": None,
             "costStatus": "unknown",
@@ -299,6 +344,7 @@ def main() -> int:
                     "sampleId": sample["sampleId"],
                     "caseId": sample["caseId"],
                     "model": sample["model"],
+                    "channel": sample["channel"],
                     "outDir": str(sample["outDir"]),
                     "command": cmd,
                     "status": "DRY_RUN",
@@ -321,11 +367,15 @@ def main() -> int:
             break
 
         sample_started = utc_now()
-        print(f"[Q5 Batch] ({sample['order']}/{len(plan)}) Starting {sample['sampleId']} ({sample['caseId']} / {sample['model']})", flush=True)
+        print(
+            f"[Q5 Batch] ({sample['order']}/{len(plan)}) Starting {sample['sampleId']} "
+            f"({sample['caseId']} / {sample['model']} / {sample['channel']})",
+            flush=True,
+        )
         proc = subprocess.run(cmd, capture_output=True, text=True, cwd=str(REPO_ROOT))
         sample_finished = utc_now()
 
-        report_path = sample["outDir"] / "run-report.json"
+        report_path = sample["outDir"] / "report.json"
         run_report: dict[str, Any] = {}
         if report_path.exists():
             try:
@@ -346,6 +396,7 @@ def main() -> int:
         ledger["totals"]["totalModelCalls"] += metrics["modelCalls"]
         ledger["totals"]["promptTokens"] += metrics["promptTokens"]
         ledger["totals"]["completionTokens"] += metrics["completionTokens"]
+        ledger["totals"]["reasoningTokens"] += metrics["reasoningTokens"]
         ledger["totals"]["totalTokens"] += metrics["totalTokens"]
         ledger["totals"]["consecutiveUpstreamFailures"] = consecutive_upstream
         if metrics["q5PrimitiveContamination"]:
@@ -364,6 +415,7 @@ def main() -> int:
             "sampleId": sample["sampleId"],
             "caseId": sample["caseId"],
             "model": sample["model"],
+            "channel": sample["channel"],
             "outDir": str(sample["outDir"]),
             "reportPath": str(report_path) if report_path.exists() else None,
             "startedAt": sample_started,
@@ -396,7 +448,7 @@ def main() -> int:
 
         if proc.returncode != 0 and not report_path.exists():
             ledger["status"] = "HALTED_ENV_OR_CONFIG_ERROR"
-            ledger["stopReason"] = f"{sample['sampleId']} exited with code {proc.returncode} and produced no run-report.json"
+            ledger["stopReason"] = f"{sample['sampleId']} exited with code {proc.returncode} and produced no report.json"
             break
 
         if ledger["totals"]["totalModelCalls"] > args.max_total_calls:
