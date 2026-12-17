@@ -44,6 +44,8 @@ type GenerateInput struct {
 	EnableQ5Primitives      bool
 	DisableQ5Primitives     bool
 	ReferenceIDs            []string
+	Q6Flags                 Q6RequestedFlags
+	NarrativeOverride       *NarrativeOverride
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -116,36 +118,40 @@ type RunReport struct {
 	ConsistencyReport         *StyleframeConsistencyReport `json:"consistencyReport,omitempty"`
 	PromptFootprints          []PromptFootprint            `json:"promptFootprints,omitempty"`
 	DesignEvidenceAssetID     string                       `json:"designEvidenceAssetId,omitempty"`
+	Q6Flags                   *Q6EffectiveFlags            `json:"q6Flags,omitempty"`
+	ObjectBindingReport       *critic.ObjectBindingReport  `json:"objectBindingReport,omitempty"`
 }
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
 type GenerateOutput struct {
-	Status                string           `json:"status"` // succeeded | degraded | failed
-	HTML                  string           `json:"html"`
-	Spec                  *spec.MotionSpec `json:"spec,omitempty"`
-	SkillRefs             []string         `json:"skillRefs"`
-	StyleProfileID        string           `json:"styleProfileId,omitempty"`
-	RecipeID              string           `json:"recipeId,omitempty"`
-	KnowledgeRefs         []string         `json:"knowledgeRefs,omitempty"`
-	CaseRefs              []string         `json:"caseRefs,omitempty"`
-	PrimitiveRefs         []string         `json:"primitiveRefs,omitempty"`
-	RetrievalTrace        *RetrievalTrace  `json:"retrievalTrace,omitempty"`
-	Stages                []StageTrace     `json:"stages"`
-	Mode                  string           `json:"mode"`
-	DurationSec           int              `json:"durationSec"`
-	AspectRatio           string           `json:"aspectRatio"`
-	PlanningStatus        string           `json:"planningStatus,omitempty"`
-	TaskAnalysis          *TaskAnalysis    `json:"taskAnalysis,omitempty"`
-	BudgetPlan            *BudgetPlan      `json:"budgetPlan,omitempty"`
-	RunReport             *RunReport       `json:"runReport,omitempty"`
-	ProviderReturnedModel string           `json:"providerReturnedModel,omitempty"`
-	PromptTokens          int              `json:"-"`
-	CompTokens            int              `json:"-"`
-	TotalTokens           int              `json:"-"`
-	ReasoningTokens       int              `json:"-"`
-	FinishReason          string           `json:"finishReason,omitempty"`
-	Tracker               *BudgetTracker   `json:"-"`
-	Deadline              time.Time        `json:"-"`
+	Status                string                      `json:"status"` // succeeded | degraded | failed
+	HTML                  string                      `json:"html"`
+	Spec                  *spec.MotionSpec            `json:"spec,omitempty"`
+	SkillRefs             []string                    `json:"skillRefs"`
+	StyleProfileID        string                      `json:"styleProfileId,omitempty"`
+	RecipeID              string                      `json:"recipeId,omitempty"`
+	KnowledgeRefs         []string                    `json:"knowledgeRefs,omitempty"`
+	CaseRefs              []string                    `json:"caseRefs,omitempty"`
+	PrimitiveRefs         []string                    `json:"primitiveRefs,omitempty"`
+	RetrievalTrace        *RetrievalTrace             `json:"retrievalTrace,omitempty"`
+	Stages                []StageTrace                `json:"stages"`
+	Mode                  string                      `json:"mode"`
+	DurationSec           int                         `json:"durationSec"`
+	AspectRatio           string                      `json:"aspectRatio"`
+	PlanningStatus        string                      `json:"planningStatus,omitempty"`
+	TaskAnalysis          *TaskAnalysis               `json:"taskAnalysis,omitempty"`
+	BudgetPlan            *BudgetPlan                 `json:"budgetPlan,omitempty"`
+	RunReport             *RunReport                  `json:"runReport,omitempty"`
+	Q6Flags               *Q6EffectiveFlags           `json:"q6Flags,omitempty"`
+	ObjectBindingReport   *critic.ObjectBindingReport `json:"objectBindingReport,omitempty"`
+	ProviderReturnedModel string                      `json:"providerReturnedModel,omitempty"`
+	PromptTokens          int                         `json:"-"`
+	CompTokens            int                         `json:"-"`
+	TotalTokens           int                         `json:"-"`
+	ReasoningTokens       int                         `json:"-"`
+	FinishReason          string                      `json:"finishReason,omitempty"`
+	Tracker               *BudgetTracker              `json:"-"`
+	Deadline              time.Time                   `json:"-"`
 }
 
 // Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, M4 resource retrieval,
@@ -254,6 +260,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	disableTaskRouting := !taskRoutingEnabled
 	visualRefsEnabled := ResolveVisualReferencesEnabled(in.EnableVisualReferences, in.DisableVisualReferences)
 	q5PrimitivesEnabled := ResolveQ5PrimitivesEnabled(in.EnableQ5Primitives, in.DisableQ5Primitives)
+	q6Flags := ResolveQ6Flags(in.Q6Flags, 0)
+	narrativeProfile := BuildNarrativeProfile(in, analysis)
 
 	// Q5 deterministic visual reference selection (zero extra LLM calls, strict 6-gate admission)
 	planVisRef := SelectVisualReferences(
@@ -346,6 +354,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		Stages:         make([]StageTrace, 0, 4),
 		TaskAnalysis:   &analysis,
 		BudgetPlan:     &plan,
+		Q6Flags:        &q6Flags,
 		Tracker:        tracker,
 		Deadline:       deadline,
 	}
@@ -360,6 +369,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		StageReports:          make([]StageExecutionReport, 0, 4),
 		DegradedReasons:       make([]string, 0),
 		RetrievalTrace:        retrievalTrace,
+		Q6Flags:               &q6Flags,
 	}
 	if plan.CapabilityConstrained || len(plan.ConstraintNotes) > 0 {
 		report.DegradedReasons = appendUnique(report.DegradedReasons, plan.ConstraintNotes...)
@@ -425,6 +435,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			planResCtx += planVisRef.PromptText
 		}
 		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, planResCtx, analysis)
+		if q6PlanBlock := BuildNarrativePlanningBlock(narrativeProfile, q6Flags.NarrativeDirector, q6Flags.MotionSpecV2, lang); q6PlanBlock != "" {
+			planSys += q6PlanBlock
+		}
 		basePlanUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
 
 		maxPlanAttempts := plan.Planning.MaxAttempts
@@ -556,6 +569,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			}
 
 			parsed.SkillRefs = planIDs
+			if q6Flags.NarrativeDirector || q6Flags.MotionSpecV2 {
+				ApplyNarrativeProfileToSpec(parsed, narrativeProfile, q6Flags.NarrativeDirector, q6Flags.MotionSpecV2)
+			}
 			if recipeRoute.Matched && recipeRoute.Recipe != nil {
 				parsed.PrimitiveRefs = appendUnique(parsed.PrimitiveRefs, recipeRoute.Recipe.RecommendedPrimitives...)
 			}
@@ -674,6 +690,12 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		implResCtx += implVisRef.PromptText
 	}
 	implSys := buildImplementingSystemPrompt(mode, lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, implResCtx, analysis, !plan.DynamicEnabled)
+	if mode == "fast" && q6Flags.NarrativeDirector {
+		implSys += BuildFastNarrativeGuidance(narrativeProfile, true)
+	}
+	if q6ImplBlock := BuildImplementingNarrativeAndBindingBlock(motionSpec, q6Flags); q6ImplBlock != "" {
+		implSys += q6ImplBlock
+	}
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
 
 	if jobCtx.Err() != nil {
@@ -867,6 +889,16 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	hardFailed := finalTruncated || !finalTech.Passed
+	if q6Flags.MotionSpecV2 || (motionSpec != nil && motionSpec.IsV2()) {
+		bindingRep := critic.AuditHTMLObjectBindings(out.HTML, motionSpec)
+		out.ObjectBindingReport = bindingRep
+		report.ObjectBindingReport = bindingRep
+		// Re-resolve Q6 effective flags with actual verified editable binding count.
+		updatedQ6 := ResolveQ6Flags(in.Q6Flags, bindingRep.EditableObjectCount)
+		q6Flags = updatedQ6
+		out.Q6Flags = &q6Flags
+		report.Q6Flags = &q6Flags
+	}
 	finalizeRunReport(report, tracker, finalTruncated, finalTech.Passed, hardFailed)
 	retrievalTrace.ReferencedInOutput = ExtractReferencedResources(out.HTML, out.Spec, out.PrimitiveRefs)
 	retrievalTrace.ReferencedPrimitivesCode = ScanReferencedPrimitivesInHTML(out.HTML, o.resources)

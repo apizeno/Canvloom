@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q5-references-primitives` (Q5 formally closed; ready for PR #47 Squash Merge into `main`)
-- Base main commit: `5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b` (PR #46 Q4 closeout squash-merged to `main`)
+- Current branch: `antigravity/motion-q6-narrative-object-control` (Q6 M1–M3 engineering implementation in Draft PR; awaiting independent technical review before M4–M6)
+- Base main commit: `ec7869aa35b0c84805c341523bb06578a33ba2bd` (PR #48 post-Q5 maintenance & branch governance merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 Formally Closed** (`Q5 Engineering Acceptance: PASS` / `Visual Reference Quality: PRELIMINARY POSITIVE (G1-valid 4.857 vs G0 4.000, +0.857, n=1 exploratory pair, 2+1 C02 keyframes attached)` / `Professional Primitives Quality: UNPROVEN (0/4 adoption)` / `Overall Stable Quality Improvement: NOT SUFFICIENTLY PROVEN` / `Paid Evaluation: CLOSED (27 calls, 697,323 measured tokens, cost=unknown)` / `Default Strategy: Static Compatibility` / `Q5 Visual References & Primitives: Experimental Opt-in`; unified frozen index: `docs/motion-quality/Q5-live-baseline-index.json`; Q0–Q5 retrospective: `docs/motion-quality/Q0-Q5-quality-retrospective.md`; Q6 R&D basis: `docs/motion-quality/Q6-roadmap-revision-recommendations.md`; GSAP third-party license applicability remains open for maintainer confirmation)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED (Awaiting Q6 Takeover Instruction)
-- Status: Q5 Formally Closed (PR #47)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q6 M1–M3 Engineering Complete (Awaiting Review; M4–M6 Pending Authorization)** (`MotionSpec 2.0` v1/v2 compatible contract & 5-tier object capabilities, 4-switch Q6 dependency matrix defaulting to `Static Compatibility`, `Narrative Director` fused into both `GenerateMotion` and Q4 `Design` paths with zero extra default calls, M3 `golang.org/x/net/html` static binding audit + real Chromium `sandbox="allow-scripts"` runtime probe & highlight export isolation; zero paid model API calls; engineering report: `docs/motion-quality/Q6-M1-M3-engineering-report.md`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / **Q6 M1–M3 IN REVIEW**
+- Status: Q6 M1–M3 Engineering Verification Complete (Draft PR)
 - Last verified at: 2026-12-16 America/Los_Angeles
 
 ## Baselines and protected history

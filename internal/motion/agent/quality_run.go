@@ -417,6 +417,12 @@ type QualityRun struct {
 	ReferenceIDs             []string
 	AttachedVisualReferences []AttachedVisualReference
 
+	// Q6 Narrative Director & MotionSpec 2.0 pinned run config
+	Q6RequestedFlags    Q6RequestedFlags
+	Q6EffectiveFlags    *Q6EffectiveFlags
+	NarrativeOverride   *NarrativeOverride
+	ObjectBindingReport *critic.ObjectBindingReport
+
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
 	IdempotencyCache map[string]CachedHTTPResponse
 }
@@ -745,6 +751,13 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 			rep.PromptFootprints = append([]PromptFootprint(nil), r.PromptFootprints...)
 		}
 		rep.DesignEvidenceAssetID = r.DesignEvidenceAssetID
+	}
+
+	if r.Q6EffectiveFlags != nil {
+		rep.Q6Flags = r.Q6EffectiveFlags
+	}
+	if r.ObjectBindingReport != nil {
+		rep.ObjectBindingReport = r.ObjectBindingReport
 	}
 
 	best := r.SelectedRevision()

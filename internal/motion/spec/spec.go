@@ -37,15 +37,18 @@ type ArtDirection struct {
 
 // Scene represents a single timed narrative beat inside the motion piece.
 type Scene struct {
-	ID         string   `json:"id"`
-	Start      float64  `json:"start"`
-	End        float64  `json:"end"`
-	Purpose    string   `json:"purpose"`
-	Visual     string   `json:"visual"`
-	Camera     string   `json:"camera,omitempty"`
-	Engine     string   `json:"engine,omitempty"`
-	Primitives []string `json:"primitives,omitempty"`
-	Transition string   `json:"transition,omitempty"`
+	ID            string           `json:"id"`
+	Start         float64          `json:"start"`
+	End           float64          `json:"end"`
+	Purpose       string           `json:"purpose"`
+	NarrativeBeat string           `json:"narrativeBeat,omitempty"`
+	Visual        string           `json:"visual"`
+	Camera        string           `json:"camera,omitempty"`
+	Engine        string           `json:"engine,omitempty"`
+	Primitives    []string         `json:"primitives,omitempty"`
+	Transition    string           `json:"transition,omitempty"`
+	Objects       []SceneObject    `json:"objects,omitempty"`
+	Relations     []ObjectRelation `json:"relations,omitempty"`
 }
 
 // StyleframeRef links a MotionSpec to a real rendered & persisted Q4 Styleframe asset.
@@ -65,19 +68,22 @@ type StyleframeRef struct {
 // MotionSpec is the versioned intermediate protocol connecting creative direction,
 // deterministic code implementation, visual critique, and localized scene refinement.
 type MotionSpec struct {
-	SchemaVersion        string          `json:"schemaVersion"`
-	Title                string          `json:"title"`
-	Intent               Intent          `json:"intent"`
-	Canvas               CanvasSpec      `json:"canvas"`
-	Seed                 int             `json:"seed"`
-	ArtDirection         ArtDirection    `json:"artDirection"`
-	ArtDirectionHash     string          `json:"artDirectionHash,omitempty"`
-	CreativeBriefVersion int             `json:"creativeBriefVersion,omitempty"`
-	StyleframeRefs       []StyleframeRef `json:"styleframeRefs,omitempty"`
-	Scenes               []Scene         `json:"scenes"`
-	QualityRequirements  []string        `json:"qualityRequirements,omitempty"`
-	SkillRefs            []string        `json:"skillRefs,omitempty"`
-	PrimitiveRefs        []string        `json:"primitiveRefs,omitempty"`
+	SchemaVersion        string                     `json:"schemaVersion"`
+	Title                string                     `json:"title"`
+	Intent               Intent                     `json:"intent"`
+	Narrative            *Narrative                 `json:"narrative,omitempty"`
+	SemanticBindings     []SemanticBinding          `json:"semanticBindings,omitempty"`
+	Canvas               CanvasSpec                 `json:"canvas"`
+	Seed                 int                        `json:"seed"`
+	ArtDirection         ArtDirection               `json:"artDirection"`
+	ArtDirectionHash     string                     `json:"artDirectionHash,omitempty"`
+	CreativeBriefVersion int                        `json:"creativeBriefVersion,omitempty"`
+	StyleframeRefs       []StyleframeRef            `json:"styleframeRefs,omitempty"`
+	Scenes               []Scene                    `json:"scenes"`
+	QualityRequirements  []string                   `json:"qualityRequirements,omitempty"`
+	SkillRefs            []string                   `json:"skillRefs,omitempty"`
+	PrimitiveRefs        []string                   `json:"primitiveRefs,omitempty"`
+	ExtraFields          map[string]json.RawMessage `json:"-"`
 }
 
 var allowedEngines = map[string]bool{
@@ -182,6 +188,9 @@ func (s *MotionSpec) ValidateDetailed(knownPrimitives map[string]bool) []string 
 	if s.Canvas.Duration >= 3 && maxEnd < float64(s.Canvas.Duration)*0.5 {
 		errs = append(errs, fmt.Sprintf("scenes only cover %.2fs of %ds total duration", maxEnd, s.Canvas.Duration))
 	}
+	if s.IsV2() {
+		errs = append(errs, s.ValidateV2()...)
+	}
 	return errs
 }
 
@@ -255,6 +264,9 @@ func (s *MotionSpec) Normalize(fallbackDuration int, aspectRatio string) {
 		if s.Scenes[i].End > float64(s.Canvas.Duration) {
 			s.Scenes[i].End = float64(s.Canvas.Duration)
 		}
+	}
+	if s.IsV2() {
+		s.NormalizeV2()
 	}
 }
 

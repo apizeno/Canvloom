@@ -27,31 +27,40 @@ import (
 )
 
 type motionDesignCreateReq struct {
-	Prompt                   string           `json:"prompt"`
-	StylePreset              string           `json:"stylePreset,omitempty"`
-	AspectRatio              string           `json:"aspectRatio,omitempty"`
-	DurationSec              int              `json:"durationSec,omitempty"`
-	LogoURL                  string           `json:"logoUrl,omitempty"`
-	Language                 string           `json:"language,omitempty"`
-	Mode                     string           `json:"mode,omitempty"` // fast | standard | pro
-	RouteMode                string           `json:"routeMode,omitempty"`
-	ProviderID               string           `json:"providerId,omitempty"`
-	ChannelID                string           `json:"channelId,omitempty"`
-	Model                    string           `json:"model,omitempty"`
-	VisionEnabled            *bool            `json:"visionEnabled,omitempty"`
-	DisableQualityLoop       bool             `json:"disableQualityLoop,omitempty"`
-	EnableTaskRouting        bool             `json:"enableTaskRouting,omitempty"`
-	DisableTaskRouting       bool             `json:"disableTaskRouting,omitempty"`
-	EnableCreativeDesign     bool             `json:"enableCreativeDesign,omitempty"`
-	DisableCreativeDesign    bool             `json:"disableCreativeDesign,omitempty"`
-	EnableVisualReferences   bool             `json:"enableVisualReferences,omitempty"`
-	DisableVisualReferences  bool             `json:"disableVisualReferences,omitempty"`
-	EnableQ5Primitives       bool             `json:"enableQ5Primitives,omitempty"`
-	DisableQ5Primitives      bool             `json:"disableQ5Primitives,omitempty"`
-	ReferenceIDs             []string         `json:"referenceIds,omitempty"`
-	InteractiveConceptSelect bool             `json:"interactiveConceptSelect,omitempty"`
-	IdempotencyKey           string           `json:"idempotencyKey,omitempty"`
-	Budget                   *motionBudgetReq `json:"budget,omitempty"`
+	Prompt                   string                         `json:"prompt"`
+	StylePreset              string                         `json:"stylePreset,omitempty"`
+	AspectRatio              string                         `json:"aspectRatio,omitempty"`
+	DurationSec              int                            `json:"durationSec,omitempty"`
+	LogoURL                  string                         `json:"logoUrl,omitempty"`
+	Language                 string                         `json:"language,omitempty"`
+	Mode                     string                         `json:"mode,omitempty"` // fast | standard | pro
+	RouteMode                string                         `json:"routeMode,omitempty"`
+	ProviderID               string                         `json:"providerId,omitempty"`
+	ChannelID                string                         `json:"channelId,omitempty"`
+	Model                    string                         `json:"model,omitempty"`
+	VisionEnabled            *bool                          `json:"visionEnabled,omitempty"`
+	DisableQualityLoop       bool                           `json:"disableQualityLoop,omitempty"`
+	EnableTaskRouting        bool                           `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting       bool                           `json:"disableTaskRouting,omitempty"`
+	EnableCreativeDesign     bool                           `json:"enableCreativeDesign,omitempty"`
+	DisableCreativeDesign    bool                           `json:"disableCreativeDesign,omitempty"`
+	EnableVisualReferences   bool                           `json:"enableVisualReferences,omitempty"`
+	DisableVisualReferences  bool                           `json:"disableVisualReferences,omitempty"`
+	EnableQ5Primitives       bool                           `json:"enableQ5Primitives,omitempty"`
+	DisableQ5Primitives      bool                           `json:"disableQ5Primitives,omitempty"`
+	EnableNarrativeDirector  bool                           `json:"enableNarrativeDirector,omitempty"`
+	DisableNarrativeDirector bool                           `json:"disableNarrativeDirector,omitempty"`
+	EnableMotionSpecV2       bool                           `json:"enableMotionSpecV2,omitempty"`
+	DisableMotionSpecV2      bool                           `json:"disableMotionSpecV2,omitempty"`
+	EnableLocalPatchEdit     bool                           `json:"enableLocalPatchEdit,omitempty"`
+	DisableLocalPatchEdit    bool                           `json:"disableLocalPatchEdit,omitempty"`
+	EnableQualityLoopV2      bool                           `json:"enableQualityLoopV2,omitempty"`
+	DisableQualityLoopV2     bool                           `json:"disableQualityLoopV2,omitempty"`
+	NarrativeOverride        *motionagent.NarrativeOverride `json:"narrativeOverride,omitempty"`
+	ReferenceIDs             []string                       `json:"referenceIds,omitempty"`
+	InteractiveConceptSelect bool                           `json:"interactiveConceptSelect,omitempty"`
+	IdempotencyKey           string                         `json:"idempotencyKey,omitempty"`
+	Budget                   *motionBudgetReq               `json:"budget,omitempty"`
 }
 
 type motionSelectConceptReq struct {
@@ -191,6 +200,17 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		EnableTaskRouting:    body.EnableTaskRouting,
 		DisableTaskRouting:   body.DisableTaskRouting,
 		DisableQualityLoop:   body.DisableQualityLoop,
+		Q6Flags: motionagent.Q6RequestedFlags{
+			EnableNarrativeDirector:  body.EnableNarrativeDirector,
+			DisableNarrativeDirector: body.DisableNarrativeDirector,
+			EnableMotionSpecV2:       body.EnableMotionSpecV2,
+			DisableMotionSpecV2:      body.DisableMotionSpecV2,
+			EnableLocalPatchEdit:     body.EnableLocalPatchEdit,
+			DisableLocalPatchEdit:    body.DisableLocalPatchEdit,
+			EnableQualityLoopV2:      body.EnableQualityLoopV2,
+			DisableQualityLoopV2:     body.DisableQualityLoopV2,
+		},
+		NarrativeOverride: body.NarrativeOverride,
 	}
 
 	analysis := motionagent.AnalyzeTask(genIn)
@@ -265,6 +285,8 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		VisualReferencesEnabled:  visualRefsEnabled,
 		Q5PrimitivesEnabled:      q5PrimsEnabled,
 		ReferenceIDs:             append([]string(nil), body.ReferenceIDs...),
+		Q6RequestedFlags:         genIn.Q6Flags,
+		NarrativeOverride:        body.NarrativeOverride,
 		GenProviderID:            decision.ProviderID,
 		GenChannelID:             decision.ChannelID,
 		GenModelID:               decision.ProviderModelID,
@@ -290,6 +312,9 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 			CreativeDesignEnabled: true,
 		},
 	}
+	q6Init := motionagent.ResolveQ6Flags(genIn.Q6Flags, 0)
+	run.Q6EffectiveFlags = &q6Init
+	run.BaseReport.Q6Flags = &q6Init
 	if key := strings.TrimSpace(body.IdempotencyKey); key != "" {
 		run.RunID = "design-idem-" + key
 	}
@@ -483,14 +508,16 @@ func (h *Handlers) SelectMotionConcept(c *gin.Context) {
 	ensureMotionTimeoutForTask(decision, run.Mode, run.BaseReport.TaskAnalysis.Complexity)
 
 	genIn := motionagent.GenerateInput{
-		Prompt:      run.Prompt,
-		StylePreset: run.StylePreset,
-		AspectRatio: run.AspectRatio,
-		DurationSec: run.DurationSec,
-		LogoURL:     run.LogoURL,
-		Language:    run.Language,
-		Mode:        run.Mode,
-		ModelID:     decision.ProviderModelID,
+		Prompt:            run.Prompt,
+		StylePreset:       run.StylePreset,
+		AspectRatio:       run.AspectRatio,
+		DurationSec:       run.DurationSec,
+		LogoURL:           run.LogoURL,
+		Language:          run.Language,
+		Mode:              run.Mode,
+		ModelID:           decision.ProviderModelID,
+		Q6Flags:           run.Q6RequestedFlags,
+		NarrativeOverride: run.NarrativeOverride,
 	}
 	nextAction, code, errMsg := h.runPlanningAndStyleframesLocked(c.Request.Context(), run, decision, genIn, run.BaseReport.TaskAnalysis)
 	h.persistDesignEvidenceLocked(c.Request.Context(), run)
@@ -1057,6 +1084,8 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		EnableVisualReferences: run.VisualReferencesEnabled,
 		EnableQ5Primitives:     run.Q5PrimitivesEnabled,
 		ReferenceIDs:           run.ReferenceIDs,
+		Q6Flags:                run.Q6RequestedFlags,
+		NarrativeOverride:      run.NarrativeOverride,
 	}
 
 	sysPrompt, userPrompt, fp := (motionagent.PromptBuilder{}).BuildImplementingPrompts(
@@ -1149,6 +1178,12 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 	}
 
 	htmlSHA := motionagent.HashHTML(html)
+	if (run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.MotionSpecV2) || (run.Spec != nil && run.Spec.IsV2()) {
+		bindingRep := critic.AuditHTMLObjectBindings(html, run.Spec)
+		run.ObjectBindingReport = bindingRep
+		updatedQ6 := motionagent.ResolveQ6Flags(run.Q6RequestedFlags, bindingRep.EditableObjectCount)
+		run.Q6EffectiveFlags = &updatedQ6
+	}
 	samplingPlan := critic.BuildSamplingPlanWithAnchors(run.DurationSec, run.Spec, run.Mode, frozen.StyleframeEvidence)
 	run.SamplingPlan = samplingPlan
 	run.DesignPhase = "implemented"
@@ -1371,6 +1406,10 @@ func (h *Handlers) runPlanningAndStyleframesLocked(
 	}
 
 	run.CreativeBrief = parsedBrief
+	if q6Eff := motionagent.ResolveQ6Flags(genIn.Q6Flags, 0); q6Eff.NarrativeDirector || q6Eff.MotionSpecV2 {
+		nProf := motionagent.BuildNarrativeProfile(genIn, analysis)
+		motionagent.ApplyNarrativeProfileToSpec(parsedSpec, nProf, q6Eff.NarrativeDirector, q6Eff.MotionSpecV2)
+	}
 	run.Spec = parsedSpec
 	run.BaseReport.PlanningStatus = "planning_succeeded"
 	run.StageReports = append(run.StageReports, recordStageUsage("fused_planning", 1, maxTok, "planning_succeeded", res.Usage, elapsedMs, res.FinishReason, false, ""))

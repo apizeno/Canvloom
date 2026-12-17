@@ -824,16 +824,83 @@ export async function streamTextNode(params: StreamTextParams): Promise<void> {
 
 export type MotionMode = 'fast' | 'standard' | 'pro'
 
+export interface MotionEditableCapability {
+  property: string
+  candidate: boolean
+  verified: boolean
+  reason?: string
+}
+
+export interface MotionAnchor {
+  timeSec: number
+  action: string
+  targetProp?: string
+  note?: string
+}
+
+export interface MotionSceneObject {
+  id: string
+  label: string
+  role: string
+  renderKind: 'html' | 'svg' | 'canvas-custom' | 'hybrid' | string
+  capabilityTier?: 'html_dom' | 'svg_vector' | 'canvas_custom' | 'unbound' | 'partial_bound' | string
+  parentId?: string
+  zIndex?: number
+  lifecycle: [number, number]
+  persistsAcrossScenes?: boolean
+  crossSceneId?: string
+  copyText?: string
+  semanticMeaning?: string
+  dependsOn?: string[]
+  editableProps?: string[]
+  editableCapabilities?: MotionEditableCapability[]
+  motionAnchors?: MotionAnchor[]
+}
+
+export interface MotionObjectRelation {
+  from: string
+  to: string
+  kind: string
+  note?: string
+}
+
+export interface MotionNarrative {
+  contentCategory: string
+  narrativeMode: string
+  audience?: string
+  audienceKnowledgeLevel?: string
+  communicationPurpose?: string
+  coreThesis?: string
+  viewerTakeaway?: string
+  allowMultiTheme?: boolean
+  allowTextless?: boolean
+  terminologyGloss?: Array<{ term: string; plainAnalogy: string; visualEntityId?: string }>
+  factBoundaries?: Array<{ kind: string; statement: string; note?: string }>
+  factGuardrails?: string[]
+  externalFactChecked?: boolean
+}
+
+export interface MotionSemanticBinding {
+  concept: string
+  visualEntityId?: string
+  visualForm: string
+  motionBehavior: string
+  visualRationale?: string
+}
+
 export interface MotionSpecScene {
   id: string
   start: number
   end: number
   purpose: string
+  narrativeBeat?: string
   visual: string
   camera?: string
   engine?: string
   primitives?: string[]
   transition?: string
+  objects?: MotionSceneObject[]
+  relations?: MotionObjectRelation[]
 }
 
 export interface MotionSpec {
@@ -845,6 +912,8 @@ export interface MotionSpec {
     audience?: string
     constraints?: string[]
   }
+  narrative?: MotionNarrative
+  semanticBindings?: MotionSemanticBinding[]
   canvas?: {
     width: number
     height: number

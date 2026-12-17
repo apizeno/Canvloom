@@ -120,13 +120,22 @@ Output ONLY valid JSON:
 		skillContext, resBlock, candidateCount)
 
 	userPrompt = fmt.Sprintf("User Request: %s", strings.TrimSpace(in.Prompt))
+	q6Flags := ResolveQ6Flags(in.Q6Flags, 0)
+	injectedBlocks := []string{"exploration_contract", "planning_skills", "planning_resources"}
+	if q6Flags.NarrativeDirector {
+		nProf := BuildNarrativeProfile(in, analysis)
+		if ndBlock := BuildNarrativePlanningBlock(nProf, true, false, in.Language); ndBlock != "" {
+			sysPrompt += ndBlock
+			injectedBlocks = append(injectedBlocks, "q6_narrative_director")
+		}
+	}
 	fp = PromptFootprint{
 		Stage:                    "exploration",
 		SystemChars:              len(sysPrompt),
 		UserChars:                len(userPrompt),
 		EstimatedResourceTokens:  resources.EstimateTokens(skillContext) + resources.EstimateTokens(resourceContext),
 		EstimatedTotalInputToken: resources.EstimateTokens(sysPrompt) + resources.EstimateTokens(userPrompt),
-		InjectedBlocks:           []string{"exploration_contract", "planning_skills", "planning_resources"},
+		InjectedBlocks:           injectedBlocks,
 	}
 	return sysPrompt, userPrompt, fp
 }
@@ -215,13 +224,28 @@ Output ONLY a single valid JSON object with keys "creativeBrief" and "spec":
 	}
 	userPrompt = ub.String()
 
+	q6Flags := ResolveQ6Flags(in.Q6Flags, 0)
+	injectedBlocks := []string{"fused_brief_spec_contract", "planning_skills", "planning_resources"}
+	if q6Flags.NarrativeDirector || q6Flags.MotionSpecV2 {
+		nProf := BuildNarrativeProfile(in, analysis)
+		if ndBlock := BuildNarrativePlanningBlock(nProf, q6Flags.NarrativeDirector, q6Flags.MotionSpecV2, in.Language); ndBlock != "" {
+			sysPrompt += ndBlock
+			if q6Flags.NarrativeDirector {
+				injectedBlocks = append(injectedBlocks, "q6_narrative_director")
+			}
+			if q6Flags.MotionSpecV2 {
+				injectedBlocks = append(injectedBlocks, "q6_motion_spec_v2")
+			}
+		}
+	}
+
 	fp = PromptFootprint{
 		Stage:                    "fused_planning",
 		SystemChars:              len(sysPrompt),
 		UserChars:                len(userPrompt),
 		EstimatedResourceTokens:  resources.EstimateTokens(skillContext) + resources.EstimateTokens(resourceContext),
 		EstimatedTotalInputToken: resources.EstimateTokens(sysPrompt) + resources.EstimateTokens(userPrompt),
-		InjectedBlocks:           []string{"fused_brief_spec_contract", "planning_skills", "planning_resources"},
+		InjectedBlocks:           injectedBlocks,
 	}
 	return sysPrompt, userPrompt, fp
 }
@@ -461,6 +485,17 @@ Mandatory Script Structure:
 		ub.WriteString("\nApproved MotionSpec Storyboard:\n```json\n" + string(specBytes) + "\n```")
 	}
 	userPrompt = ub.String()
+
+	q6Flags := ResolveQ6Flags(in.Q6Flags, 0)
+	if q6ImplBlock := BuildImplementingNarrativeAndBindingBlock(sp, q6Flags); q6ImplBlock != "" {
+		sysPrompt += q6ImplBlock
+		if q6Flags.NarrativeDirector {
+			injected = append(injected, "q6_narrative_execution")
+		}
+		if q6Flags.MotionSpecV2 {
+			injected = append(injected, "q6_object_binding_contract")
+		}
+	}
 
 	fp = PromptFootprint{
 		Stage:                    "implementing",
