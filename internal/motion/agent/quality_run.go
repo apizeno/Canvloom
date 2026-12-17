@@ -643,9 +643,18 @@ func (r *QualityRun) RefreshSelectionLocked(candID string) (promoted bool, reaso
 		return true, r.SelectionReason
 	}
 
-	if cand.Source == "quality_loop_local" && !cand.RuntimeVerified && cand.RenderStatus != "succeeded" {
+	// P0 QL2 Guard: normal browser rendering (RenderStatus="succeeded") MUST NEVER
+	// substitute for object-level RuntimeVerified from POST /patch/verify.
+	// A quality_loop_local candidate must pass BOTH real probe verification
+	// (RuntimeVerified=true) AND visual re-critique before promotion.
+	if cand.Source == "quality_loop_local" && !cand.RuntimeVerified {
 		r.RolledBack = true
-		r.SelectionReason = "quality_loop_local candidate cannot be promoted before real browser render/runtime verification"
+		cand.VerificationState = "verification_failed_rolled_back"
+		cand.VerificationNote = "quality_loop_local candidate rejected: missing object-level runtime probe verification (/patch/verify)"
+		if best != nil {
+			r.ActiveRevisionID = best.RevisionID
+		}
+		r.SelectionReason = cand.VerificationNote
 		return false, r.SelectionReason
 	}
 

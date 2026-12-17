@@ -1084,11 +1084,13 @@ export interface MotionRunRepairResponse {
   runId: string
   revisionId: string
   parentRevisionId?: string
+  repairMode?: 'local_patch' | 'full_repair' | 'local_patch_failed'
   eligible: boolean
   shouldRecapture: boolean
   truncated?: boolean
   html?: string
   htmlSha256?: string
+  specSha256?: string
   technicalReport?: MotionTechReport
   selectedRevisionId?: string
   rolledBack?: boolean

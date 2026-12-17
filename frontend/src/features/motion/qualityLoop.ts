@@ -2,6 +2,7 @@ import {
   critiqueMotionRunApi,
   finalizeMotionRunApi,
   repairMotionRunApi,
+  verifyMotionPatchRunApi,
   type MotionMode,
   type MotionRunFinalizeResponse,
   type MotionSamplingPlan,
@@ -10,6 +11,44 @@ import {
 } from '../../api/client'
 import { captureEventAwareKeyframes } from './motionExporter'
 import type { MotionAspectRatio } from './motionPresets'
+import { inspectBoundObjectsInIframe, type RuntimeProbeResult } from './runtimeProbe'
+
+async function probeHtmlInIsolatedSandbox(
+  html: string,
+  timeSec: number,
+  runSessionId: string,
+): Promise<{ probe: RuntimeProbeResult; jsErrors: string[]; blankFrameCount: number }> {
+  const iframe = document.createElement('iframe')
+  iframe.sandbox.add('allow-scripts')
+  iframe.style.cssText =
+    'position:fixed;left:-9999px;top:-9999px;width:960px;height:540px;border:0;visibility:hidden;pointer-events:none;'
+  const jsErrors: string[] = []
+  const onErrMsg = (e: MessageEvent) => {
+    if (e.source !== iframe.contentWindow) return
+    const d = e.data as { type?: string; error?: string; message?: string } | undefined
+    if (d?.type === 'canvloom-error' || d?.type === 'canvloom-runtime-error') {
+      jsErrors.push(String(d.error || d.message || 'sandbox runtime error').slice(0, 200))
+    }
+  }
+  window.addEventListener('message', onErrMsg)
+  document.body.appendChild(iframe)
+  try {
+    iframe.srcdoc = html
+    await new Promise((r) => window.setTimeout(r, 550))
+    const probe = await inspectBoundObjectsInIframe(iframe, { timeSec, runSessionId })
+    const hasVisible = probe.objects.some(
+      (o) => o.existsAtRuntime && o.visible && o.effectiveOpacity > 0.01 && o.bbox.width > 0 && o.bbox.height > 0,
+    )
+    return {
+      probe,
+      jsErrors,
+      blankFrameCount: probe.objects.length > 0 && !hasVisible ? 1 : 0,
+    }
+  } finally {
+    window.removeEventListener('message', onErrMsg)
+    iframe.remove()
+  }
+}
 
 export interface QualityLoopProgress {
   phase: 'capturing' | 'critiquing' | 'repairing' | 'finalizing'
@@ -152,6 +191,35 @@ export async function runMotionQualityLoop(
 
       if (!repRes.eligible || !repRes.shouldRecapture || !repRes.html) {
         break
+      }
+
+      // P0 QL2 Guard: local_patch candidates MUST pass real object-level sandbox probe
+      // verification via POST /patch/verify before proceeding to visual re-critique!
+      if (repRes.repairMode === 'local_patch') {
+        const sampleTimeSec =
+          currentPlan?.plannedFrames?.[0]?.timeSec ??
+          Math.min(1.5, Math.max(0.5, opts.durationSec / 2))
+        try {
+          const beforeEv = await probeHtmlInIsolatedSandbox(currentHtml, sampleTimeSec, runId)
+          const afterEv = await probeHtmlInIsolatedSandbox(repRes.html, sampleTimeSec, runId)
+          const verifyRes = await verifyMotionPatchRunApi(runId, {
+            revisionId: repRes.revisionId,
+            htmlSha256: repRes.htmlSha256 || '',
+            specSha256: repRes.specSha256 || '',
+            action: 'verify',
+            runSessionId: runId,
+            jsErrors: afterEv.jsErrors,
+            blankFrameCount: afterEv.blankFrameCount,
+            beforeProbe: beforeEv.probe as unknown as Record<string, unknown>,
+            afterProbe: afterEv.probe as unknown as Record<string, unknown>,
+          })
+          if (!verifyRes.technicalRuntimeVerified || verifyRes.rolledBack) {
+            break
+          }
+        } catch {
+          // Missing/failed probe MUST NOT be treated as passed; abort local patch promotion.
+          break
+        }
       }
 
       currentRevId = repRes.revisionId

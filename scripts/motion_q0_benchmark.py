@@ -845,6 +845,69 @@ def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode
 
         if not rep_ok or not rep_body.get("eligible") or not rep_body.get("shouldRecapture") or not rep_html:
             break
+
+        # P0 QL2 Guard: benchmark QualityLoop MUST collect real before/after sandbox probes
+        # and call POST /patch/verify for local_patch candidates before visual re-critique.
+        if rep_body.get("repairMode") == "local_patch":
+            sample_t = (round_entry.get("sampledTimestamps") or [min(1.5, max(0.5, float(metadata.get("durationSec") or 8) / 2.0))])[0]
+            probe_page = context.new_page()
+            try:
+                def _probe_doc(doc_html: str) -> tuple[dict, list[str]]:
+                    inlined = inline_runtime_scripts(doc_html)
+                    errs: list[str] = []
+                    probe_page.set_content("<!doctype html><html><body style='margin:0;background:#000;'><iframe id='pstage' sandbox='allow-scripts' style='width:960px;height:540px;border:0;'></iframe></body></html>", wait_until="load")
+                    probe_page.evaluate("(h) => { document.getElementById('pstage').srcdoc = h; }", inlined)
+                    probe_page.wait_for_timeout(550)
+                    snap = probe_page.evaluate(
+                        """([t, sid]) => new Promise((resolve, reject) => {
+                            const ifr = document.getElementById('pstage');
+                            const rid = 'bench-probe-' + Date.now() + '-' + Math.random().toString(36).slice(2,6);
+                            const timer = setTimeout(() => reject(new Error('probe timeout')), 5000);
+                            const onMsg = (e) => {
+                                if (e.source === ifr.contentWindow && e.data && e.data.type === 'canvloom-probe-data' && e.data.requestId === rid) {
+                                    clearTimeout(timer); window.removeEventListener('message', onMsg); resolve(e.data);
+                                }
+                            };
+                            window.addEventListener('message', onMsg);
+                            ifr.contentWindow.postMessage({ type: 'canvloom-inspect-objects', requestId: rid, runSessionId: sid, timeSec: t }, '*');
+                        })""",
+                        [sample_t, run_id],
+                    )
+                    return snap, errs
+
+                before_probe, _ = _probe_doc(current_html)
+                after_probe, after_errs = _probe_doc(rep_html)
+                has_vis = any(
+                    o.get("existsAtRuntime") and o.get("visible") and (o.get("effectiveOpacity") or 0) > 0.01
+                    for o in (after_probe.get("objects") or [])
+                )
+                blank_cnt = 1 if (after_probe.get("objects") and not has_vis) else 0
+                v_resp = api.post(
+                    f"/api/v1/motion/runs/{run_id}/patch/verify",
+                    data={
+                        "revisionId": rep_body["revisionId"],
+                        "htmlSha256": rep_body.get("htmlSha256") or cand_sha,
+                        "specSha256": rep_body.get("specSha256") or "",
+                        "action": "verify",
+                        "runSessionId": run_id,
+                        "jsErrors": after_errs,
+                        "blankFrameCount": blank_cnt,
+                        "beforeProbe": before_probe,
+                        "afterProbe": after_probe,
+                    },
+                    timeout=30_000,
+                    max_redirects=0,
+                )
+                v_body = v_resp.json() if v_resp.ok else {"technicalRuntimeVerified": False, "rolledBack": True, "httpStatus": v_resp.status}
+                round_entry["localPatchVerify"] = sanitize_diagnostic_value(v_body)
+                if not v_body.get("technicalRuntimeVerified") or v_body.get("rolledBack"):
+                    break
+            except Exception as probe_err:
+                round_entry["localPatchVerifyError"] = sanitize_diagnostic_text(str(probe_err))[:200]
+                break
+            finally:
+                probe_page.close()
+
         current_rev = rep_body["revisionId"]
         current_html = rep_html
         current_sha = rep_body.get("htmlSha256") or hashlib.sha256(current_html.encode("utf-8")).hexdigest()

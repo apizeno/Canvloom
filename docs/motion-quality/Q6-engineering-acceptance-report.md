@@ -185,12 +185,12 @@ python scripts/motion_q0_benchmark.py \
 
 ---
 
-## 6. 已知限制、QL2 遗留项与未完成事项
+## 6. 已知限制与未完成事项（QL2 两项复审遗留已修复）
 
-1. **QL2 遗留项（已登记，留待 QL2 专项验收前集中解决，不影响第一轮叙事导演独立实验）**：
-   - `internal/motion/agent/quality_run.go` 中 `RefreshSelectionLocked` 的判定条件 `!cand.RuntimeVerified && cand.RenderStatus != "succeeded"` 在普通浏览器渲染成功（`RenderStatus == "succeeded"`）时仍允许绕过对象级探针验证（`RuntimeVerified`）；后续 QL2 专项验收前需收紧为对象级局部修复必须显式满足 `RuntimeVerified` 后才允许进入视觉复审晋升。
-   - `scripts/motion_q0_benchmark.py` 的自动 `QualityLoop` 流程尚未在局部修复后显式调用 `POST /api/v1/motion/runs/:runId/patch/verify` 提交对象级探针验证；后续 QL2 专项验收前需补齐。
+1. **前次复审确认的两项 QL2 遗留问题（本轮已最小范围修复并补齐反例测试）**：
+   - `internal/motion/agent/quality_run.go`：`RefreshSelectionLocked` 已收紧为 `cand.Source == "quality_loop_local" && !cand.RuntimeVerified`，普通浏览器渲染成功（`RenderStatus == "succeeded"`）不再能绕过对象级 `/patch/verify` 探针验证（反例测试：`TestQ6QL2NegativeCasesAndReuseAuditConfigInheritance/NormalRenderWithoutProbeVerifyCannotPromoteQL2Local`）。
+   - `frontend/src/features/motion/qualityLoop.ts` 与 `scripts/motion_q0_benchmark.py`：Motion Studio 自动 QualityLoop 与 Benchmark 自动 QualityLoop 均已接入局部候选的隔离沙盒前后探针采集与 `POST /api/v1/motion/runs/:runId/patch/verify` 调用；探针失败或未通过技术验证时中止晋升并尊重服务端回退。
 2. **自然语言局部子树重生成尚未接入模型调用链**：后端 `replace_object_subtree` 仅接受经严格白名单消毒的静态替换片段；自然语言 → LLM 局部子树生成暂未接入，前端已如实标注并提供“改用整页对话微调”入口。
 3. **版本历史持久化边界**：`QualityRun` 完整多版本修订链保存在服务端内存（TTL 30 分钟）；最新作品通过本地快照及“发送到画布”持久化至 SQLite，服务重启后恢复最新已保存作品，不伪称内存历史为永久数据库版本库。
 4. **客户端探针可信边界**：iframe 探针输出始终视为不可信客户端遥测，仅用于辅助验证已采样时刻的表现，不用于绕过服务端安全校验。
-5. **真实付费质量收益尚待人工盲评结论**：第一轮 4 样本叙事导演受控实验已完成生成与匿名盲评工作台构建（见 `docs/motion-quality/Q6-round1-narrative-eval-report.md`），质量结论等待维护者人工盲评与独立技术顾问分析；全部 Q6 实验开关保持默认关闭（`Static Compatibility`）。
+5. **第一轮证据冻结与第二轮计划**：第一轮 4 样本叙事导演受控实验已冻结为 `Positive Exploratory Signal`（`docs/motion-quality/Q6-round1-narrative-eval-index.json`，首次 CSP 故障渲染标记为 `INVALID_RENDER` 不纳入正式结果）；第二轮 MotionSpec 2.0 + Local Patch 专项评测计划见 `docs/motion-quality/Q6-round2-motionspec-patch-eval-plan.md`；全部 Q6 实验开关保持默认关闭（`Static Compatibility`）。

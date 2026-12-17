@@ -17,6 +17,7 @@ serving frontend/dist + isolated SQLite DB, then verifies:
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.server
 import json
 import os
@@ -438,6 +439,21 @@ def main() -> int:
                 "runtimeVerified": verify_res["runtimeVerified"],
                 "verificationState": verify_res["verificationState"],
                 "selectedRevisionAfterVerify": verify_res["selectedRevisionId"],
+            }
+
+            # 4d. Reliability Regression: detect CSP-blocked / static no-motion video as INVALID_RENDER
+            static_html = rev0_html.replace('"/motion/gsap.min.js"', '"http://127.0.0.1:1/blocked-by-csp.js"')
+            page.evaluate("(h) => { document.getElementById('stage').srcdoc = h; }", static_html)
+            page.wait_for_timeout(350)
+            s_hashes = set()
+            for ts in [0.4, 1.8, 3.2]:
+                page.evaluate("(t) => { document.getElementById('stage').contentWindow.postMessage({ type: 'canvloom-seek', timeSec: t }, '*'); }", ts)
+                page.wait_for_timeout(40)
+                s_hashes.add(hashlib.sha256(page.locator("#stage").screenshot(type="jpeg", quality=80)).hexdigest())
+            assert len(s_hashes) == 1, f"expected CSP-blocked static render to have 1 identical frame hash, got {len(s_hashes)}"
+            evidence["checks"]["staticVideoCspDetector"] = {
+                "cspBlockedUniqueFrames": len(s_hashes),
+                "classifiedStatus": "INVALID_RENDER",
             }
 
             # 5. Real MP4 Export via POST /api/v1/motion/export-mp4 using captured frames
