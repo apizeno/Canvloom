@@ -5,11 +5,11 @@ ARG CANVLOOM_GIT_COMMIT=unknown
 ARG CANVLOOM_BUILD_CHANNEL=dev
 ENV CANVLOOM_GIT_COMMIT=${CANVLOOM_GIT_COMMIT} \
     CANVLOOM_BUILD_CHANNEL=${CANVLOOM_BUILD_CHANNEL}
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@11 --activate
 COPY VERSION ./VERSION
 WORKDIR /src/frontend
-COPY frontend/package.json frontend/pnpm-lock.yaml* ./
-RUN pnpm install --frozen-lockfile || pnpm install
+COPY frontend/package.json frontend/pnpm-lock.yaml* frontend/pnpm-workspace.yaml* ./
+RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN pnpm build
 
