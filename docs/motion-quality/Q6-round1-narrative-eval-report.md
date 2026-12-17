@@ -1,7 +1,7 @@
-# Canvloom Q6 · 第一轮叙事导演受控真实评测初步事实报告
+# Canvloom Q6 · 第一轮叙事导演受控真实评测报告（已解盲）
 
 > [!NOTE]
-> 本文档仅记录第一轮 4 样本受控真实评测的客观执行事实、配置、资源消耗与产物哈希，**不提前宣称任何主观质量提升**。最终质量结论完全以维护者匿名人工盲评与独立技术顾问分析为准。
+> 本轮为 4 样本小规模受控探索性评测（`B02` OFF/ON + `F01` OFF/ON），不将单轮小样本结论夸大为普遍结论。所有原始人工盲评分数与原始评语完整保留，新增内容诊断独立记录，不修改历史七维评分体系。
 
 ---
 
@@ -12,7 +12,7 @@
 | **固定评测提交 SHA** | `b3f03145282e7b7415eb8fafa138fd07c87a3120`（`dirty=false`，`VERSION=0.5.0`） |
 | **可信运行时 SHA-256** | `1ebc6860cacd85c2858faf6f94473e8bb29116806b6182af4fce0264503b871f`（`canvloom-runtime.js`） |
 | **模型与原生协议** | `gemini-4-neon` · `gemini.generate`（同供应商、同原生通道） |
-| **生成模式与规格** | `standard` · `16:9` · `8s` · `zh` |
+| **生成模式与规格** | `standard` · `16:9` · `8s` · `zh`（24fps / 192 帧单向渲染导出） |
 | **唯一实验变量** | `NarrativeDirector`（`OFF` vs `ON`） |
 | **其余全部关闭项** | Q3 TaskRouting `OFF`、Q4 CreativeDesign `OFF`、Q5 VisualReferences `OFF`、Q5 Primitives `OFF`、MotionSpec V2 `OFF`、LocalPatch `OFF`、QualityLoop V2 `OFF`、QualityLoop `OFF` |
 | **交叉执行顺序** | `B02-OFF` → `B02-ON` → `F01-ON` → `F01-OFF` |
@@ -22,55 +22,63 @@
 
 ---
 
-## 2. 四样本执行结果、有效开关与资源消耗
+## 2. 人工盲评解盲结果汇总
 
-| 样本 ID | 任务 | 实际有效 `q6Flags`（ND / V2 / Patch / QL2） | 状态 & 技术门禁 | 模型 & 协议 | 调用数 | 耗时 (ms) | Input / Output / Total Tokens | 费用 |
-| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |
-| `B02-OFF` | 冻结 `B02` | `false / false / false / false` | `succeeded` / `PASS` | `gemini-4-neon` / `gemini.generate` | `2` | `162,497` | `19,440 / 15,521 / 35,047` | `unknown` |
-| `B02-ON` | 冻结 `B02` | **`true`** `/ false / false / false` | `succeeded` / `PASS` | `gemini-4-neon` / `gemini.generate` | `2` | `192,226` | `29,961 / 21,099 / 51,189` | `unknown` |
-| `F01-ON` | 冻结 `F01` | **`true`** `/ false / false / false` | `succeeded` / `PASS` | `gemini-4-neon` / `gemini.generate` | `2` | `108,337` | `30,123 / 17,893 / 48,069` | `unknown` |
-| `F01-OFF` | 冻结 `F01` | `false / false / false / false` | `succeeded` / `PASS` | `gemini-4-neon` / `gemini.generate` | `2` | `134,983` | `13,041 / 24,060 / 37,235` | `unknown` |
-| **合计** | 4 样本 | 仅 `NarrativeDirector` 变化 | **4/4 成功** | 100% 一致 | **8** | `598,043` | **`92,565 / 78,573 / 171,540`** | `unknown` |
+### 2.1 历史七维评分与资源消耗对照
 
----
+| 匿名编号 | 解盲样本 | Narrative Director | 视觉美感 | 创意 | 动效 | 细节 | 节奏 | 意图 | 一致性 | **七维均分** | 调用数 | Total Tokens | 费用 |
+| --- | --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `B02-Blind-1` | `B02-ON` | **ON** | 5 | 5 | 5 | 5 | 5 | 5 | 5 | **`5.000 / 5.0`** | 2 | 51,189 | `unknown` |
+| `B02-Blind-2` | `B02-OFF` | OFF | 1 | 1 | 1 | 1 | 1 | 1 | 1 | **`1.000 / 5.0`** | 2 | 35,047 | `unknown` |
+| `F01-Blind-1` | `F01-ON` | **ON** | 5 | 5 | 5 | 5 | 5 | 5 | 4 | **`4.857 / 5.0`** | 2 | 48,069 | `unknown` |
+| `F01-Blind-2` | `F01-OFF` | OFF | 5 | 5 | 5 | 5 | 5 | 5 | 5 | **`5.000 / 5.0`** | 2 | 37,235 | `unknown` |
 
-## 3. 叙事大纲与客观结构事实
+- **组别七维均值（`N=2/组`）**：`Narrative Director ON = 4.929 / 5.0` vs `OFF = 3.000 / 5.0`。
 
-1. **`B02-OFF`（对照组）**：
-   - `spec.title`：`纸墨新知：极简大字排印科普开场`；`spec.narrative`：`null`；
-   - 规划与实现共 `35,047` tokens，HTML 可见文本长度 `335` 字符。
-2. **`B02-ON`（叙事导演组）**：
-   - `spec.title`：`纸墨格物：极简知识科普开场`；
-   - 实际生成完整 `narrative` 结构：`contentCategory="explainer_science"`、`narrativeMode="progressive_explanation"`、`audience="普通大众观众"`、`audienceKnowledgeLevel="general"`、`communicationPurpose="inform_mechanism"`；
-   - `coreThesis`：`高质量知识科普的本质是『信息降噪与因果连缀』：把零散表象过滤为关键事实，再串联为『现象—机制—规律』的可迁移认知结构。`；
-   - 生成 3 项通俗术语类比（`信息降噪`、`因果脉络`、`认知定稿`）、1 项 `conceptual_illustration` 事实边界声明（`externalFactChecked=false`）及明确区分的 `userConstraints` 与 `directorInferences`；
-   - 规划与实现共 `51,189` tokens（较 OFF 增加约 `16,142` tokens），HTML 可见文本长度 `369` 字符。
-3. **`F01-ON`（自由艺术无文字保护测试 · 叙事导演组）**：
-   - `spec.title`：`深蓝夜幕·流金折光`；
-   - 实际生成 `narrative` 自动识别为：`contentCategory="abstract_visual"`、`narrativeMode="pure_visual"`、`communicationPurpose="aesthetic_exploration"`、`allowMultiTheme=true`、`allowTextless=true`，并将 `textless=true` 锁定在 `userConstraints` 中；
-   - **客观 DOM 文本检查**：去除 `<script>` / `<style>` / `<title>` 后，**HTML 画面可见文本字符数为 `0`**（未擅自增加任何文字、标题或科普模板）。
-4. **`F01-OFF`（自由艺术对照组）**：
-   - `spec.title`：`夜幕流金：无字抽象呼吸光影`；`spec.narrative`：`null`；
-   - 规划与实现共 `37,235` tokens（`F01-ON` 为 `48,069` tokens，耗时 `108.3s` 较 `F01-OFF` 的 `135.0s` 更短）。
+### 2.2 独立任务专项诊断与原始人工评语
+
+| 解盲样本 | 专项诊断得分（独立记录，不混入七维） | 原始人工评语（一字未改） |
+| --- | --- | --- |
+| **`B02-ON`** (`B02-Blind-1`) | 核心主题明确 `5` / 普通观众可理解 `5` / 信息实际价值 `5` / 术语解释清晰 `5` / 信息递进合理 `5` / 图形与内容语义匹配 `5`（**均分 `5.000 / 5.0`**） | `没毛病` |
+| **`B02-OFF`** (`B02-Blind-2`) | 6 项均标记 `N/A`（2s 后模型生成 CSS `visibility: hidden` 导致空白） | `毫无内容 2s后 给看我米白色画布毫无内容是什么意思` |
+| **`F01-ON`** (`F01-Blind-1`) | 严格无文字 `5` / 自由构图与非线性运动 `5` / 未被强制套模板 `5` / 创意美感无退化 `5`（**均分 `5.000 / 5.0`**） | `没聚合动画` |
+| **`F01-OFF`** (`F01-Blind-2`) | 严格无文字 `5` / 自由构图与非线性运动 `5` / 未被强制套模板 `5` / 创意美感无退化 `5`（**均分 `5.000 / 5.0`**） | `相对优秀 但扩散的动画效果没有上一个视频感觉优秀` |
 
 ---
 
-## 4. 完整产物哈希与盲评工作台路径（本地 `data/`，已纳入 `.gitignore`）
+## 3. 客观分析与局限性说明
 
-| 样本 ID | HTML SHA-256（前 16 位） | Spec SHA-256（前 16 位） | MP4 SHA-256（前 16 位） | MP4 规格与体积 |
+1. **科普任务（`B02`）的强正向探索信号与混杂因素**：
+   - `B02-ON` 在历史七维（`5.000/5`）与 B02 6 项科普专项诊断（`5.000/5`）均获满分，实际生成了完整的 `explainer_science` + `progressive_explanation` 叙事大纲（核心主题、受众、3 项通俗类比与事实边界声明），画面完整呈现「万物皆有脉络 → 拨开表象 → 现象/机制/规律 → 知其然·知其所以然」的清晰递进。
+   - **诚实记录混杂因素**：`B02-OFF` 的 `1.000/5` 极低分主要源于该次单样本自身生成的转场 CSS 缺陷（`#s02`/`#s03`/`#s04` 初始 `visibility: hidden` 且转场未置为 `visible`，导致 `2.2s～8.0s` 全程空白纸底）。由于本轮刻意关闭 QualityLoop 评估原始初稿，该缺陷真实反映了无质量闭环下的偶发代码风险，但**不能将 4.0 分的组间差距全部归因于 Narrative Director**。
+2. **自由艺术无文字保护（`F01`）得到验证**：
+   - `F01-ON` 自动识别为 `abstract_visual` + `pure_visual` + `allowTextless=true`，DOM 画面可见文本为 `0` 字符，4 项自由创作保护诊断全获 `5/5`，七维 `4.857/5`（维护者评语肯定其扩散动效优于对照组，仅因缺少“聚合”动作扣一致性 1 分）。
+   - 证明 Narrative Director 不会强行将非科普/纯视觉任务套入固定科普模板或擅自添加文字。
+3. **Token 与耗时观察**：
+   - 调用数完全一致（每样本 `2` 次，总计 `8` 次）；
+   - `ON` 组两样本合计 `99,258` tokens，`OFF` 组两样本合计 `72,282` tokens（`+26,976` tokens / `+37.3%`）；耗时 `ON` 组均值 `150.3s` vs `OFF` 组均值 `148.7s`（基本持平）。
+4. **渲染流程复盘**：
+   - 首次渲染时临时脚本因 `about:blank` + 外部 URL 触发 CSP 拦截及倒回 `seek(0)` 导致开头空白；已通过全新页面内联全部 3 个运行时脚本（`gsap.min.js`、`canvloom-runtime.js`、`canvloom-primitives.js`）并严格单向 `0s → 8s` 24fps 导出彻底修复（0 额外模型调用），本次最终盲评基于修复后的完整 24fps MP4 与同帧关键帧完成。
+
+---
+
+## 4. 完整产物哈希与本地归档路径（`data/`，已纳入 `.gitignore`）
+
+| 样本 ID | HTML SHA-256（前 16 位） | Spec SHA-256（前 16 位） | 24fps MP4 SHA-256（前 16 位） | MP4 规格与体积 |
 | --- | --- | --- | --- | --- |
-| `B02-OFF` | `cf4e132996eb614b` | `676752bda1a7479c` | `d2a43c396c1ba3e6` | H.264 `960×540`, `8.0s` (`96` 帧), `22,690 bytes` |
-| `B02-ON` | `72c0e26e2a04d36b` | `71c31673832aa251` | `4741de78f8736e88` | H.264 `960×540`, `8.0s` (`96` 帧), `24,341 bytes` |
-| `F01-ON` | `c621e8935ac4975e` | `6e08fc804329419e` | `c6cb389edd2f3351` | H.264 `960×540`, `8.0s` (`96` 帧), `40,140 bytes` |
-| `F01-OFF` | `cf9ca47ecc169221` | `eae4549d26dc3cdb` | `8466157c79c19c0b` | H.264 `960×540`, `8.0s` (`96` 帧), `29,633 bytes` |
+| `B02-OFF` | `cf4e132996eb614b` | `676752bda1a7479c` | `8853b564ebc95c8d` | H.264 `960×540`, `8.0s` (`192` 帧), `222,208 bytes` |
+| `B02-ON` | `72c0e26e2a04d36b` | `71c31673832aa251` | `6a9d282e94eb8cf5` | H.264 `960×540`, `8.0s` (`192` 帧), `482,202 bytes` |
+| `F01-ON` | `c621e8935ac4975e` | `6e08fc804329419e` | `59305c94e604b4ea` | H.264 `960×540`, `8.0s` (`192` 帧), `880,157 bytes` |
+| `F01-OFF` | `cf9ca47ecc169221` | `eae4549d26dc3cdb` | `e136176e2902f560` | H.264 `960×540`, `8.0s` (`192` 帧), `923,563 bytes` |
 
-- **匿名浏览器盲评工作台**：`data/motion-quality/q6-round1-narrative-eval/blind-review-workbench.html`（内置 4 条匿名 MP4 播放器、24 张关键帧画廊、历史七维评分、B02 6 项科普专项诊断、F01 4 项无文字自由创作保护诊断及 JSON 导出）
-- **独立解盲文件**：`data/motion-quality/q6-round1-narrative-eval/unblind-key.json`（与盲评界面完全隔离）
-- **完整执行汇总**：`data/motion-quality/q6-round1-narrative-eval/summary.json`
+- 盲评原始评分归档：`data/motion-quality/q6-round1-narrative-eval/blind-scores-final.json`
+- 独立解盲映射：`data/motion-quality/q6-round1-narrative-eval/unblind-key.json`
+- 匿名盲评工作台：`data/motion-quality/q6-round1-narrative-eval/blind-review-workbench.html`
+- 完整执行汇总：`data/motion-quality/q6-round1-narrative-eval/summary.json`
 
 ---
 
-## 5. 当前状态
+## 5. 后续状态
 
-- 已立即停止所有付费模型调用（累计 8/12 次）。
-- 等待维护者打开本地匿名盲评工作台完成打分与原始评语导出，再由独立技术顾问解盲分析。
+- 全部 Q6 实验开关继续保持默认关闭（`Static Compatibility`），`VERSION` 保持 `0.5.0`。
+- 等待独立技术顾问结合本轮解盲结果审查下一步计划（如 B01/B03 扩展对照、MotionSpec 2.0 / QL2 专项验收或 PR #49 合并决策）。
