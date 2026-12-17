@@ -231,10 +231,11 @@ func EvaluatePieceIntegrity(in IntegrityCheckInput) IntegrityReport {
 		if in.DeclaredDurationSec > 0 {
 			minSpan = float64(in.DeclaredDurationSec) * 0.50
 		}
-		// Combine visual evidence with runtime probe motion or full-resolution captures (>1500B base64)
-		// so tiny synthetic unit-test JPEGs are never misclassified as real frozen renders.
+		// Combine visual evidence with runtime probes OR multi-scene lifecycle expectation
+		// so single-scene minimalist cards or mock fixtures without probes are never false-positived.
 		hasNonUniformFrame := len(grids) > 0 && grids[0] != nil && gridStdDev(grids[0]) >= 0.8
-		hasMultiSignalStatic := hasNonUniformFrame && (len(in.ProbeSnapshots) >= 2 || len(frames[0].Base64) > 1500)
+		hasMultiScene := in.Spec != nil && len(in.Spec.Scenes) >= 2 && len(frames[0].Base64) > 1500
+		hasMultiSignalStatic := hasNonUniformFrame && (len(in.ProbeSnapshots) >= 2 || hasMultiScene)
 		if !in.AllowStaticPiece && hasMultiSignalStatic && len(frames) >= 3 && spanSec >= minSpan && nonBlankCount >= 2 && distinct <= 1 && !probesShowMotion(in.ProbeSnapshots) {
 			rep.Issues = append(rep.Issues, IntegrityIssue{
 				Code:       "unintended_full_piece_static",
