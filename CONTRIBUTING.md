@@ -49,3 +49,10 @@ The optional browser smoke test needs `python -m pip install -r requirements-dev
 - New Skills, cases, fonts, images, videos and third-party code need source, version, license and validation notes.
 - Real model calls require explicit budget authorization. Mock or bundled examples must not be described as real generation.
 - Preserve `motion-m8-quality-baseline` and the historical Q0 archive. Do not edit Q0 to PASS without real evidence.
+
+## Branch & Version Governance
+
+- `main` is the long-lived primary branch.
+- `antigravity/*`, `codex/*`, and `hotfix/*` are temporary feature/maintenance/fix branches and must be cleaned up promptly after PR merge (`delete_branch_on_merge` is enabled on GitHub).
+- Formal releases and frozen quality baselines are preserved long-term via Git Tags (`vX.Y.Z`, `motion-m8-quality-baseline`) rather than keeping merged feature branches alive.
+- The repository root `VERSION` file is the single source of truth for the application version. Run `python scripts/check_version_consistency.py` (and `--release-tag vX.Y.Z` before tagging a release) to verify synchronization across `VERSION`, `frontend/package.json`, `internal/version/version.go`, and `docs/development-status.md`.

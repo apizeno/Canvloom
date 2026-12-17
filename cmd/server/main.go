@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -12,9 +14,17 @@ import (
 
 	"github.com/apizeno/Canvloom/internal/app"
 	"github.com/apizeno/Canvloom/internal/config"
+	"github.com/apizeno/Canvloom/internal/version"
 )
 
 func main() {
+	showVersion := flag.Bool("version", false, "print Canvloom build version information and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Current().String())
+		return
+	}
+
 	ctx := context.Background()
 	cfg := config.Load()
 
@@ -25,7 +35,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("Canvloom server listening on http://%s", cfg.Addr)
+		log.Printf("%s listening on http://%s", version.Current().String(), cfg.Addr)
 		if err := application.Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

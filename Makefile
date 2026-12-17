@@ -14,6 +14,7 @@ build:
 	cd frontend && pnpm build
 
 check:
+	python scripts/check_version_consistency.py
 	go test ./...
 	go build ./cmd/server
 	cd frontend && pnpm build

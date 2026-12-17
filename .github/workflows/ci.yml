@@ -71,6 +71,8 @@ jobs:
           fetch-depth: 0
       - name: Verify engineering handoff and boundaries
         run: python3 scripts/test_engineering_readiness.py
+      - name: Verify unified version consistency
+        run: python3 scripts/check_version_consistency.py
 
   browser-e2e:
     runs-on: ubuntu-latest
@@ -110,3 +112,5 @@ jobs:
         run: python scripts/test_motion_q5_primitives.py
       - name: Run Q5 benchmark closeout E2E (model override, drift guard, runtime evidence & contamination)
         run: python scripts/test_motion_q5_benchmark_closeout.py
+      - name: Build Docker image and run container-level smoke test (FFmpeg, Q5 refs, MP4 export, restart persistence)
+        run: python scripts/docker_smoke_test.py

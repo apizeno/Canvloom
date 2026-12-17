@@ -3,6 +3,11 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-0.5.0}
+        CANVLOOM_GIT_COMMIT: ${CANVLOOM_GIT_COMMIT:-unknown}
+        CANVLOOM_BUILD_DATE: ${CANVLOOM_BUILD_DATE:-unknown}
+        CANVLOOM_BUILD_CHANNEL: ${CANVLOOM_BUILD_CHANNEL:-dev}
     container_name: canvloom
     ports:
       - "127.0.0.1:8080:8080"
@@ -13,6 +18,7 @@ services:
       CANVLOOM_ADDR: 0.0.0.0:8080
       CANVLOOM_DATA_DIR: /data
       CANVLOOM_STATIC_DIR: /app/web
+      CANVLOOM_MOTION_REFERENCES_DIR: /app/web/motion/references
     restart: unless-stopped
 
 volumes:

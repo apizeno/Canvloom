@@ -19,10 +19,12 @@ import (
 	"github.com/apizeno/Canvloom/internal/scheduler"
 	"github.com/apizeno/Canvloom/internal/subject"
 	"github.com/apizeno/Canvloom/internal/usage"
+	"github.com/apizeno/Canvloom/internal/version"
 	"github.com/gin-gonic/gin"
 )
 
-const Version = "0.5.0"
+// Version exposes the canonical application version for backward compatibility.
+var Version = version.Version
 
 // NewRouter constructs the HTTP router for Canvloom API and optional static frontend.
 func NewRouter(
@@ -54,22 +56,33 @@ func NewRouter(
 	v1 := r.Group("/api/v1")
 	{
 		v1.GET("/health", func(c *gin.Context) {
+			vinfo := version.Current()
 			if err := db.PingContext(c.Request.Context()); err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{
-					"status":  "degraded",
-					"db":      "error",
-					"version": Version,
-					"time":    time.Now().UTC().Format(time.RFC3339),
+					"status":       "degraded",
+					"db":           "error",
+					"version":      vinfo.Version,
+					"fullVersion":  vinfo.FullVersion,
+					"commit":       vinfo.GitCommit,
+					"buildDate":    vinfo.BuildDate,
+					"buildChannel": vinfo.BuildChannel,
+					"isRelease":    vinfo.IsRelease,
+					"time":         time.Now().UTC().Format(time.RFC3339),
 				})
 				return
 			}
 
 			c.JSON(http.StatusOK, gin.H{
-				"status":  "ok",
-				"service": "canvloom",
-				"db":      "ok",
-				"version": Version,
-				"time":    time.Now().UTC().Format(time.RFC3339),
+				"status":       "ok",
+				"service":      "canvloom",
+				"db":           "ok",
+				"version":      vinfo.Version,
+				"fullVersion":  vinfo.FullVersion,
+				"commit":       vinfo.GitCommit,
+				"buildDate":    vinfo.BuildDate,
+				"buildChannel": vinfo.BuildChannel,
+				"isRelease":    vinfo.IsRelease,
+				"time":         time.Now().UTC().Format(time.RFC3339),
 			})
 		})
 
