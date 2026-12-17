@@ -159,7 +159,7 @@ func (a *ChatAdapter) StreamChat(
 	}
 
 	var fullText strings.Builder
-	result := &protocol.ChatResult{Model: req.Model}
+	result := &protocol.ChatResult{}
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)

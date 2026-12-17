@@ -1,0 +1,195 @@
+{
+  "id": "ref-b01-exploded-energy-core",
+  "title": "Dual-Viewport Solid-State Energy Core",
+  "titleZh": "极简能量舱双视口拆解",
+  "category": "product",
+  "workTypes": [
+    "3d-product-explainer"
+  ],
+  "recipeIds": [
+    "recipe-3d-product-explainer"
+  ],
+  "tags": [
+    "product",
+    "exploded",
+    "energy",
+    "dual-viewport",
+    "orthographic",
+    "cross-section",
+    "b01"
+  ],
+  "aspectRatio": "16:9",
+  "aspectRatios": [
+    "16:9"
+  ],
+  "durationSec": 8,
+  "concept": "16:9 cool studio blueprint (#EDF2F5) + carbon (#121E26) + emerald (#0D9488) + amber (#D97706). Distinct from C01: dual-viewport layout with left horizontal axial slide-out cutaway, right magnified concentric cross-section with dual ring pathFlow, and bottom 3-metric tabular telemetry strip.",
+  "composition": "dual-viewport-ortho-left-radial-right-plus-3-col-telemetry",
+  "motionLanguage": "viewport-enter -\u003e horizontal-axial-explode -\u003e radial-flow-and-kpi -\u003e reassemble",
+  "transitions": "precision-power3-inOut-horizontal-slide",
+  "sceneBlueprint": [
+    "kf-01 (0.7s): Dual-viewport studio layout with closed axial capsule on left and radial section on right",
+    "kf-02 (2.4s): Left viewport outer caps slide horizontally revealing thermal sleeve \u0026 solid-state core",
+    "kf-03 (4.2s): Counter-rotating thermal \u0026 charge ring pulses active with live bottom telemetry KPIs",
+    "kf-04 (7.5s): Outer capsule re-sealed cleanly with final telemetry held legible"
+  ],
+  "recommendedPrimitives": [
+    "stagedExplode",
+    "pathFlow",
+    "staggerCards",
+    "countUp",
+    "glowPulse",
+    "safeTypeReveal"
+  ],
+  "antiPatterns": [
+    "copying fixed Wh/kg numbers for unrelated products",
+    "merging into C01 isometric layout"
+  ],
+  "engine": "gsap-svg",
+  "version": "1.0.0",
+  "license": "MIT",
+  "validationStatus": "curated_approved",
+  "resourceKind": "executable_case",
+  "maturity": "curated_approved",
+  "visualTraits": {
+    "paletteRoles": [
+      "#EDF2F5",
+      "#121E26",
+      "#0D9488",
+      "#D97706"
+    ],
+    "compositionPattern": "dual-viewport-ortho-left-radial-right-plus-3-col-telemetry",
+    "typographyStyle": "swiss-technical-sans-with-tabular-nums",
+    "safeMarginPercent": 6
+  },
+  "motionTraits": {
+    "pacingProfile": "viewport-enter -\u003e horizontal-axial-explode -\u003e radial-flow-and-kpi -\u003e reassemble",
+    "easingCharacter": "precision-power3-inOut-horizontal-slide",
+    "cameraLanguage": "locked-dual-engineering-viewports"
+  },
+  "preview": {
+    "thumbnailPath": "ref-b01-exploded-energy-core/thumbnail.jpg",
+    "thumbnailSha256": "b2cca70dcd51ad76536dbd314faa4c667d8f87e4be60806ae58bcb3f6855055f",
+    "videoPath": "ref-b01-exploded-energy-core/preview.mp4",
+    "videoSha256": "6f4ddadfbb7cf322cab4aba7b4e14217dcdce21f4606045e629f57915fc6fa74",
+    "width": 960,
+    "height": 540,
+    "fps": 24
+  },
+  "keyframes": [
+    {
+      "id": "kf-01",
+      "timeSec": 0.7,
+      "role": "assembled_dual_vp",
+      "path": "ref-b01-exploded-energy-core/keyframes/kf-01-0.7s.jpg",
+      "sha256": "5fb316ddcd01e89b04e706f03a7908a8e662255b03e02c8d470757d63e66fb0f",
+      "width": 960,
+      "height": 540,
+      "caption": "Dual-viewport studio layout with closed axial capsule on left and radial section on right"
+    },
+    {
+      "id": "kf-02",
+      "timeSec": 2.4,
+      "role": "axial_slide_open",
+      "path": "ref-b01-exploded-energy-core/keyframes/kf-02-2.4s.jpg",
+      "sha256": "321890ac1a2ec665d5dcb20f58021f5b556f1048c8a3a7f5027886cdabd04601",
+      "width": 960,
+      "height": 540,
+      "caption": "Left viewport outer caps slide horizontally revealing thermal sleeve \u0026 solid-state core"
+    },
+    {
+      "id": "kf-03",
+      "timeSec": 4.2,
+      "role": "radial_energy_flow",
+      "path": "ref-b01-exploded-energy-core/keyframes/kf-03-4.2s.jpg",
+      "sha256": "ac07afcb59681b404d29375727510907a2b03180c7818635cf4b60e3693dbdd5",
+      "width": 960,
+      "height": 540,
+      "caption": "Counter-rotating thermal \u0026 charge ring pulses active with live bottom telemetry KPIs"
+    },
+    {
+      "id": "kf-04",
+      "timeSec": 7.5,
+      "role": "clean_reassembly",
+      "path": "ref-b01-exploded-energy-core/keyframes/kf-04-7.5s.jpg",
+      "sha256": "4caaf6e60f32dbe609d337ab5e007511fe44cadb73092340f09c069b741a1375",
+      "width": 960,
+      "height": 540,
+      "caption": "Outer capsule re-sealed cleanly with final telemetry held legible"
+    }
+  ],
+  "implementation": {
+    "entryHtmlPath": "ref-b01-exploded-energy-core/implementation/index.html",
+    "entryHtmlSha256": "756f8eaa09f16a64cc936dc3af23d3769cf5e2d0d3932b5f0e71d9eb5cdffd56",
+    "supportedEngines": [
+      "gsap-svg"
+    ],
+    "runtimeVersion": "5.0-m1",
+    "primitivesVersion": "5.1-q5",
+    "selfContained": true
+  },
+  "dependencies": {
+    "fonts": [
+      {
+        "family": "system-ui / PingFang SC / Microsoft YaHei / Segoe UI",
+        "license": "system-fallback",
+        "bundled": false
+      }
+    ],
+    "externalNetworkRequired": false
+  },
+  "provenance": {
+    "sourceType": "original_canvloom",
+    "license": "MIT",
+    "redistributionAllowed": true,
+    "attributionRequired": false,
+    "verifiedAt": "2026-12-15"
+  },
+  "technicalVerification": {
+    "status": "passed",
+    "verifiedAt": "2026-12-16T03:45:20Z",
+    "runtimeSha256": "7218e41ed97c89afd7d795249dacf6ab1d8b234ee93253d392c319d06c6c0a05",
+    "primitivesSha256": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022",
+    "chromiumRendered": true,
+    "seekVerified": true,
+    "zeroExternalRequests": true,
+    "techScore": 100,
+    "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'staggerCards', 'stagedExplode', 'pathFlow', 'glowPulse', 'countUp']"
+  },
+  "humanReview": {
+    "status": "approved",
+    "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
+    "reviewedAt": "2026-12-16T04:02:41.049Z",
+    "reviewedVersion": "1.0.0",
+    "reviewedContentSha256": "c6a280dbfa44c175249762312545bbe86bd3675f5801f5a8fb7e1b714ddebc51",
+    "rubricScores": {
+      "aesthetics": 4,
+      "craft": 4,
+      "layout": 4,
+      "motion": 4,
+      "subject": 4
+    },
+    "notes": "这个做的也很好，数据清晰，没有遮挡，还是颜色问题，我觉得颜色弄得更好看点"
+  },
+  "reuseBoundary": {
+    "applicableScope": [
+      "hardware cross-section",
+      "battery/energy/engine cutaway",
+      "dual-view technical explainer"
+    ],
+    "reusablePatterns": [
+      "orthographic + radial dual-viewport split",
+      "horizontal axial staged explode",
+      "bottom 3-column tabular telemetry strip"
+    ],
+    "forbiddenReuse": [
+      "copying fixed Wh/kg numbers for unrelated products",
+      "merging into C01 isometric layout"
+    ]
+  },
+  "designAnalysisPath": "ref-b01-exploded-energy-core/design-analysis.md",
+  "motionAnalysisPath": "ref-b01-exploded-energy-core/motion-analysis.md",
+  "structuredTextSummary": "16:9 cool studio blueprint (#EDF2F5) + carbon (#121E26) + emerald (#0D9488) + amber (#D97706). Distinct from C01: dual-viewport layout with left horizontal axial slide-out cutaway, right magnified concentric cross-section with dual ring pathFlow, and bottom 3-metric tabular telemetry strip.",
+  "contentSha256": "c6a280dbfa44c175249762312545bbe86bd3675f5801f5a8fb7e1b714ddebc51",
+  "productionAdmitted": true
+}

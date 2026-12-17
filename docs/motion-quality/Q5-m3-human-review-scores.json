@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "1.0",
+  "stage": "Q5-M3",
+  "reviews": [
+    {
+      "id": "ref-b01-optical-cutaway",
+      "decision": "approved",
+      "scores": {
+        "aesthetics": 3,
+        "craft": 4,
+        "layout": 4,
+        "subject": 4,
+        "motion": 4
+      },
+      "defects": [],
+      "notes": "产品的颜色略微有些丑陋，但是没有出现说文字遮挡，动画卡顿的问题",
+      "reviewedAt": "2026-12-16T04:02:41.049Z"
+    },
+    {
+      "id": "ref-b01-exploded-energy-core",
+      "decision": "approved",
+      "scores": {
+        "aesthetics": 4,
+        "craft": 4,
+        "layout": 4,
+        "subject": 4,
+        "motion": 4
+      },
+      "defects": [],
+      "notes": "这个做的也很好，数据清晰，没有遮挡，还是颜色问题，我觉得颜色弄得更好看点",
+      "reviewedAt": "2026-12-16T04:02:41.049Z"
+    },
+    {
+      "id": "ref-b02-diagram-mechanism",
+      "decision": "approved",
+      "scores": {
+        "aesthetics": 4,
+        "craft": 4,
+        "layout": 4,
+        "subject": 4,
+        "motion": 4
+      },
+      "defects": [],
+      "notes": "这个做的很不错，比以前做的所有作品都要强上不少",
+      "reviewedAt": "2026-12-16T04:02:41.049Z"
+    },
+    {
+      "id": "ref-b03-editorial-brand",
+      "decision": "approved",
+      "scores": {
+        "aesthetics": 4,
+        "craft": 4,
+        "layout": 4,
+        "subject": 4,
+        "motion": 4
+      },
+      "defects": [],
+      "notes": "这个动画流畅度很完美，颜色配比也深受我心，可读性强",
+      "reviewedAt": "2026-12-16T04:02:41.049Z"
+    },
+    {
+      "id": "ref-card-product-hero",
+      "decision": "approved",
+      "scores": {
+        "aesthetics": 4,
+        "craft": 4,
+        "layout": 4,
+        "subject": 4,
+        "motion": 4
+      },
+      "defects": [],
+      "notes": "这次做出来的产品主题性很强，我觉得我要是把实拍图给了，会做的更好",
+      "reviewedAt": "2026-12-16T04:02:41.049Z"
+    },
+    {
+      "id": "ref-festive-ceremonial-card",
+      "decision": "approved",
+      "scores": {
+        "aesthetics": 4,
+        "craft": 4,
+        "layout": 4,
+        "subject": 4,
+        "motion": 4
+      },
+      "defects": [],
+      "notes": "动画流畅，符合主题，这个质量可以的",
+      "reviewedAt": "2026-12-16T04:02:41.049Z"
+    },
+    {
+      "id": "ref-papercraft-diorama",
+      "decision": "needs_revision",
+      "scores": {
+        "aesthetics": 3,
+        "craft": 3,
+        "layout": 3,
+        "subject": 3,
+        "motion": 3
+      },
+      "defects": [],
+      "notes": "这个做场景还是差点意思，感觉都不能融合在一起，做出来的感觉很粗糙，但是现在已经很棒了",
+      "reviewedAt": "2026-12-16T04:02:41.049Z"
+    },
+    {
+      "id": "ref-web-portfolio-recap",
+      "decision": "approved",
+      "scores": {
+        "aesthetics": 4,
+        "craft": 4,
+        "layout": 4,
+        "subject": 4,
+        "motion": 4
+      },
+      "defects": [],
+      "notes": "这个动效做出来有一般的专业工程师的水准了，感觉素材给到位的话，做出来的东西会很完美",
+      "reviewedAt": "2026-12-16T04:02:41.049Z"
+    }
+  ]
+}

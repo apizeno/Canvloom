@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "q5-final-g1-eval-index/v1",
+  "createdAt": "2026-12-17T03:40:26Z",
+  "evalHeadCommit": "ffb54b9801d8383f7c5c53004d941dc0bc4266a5",
+  "protectedBaselineTag": "motion-m8-quality-baseline",
+  "protectedBaselineCommit": "95592a3403943779755f6af807ec2935e3f146df",
+  "frozenG0Index": "docs/motion-quality/Q5-round1-model-eval-index.json",
+  "servedRuntimeSha256": {
+    "gsap.min.js": "3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a0a190c1b",
+    "canvloom-runtime.js": "f52e1c2caaf59d2434f43601a63f81a205c2d8a9ee74fb25d928aecc440cb05f",
+    "canvloom-primitives.js": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022"
+  },
+  "visualReferenceEvidence": {
+    "referenceId": "ref-b02-diagram-mechanism",
+    "version": "1.0.0",
+    "contentSha256": "7715b7e67df4c290aca557540a7b2eb4d18f8a4c54bca1ec6aef206fca63cd87",
+    "visualReferenceMode": "vision_images",
+    "planningImagesAttached": 2,
+    "planningImageBytes": 57037,
+    "implementingImagesAttached": 1,
+    "implementingImageBytes": 38628,
+    "keyframes": [
+      {
+        "id": "kf-01",
+        "timeSec": 0.9,
+        "dims": "960x540",
+        "bytes": 18409,
+        "sha256": "b80049b842395fcbc81f2bfa74e24b762de5dcde6353a0b86f58caad79de0b1a"
+      },
+      {
+        "id": "kf-03",
+        "timeSec": 4.2,
+        "dims": "960x540",
+        "bytes": 38628,
+        "sha256": "5a428e6cbfae089d02bc1a1efb608a81fdcdc355f391936002b317f74b481a62"
+      }
+    ]
+  },
+  "sampleDir": "data/motion-quality/q5-final-b02-g1-visual-ref-valid",
+  "artifacts": {
+    "report.json": {
+      "bytes": 115145,
+      "sha256": "39d130a3bf6eaa0a234ee739859736221444082a7d177081ac702147bdfd31bc"
+    },
+    "B02-01/motion-spec.json": {
+      "bytes": 5513,
+      "sha256": "e94cf77b7585be8c0f3cf00f7cddb9f9447f3803ba149ab37dbfe0c66e5777b3"
+    },
+    "B02-01/draft.html": {
+      "bytes": 39620,
+      "sha256": "6c94d2fa3470cc04f2eba513233ee27996a60ad8f3c06ebb0946764662a1a64f"
+    },
+    "B02-01/source.html": {
+      "bytes": 39620,
+      "sha256": "6c94d2fa3470cc04f2eba513233ee27996a60ad8f3c06ebb0946764662a1a64f"
+    },
+    "B02-01/draft/video.mp4": {
+      "bytes": 280201,
+      "sha256": "01a7c1ce5ffbac996ed34d41db1b2bbe1d0599e91f1b106bc12b672104b58c03"
+    },
+    "B02-01/quality-loop.json": {
+      "bytes": 39119,
+      "sha256": "dc9a949e3dbe92fc3b6c9edae7105923f8665ae456b99a4b01bffb6327d2b1ae"
+    },
+    "B02-01/request.json": {
+      "bytes": 680,
+      "sha256": "14b193327bd05b8d6eabf4c950c060e40444339da2a6f692a239f1365f9a8177"
+    },
+    "B02-01/response.json": {
+      "bytes": 94736,
+      "sha256": "45f665e0de54104276f85120110abd99c8c49da86cba29b2279b753ff3cb68aa"
+    },
+    "B02-01/http.json": {
+      "bytes": 51,
+      "sha256": "517522dbe5d4b9d29993a67d9a4d0b2d9cef7de6eaf8dd57e4eaf3b21d766ba5"
+    }
+  },
+  "blindPack": {
+    "root": "data/motion-quality/q5-final-g1-blind-pack",
+    "artifacts": {
+      "unblind-key-DO-NOT-OPEN-BEFORE-SCORING.json": {
+        "bytes": 1519,
+        "sha256": "4515fb8d2877794a703b41fe6c20f92728db5b3d86ce3fae82cf771e5476ff4e"
+      },
+      "media/FG1-Option-1.mp4": {
+        "bytes": 280201,
+        "sha256": "01a7c1ce5ffbac996ed34d41db1b2bbe1d0599e91f1b106bc12b672104b58c03"
+      },
+      "media/FG1-Option-2.mp4": {
+        "bytes": 280099,
+        "sha256": "a8ca64a2cecea855d1b265a52f45db10b9824d1913e8699aeea5ad5e154dcc2e"
+      }
+    }
+  }
+}

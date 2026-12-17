@@ -167,7 +167,7 @@ func (a *MessagesAdapter) StreamChat(
 	}
 
 	var fullText strings.Builder
-	result := &protocol.ChatResult{Model: req.Model}
+	result := &protocol.ChatResult{}
 	usage := &protocol.Usage{}
 	hasUsage := false
 

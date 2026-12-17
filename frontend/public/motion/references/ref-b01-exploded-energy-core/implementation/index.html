@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=960, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<title>C08 · 极简能量舱双视口拆解</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 960px; height: 540px; overflow: hidden;
+    background: #EDF2F5; color: #121E26;
+    font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  }
+  #stage { width: 960px; height: 540px; position: relative; padding: 36px 56px 28px 56px; display: flex; flex-direction: column; justify-content: space-between; }
+  .top-bar { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid rgba(18,30,38,0.14); padding-bottom: 12px; }
+  .title-main { font-size: 24px; font-weight: 700; letter-spacing: -0.01em; color: #121E26; }
+  .tag-pill { font-size: 11px; font-weight: 700; letter-spacing: 0.14em; color: #0D9488; text-transform: uppercase; }
+  .dual-view { display: flex; gap: 24px; height: 320px; align-items: stretch; }
+  .vp {
+    background: #FFFFFF; border: 1px solid rgba(18,30,38,0.12); border-radius: 14px;
+    position: relative; overflow: hidden; box-shadow: 0 8px 24px rgba(18,30,38,0.05);
+  }
+  .vp-left { flex: 1.12; }
+  .vp-right { flex: 0.88; }
+  .vp-label {
+    position: absolute; left: 18px; top: 14px; font-size: 11px; font-weight: 700;
+    letter-spacing: 0.1em; color: #526572; text-transform: uppercase; z-index: 3;
+  }
+  .telemetry {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px;
+  }
+  .tel-card {
+    background: #FFFFFF; border: 1px solid rgba(18,30,38,0.1); border-radius: 10px;
+    padding: 12px 18px; display: flex; justify-content: space-between; align-items: baseline;
+  }
+  .tel-label { font-size: 12px; color: #526572; font-weight: 600; }
+  .tel-val { font-size: 22px; font-weight: 700; color: #121E26; font-variant-numeric: tabular-nums; }
+  .tel-val.accent { color: #0D9488; }
+  .tel-val.amber { color: #D97706; }
+</style>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+</head>
+<body>
+<div id="stage">
+  <div class="top-bar">
+    <h1 id="main-title" class="title-main">固态能量舱 · 双视口轴向与截面解析</h1>
+    <span id="badge" class="tag-pill">DUAL VIEWPORT · ORTHO + RADIAL</span>
+  </div>
+
+  <div class="dual-view">
+    <!-- Left Viewport: Orthographic Longitudinal Axial Slide-Out -->
+    <div class="vp vp-left" id="vp-ortho">
+      <div class="vp-label">VIEW A · 轴向纵剖拆解</div>
+      <svg id="svg-ortho" viewBox="0 0 460 320" width="460" height="320">
+        <!-- Subtle blueprint center axis -->
+        <line x1="28" y1="168" x2="432" y2="168" stroke="#121E26" stroke-opacity="0.16" stroke-dasharray="5 5"/>
+        <!-- Internal: Solid-state Core Cell (hidden until outer cap slides open) -->
+        <g id="ortho-core">
+          <rect x="174" y="128" width="112" height="80" rx="10" fill="#0D9488"/>
+          <rect x="190" y="142" width="80" height="52" rx="6" fill="#0F766E" stroke="#99F6E4" stroke-width="1.4"/>
+          <line x1="205" y1="168" x2="255" y2="168" stroke="#CCFBF1" stroke-width="2" stroke-linecap="round"/>
+          <text x="230" y="248" text-anchor="middle" font-size="12" font-weight="600" fill="#0F766E">固态核心电芯</text>
+        </g>
+        <!-- Internal: Thermal Sleeve -->
+        <g id="ortho-sleeve">
+          <rect x="150" y="114" width="160" height="108" rx="14" fill="none" stroke="#D97706" stroke-width="4" stroke-dasharray="10 4"/>
+          <text x="230" y="96" text-anchor="middle" font-size="12" font-weight="600" fill="#B45309">均热相变护套</text>
+        </g>
+        <!-- Outer Left Cap (visible at t=0) -->
+        <g id="ortho-left-cap">
+          <path d="M 118 110 L 230 110 L 230 226 L 118 226 C 96 226 88 202 88 168 C 88 134 96 110 118 110 Z" fill="#1E2F3B" stroke="#121E26" stroke-width="1.5"/>
+          <rect x="108" y="146" width="12" height="44" rx="4" fill="#0D9488"/>
+        </g>
+        <!-- Outer Right Cap (visible at t=0) -->
+        <g id="ortho-right-cap">
+          <path d="M 230 110 L 342 110 C 364 110 372 134 372 168 C 372 202 364 226 342 226 L 230 226 Z" fill="#2A404F" stroke="#121E26" stroke-width="1.5"/>
+          <circle cx="342" cy="168" r="10" fill="#D97706"/>
+        </g>
+      </svg>
+    </div>
+
+    <!-- Right Viewport: Magnified Radial Cross-Section -->
+    <div class="vp vp-right" id="vp-radial">
+      <div class="vp-label">VIEW B · 径向能量环流截面</div>
+      <svg id="svg-radial" viewBox="0 0 364 320" width="364" height="320">
+        <!-- Concentric structural rings -->
+        <circle cx="182" cy="168" r="104" fill="#F8FAFC" stroke="#121E26" stroke-width="2"/>
+        <circle cx="182" cy="168" r="82" fill="#FFFBEB" stroke="#D97706" stroke-width="2.5" stroke-dasharray="6 4"/>
+        <circle cx="182" cy="168" r="56" fill="#F0FDFA" stroke="#0D9488" stroke-width="2.5"/>
+        <circle id="core-glow" cx="182" cy="168" r="30" fill="#0D9488"/>
+        <!-- Animated energy flow arcs -->
+        <path id="ring-flow-1" d="M 182 86 A 82 82 0 1 1 181.9 86" fill="none" stroke="#D97706" stroke-width="3.5" stroke-linecap="round"/>
+        <path id="ring-flow-2" d="M 182 112 A 56 56 0 1 0 182.1 112" fill="none" stroke="#0D9488" stroke-width="3.5" stroke-linecap="round"/>
+        <!-- Crisp bottom legend inside radial viewport -->
+        <text x="182" y="296" text-anchor="middle" font-size="12" font-weight="600" fill="#475569">外壳防护 · 均热导流 · 核心充放</text>
+      </svg>
+    </div>
+  </div>
+
+  <div class="telemetry">
+    <div class="tel-card">
+      <span class="tel-label">能量密度</span>
+      <span id="val-density" class="tel-val accent">0 Wh/kg</span>
+    </div>
+    <div class="tel-card">
+      <span class="tel-label">峰值温控</span>
+      <span id="val-temp" class="tel-val amber">0 °C</span>
+    </div>
+    <div class="tel-card">
+      <span class="tel-label">循环保持率</span>
+      <span id="val-cycle" class="tel-val">0%</span>
+    </div>
+  </div>
+</div>
+
+<script>
+  var tl = gsap.timeline({ paused: true });
+
+  // 1. Header & Dual Viewport clean entrance (0 - 0.9s)
+  CanvloomPrimitives.safeTypeReveal(tl, '#main-title', 0.08, { maxWidth: 580, minFontPx: 18, maxFontPx: 24, duration: 0.55, stagger: 0.024, y: 16 });
+  tl.fromTo('#badge', { opacity: 0 }, { opacity: 1, duration: 0.45 }, 0.25);
+  CanvloomPrimitives.staggerCards(tl, '.vp', 0.2, { y: 18, scale: 0.97, duration: 0.65, stagger: 0.14, ease: 'power3.out' });
+
+  // 2. Horizontal Axial Staged Explode in View A (assembled 0 - 1.2s -> slides open horizontally -> reassembles at 6.1s)
+  CanvloomPrimitives.stagedExplode(tl, {
+    housingSelector: ['#ortho-left-cap', '#ortho-right-cap'],
+    internalSelectors: ['#ortho-core', '#ortho-sleeve'],
+    layers: [
+      { selector: '#ortho-left-cap', dx: -76, dy: 0, delay: 0.0 },
+      { selector: '#ortho-right-cap', dx: 76, dy: 0, delay: 0.0 },
+      { selector: '#ortho-sleeve', dx: 0, dy: 0, internal: true, delay: 0.22 },
+      { selector: '#ortho-core', dx: 0, dy: 0, internal: true, delay: 0.34 }
+    ],
+    assembledHold: 1.05,
+    explodeDuration: 1.2,
+    reassembleAt: 6.1,
+    reassembleDuration: 1.0,
+    ease: 'power3.inOut'
+  }, 0.15);
+
+  // 3. Radial Energy Ring Flow in View B (2.2s - 5.4s)
+  CanvloomPrimitives.pathFlow(tl, '#ring-flow-1', 2.1, { duration: 1.8, pulse: true, pulseColor: '#D97706', pulseRadius: 5, ease: 'power2.inOut' });
+  CanvloomPrimitives.pathFlow(tl, '#ring-flow-2', 2.5, { duration: 1.8, direction: 'reverse', pulse: true, pulseColor: '#0D9488', pulseRadius: 5, ease: 'power2.inOut' });
+  CanvloomPrimitives.glowPulse(tl, '#core-glow', 2.8, { duration: 2.4, minOpacity: 0.72, maxOpacity: 1.0, scale: 1.08 });
+
+  // 4. Bottom Telemetry KPI Roll (1.4s - 3.6s)
+  CanvloomPrimitives.staggerCards(tl, '.tel-card', 1.2, { y: 14, scale: 0.97, duration: 0.55, stagger: 0.12, ease: 'power2.out' });
+  CanvloomPrimitives.countUp(tl, '#val-density', 1.5, { from: 0, to: 420, duration: 1.4, suffix: ' Wh/kg' });
+  CanvloomPrimitives.countUp(tl, '#val-temp', 1.7, { from: 0, to: 36.5, decimals: 1, duration: 1.4, suffix: ' °C' });
+  CanvloomPrimitives.countUp(tl, '#val-cycle', 1.9, { from: 0, to: 96.4, decimals: 1, duration: 1.4, suffix: '%' });
+
+  CanvloomMotion.registerTimeline(tl, 8);
+</script>
+</body>
+</html>

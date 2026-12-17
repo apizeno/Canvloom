@@ -1,0 +1,196 @@
+{
+  "id": "ref-b01-optical-cutaway",
+  "title": "Isometric Optical Module Cutaway",
+  "titleZh": "精密光学模组等距拆解",
+  "category": "product",
+  "workTypes": [
+    "3d-product-explainer"
+  ],
+  "recipeIds": [
+    "recipe-3d-product-explainer"
+  ],
+  "tags": [
+    "product",
+    "exploded",
+    "hardware",
+    "optical",
+    "isometric",
+    "engineering",
+    "b01"
+  ],
+  "aspectRatio": "16:9",
+  "aspectRatios": [
+    "16:9"
+  ],
+  "durationSec": 8,
+  "concept": "16:9 warm drafting paper (#F4F2EB) + deep slate (#182A34) + teal (#006B65) + copper (#A34A21). Single coordinated SVG with 7% safe margin; left 52% isometric stack holds assembled first (internals hidden), explodes vertically, draws 4 non-crossing right-rail elbow callouts, then reassembles cleanly.",
+  "composition": "left-52pct-isometric-hero-right-32pct-callout-rail",
+  "motionLanguage": "assembled-hold -\u003e staged-explode -\u003e optical-beam-callouts -\u003e reassemble",
+  "transitions": "mechanical-power3-inOut-firm-settle",
+  "sceneBlueprint": [
+    "kf-01 (0.6s): Assembled aluminum optical housing on warm drafting paper; internals strictly hidden",
+    "kf-02 (2.2s): 4 isometric layers separating smoothly along vertical axis",
+    "kf-03 (4.4s): Optical signal beam active with 4 non-crossing right-rail elbow callouts",
+    "kf-04 (7.5s): Clean reassembly back into unified silhouette with calm ending hold"
+  ],
+  "recommendedPrimitives": [
+    "stagedExplode",
+    "calloutLeader",
+    "pathFlow",
+    "safeTypeReveal",
+    "cameraPush"
+  ],
+  "antiPatterns": [
+    "verbatim camera lens copy",
+    "forcing warm drafting paper onto dark luxury prompts"
+  ],
+  "engine": "gsap-svg",
+  "version": "1.0.0",
+  "license": "MIT",
+  "validationStatus": "candidate_unreviewed",
+  "resourceKind": "executable_case",
+  "maturity": "candidate_unreviewed",
+  "visualTraits": {
+    "paletteRoles": [
+      "#F4F2EB",
+      "#182A34",
+      "#006B65",
+      "#A34A21"
+    ],
+    "compositionPattern": "left-52pct-isometric-hero-right-32pct-callout-rail",
+    "typographyStyle": "clean-geometric-sans-with-technical-sublabels",
+    "safeMarginPercent": 7
+  },
+  "motionTraits": {
+    "pacingProfile": "assembled-hold -\u003e staged-explode -\u003e optical-beam-callouts -\u003e reassemble",
+    "easingCharacter": "mechanical-power3-inOut-firm-settle",
+    "cameraLanguage": "subtle-rig-push-0.96-to-1.03"
+  },
+  "preview": {
+    "thumbnailPath": "ref-b01-optical-cutaway/thumbnail.jpg",
+    "thumbnailSha256": "398c370b1d5560c328fe97b378dcb88f52218a46e1807578601b61356867ec3b",
+    "videoPath": "ref-b01-optical-cutaway/preview.mp4",
+    "videoSha256": "84ea6c38c2600f8036d3f234c183a9341f50f680fd092f20dfc11b9bc760b9f4",
+    "width": 960,
+    "height": 540,
+    "fps": 24
+  },
+  "keyframes": [
+    {
+      "id": "kf-01",
+      "timeSec": 0.6,
+      "role": "assembled_hold",
+      "path": "ref-b01-optical-cutaway/keyframes/kf-01-0.6s.jpg",
+      "sha256": "0fcef23cd2ad63c2a4639d92e3c4eb156c25d454cdb0293f695a9dcc36c4f60f",
+      "width": 960,
+      "height": 540,
+      "caption": "Assembled aluminum optical housing on warm drafting paper; internals strictly hidden"
+    },
+    {
+      "id": "kf-02",
+      "timeSec": 2.2,
+      "role": "phased_explode",
+      "path": "ref-b01-optical-cutaway/keyframes/kf-02-2.2s.jpg",
+      "sha256": "90a68105687132a51fbc094382517b633827a7c795742e88769b1db551074283",
+      "width": 960,
+      "height": 540,
+      "caption": "4 isometric layers separating smoothly along vertical axis"
+    },
+    {
+      "id": "kf-03",
+      "timeSec": 4.4,
+      "role": "callouts_and_beam",
+      "path": "ref-b01-optical-cutaway/keyframes/kf-03-4.4s.jpg",
+      "sha256": "8250c1c634658cadb38504b116e1fd90454e07ffd2ea0d0cb8ae1cb3bf99960f",
+      "width": 960,
+      "height": 540,
+      "caption": "Optical signal beam active with 4 non-crossing right-rail elbow callouts"
+    },
+    {
+      "id": "kf-04",
+      "timeSec": 7.5,
+      "role": "reassembled_hold",
+      "path": "ref-b01-optical-cutaway/keyframes/kf-04-7.5s.jpg",
+      "sha256": "43379f247811905fd0dfaec887aacfa860448a46297fc5e29f82e5641ff20854",
+      "width": 960,
+      "height": 540,
+      "caption": "Clean reassembly back into unified silhouette with calm ending hold"
+    }
+  ],
+  "implementation": {
+    "entryHtmlPath": "ref-b01-optical-cutaway/implementation/index.html",
+    "entryHtmlSha256": "5e42410976b62f91bcda4024b3a4224e76b1e88e445715af31fed5ebf2ab68a8",
+    "supportedEngines": [
+      "gsap-svg"
+    ],
+    "runtimeVersion": "5.0-m1",
+    "primitivesVersion": "5.1-q5",
+    "selfContained": true
+  },
+  "dependencies": {
+    "fonts": [
+      {
+        "family": "system-ui / PingFang SC / Microsoft YaHei / Segoe UI",
+        "license": "system-fallback",
+        "bundled": false
+      }
+    ],
+    "externalNetworkRequired": false
+  },
+  "provenance": {
+    "sourceType": "original_canvloom",
+    "license": "MIT",
+    "redistributionAllowed": true,
+    "attributionRequired": false,
+    "verifiedAt": "2026-12-15"
+  },
+  "technicalVerification": {
+    "status": "passed",
+    "verifiedAt": "2026-12-16T03:45:10Z",
+    "runtimeSha256": "7218e41ed97c89afd7d795249dacf6ab1d8b234ee93253d392c319d06c6c0a05",
+    "primitivesSha256": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022",
+    "chromiumRendered": true,
+    "seekVerified": true,
+    "zeroExternalRequests": true,
+    "techScore": 100,
+    "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'stagedExplode', 'pathFlow', 'calloutLeader', 'cameraPush']"
+  },
+  "humanReview": {
+    "status": "approved",
+    "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
+    "reviewedAt": "2026-12-16T04:02:41.049Z",
+    "reviewedVersion": "1.0.0",
+    "reviewedContentSha256": "0b65dd6c38ff6acaa5da8ef021c10b55add7e97d5845f8ccaa3de8182f18b421",
+    "rubricScores": {
+      "aesthetics": 3,
+      "craft": 4,
+      "layout": 4,
+      "motion": 4,
+      "subject": 4
+    },
+    "notes": "产品的颜色略微有些丑陋，但是没有出现说文字遮挡，动画卡顿的问题"
+  },
+  "reuseBoundary": {
+    "applicableScope": [
+      "hardware cutaway",
+      "layered product architecture",
+      "engineering mechanism explainer"
+    ],
+    "reusablePatterns": [
+      "single-SVG coordinate system",
+      "assembled-first internal-hidden invariant",
+      "right-rail non-crossing elbow callouts"
+    ],
+    "forbiddenReuse": [
+      "verbatim camera lens copy",
+      "forcing warm drafting paper onto dark luxury prompts"
+    ]
+  },
+  "designAnalysisPath": "ref-b01-optical-cutaway/design-analysis.md",
+  "motionAnalysisPath": "ref-b01-optical-cutaway/motion-analysis.md",
+  "structuredTextSummary": "16:9 warm drafting paper (#F4F2EB) + deep slate (#182A34) + teal (#006B65) + copper (#A34A21). Single coordinated SVG with 7% safe margin; left 52% isometric stack holds assembled first (internals hidden), explodes vertically, draws 4 non-crossing right-rail elbow callouts, then reassembles cleanly.",
+  "contentSha256": "0b65dd6c38ff6acaa5da8ef021c10b55add7e97d5845f8ccaa3de8182f18b421",
+  "admissionReasons": [
+    "maturity \"candidate_unreviewed\" is not curated_approved"
+  ]
+}

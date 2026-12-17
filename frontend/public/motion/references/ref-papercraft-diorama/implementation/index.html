@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=960, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<title>C06 · 多层立体纸艺微缩建筑场景</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 960px; height: 540px; overflow: hidden;
+    background: #F6EFE4; color: #162932;
+    font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  }
+  #cam { width: 960px; height: 540px; position: relative; overflow: hidden; }
+  .sky-title {
+    position: absolute; top: 42px; left: 68px; z-index: 6; pointer-events: none;
+  }
+  .sky-kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.18em; color: #8C5A3C; margin-bottom: 6px; }
+  .sky-h1 { font-size: 32px; font-weight: 700; color: #162932; letter-spacing: 0.04em; }
+  .sky-sub { font-size: 13px; color: #4A636E; margin-top: 6px; }
+</style>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+</head>
+<body>
+<div id="cam">
+  <div class="sky-title">
+    <div id="kicker" class="sky-kicker">2.5D LAYERED PAPER-CRAFT DIORAMA</div>
+    <h1 id="title" class="sky-h1">山岚亭影 · 纸艺微缩</h1>
+    <div id="sub" class="sky-sub">五层景深剪影错速视差 · 柔和实体投影</div>
+  </div>
+
+  <svg id="diorama-svg" viewBox="0 0 960 540" width="960" height="540" style="position:absolute;inset:0;">
+    <defs>
+      <linearGradient id="sky-grad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#F7F1E5"/>
+        <stop offset="65%" stop-color="#EFE4D2"/>
+        <stop offset="100%" stop-color="#E3D2BA"/>
+      </linearGradient>
+      <filter id="paper-shadow" x="-10%" y="-15%" width="120%" height="140%">
+        <feDropShadow dx="0" dy="-6" stdDeviation="7" flood-color="#162932" flood-opacity="0.18"/>
+      </filter>
+    </defs>
+
+    <!-- Plane 0: Warm Paper Sky + Sun Disc -->
+    <rect width="960" height="540" fill="url(#sky-grad)"/>
+    <circle id="sun-disc" cx="728" cy="128" r="46" fill="#E39D68" fill-opacity="0.82"/>
+
+    <!-- Plane 1: Far Misty Mountain Silhouette -->
+    <g id="plane-far" filter="url(#paper-shadow)">
+      <path d="M -40 540 L -40 315 Q 140 215 310 278 Q 490 198 670 264 Q 830 210 1000 288 L 1000 540 Z" fill="#C4D1CB"/>
+    </g>
+
+    <!-- Plane 2: Terracotta-Ochre Midground Ridges -->
+    <g id="plane-mid" filter="url(#paper-shadow)">
+      <path d="M -40 540 L -40 366 Q 165 282 360 342 Q 560 270 760 336 Q 890 302 1000 348 L 1000 540 Z" fill="#D4A373"/>
+    </g>
+
+    <!-- Plane 3: Hero Architectural Pavilion & Arched Bridge -->
+    <g id="plane-hero" filter="url(#paper-shadow)">
+      <!-- Terrain ledge -->
+      <path d="M -40 540 L -40 412 Q 210 365 470 398 Q 710 356 1000 410 L 1000 540 Z" fill="#2B4C59"/>
+      <!-- Minimalist paper pavilion at center-right -->
+      <g id="pavilion-focus" transform="translate(565, 286)">
+        <!-- Upper curved roof -->
+        <path d="M 10 34 Q 72 4 134 34 L 116 42 L 28 42 Z" fill="#1F3B46"/>
+        <!-- Lower eaves -->
+        <path d="M 0 58 Q 72 34 144 58 L 128 66 L 16 66 Z" fill="#2B4C59"/>
+        <!-- Pillars -->
+        <rect x="34" y="66" width="8" height="44" fill="#162932"/>
+        <rect x="68" y="66" width="8" height="44" fill="#162932"/>
+        <rect x="102" y="66" width="8" height="44" fill="#162932"/>
+        <!-- Warm lantern glow inside pavilion -->
+        <circle cx="72" cy="84" r="9" fill="#F6D08A"/>
+      </g>
+      <!-- Arched stone bridge on center-left -->
+      <path d="M 248 408 Q 332 356 416 408 L 416 426 Q 332 384 248 426 Z" fill="#1F3B46"/>
+    </g>
+
+    <!-- Plane 4: Foreground Framing Pine & Paper Frame -->
+    <g id="plane-fg" filter="url(#paper-shadow)">
+      <path d="M -40 540 L -40 448 Q 140 422 280 468 Q 490 486 720 456 Q 870 434 1000 462 L 1000 540 Z" fill="#162932"/>
+      <!-- Stylized paper pine tree left foreground -->
+      <polygon points="104,352 64,412 144,412" fill="#162932"/>
+      <polygon points="104,386 52,452 156,452" fill="#162932"/>
+      <!-- Stylized paper pine tree right foreground -->
+      <polygon points="866,374 832,428 900,428" fill="#162932"/>
+      <polygon points="866,404 820,462 912,462" fill="#162932"/>
+    </g>
+  </svg>
+</div>
+
+<script>
+  var tl = gsap.timeline({ paused: true });
+
+  // 1. Staggered paper-craft depth planes rise into place (0 - 2.1s)
+  tl.fromTo('#sun-disc', { y: 40, opacity: 0 }, { y: 0, opacity: 0.82, duration: 1.2, ease: 'power3.out' }, 0.1);
+  tl.fromTo('#plane-far', { y: 110, opacity: 0 }, { y: 0, opacity: 1, duration: 1.0, ease: 'power3.out' }, 0.15);
+  tl.fromTo('#plane-mid', { y: 130, opacity: 0 }, { y: 0, opacity: 1, duration: 1.05, ease: 'power3.out' }, 0.35);
+  tl.fromTo('#plane-hero', { y: 150, opacity: 0 }, { y: 0, opacity: 1, duration: 1.1, ease: 'power3.out' }, 0.58);
+  tl.fromTo('#plane-fg', { y: 170, opacity: 0 }, { y: 0, opacity: 1, duration: 1.1, ease: 'power3.out' }, 0.82);
+
+  // 2. Editorial sky title reveal (0.9s - 2.1s)
+  tl.fromTo('#kicker', { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.45 }, 0.85);
+  CanvloomPrimitives.safeTypeReveal(tl, '#title', 1.0, { maxWidth: 440, minFontPx: 22, maxFontPx: 32, duration: 0.65, stagger: 0.04, y: 18 });
+  tl.fromTo('#sub', { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.5 }, 1.45);
+
+  // 3. Multi-speed 2.5D parallax drift across all 4 depth planes (2.0s - 6.8s)
+  CanvloomPrimitives.heroParallax(tl, [
+    { el: '#sun-disc', x: -12, y: -6, scale: 1.03 },
+    { el: '#plane-far', x: -14, y: 0, scale: 1.01 },
+    { el: '#plane-mid', x: 18, y: -4, scale: 1.02 },
+    { el: '#plane-hero', x: -24, y: -6, scale: 1.03 },
+    { el: '#plane-fg', x: 34, y: 4, scale: 1.05 }
+  ], 2.0, { duration: 4.4, ease: 'sine.inOut' });
+
+  // 4. Gentle camera focus toward the illuminated pavilion (3.2s - 7.0s)
+  CanvloomPrimitives.cameraFocus(tl, '#cam', '#pavilion-focus', 3.2, {
+    scale: 1.12, duration: 1.5, holdDuration: 1.2, returnDuration: 1.2, ease: 'power2.inOut'
+  });
+
+  CanvloomMotion.registerTimeline(tl, 8);
+</script>
+</body>
+</html>

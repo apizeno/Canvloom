@@ -33,6 +33,7 @@ import {
   implementMotionRunApi,
   importAsset,
   listAssets,
+  listMotionResourcesApi,
   refineMotionApi,
   selectMotionConceptApi,
   submitStyleframeRenderApi,
@@ -48,6 +49,7 @@ import {
   type MotionSpec,
   type MotionStageTrace,
   type MotionStyleframeArtifact,
+  type MotionVisualReference,
   type Provider,
   type RegisteredModel,
   type RouteMode,
@@ -256,6 +258,30 @@ export function MotionStudio({
   const [motionErr, setMotionErr] = useState<string | null>(null)
   // Q4 Creative Design & Styleframe experimental opt-in state (default false -> Static Compatibility)
   const [enableCreativeDesign, setEnableCreativeDesign] = useState(false)
+  // Q5 Reference Library 2.0 & Composable Primitives dual independent switches (both default false)
+  const [enableVisualReferences, setEnableVisualReferences] = useState(false)
+  const [enableQ5Primitives, setEnableQ5Primitives] = useState(false)
+  const [q5VisualRefs, setQ5VisualRefs] = useState<MotionVisualReference[]>([])
+  const [selectedReferenceIds, setSelectedReferenceIds] = useState<string[]>([])
+  const [q5DrawerOpen, setQ5DrawerOpen] = useState(false)
+  const [q5PreviewRef, setQ5PreviewRef] = useState<MotionVisualReference | null>(null)
+  const [q5TraceInfo, setQ5TraceInfo] = useState<{
+    mode?: string
+    attachedIds?: string[]
+    codePrimitives?: string[]
+  } | null>(null)
+
+  useEffect(() => {
+    let active = true
+    listMotionResourcesApi()
+      .then((data) => {
+        if (active) setQ5VisualRefs(data.visualReferences ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [])
   const [interactiveConceptSelect, setInteractiveConceptSelect] = useState(false)
   const [q4RunId, setQ4RunId] = useState<string | null>(null)
   const [q4Phase, setQ4Phase] = useState<string>('')
@@ -660,12 +686,33 @@ export function MotionStudio({
           providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
           channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
           model: routeMode === 'manual' ? modelId.trim() : undefined,
+          enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
+          enableQ5Primitives,
+          referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
         },
         controller.signal,
       )
       setAiHtml(res.html)
       setAiSpec(res.spec ?? null)
       setAiSkillRefs(res.skillRefs ?? [])
+      const rt = (res as unknown as {
+        retrievalTrace?: {
+          visualReferenceMode?: string
+          attachedVisualReferences?: Array<{ referenceId: string }>
+          referencedPrimitivesInCode?: string[]
+        }
+      }).retrievalTrace
+      if (rt) {
+        setQ5TraceInfo({
+          mode: rt.visualReferenceMode,
+          attachedIds: Array.from(
+            new Set((rt.attachedVisualReferences ?? []).map((x) => x.referenceId)),
+          ),
+          codePrimitives: rt.referencedPrimitivesInCode ?? [],
+        })
+      } else {
+        setQ5TraceInfo(null)
+      }
       setAiResources({
         styleProfileId: res.styleProfileId,
         recipeId: res.recipeId,
@@ -1700,6 +1747,179 @@ export function MotionStudio({
             {q4Phase && generating && (
               <div className="font-mono text-[9px] text-[var(--cv-accent-text)]">
                 Q4: {q4Phase}
+              </div>
+            )}
+          </div>
+
+          {/* 2.56 Optional Q5 Reference Library 2.0 & Composable Primitives (dual independent switches, default off) */}
+          <div
+            data-testid="q5-reference-panel"
+            className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-medium text-[var(--cv-text-secondary)]">
+                {t('motion.q5RefLibTitle')}
+              </span>
+              <button
+                type="button"
+                data-testid="q5-browse-refs-btn"
+                onClick={() => setQ5DrawerOpen((v) => !v)}
+                className="shrink-0 rounded-md border border-[var(--cv-border)] bg-[var(--cv-surface)] px-1.5 py-0.5 text-[9px] font-medium text-[var(--cv-accent-text)] hover:opacity-90"
+              >
+                {t('motion.q5BrowseRefs')} ({q5VisualRefs.length})
+              </button>
+            </div>
+            <label className="flex cursor-pointer items-center justify-between gap-2 text-[var(--cv-text-muted)]">
+              <span className="truncate">{t('motion.q5VisualRefToggle')}</span>
+              <input
+                type="checkbox"
+                data-testid="q5-visual-refs-toggle"
+                checked={enableVisualReferences}
+                onChange={(e) => {
+                  const next = e.target.checked
+                  setEnableVisualReferences(next)
+                  if (!next) setSelectedReferenceIds([])
+                }}
+                className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between gap-2 text-[var(--cv-text-muted)]">
+              <span className="truncate">{t('motion.q5PrimitivesToggle')}</span>
+              <input
+                type="checkbox"
+                data-testid="q5-primitives-toggle"
+                checked={enableQ5Primitives}
+                onChange={(e) => setEnableQ5Primitives(e.target.checked)}
+                className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+              />
+            </label>
+            {selectedReferenceIds.length > 0 && (
+              <div className="flex items-center justify-between gap-1 rounded-md bg-[var(--cv-surface)] px-2 py-1 text-[9px]">
+                <span className="truncate text-[var(--cv-text-secondary)]">
+                  {selectedReferenceIds.join(', ')}
+                </span>
+                <button
+                  type="button"
+                  data-testid="q5-clear-refs-btn"
+                  onClick={() => {
+                    setSelectedReferenceIds([])
+                    setEnableVisualReferences(false)
+                  }}
+                  className="shrink-0 text-[var(--cv-accent-text)] hover:underline"
+                >
+                  {t('motion.q5ClearRefs')}
+                </button>
+              </div>
+            )}
+            {q5DrawerOpen && (
+              <div
+                data-testid="q5-reference-grid"
+                className="mt-1.5 max-h-56 space-y-1.5 overflow-y-auto pr-0.5"
+              >
+                {q5VisualRefs.length === 0 ? (
+                  <div className="py-2 text-center text-[9px] text-[var(--cv-text-muted)]">
+                    {t('motion.q5NoAdmittedRefs')}
+                  </div>
+                ) : (
+                  q5VisualRefs.map((ref) => {
+                    const checked = selectedReferenceIds.includes(ref.id)
+                    const thumbUrl = ref.preview?.thumbnailPath
+                      ? `/motion/references/${ref.preview.thumbnailPath}`
+                      : ''
+                    return (
+                      <div
+                        key={ref.id}
+                        data-testid={`q5-ref-card-${ref.id}`}
+                        className={`flex items-center gap-2 rounded-lg border p-1.5 transition ${
+                          checked
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-surface)]'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-surface)]/60'
+                        }`}
+                      >
+                        {thumbUrl && (
+                          <img
+                            src={thumbUrl}
+                            alt={ref.titleZh || ref.title}
+                            className="h-10 w-16 shrink-0 rounded object-cover"
+                          />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-medium text-[var(--cv-text)]">
+                            {locale === 'zh' ? ref.titleZh || ref.title : ref.title}
+                          </div>
+                          <div className="truncate text-[9px] text-[var(--cv-text-muted)]">
+                            {ref.category} · {ref.license}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {ref.preview?.videoPath && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setQ5PreviewRef(q5PreviewRef?.id === ref.id ? null : ref)
+                              }
+                              className="rounded border border-[var(--cv-border)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-secondary)] hover:text-[var(--cv-text)]"
+                            >
+                              {t('motion.q5PreviewBtn')}
+                            </button>
+                          )}
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                const next = [...selectedReferenceIds, ref.id].slice(-2)
+                                setSelectedReferenceIds(next)
+                                setEnableVisualReferences(true)
+                              } else {
+                                const next = selectedReferenceIds.filter((x) => x !== ref.id)
+                                setSelectedReferenceIds(next)
+                              }
+                            }}
+                            className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                          />
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+                {q5PreviewRef?.preview?.videoPath && (
+                  <div className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-surface)] p-1.5">
+                    <div className="mb-1 flex items-center justify-between text-[9px] text-[var(--cv-text-secondary)]">
+                      <span className="truncate font-medium">
+                        {locale === 'zh'
+                          ? q5PreviewRef.titleZh || q5PreviewRef.title
+                          : q5PreviewRef.title}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setQ5PreviewRef(null)}
+                        className="text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]"
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <video
+                      controls
+                      autoPlay
+                      loop
+                      muted
+                      className="w-full rounded"
+                      src={`/motion/references/${q5PreviewRef.preview.videoPath}`}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+            {q5TraceInfo && (q5TraceInfo.mode || (q5TraceInfo.codePrimitives?.length ?? 0) > 0) && (
+              <div className="rounded-md bg-[var(--cv-surface)] px-2 py-1 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                {t('motion.q5RefModeLabel')}: {q5TraceInfo.mode || 'disabled'}
+                {q5TraceInfo.attachedIds && q5TraceInfo.attachedIds.length > 0
+                  ? ` · refs=[${q5TraceInfo.attachedIds.join(', ')}]`
+                  : ''}
+                {q5TraceInfo.codePrimitives && q5TraceInfo.codePrimitives.length > 0
+                  ? ` · codePrims=[${q5TraceInfo.codePrimitives.join(', ')}]`
+                  : ''}
               </div>
             )}
           </div>

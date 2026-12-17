@@ -1,0 +1,196 @@
+{
+  "id": "ref-papercraft-diorama",
+  "title": "Layered 2.5D Paper-Craft Architectural Diorama",
+  "titleZh": "多层立体纸艺微缩建筑场景",
+  "category": "diorama",
+  "workTypes": [
+    "miniature-diorama"
+  ],
+  "recipeIds": [
+    "recipe-miniature-diorama"
+  ],
+  "tags": [
+    "diorama",
+    "papercraft",
+    "miniature",
+    "parallax",
+    "layers",
+    "2.5d",
+    "architecture"
+  ],
+  "aspectRatio": "16:9",
+  "aspectRatios": [
+    "16:9"
+  ],
+  "durationSec": 8,
+  "concept": "16:9 honest 2.5D layered SVG paper-craft diorama with 5 tonal depth planes (ivory sky #F6EFE4 -\u003e sage far -\u003e ochre mid -\u003e slate pavilion hero #2B4C59 -\u003e deep pine foreground #162932) separated by soft paper shadows. Staggered rise, multi-speed heroParallax, and gentle cameraFocus.",
+  "composition": "5-plane-layered-depth-silhouettes-with-open-upper-left-sky",
+  "motionLanguage": "staggered-plane-rise -\u003e multi-speed-parallax -\u003e cameraFocus-pavilion -\u003e wide-return",
+  "transitions": "buoyant-power3-out-and-sine-parallax",
+  "sceneBlueprint": [
+    "kf-01 (0.9s): Staggered paper-craft terrain planes rising with soft directional shadows",
+    "kf-02 (2.2s): All 5 depth planes settled with clean editorial title perched in open sky zone",
+    "kf-03 (4.6s): Multi-speed heroParallax drift + cameraFocus gliding smoothly toward illuminated pavilion",
+    "kf-04 (7.4s): Camera returns gently to full panoramic miniature framing"
+  ],
+  "recommendedPrimitives": [
+    "safeTypeReveal",
+    "heroParallax",
+    "cameraFocus"
+  ],
+  "antiPatterns": [
+    "claiming true WebGL 3D",
+    "reusing fixed pavilion silhouette for unrelated diorama themes"
+  ],
+  "engine": "gsap-svg",
+  "version": "1.0.0",
+  "license": "MIT",
+  "validationStatus": "candidate_unreviewed",
+  "resourceKind": "executable_case",
+  "maturity": "candidate_unreviewed",
+  "visualTraits": {
+    "paletteRoles": [
+      "#F6EFE4",
+      "#C4D1CB",
+      "#D4A373",
+      "#2B4C59",
+      "#162932"
+    ],
+    "compositionPattern": "5-plane-layered-depth-silhouettes-with-open-upper-left-sky",
+    "typographyStyle": "refined-editorial-sky-title",
+    "safeMarginPercent": 7
+  },
+  "motionTraits": {
+    "pacingProfile": "staggered-plane-rise -\u003e multi-speed-parallax -\u003e cameraFocus-pavilion -\u003e wide-return",
+    "easingCharacter": "buoyant-power3-out-and-sine-parallax",
+    "cameraLanguage": "2.5d-depth-parallax-plus-gentle-focus-push"
+  },
+  "preview": {
+    "thumbnailPath": "ref-papercraft-diorama/thumbnail.jpg",
+    "thumbnailSha256": "a54024c5b0150e1fbeee2fc22f554263a7f1fe4dd893a62b2a0647d3fff48a06",
+    "videoPath": "ref-papercraft-diorama/preview.mp4",
+    "videoSha256": "d8ff2f54b011cb21d7d5ee6a82a4536c810fc76994c004e31df2fa76e5f568a8",
+    "width": 960,
+    "height": 540,
+    "fps": 24
+  },
+  "keyframes": [
+    {
+      "id": "kf-01",
+      "timeSec": 0.9,
+      "role": "planes_unfolding",
+      "path": "ref-papercraft-diorama/keyframes/kf-01-0.9s.jpg",
+      "sha256": "ed580a590b7ed3123ac6bd7d44cf5e6ea6515827fcbb343584d96f3fdc75b646",
+      "width": 960,
+      "height": 540,
+      "caption": "Staggered paper-craft terrain planes rising with soft directional shadows"
+    },
+    {
+      "id": "kf-02",
+      "timeSec": 2.2,
+      "role": "full_5plane_stage",
+      "path": "ref-papercraft-diorama/keyframes/kf-02-2.2s.jpg",
+      "sha256": "13032e37ed8e499be5bb30555790cfcebd011eff5861417fbeec2e0358fc054f",
+      "width": 960,
+      "height": 540,
+      "caption": "All 5 depth planes settled with clean editorial title perched in open sky zone"
+    },
+    {
+      "id": "kf-03",
+      "timeSec": 4.6,
+      "role": "parallax_and_focus",
+      "path": "ref-papercraft-diorama/keyframes/kf-03-4.6s.jpg",
+      "sha256": "09849ed327e1ea4053f1346801fd795132b4bdb4e51443af0f5493ef2a6fe9f7",
+      "width": 960,
+      "height": 540,
+      "caption": "Multi-speed heroParallax drift + cameraFocus gliding smoothly toward illuminated pavilion"
+    },
+    {
+      "id": "kf-04",
+      "timeSec": 7.4,
+      "role": "wide_return_hold",
+      "path": "ref-papercraft-diorama/keyframes/kf-04-7.4s.jpg",
+      "sha256": "6132bd40383ed8b1fc45c3a9e3c164b9fdce4503078b0de2327a92452a824405",
+      "width": 960,
+      "height": 540,
+      "caption": "Camera returns gently to full panoramic miniature framing"
+    }
+  ],
+  "implementation": {
+    "entryHtmlPath": "ref-papercraft-diorama/implementation/index.html",
+    "entryHtmlSha256": "b81718f341f3ab932d239f1219bd33e0af623cdcbe054f52a9b6c7043676fbdb",
+    "supportedEngines": [
+      "gsap-svg"
+    ],
+    "runtimeVersion": "5.0-m1",
+    "primitivesVersion": "5.1-q5",
+    "selfContained": true
+  },
+  "dependencies": {
+    "fonts": [
+      {
+        "family": "system-ui / PingFang SC / Microsoft YaHei / Segoe UI",
+        "license": "system-fallback",
+        "bundled": false
+      }
+    ],
+    "externalNetworkRequired": false
+  },
+  "provenance": {
+    "sourceType": "original_canvloom",
+    "license": "MIT",
+    "redistributionAllowed": true,
+    "attributionRequired": false,
+    "verifiedAt": "2026-12-15"
+  },
+  "technicalVerification": {
+    "status": "passed",
+    "verifiedAt": "2026-12-16T03:46:16Z",
+    "runtimeSha256": "7218e41ed97c89afd7d795249dacf6ab1d8b234ee93253d392c319d06c6c0a05",
+    "primitivesSha256": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022",
+    "chromiumRendered": true,
+    "seekVerified": true,
+    "zeroExternalRequests": true,
+    "techScore": 100,
+    "notes": "Primitives executed in Chromium: ['safeTypeReveal', 'heroParallax', 'cameraFocus']"
+  },
+  "humanReview": {
+    "status": "needs_revision",
+    "reviewer": "maintainer (source: docs/motion-quality/Q5-m3-human-review-scores.json)",
+    "reviewedAt": "2026-12-16T04:02:41.049Z",
+    "reviewedVersion": "1.0.0",
+    "reviewedContentSha256": "d42a9a5966aba8f808d2a5e16b4491407374d148def1c40991a90a97dd54bf51",
+    "rubricScores": {
+      "aesthetics": 3,
+      "craft": 3,
+      "layout": 3,
+      "motion": 3,
+      "subject": 3
+    },
+    "notes": "这个做场景还是差点意思，感觉都不能融合在一起，做出来的感觉很粗糙，但是现在已经很棒了"
+  },
+  "reuseBoundary": {
+    "applicableScope": [
+      "paper-craft miniature scene",
+      "layered landscape storytelling",
+      "cultural/architectural 2.5D showcase"
+    ],
+    "reusablePatterns": [
+      "5-plane tonal depth progression (light-far to dark-near)",
+      "soft SVG drop-shadow paper thickness cues",
+      "open upper sky title safe zone"
+    ],
+    "forbiddenReuse": [
+      "claiming true WebGL 3D",
+      "reusing fixed pavilion silhouette for unrelated diorama themes"
+    ]
+  },
+  "designAnalysisPath": "ref-papercraft-diorama/design-analysis.md",
+  "motionAnalysisPath": "ref-papercraft-diorama/motion-analysis.md",
+  "structuredTextSummary": "16:9 honest 2.5D layered SVG paper-craft diorama with 5 tonal depth planes (ivory sky #F6EFE4 -\u003e sage far -\u003e ochre mid -\u003e slate pavilion hero #2B4C59 -\u003e deep pine foreground #162932) separated by soft paper shadows. Staggered rise, multi-speed heroParallax, and gentle cameraFocus.",
+  "contentSha256": "d42a9a5966aba8f808d2a5e16b4491407374d148def1c40991a90a97dd54bf51",
+  "admissionReasons": [
+    "maturity \"candidate_unreviewed\" is not curated_approved",
+    "humanReview status is \"needs_revision\" (must be approved)"
+  ]
+}

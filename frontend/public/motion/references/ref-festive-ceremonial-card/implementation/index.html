@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=960, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<title>C05 · 典雅节庆与礼仪动态贺卡</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 960px; height: 540px; overflow: hidden;
+    background: #10242B; color: #FAF6EE;
+    font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', serif;
+  }
+  #card {
+    width: 960px; height: 540px; position: relative; overflow: hidden;
+    background: radial-gradient(circle at 50% 44%, #1A3A44 0%, #10242B 68%, #09171C 100%);
+  }
+  .sheen {
+    position: absolute; top: 0; bottom: 0; width: 160px; left: 0; pointer-events: none;
+    background: linear-gradient(108deg, transparent 0%, rgba(223,184,116,0.22) 50%, transparent 100%);
+    transform: skewX(-20deg);
+  }
+  .center-copy {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center; padding: 72px 140px; z-index: 4;
+  }
+  .occasion { font-size: 12px; letter-spacing: 0.28em; color: #DFB874; font-weight: 700; margin-bottom: 18px; }
+  .greeting { font-size: 48px; font-weight: 700; letter-spacing: 0.12em; color: #FAF6EE; line-height: 1.25; }
+  .blessing { font-size: 16px; letter-spacing: 0.14em; color: #D7CEBE; margin-top: 20px; line-height: 1.7; }
+  .sig { font-size: 12px; letter-spacing: 0.22em; color: #DFB874; margin-top: 48px; opacity: 0.9; }
+</style>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+</head>
+<body>
+<div id="card">
+  <div id="gold-sheen" class="sheen"></div>
+
+  <svg viewBox="0 0 960 540" width="960" height="540" style="position:absolute;inset:0;z-index:2;">
+    <!-- Outer architectural ceremonial frame (12% safe breathing room) -->
+    <rect id="frame-outer" x="56" y="42" width="848" height="456" rx="6" fill="none" stroke="#DFB874" stroke-opacity="0.55" stroke-width="1.5"/>
+    <rect id="frame-inner" x="68" y="54" width="824" height="432" rx="4" fill="none" stroke="#DFB874" stroke-opacity="0.28" stroke-width="1"/>
+    <!-- Corner geometric ornaments -->
+    <path class="ornament" d="M 68 96 L 68 54 L 110 54" fill="none" stroke="#DFB874" stroke-width="2.5"/>
+    <path class="ornament" d="M 850 54 L 892 54 L 892 96" fill="none" stroke="#DFB874" stroke-width="2.5"/>
+    <path class="ornament" d="M 68 444 L 68 486 L 110 486" fill="none" stroke="#DFB874" stroke-width="2.5"/>
+    <path class="ornament" d="M 850 486 L 892 486 L 892 444" fill="none" stroke="#DFB874" stroke-width="2.5"/>
+
+    <!-- Subtle centered geometric sunburst emblem behind headline -->
+    <g id="emblem" opacity="0.24">
+      <circle cx="480" cy="270" r="146" fill="none" stroke="#DFB874" stroke-width="1.2" stroke-dasharray="4 6"/>
+      <polygon points="480,106 502,248 644,270 502,292 480,434 458,292 316,270 458,248" fill="none" stroke="#DFB874" stroke-width="1.2"/>
+    </g>
+
+    <!-- Decorative horizontal divider above signature -->
+    <line id="div-line" x1="390" y1="336" x2="570" y2="336" stroke="#DFB874" stroke-width="1.5" stroke-linecap="round"/>
+  </svg>
+
+  <div class="center-copy">
+    <div id="occasion" class="occasion">SEASONAL GREETINGS · 2026</div>
+    <h1 id="greeting" class="greeting">岁序更新 · 万事顺遂</h1>
+    <p id="blessing" class="blessing">愿新岁灯火长明，所行皆坦途，所愿皆如期。</p>
+    <div id="sig" class="sig">— 谨致挚友 · CANVLOOM STUDIO —</div>
+  </div>
+</div>
+
+<script>
+  var tl = gsap.timeline({ paused: true });
+
+  // 1. Ceremonial frame & ornaments draw in (0.1s - 2.1s)
+  CanvloomPrimitives.pathFlow(tl, '#frame-outer, #frame-inner', 0.1, { duration: 1.5, stagger: 0.2, ease: 'power2.inOut' });
+  CanvloomPrimitives.drawSvgPath(tl, '.ornament', 0.55, { duration: 0.9, stagger: 0.1, ease: 'power2.out' });
+
+  // 2. Centerpiece emblem bloom (1.1s - 2.6s)
+  tl.fromTo('#emblem', { scale: 0.72, opacity: 0, rotation: -12, transformOrigin: '480px 270px' }, { scale: 1, opacity: 0.24, rotation: 0, duration: 1.35, ease: 'power3.out' }, 1.0);
+
+  // 3. Centered ceremonial blessing typography (1.6s - 4.2s)
+  tl.fromTo('#occasion', { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.6, ease: 'power2.out' }, 1.55);
+  CanvloomPrimitives.safeTypeReveal(tl, '#greeting', 1.85, { maxWidth: 660, minFontPx: 30, maxFontPx: 48, duration: 0.75, stagger: 0.045, y: 20 });
+  CanvloomPrimitives.maskReveal(tl, '#blessing', 2.75, { direction: 'up', duration: 0.75, ease: 'power3.out' });
+  CanvloomPrimitives.drawSvgPath(tl, '#div-line', 3.4, { duration: 0.7, ease: 'power2.out' });
+  tl.fromTo('#sig', { opacity: 0, y: 10 }, { opacity: 0.9, y: 0, duration: 0.65, ease: 'power2.out' }, 3.85);
+
+  // 4. Diagonal champagne gold specular sweep & serene hold (4.5s - 8.0s)
+  CanvloomPrimitives.lightSweep(tl, '#gold-sheen', 4.5, { fromX: '-200px', toX: '1120px', duration: 1.6, ease: 'power2.inOut' });
+  CanvloomPrimitives.glowPulse(tl, '#emblem', 5.0, { duration: 2.6, minOpacity: 0.18, maxOpacity: 0.34, scale: 1.03 });
+
+  CanvloomMotion.registerTimeline(tl, 8);
+</script>
+</body>
+</html>

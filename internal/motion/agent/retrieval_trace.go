@@ -69,25 +69,33 @@ type StageRetrievalTrace struct {
 	Gaps                      []string                     `json:"gaps,omitempty"`
 }
 
-// RetrievalTrace records end-to-end Q3 task routing, recipe selection, stage
-// injection accounting, and static output references. Explicitly separates
-// selected vs injected vs referencedInOutput (static mention only) vs actualQualityBenefit.
+// RetrievalTrace records end-to-end Q3 task routing, Q5 visual references & primitives,
+// stage injection accounting, and static output references. Explicitly separates
+// retrieved vs attached/injected vs static code mention vs runtime execution vs actualQualityBenefit.
 type RetrievalTrace struct {
-	SchemaVersion        string                `json:"schemaVersion"`
-	TaskRoutingEnabled   bool                  `json:"taskRoutingEnabled"`
-	WorkType             string                `json:"workType"`
-	SecondaryWorkTypes   []string              `json:"secondaryWorkTypes,omitempty"`
-	StylePreset          string                `json:"stylePreset,omitempty"`
-	NegatedConcepts      []string              `json:"negatedConcepts,omitempty"`
-	RecipeMatched        bool                  `json:"recipeMatched"`
-	RecipeID             string                `json:"recipeId,omitempty"`
-	RecipeVersion        string                `json:"recipeVersion,omitempty"`
-	RecipeFallbackReason string                `json:"recipeFallbackReason,omitempty"`
-	Gaps                 []string              `json:"gaps,omitempty"`
-	Stages               []StageRetrievalTrace `json:"stages"`
-	ReferencedInOutput   []string              `json:"referencedInOutput,omitempty"`
-	ReferenceSemantics   string                `json:"referenceSemantics"` // "static_code_or_spec_mention_only"
-	ActualQualityBenefit string                `json:"actualQualityBenefit"`
+	SchemaVersion            string                    `json:"schemaVersion"`
+	TaskRoutingEnabled       bool                      `json:"taskRoutingEnabled"`
+	VisualReferencesEnabled  bool                      `json:"visualReferencesEnabled,omitempty"`
+	Q5PrimitivesEnabled      bool                      `json:"q5PrimitivesEnabled,omitempty"`
+	VisualReferenceMode      string                    `json:"visualReferenceMode,omitempty"` // disabled | vision_images | text_structured_fallback | no_admitted_reference_fallback
+	SelectedVisualReferences []string                  `json:"selectedVisualReferences,omitempty"`
+	RejectedVisualReferences map[string]string         `json:"rejectedVisualReferences,omitempty"`
+	AttachedVisualReferences []AttachedVisualReference `json:"attachedVisualReferences,omitempty"`
+	InjectedQ5Primitives     []string                  `json:"injectedQ5Primitives,omitempty"`
+	WorkType                 string                    `json:"workType"`
+	SecondaryWorkTypes       []string                  `json:"secondaryWorkTypes,omitempty"`
+	StylePreset              string                    `json:"stylePreset,omitempty"`
+	NegatedConcepts          []string                  `json:"negatedConcepts,omitempty"`
+	RecipeMatched            bool                      `json:"recipeMatched"`
+	RecipeID                 string                    `json:"recipeId,omitempty"`
+	RecipeVersion            string                    `json:"recipeVersion,omitempty"`
+	RecipeFallbackReason     string                    `json:"recipeFallbackReason,omitempty"`
+	Gaps                     []string                  `json:"gaps,omitempty"`
+	Stages                   []StageRetrievalTrace     `json:"stages"`
+	ReferencedInOutput       []string                  `json:"referencedInOutput,omitempty"`
+	ReferencedPrimitivesCode []string                  `json:"referencedPrimitivesInCode,omitempty"`
+	ReferenceSemantics       string                    `json:"referenceSemantics"` // "static_code_or_spec_mention_only"
+	ActualQualityBenefit     string                    `json:"actualQualityBenefit"`
 }
 
 // StageBudgetTokens returns the shared context budget (deterministic token estimate)

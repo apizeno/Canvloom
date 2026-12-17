@@ -581,17 +581,19 @@ references/
 - [ ] **Q5-10** 原语是可组合的能力而不是固定完整作品。允许 Agent 生成原创对象或组合多个原语，不强制所有场景采用同一布局。
 - [ ] **Q5-11** M8 经验提炼只有在高质量实测与人工审核后才可提升为正式案例/组件；目前八个默认 AI 示例作为基线，不自动视为高质量训练资源。
 
-### Q5.4 验收
+### Q5.4 验收（已结项 · PR #47）
 
-- [ ] 首批案例来源完整、许可清楚，至少能实际渲染并查看对应关键帧；不计入未验证占位案例。
-- [ ] 首批精品 Motion Recipes（覆盖卡片动效产品秀、图解科普、节日贺卡、杂志风品牌展示、立体纸艺微缩动画、网页式作品回顾等已批准范围）均经过合法许可核查与真实渲染验证，且不含未经授权的外部复制内容。
-- [ ] 检索日志证明 Agent 实际使用真实参考或组件；纯文本模式有合适替代内容。
-- [ ] 新组件支持现有时间轴 seek、播放、暂停、重复导出等操作，安全与性能测试通过。
-- [ ] 对比启用/禁用视觉参考和新原语的真实成片，分别验证质量贡献与代价。
+- [x] 首批案例来源完整、许可清楚，至少能实际渲染并查看对应关键帧；不计入未验证占位案例（6/8 经维护者人工审核正式晋升 `curated_approved`，C01/C06 v1.1 保持 `candidate_unreviewed`）。
+- [x] 首批精品 Motion Recipes（覆盖卡片动效产品秀、图解科普、节日贺卡、杂志风品牌展示、立体纸艺微缩动画、网页式作品回顾等已批准范围）均经过合法许可核查与真实渲染验证，且不含未经授权的外部复制内容（无已准入案例的配方诚实降级）。
+- [x] 检索日志证明 Agent 实际使用真实参考或组件；纯文本模式有合适替代内容（含 `visualReferenceMode=vision_images`、磁盘 SHA-256 与 Gemini `inlineData` 实证）。
+- [x] 新组件支持现有时间轴 seek、播放、暂停、重复导出等操作，安全与性能测试通过（4 项基础修复 + 6 项 Q5 专业原语 + 8/8 M8 默认示例零回归）。
+- [x] 对比启用/禁用视觉参考和新原语的真实成片，分别验证质量贡献与代价（`Q5 Engineering Acceptance: PASS` / `Visual Reference Quality: PRELIMINARY POSITIVE` [`G1-valid 4.857 vs G0 4.000`, `n=1`] / `Professional Primitives Quality: UNPROVEN` [`0/4` 采用] / `Overall Stable Quality Improvement: 尚未充分证明` / `Paid Evaluation: CLOSED`；默认保持 `Static Compatibility`，Q5 双开关保持 `Experimental Opt-in`；统一冻结索引见 `docs/motion-quality/Q5-live-baseline-index.json`；GSAP 3.15.1 商业发布许可适用性待维护者确认）。
 
 ---
 
 ## Q6 — MotionSpec 2.0 与分场景模块化工程（P1）
+
+> **来自 Q5 真实评测的新研发依据（详见 `docs/motion-quality/Q6-roadmap-revision-recommendations.md`，暂未实施）**：除原有对象级结构与分场景局部编辑外，Q6 同步纳入面向目标受众的内容组织、核心主题与叙事信息递进、术语可理解性与科普事实准确性、QualityLoop 按需触发与局部修复、以及生成效率与成本控制；坚持优先复用现有 Planner，不默认增加模型调用次数，不强制用户填写创作表单，不强制所有任务套用固定叙事结构。
 
 ### Q6.1 协议演进
 

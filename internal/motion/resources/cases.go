@@ -1,13 +1,19 @@
 package resources
 
-// CaseEntry represents a vetted motion design reference case covering concept,
-// composition, pacing, scene blueprint, and recommended primitives.
+// CaseEntry represents a motion design reference case.
+// Legacy M4 entries are strictly typed as resourceKind="text_blueprint".
+// Q5 Reference Library 2.0 entries carry real previews, keyframes, executable
+// source, provenance/license, technicalVerification, and version/hash-bound humanReview.
 type CaseEntry struct {
 	ID                    string   `json:"id"`
 	Title                 string   `json:"title"`
-	Category              string   `json:"category"` // brand | typography | product | data | explainer | abstract | transition | app
+	TitleZh               string   `json:"titleZh,omitempty"`
+	Category              string   `json:"category"` // brand | typography | product | data | explainer | abstract | transition | app | festive | diorama | portfolio
+	WorkTypes             []string `json:"workTypes,omitempty"`
+	RecipeIDs             []string `json:"recipeIds,omitempty"`
 	Tags                  []string `json:"tags"`
 	AspectRatio           string   `json:"aspectRatio"`
+	AspectRatios          []string `json:"aspectRatios,omitempty"`
 	DurationSec           int      `json:"durationSec"`
 	Concept               string   `json:"concept"`
 	Composition           string   `json:"composition"`
@@ -20,10 +26,51 @@ type CaseEntry struct {
 	Version               string   `json:"version"`
 	License               string   `json:"license"`
 	ValidationStatus      string   `json:"validationStatus"`
+	// Q5 Reference Library 2.0 orthogonal metadata & admission fields
+	ResourceKind          ResourceKind             `json:"resourceKind,omitempty"`
+	Maturity              ResourceMaturity         `json:"maturity,omitempty"`
+	VisualTraits          *VisualTraits            `json:"visualTraits,omitempty"`
+	MotionTraits          *MotionTraits            `json:"motionTraits,omitempty"`
+	Preview               *ReferencePreview        `json:"preview,omitempty"`
+	Keyframes             []ReferenceKeyframe      `json:"keyframes,omitempty"`
+	Implementation        *ReferenceImplementation `json:"implementation,omitempty"`
+	Dependencies          *ReferenceDependencies   `json:"dependencies,omitempty"`
+	Provenance            *ReferenceProvenance     `json:"provenance,omitempty"`
+	TechnicalVerification *TechnicalVerification   `json:"technicalVerification,omitempty"`
+	HumanReview           *HumanReviewRecord       `json:"humanReview,omitempty"`
+	ReuseBoundary         *ReuseBoundary           `json:"reuseBoundary,omitempty"`
+	DesignAnalysisPath    string                   `json:"designAnalysisPath,omitempty"`
+	MotionAnalysisPath    string                   `json:"motionAnalysisPath,omitempty"`
+	StructuredTextSummary string                   `json:"structuredTextSummary,omitempty"`
+	ContentSHA256         string                   `json:"contentSha256,omitempty"`
+	ProductionAdmitted    bool                     `json:"productionAdmitted,omitempty"`
+	AdmissionReasons      []string                 `json:"admissionReasons,omitempty"`
+}
+
+func legacyTextBlueprintDefaults(items []CaseEntry) []CaseEntry {
+	for i := range items {
+		items[i].ResourceKind = ResourceKindTextBlueprint
+		items[i].Maturity = MaturityCuratedApproved
+		items[i].ValidationStatus = "text_blueprint"
+		items[i].TechnicalVerification = &TechnicalVerification{
+			Status: "not_applicable",
+			Notes:  "Legacy M4 text blueprint without rendered preview or executable source.",
+		}
+		items[i].Provenance = &ReferenceProvenance{
+			SourceType:            "legacy_m4_blueprint",
+			License:               items[i].License,
+			LicenseNote:           "Retains original M4 metadata tag (Apache-2.0); no external upstream asset attached; pending maintainer unification review.",
+			RedistributionAllowed: true,
+			AttributionRequired:   false,
+		}
+		items[i].ProductionAdmitted = false
+		items[i].AdmissionReasons = []string{"resourceKind \"text_blueprint\" is not a visual reference or executable case"}
+	}
+	return items
 }
 
 func builtinCases() []CaseEntry {
-	return []CaseEntry{
+	return legacyTextBlueprintDefaults([]CaseEntry{
 		{
 			ID:                    "case-logo-specular-ident",
 			Title:                 "Minimalist Specular Logo Ident",
@@ -50,11 +97,11 @@ func builtinCases() []CaseEntry {
 			Tags:                  []string{"editorial", "typography", "ink", "explainer", "knowledge", "minimal"},
 			AspectRatio:           "16:9",
 			DurationSec:           8,
-			Concept:               "High-contrast modernist print poster brought to life through rhythmic typographic beats and an ink seal accent.",
+			Concept:               "High-contrast modernist print poster brought to life through rhythmic typographic beats and disciplined ink contrast.",
 			Composition:           "Asymmetrical editorial split (62/38) with bold serif/sans display type, hairline dividers, and generous warm paper margins.",
-			MotionLanguage:        "Crisp masked word reveals on deliberate beats, hairline SVG rule drawing, decisive stamp settle.",
+			MotionLanguage:        "Crisp masked word reveals on deliberate beats, hairline SVG rule drawing, decisive typography settle.",
 			Transitions:           "Directional geometric mask wipe carrying ink tone across acts.",
-			SceneBlueprint:        []string{"s01 (0-2.2s): Hero question reveals via masked headline", "s02 (2.2-5.4s): Split panel wipes in with 3 staggered insight beats", "s03 (5.4-8.0s): Summary lockup with accent seal stamp"},
+			SceneBlueprint:        []string{"s01 (0-2.2s): Hero question reveals via masked headline", "s02 (2.2-5.4s): Split panel wipes in with 3 staggered insight beats", "s03 (5.4-8.0s): Summary lockup with clean typographic resolve"},
 			RecommendedPrimitives: []string{"splitTextReveal", "maskReveal", "drawSvgPath", "wipeTransition"},
 			AntiPatterns:          []string{"Dark neon gradients", "Floating glossy SaaS cards"},
 			Engine:                "gsap-html",
@@ -252,5 +299,5 @@ func builtinCases() []CaseEntry {
 			License:               "Apache-2.0",
 			ValidationStatus:      "verified",
 		},
-	}
+	})
 }

@@ -43,6 +43,7 @@ type TaskRetrievalRequest struct {
 	InjectedSkillTopics    []string `json:"injectedSkillTopics,omitempty"`
 	InjectedSkillRuleLines []string `json:"-"`
 	DisableTaskRouting     bool     `json:"disableTaskRouting,omitempty"`
+	EnableQ5Primitives     bool     `json:"enableQ5Primitives,omitempty"`
 }
 
 // ResourceDecision records why a knowledge, case, or primitive item was selected or excluded.
@@ -95,11 +96,13 @@ type Registry struct {
 	mu                sync.RWMutex
 	nextSyncGen       atomic.Uint64
 	approvedSyncGen   uint64
+	referencesRoot    string
 	profiles          []StyleProfile
 	recipes           []MotionRecipe
 	knowledge         []KnowledgeEntry
 	externalKnowledge []KnowledgeEntry
 	cases             []CaseEntry
+	visualReferences  []CaseEntry
 	primitives        []PrimitiveInfo
 }
 
@@ -162,28 +165,188 @@ func DefaultRegistry() *Registry {
 	return defaultReg
 }
 
-// NewRegistry creates a Registry loaded with all built-in resources and Q3 recipes.
+// NewRegistry creates a Registry loaded with all built-in resources, Q3 recipes,
+// and any Reference Library 2.0 entries discovered from the trusted references root.
 func NewRegistry() *Registry {
-	return &Registry{
-		profiles:   builtinProfiles(),
-		recipes:    builtinRecipes(),
-		knowledge:  builtinKnowledge(),
-		cases:      builtinCases(),
-		primitives: builtinPrimitives(),
+	root := ResolveReferenceRootDir("")
+	reg := &Registry{
+		referencesRoot: root,
+		profiles:       builtinProfiles(),
+		recipes:        builtinRecipes(),
+		knowledge:      builtinKnowledge(),
+		cases:          builtinCases(),
+		primitives:     builtinPrimitives(),
 	}
+	if root != "" {
+		if refs, err := LoadReferencesFromDir(root); err == nil {
+			reg.visualReferences = refs
+		}
+	}
+	return reg
 }
 
-// Catalog returns all built-in profiles, recipes, knowledge entries, cases, and primitives.
+// SetReferencesRoot configures the trusted root directory for Reference Library 2.0
+// assets and reloads manifests safely.
+func (r *Registry) SetReferencesRoot(rootDir string) error {
+	resolved := ResolveReferenceRootDir(rootDir)
+	if resolved == "" && strings.TrimSpace(rootDir) != "" {
+		resolved = strings.TrimSpace(rootDir)
+	}
+	refs, err := LoadReferencesFromDir(resolved)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.referencesRoot = resolved
+	r.visualReferences = refs
+	r.mu.Unlock()
+	return nil
+}
+
+// ReferencesRoot returns the currently configured trusted reference root directory.
+func (r *Registry) ReferencesRoot() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.referencesRoot
+}
+
+// SetVisualReferences replaces loaded Reference Library 2.0 entries (primarily for tests)
+// and re-evaluates all 6 production admission gates against rootDir.
+func (r *Registry) SetVisualReferences(rootDir string, entries []CaseEntry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.referencesRoot = rootDir
+	copied := make([]CaseEntry, len(entries))
+	for i, e := range entries {
+		adm := EvaluateProductionAdmission(e, rootDir)
+		if adm.ContentSHA256 != "" {
+			e.ContentSHA256 = adm.ContentSHA256
+		}
+		e.ProductionAdmitted = adm.Eligible
+		e.AdmissionReasons = adm.Reasons
+		copied[i] = e
+	}
+	r.visualReferences = copied
+}
+
+// RevokeVisualReference marks a loaded reference as revoked so it is immediately
+// excluded from new generation runs without deleting historical artifacts.
+func (r *Registry) RevokeVisualReference(id, reason string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.visualReferences {
+		if r.visualReferences[i].ID == id {
+			r.visualReferences[i].Maturity = MaturityRevoked
+			r.visualReferences[i].ProductionAdmitted = false
+			msg := "revoked"
+			if strings.TrimSpace(reason) != "" {
+				msg = "revoked: " + strings.TrimSpace(reason)
+			}
+			r.visualReferences[i].AdmissionReasons = []string{msg}
+			return true
+		}
+	}
+	return false
+}
+
+// ProductionVisualReferences returns ONLY Reference Library 2.0 entries that pass
+// all 6 mandatory admission gates at call time (re-verifying disk hashes when rootDir is set).
+func (r *Registry) ProductionVisualReferences() []CaseEntry {
+	r.mu.RLock()
+	root := r.referencesRoot
+	refs := append([]CaseEntry(nil), r.visualReferences...)
+	r.mu.RUnlock()
+
+	out := make([]CaseEntry, 0, len(refs))
+	for _, ref := range refs {
+		adm := EvaluateProductionAdmission(ref, root)
+		if adm.Eligible {
+			ref.ProductionAdmitted = true
+			ref.AdmissionReasons = nil
+			if adm.ContentSHA256 != "" {
+				ref.ContentSHA256 = adm.ContentSHA256
+			}
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
+// LookupProductionVisualReference resolves an explicit reference ID through the
+// full 6-gate admission check — explicit IDs can NEVER bypass human review or revocation.
+func (r *Registry) LookupProductionVisualReference(id string) (*CaseEntry, ReferenceAdmissionResult) {
+	r.mu.RLock()
+	root := r.referencesRoot
+	var found *CaseEntry
+	for i := range r.visualReferences {
+		if r.visualReferences[i].ID == id {
+			cp := r.visualReferences[i]
+			found = &cp
+			break
+		}
+	}
+	if found == nil {
+		for i := range r.cases {
+			if r.cases[i].ID == id {
+				cp := r.cases[i]
+				found = &cp
+				break
+			}
+		}
+	}
+	r.mu.RUnlock()
+
+	if found == nil {
+		return nil, ReferenceAdmissionResult{
+			Eligible: false,
+			Reasons:  []string{fmt.Sprintf("reference %q not found", id)},
+		}
+	}
+	adm := EvaluateProductionAdmission(*found, root)
+	found.ProductionAdmitted = adm.Eligible
+	found.AdmissionReasons = adm.Reasons
+	if !adm.Eligible {
+		return nil, adm
+	}
+	return found, adm
+}
+
+// RecipeAdmittedVisualReferences returns only production-admitted visual references
+// linked to a given recipe ID, filtering out unreviewed or revoked candidates.
+func (r *Registry) RecipeAdmittedVisualReferences(recipeID string) []CaseEntry {
+	r.mu.RLock()
+	var refIDs []string
+	for _, rec := range r.recipes {
+		if rec.ID == recipeID {
+			refIDs = append([]string(nil), rec.VisualReferenceIDs...)
+			break
+		}
+	}
+	r.mu.RUnlock()
+
+	out := make([]CaseEntry, 0, len(refIDs))
+	for _, id := range refIDs {
+		if entry, adm := r.LookupProductionVisualReference(id); adm.Eligible && entry != nil {
+			out = append(out, *entry)
+		}
+	}
+	return out
+}
+
+// Catalog returns all built-in profiles, recipes, knowledge entries, cases
+// (legacy text blueprints + loaded Reference Library 2.0 entries), and primitives.
 func (r *Registry) Catalog() Catalog {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	knowledge := append([]KnowledgeEntry(nil), r.knowledge...)
 	knowledge = append(knowledge, r.externalKnowledge...)
+	allCases := append([]CaseEntry(nil), r.cases...)
+	allCases = append(allCases, r.visualReferences...)
 	return Catalog{
 		Profiles:   append([]StyleProfile(nil), r.profiles...),
 		Recipes:    append([]MotionRecipe(nil), r.recipes...),
 		Knowledge:  knowledge,
-		Cases:      append([]CaseEntry(nil), r.cases...),
+		Cases:      allCases,
 		Primitives: append([]PrimitiveInfo(nil), r.primitives...),
 	}
 }
@@ -464,6 +627,14 @@ func (r *Registry) SelectForTaskStage(req TaskRetrievalRequest) StageSelectionRe
 		}
 		primCands := make([]scoredPrim, 0, len(allPrims))
 		for _, p := range allPrims {
+			if p.IsQ5Pro() && !req.EnableQ5Primitives {
+				decisions = append(decisions, ResourceDecision{
+					Kind: "primitive", ID: p.ID, Version: p.Version, Source: "builtin",
+					Selected: false, Injected: false, Score: 0, EstimatedTokens: EstimateTokens(formatPrimitiveLine(p)),
+					ExcludedReason: "q5_primitives_disabled",
+				})
+				continue
+			}
 			sc, reasons := ScoreDocumentFields(qp, p.ID, p.Tags, p.Description, nil)
 			if recipePrims[p.ID] {
 				sc += 4.5
@@ -1231,6 +1402,9 @@ func (r *Registry) rankPrimitivesLegacy(query string, cases []CaseEntry, limit i
 	}
 	list := make([]scored, 0, len(r.primitives))
 	for _, p := range r.primitives {
+		if p.IsQ5Pro() {
+			continue
+		}
 		sc := 1 + caseBoost[p.ID]
 		for _, tag := range p.Tags {
 			if strings.Contains(query, strings.ToLower(tag)) {

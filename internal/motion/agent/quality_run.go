@@ -411,6 +411,12 @@ type QualityRun struct {
 	StyleframeImagesAttached   int
 	AttachedStyleframes        []AttachedStyleframeRef
 
+	// Q5 Reference Library 2.0 & Composable Primitives pinned run config
+	VisualReferencesEnabled  bool
+	Q5PrimitivesEnabled      bool
+	ReferenceIDs             []string
+	AttachedVisualReferences []AttachedVisualReference
+
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
 	IdempotencyCache map[string]CachedHTTPResponse
 }

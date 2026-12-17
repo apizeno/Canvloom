@@ -1,0 +1,68 @@
+{
+  "exportedAt": "2026-12-16T08:19:05.832Z",
+  "items": {
+    "A-B01-Clip-1": {
+      "comment": "没有视频ui图片也几乎一样，我就不评分了，但是ui设计的不错"
+    },
+    "A-B02-Option-1": {
+      "aesthetics": 2,
+      "designQuality": 2,
+      "layoutTypography": 2,
+      "subjectIntegrity": 2,
+      "motionTiming": 3,
+      "promptFaithfulness": 3,
+      "overallFinish": 2,
+      "textOverlap": "none",
+      "elementOcclusion": "minor",
+      "strictUsable": "N",
+      "comment": "为什么又是有盖章元素？这么丑陋的东西为什么老是喜欢使用？那条黑色横线故意和三个词语的头部齐平的？为什么要整条黑色横线给这三个词语不理解，很差的一个东西"
+    },
+    "A-B02-Option-2": {
+      "aesthetics": 4,
+      "designQuality": 4,
+      "layoutTypography": 4,
+      "subjectIntegrity": 4,
+      "motionTiming": 4,
+      "promptFaithfulness": 4,
+      "overallFinish": 4,
+      "textOverlap": "none",
+      "elementOcclusion": "none",
+      "strictUsable": "Y",
+      "comment": "这个牛逼，动效、ui、排版、颜色都十分牛逼，设计很好，这个做的是真的好"
+    },
+    "B-B01-Clip-1": {
+      "aesthetics": 4,
+      "designQuality": 4,
+      "layoutTypography": 5,
+      "subjectIntegrity": 4,
+      "motionTiming": 4,
+      "promptFaithfulness": 4,
+      "overallFinish": 4,
+      "textOverlap": "none",
+      "elementOcclusion": "none",
+      "strictUsable": "Y",
+      "qlBenefit": "improved",
+      "comment": "这个有视频，而且截图的也比前面的要很多，至少几乎不会和前面那份一样，完全没有变化，这次的虚拟产品模样做出来的样子也是十分的美观，文字这么多的前提，居然还没有任何的遮挡，ui动效做的也十分流畅，颜色配比这一块终于有了明显的进展，这一版至少是我觉得完全可用的。"
+    },
+    "B-B02-Clip-1": {
+      "aesthetics": 4,
+      "designQuality": 4,
+      "layoutTypography": 4,
+      "subjectIntegrity": 4,
+      "motionTiming": 4,
+      "promptFaithfulness": 4,
+      "overallFinish": 4,
+      "textOverlap": "none",
+      "elementOcclusion": "none",
+      "strictUsable": "Y",
+      "qlBenefit": "improved",
+      "comment": "这个和前面的potion-2不是一样的吗？为什么还要重新评一次？\n"
+    }
+  },
+  "pairs": {
+    "A-B02": {
+      "preference": "A-B02-Option-2",
+      "reason": "option-2直接碾压前面的呀，都不用评"
+    }
+  }
+}

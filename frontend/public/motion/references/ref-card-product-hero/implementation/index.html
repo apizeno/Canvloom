@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=960, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<title>C04 · 触感焦点产品卡片秀</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 960px; height: 540px; overflow: hidden;
+    background: #F1F3F6; color: #111827;
+    font-family: system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Segoe UI', sans-serif;
+  }
+  #stage {
+    width: 960px; height: 540px; padding: 44px 62px; position: relative;
+    background: radial-gradient(circle at 32% 48%, #FFFFFF 0%, #ECEFF4 62%, #E3E8EF 100%);
+    display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 38px; align-items: center;
+  }
+  .hero-card {
+    background: #FFFFFF; border-radius: 24px; padding: 30px 32px; height: 428px;
+    border: 1px solid rgba(17,24,39,0.08);
+    box-shadow: 0 22px 48px rgba(17,24,39,0.09);
+    display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden;
+  }
+  .sheen {
+    position: absolute; top: 0; bottom: 0; width: 120px; left: 0; pointer-events: none;
+    background: linear-gradient(105deg, transparent 0%, rgba(255,255,255,0.65) 50%, transparent 100%);
+    transform: skewX(-18deg);
+  }
+  .card-eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.16em; color: #0F766E; }
+  .card-title { font-size: 30px; font-weight: 800; color: #111827; margin-top: 6px; letter-spacing: -0.02em; }
+  .card-sub { font-size: 13px; color: #6B7280; margin-top: 6px; }
+  .right-rail { display: flex; flex-direction: column; gap: 18px; }
+  .spec-pill {
+    background: #FFFFFF; border-radius: 16px; padding: 20px 24px;
+    border: 1px solid rgba(17,24,39,0.08);
+    box-shadow: 0 12px 28px rgba(17,24,39,0.06);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .pill-meta { display: flex; flex-direction: column; gap: 4px; }
+  .pill-kicker { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; color: #6B7280; text-transform: uppercase; }
+  .pill-label { font-size: 16px; font-weight: 700; color: #111827; }
+  .pill-num { font-size: 30px; font-weight: 800; color: #0F766E; font-variant-numeric: tabular-nums; }
+  .cta-note {
+    padding-top: 6px; font-size: 13px; font-weight: 600; color: #374151;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .dot-live { width: 8px; height: 8px; border-radius: 50%; background: #0F766E; display: inline-block; margin-right: 8px; }
+</style>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script src="/motion/canvloom-primitives.js"></script>
+</head>
+<body>
+<div id="stage">
+  <!-- Single Focused Hero Product Card -->
+  <div id="hero-card" class="hero-card">
+    <div id="card-sheen" class="sheen"></div>
+    <div>
+      <div class="card-eyebrow">ACOUSTIC STUDIO SERIES · S2</div>
+      <h1 id="hero-title" class="card-title">AURA 旗舰降噪耳机</h1>
+      <div class="card-sub">空间声学腔体 · 航空铝一体头梁</div>
+    </div>
+
+    <svg id="product-svg" viewBox="0 0 380 230" width="380" height="230" style="align-self:center;">
+      <defs>
+        <linearGradient id="metal-arch" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#374151"/>
+          <stop offset="50%" stop-color="#111827"/>
+          <stop offset="100%" stop-color="#4B5563"/>
+        </linearGradient>
+        <linearGradient id="cup-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#1F2937"/>
+          <stop offset="100%" stop-color="#0F172A"/>
+        </linearGradient>
+      </defs>
+      <!-- Subtle acoustic wave arcs -->
+      <path id="wave-l" d="M 66 112 A 42 42 0 0 0 66 176" fill="none" stroke="#0F766E" stroke-opacity="0.45" stroke-width="2.5" stroke-linecap="round"/>
+      <path id="wave-r" d="M 314 112 A 42 42 0 0 1 314 176" fill="none" stroke="#0F766E" stroke-opacity="0.45" stroke-width="2.5" stroke-linecap="round"/>
+      <!-- Soft shadow -->
+      <ellipse cx="190" cy="210" rx="108" ry="12" fill="#111827" fill-opacity="0.1"/>
+      <!-- Headband arch -->
+      <path d="M 102 132 C 102 36, 278 36, 278 132" fill="none" stroke="url(#metal-arch)" stroke-width="18" stroke-linecap="round"/>
+      <path d="M 118 124 C 118 52, 262 52, 262 124" fill="none" stroke="#9CA3AF" stroke-opacity="0.5" stroke-width="3" stroke-linecap="round"/>
+      <!-- Left & right ear cups -->
+      <rect x="82" y="114" width="44" height="74" rx="20" fill="url(#cup-grad)" stroke="#0F766E" stroke-width="2"/>
+      <rect x="120" y="122" width="14" height="58" rx="7" fill="#374151"/>
+      <rect x="254" y="114" width="44" height="74" rx="20" fill="url(#cup-grad)" stroke="#0F766E" stroke-width="2"/>
+      <rect x="246" y="122" width="14" height="58" rx="7" fill="#374151"/>
+      <!-- Teal acoustic accent rings -->
+      <circle cx="104" cy="151" r="10" fill="none" stroke="#14B8A6" stroke-width="2"/>
+      <circle cx="276" cy="151" r="10" fill="none" stroke="#14B8A6" stroke-width="2"/>
+    </svg>
+
+    <div class="cta-note">
+      <span><span class="dot-live"></span>零延迟无损音频架构</span>
+      <span style="color:#6B7280;">2026 EDITION</span>
+    </div>
+  </div>
+
+  <!-- Right Rail: 3 Restrained Floating Spec Pills -->
+  <div class="right-rail">
+    <div class="spec-pill">
+      <div class="pill-meta">
+        <span class="pill-kicker">ADAPTIVE ANC</span>
+        <span class="pill-label">宽频主动降噪深度</span>
+      </div>
+      <div id="kpi-anc" class="pill-num">0 dB</div>
+    </div>
+    <div class="spec-pill">
+      <div class="pill-meta">
+        <span class="pill-kicker">BATTERY LIFE</span>
+        <span class="pill-label">连续聆听续航</span>
+      </div>
+      <div id="kpi-bat" class="pill-num">0 h</div>
+    </div>
+    <div class="spec-pill">
+      <div class="pill-meta">
+        <span class="pill-kicker">FEATHERWEIGHT</span>
+        <span class="pill-label">整机轻量化设计</span>
+      </div>
+      <div id="kpi-wt" class="pill-num">0 g</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  var tl = gsap.timeline({ paused: true });
+
+  // 1. Hero Card entrance & safe title (0 - 1.2s)
+  tl.fromTo('#hero-card', { opacity: 0, y: 26, scale: 0.96 }, { opacity: 1, y: 0, scale: 1, duration: 0.85, ease: 'power3.out' }, 0.08);
+  CanvloomPrimitives.safeTypeReveal(tl, '#hero-title', 0.25, { maxWidth: 380, minFontPx: 22, maxFontPx: 30, duration: 0.6, stagger: 0.03, y: 18 });
+  CanvloomPrimitives.lightSweep(tl, '#card-sheen', 0.95, { fromX: '-160px', toX: '540px', duration: 1.15, ease: 'power2.inOut' });
+
+  // 2. Staggered spec pills + live metric countUp (1.1s - 3.6s)
+  CanvloomPrimitives.staggerCards(tl, '.spec-pill', 1.1, { y: 22, scale: 0.95, duration: 0.65, stagger: 0.18, ease: 'back.out(1.4)' });
+  CanvloomPrimitives.countUp(tl, '#kpi-anc', 1.35, { from: 0, to: 48, duration: 1.3, suffix: ' dB' });
+  CanvloomPrimitives.countUp(tl, '#kpi-bat', 1.55, { from: 0, to: 42, duration: 1.3, suffix: ' h' });
+  CanvloomPrimitives.countUp(tl, '#kpi-wt', 1.75, { from: 0, to: 248, duration: 1.3, suffix: ' g' });
+
+  // 3. Acoustic wave pathFlow + gentle studio parallax drift (2.2s - 6.6s)
+  CanvloomPrimitives.pathFlow(tl, '#wave-l, #wave-r', 2.1, { duration: 1.1, stagger: 0.12, pulse: true, pulseColor: '#14B8A6', pulseRadius: 4 });
+  CanvloomPrimitives.heroParallax(tl, [
+    { el: '#product-svg', y: -8, scale: 1.03 },
+    { el: '.right-rail', y: 6, scale: 1.0 }
+  ], 2.2, { duration: 3.6, ease: 'sine.inOut' });
+  tl.to(['#product-svg', '.right-rail'], { y: 0, scale: 1, duration: 1.2, ease: 'sine.inOut' }, 6.0);
+
+  CanvloomMotion.registerTimeline(tl, 8);
+</script>
+</body>
+</html>

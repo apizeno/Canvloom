@@ -242,11 +242,22 @@
     return window.__canvloomMotion;
   }
 
+  function getPrimitivesEvidence() {
+    var executed = Array.isArray(window.__canvloomPrimitivesExecuted)
+      ? window.__canvloomPrimitivesExecuted.slice(0, 64)
+      : [];
+    var warnings = Array.isArray(window.__canvloomRuntimeWarnings)
+      ? window.__canvloomRuntimeWarnings.slice(0, 32)
+      : [];
+    return { executed: executed, warnings: warnings };
+  }
+
   window.CanvloomMotion = {
     version: '5.0-m1',
     createRng: mulberry32,
     ready: waitReady,
     registerTimeline: registerTimeline,
+    getPrimitivesEvidence: getPrimitivesEvidence,
   };
 
   window.addEventListener('message', function (e) {
@@ -260,12 +271,16 @@
     }
     if (d.type === 'canvloom-ping') {
       waitReady().then(function () {
+        var ev = getPrimitivesEvidence();
         window.parent.postMessage(
           {
             type: 'canvloom-ready',
             requestId: d.requestId || '',
             hasBridge: Boolean(window.__canvloomMotion),
             durationSec: (window.__canvloomMotion && window.__canvloomMotion.durationSec) || 8,
+            primitivesVersion: (window.CanvloomPrimitives && window.CanvloomPrimitives.version) || '',
+            primitivesExecuted: ev.executed,
+            runtimeWarnings: ev.warnings,
           },
           '*',
         );

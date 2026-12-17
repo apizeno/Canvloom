@@ -1,0 +1,131 @@
+{
+  "schemaVersion": "q5-live-baseline-index/v1",
+  "frozenAt": "2026-12-17T05:15:35Z",
+  "protectedBaselineTag": "motion-m8-quality-baseline",
+  "protectedBaselineCommit": "95592a3403943779755f6af807ec2935e3f146df",
+  "baseMainCommit": "5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b",
+  "closeoutVerdict": {
+    "q5EngineeringAcceptance": "PASS",
+    "visualReferenceQuality": "PRELIMINARY_POSITIVE",
+    "professionalPrimitivesQuality": "UNPROVEN",
+    "overallStableQualityImprovement": "NOT_SUFFICIENTLY_PROVEN",
+    "defaultStrategy": "Static Compatibility",
+    "q5VisualReferencesMode": "Experimental Opt-in",
+    "q5PrimitivesMode": "Experimental Opt-in",
+    "paidEvaluationStatus": "CLOSED"
+  },
+  "cumulativePaidEvalTotals": {
+    "rounds": 3,
+    "totalSamples": 7,
+    "totalModelCalls": 27,
+    "totalMeasuredTokens": 697323,
+    "unknownUsageCalls": 6,
+    "estimatedCostUsd": "unknown",
+    "billingNotes": "Local model prices unconfigured (0); actual cost kept as unknown per policy. All 3 rounds operated under maintainer-confirmed api-zeno provider-side caps ($10 + $10 + $5).",
+    "breakdownByRound": {
+      "round1_modelComparison_4samples": {
+        "evalHead": "909457c866e04b41b3edf5ae36fb84ddcbdcaa79",
+        "calls": 16,
+        "measuredTokens": 491907,
+        "unknownUsageCalls": 3
+      },
+      "round2_ablation_2samples": {
+        "evalHead": "909457c866e04b41b3edf5ae36fb84ddcbdcaa79",
+        "calls": 7,
+        "measuredTokens": 106530,
+        "unknownUsageCalls": 2
+      },
+      "round3_finalValidG1_1sample": {
+        "evalHead": "ffb54b9801d8383f7c5c53004d941dc0bc4266a5",
+        "calls": 4,
+        "measuredTokens": 98886,
+        "unknownUsageCalls": 1
+      }
+    }
+  },
+  "finalValidG1Summary": {
+    "taskId": "B02-01",
+    "model": "gemini-4-neon",
+    "protocol": "gemini.generate",
+    "g0Score": 4.0,
+    "g1ValidScore": 4.857,
+    "delta": 0.857,
+    "bothStrictUsable": true,
+    "bothZeroOverlapZeroOcclusion": true,
+    "planningImagesAttached": 2,
+    "implementingImagesAttached": 1,
+    "caveats": [
+      "n=1 exploratory sample pair",
+      "maintainer previously viewed frozen G0",
+      "stochastic generation variance"
+    ]
+  },
+  "servedRuntimeSha256": {
+    "gsap.min.js": "3d1bea374ab1b703cc5c4105358eec63c4465efdc573931dc116e34a0a190c1b",
+    "canvloom-runtime.js": "f52e1c2caaf59d2434f43601a63f81a205c2d8a9ee74fb25d928aecc440cb05f",
+    "canvloom-primitives.js": "be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022"
+  },
+  "roundIndexes": {
+    "Q5-round1-model-eval-index.json": {
+      "path": "docs/motion-quality/Q5-round1-model-eval-index.json",
+      "sha256": "d5aa310b6212d89b3ccc8bd7e92578583d3640a70576e5e151424b4dbd3ae5c5"
+    },
+    "Q5-round2-ablation-index.json": {
+      "path": "docs/motion-quality/Q5-round2-ablation-index.json",
+      "sha256": "c113686fcfb3fffa321c8b774452c02985fc56428ba23f756231d4587c268a7c"
+    },
+    "Q5-final-g1-eval-index.json": {
+      "path": "docs/motion-quality/Q5-final-g1-eval-index.json",
+      "sha256": "811ff0c35b22243830e59c4bbf5269e28c15726423b829518598a4dcb20e347f"
+    }
+  },
+  "humanReviewRecords": {
+    "Q5-m3-human-review-scores.json": {
+      "path": "docs/motion-quality/Q5-m3-human-review-scores.json",
+      "sha256": "998b94fd1e07463cdf7842e70818ff101af12759d1ce9ef572fe1dfd7102ffcb"
+    },
+    "Q5-model-eval-blind-scores.json": {
+      "path": "docs/motion-quality/Q5-model-eval-blind-scores.json",
+      "sha256": "5833c42a0bcd160659d947b2f76dafa818185af9f0c6ecba4a9db9ec325159a2"
+    },
+    "Q5-round2-ablation-blind-scores.csv": {
+      "path": "docs/motion-quality/Q5-round2-ablation-blind-scores.csv",
+      "sha256": "20e3070f1957c2204f2f521d67c8fed6915c0995b12a11a2c24d7a8657219a6c"
+    },
+    "Q5-final-g1-blind-scores.csv": {
+      "path": "docs/motion-quality/Q5-final-g1-blind-scores.csv",
+      "sha256": "2affb6ec1cdead84231722c565a487424be7c184ce44580022ffe759d3b0cbdc"
+    }
+  },
+  "reports": {
+    "Q5-engineering-acceptance-report.md": {
+      "path": "docs/motion-quality/Q5-engineering-acceptance-report.md",
+      "sha256": "aa07b9b9eea75bcae0b239fb0861a836600ac54794145b7a9e6f71cf9d210895"
+    },
+    "Q5-third-party-license-audit.md": {
+      "path": "docs/motion-quality/Q5-third-party-license-audit.md",
+      "sha256": "18ec6cc59051013953e409e8ee550b35e6b438507d914e5793b55b635ef43e23"
+    },
+    "Q5-model-comparison-live-eval-report.md": {
+      "path": "docs/motion-quality/Q5-model-comparison-live-eval-report.md",
+      "sha256": "d95183cc9c0c2ea9f3c5382157222a0d38f5d14375e25321f64ec58590185755"
+    },
+    "Q5-round2-ablation-eval-report.md": {
+      "path": "docs/motion-quality/Q5-round2-ablation-eval-report.md",
+      "sha256": "6b52ff6564917a3d4877074e2c9cf9cec950526d5fdf45ca4ca96fe1a5428735"
+    },
+    "Q5-final-g1-eval-report.md": {
+      "path": "docs/motion-quality/Q5-final-g1-eval-report.md",
+      "sha256": "6500ed725bd06ea491ed7b6b332dac15b154a846fba87b497bb4b1fc13e6286b"
+    },
+    "Q6-roadmap-revision-recommendations.md": {
+      "path": "docs/motion-quality/Q6-roadmap-revision-recommendations.md",
+      "sha256": "d957ab51f87de634287c11e22cb69b6a6de7c453e95208a1e86b14d8cb27a016"
+    }
+  },
+  "referenceLibrary2State": {
+    "curatedApprovedCount": 0,
+    "candidateUnreviewedCount": 0,
+    "entries": []
+  }
+}
