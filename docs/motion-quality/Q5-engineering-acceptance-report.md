@@ -4,11 +4,15 @@
 - **开发分支**：`antigravity/motion-q5-references-primitives`（Draft PR #47：https://github.com/apizeno/Canvloom/pull/47）
 - **基线提交**：`main` = `5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b`（PR #46）
 - **保护基线**：`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`（未改动）
-- **当前验收状态**：
-  - **Q5 Offline Engineering Acceptance**：**`PASS`**（M1～M5 全量实现、Go 全量测试、前端构建、真实 Chromium 原语矩阵、8 案例渲染与完整性校验、G0/G1/G2/G3 真实 HTTP 抓包验证及 5/5 CI 均通过）
-  - **M3 Curated Case Human Review**：**`6/8 FORMALLY PROMOTED`**（原始审核文件 [Q5-m3-human-review-scores.json](Q5-m3-human-review-scores.json)，SHA-256 `998b94fd1e07463cdf7842e70818ff101af12759d1ce9ef572fe1dfd7102ffcb`，综合均分 `3.85/5`；C01/C06 已产出独立 v1.1 修订候选与前后对比台，未经重新确认不进入正式索引）
-  - **Q5 Live Quality Improvement Target**：**`NOT RUN`**（本轮零付费模型调用，不因案例自身评分高而宣称 Agent 生成质量目标已达成）
-  - **Default Strategy**：保持 **`Static Compatibility`**（Q3/Q4/Q5 实验能力均默认关闭；`enableVisualReferences=false`、`enableQ5Primitives=false`）
+- **最终结项状态（已获维护者与独立技术顾问批准）**：
+  - **Q5 Engineering Acceptance**：**`PASS`**（M1～M5 全量实现、严格视觉参考预检、Gemini `inlineData` 真实资产单测、Go 全量测试、前端构建、真实 Chromium 原语矩阵、8 案例渲染与完整性校验及 5/5 CI 均通过）
+  - **Visual Reference Quality**：**`PRELIMINARY POSITIVE`**（最终有效 G1 对照中 `G1-valid 4.857/5` vs 冻结 `G0 4.000/5`，同轮差值 `+0.857`，Planning 2 图 + Implementing 1 图真实附带，两组均严格可用、零重叠零遮挡；保留单样本、历史作品识别及生成随机性限制）
+  - **Professional Primitives Quality**：**`UNPROVEN`**（G2 契约注入成功，但模型自主采用率 `0/4`）
+  - **Overall Stable Quality Improvement**：**尚未充分证明**（不宣称 Q5 已获得稳定、普遍的质量提升）
+  - **Paid Evaluation**：**`CLOSED`**（三轮累计 `27` 次调用、`697,323` 已计量 tokens，费用保持 `unknown`；统一冻结索引见 [Q5-live-baseline-index.json](Q5-live-baseline-index.json)）
+  - **M3 Curated Case Human Review**：**`6/8 FORMALLY PROMOTED`**（原始审核文件 [Q5-m3-human-review-scores.json](Q5-m3-human-review-scores.json)，SHA-256 `998b94fd1e07463cdf7842e70818ff101af12759d1ce9ef572fe1dfd7102ffcb`，综合均分 `3.85/5`；C01/C06 v1.1 继续保持候选状态等待后续独立人工审核，不因阶段结项自动批准）
+  - **Default Strategy / Q5 Switches**：保持 **`Static Compatibility`**；`Q5 Visual References` 与 `Q5 Primitives` 均保持 **`Experimental Opt-in`**（默认关闭，Q3/Q4 同样保持默认关闭）
+  - **第三方许可保留事项**：GSAP 3.15.1 适用 Webflow Standard "No Charge" License（非 MIT），其产品形态商业发布适用性待确认事项继续保留于 `THIRD_PARTY_NOTICES.md` 与 [Q5-third-party-license-audit.md](Q5-third-party-license-audit.md)，不将工程合并视为商业发布许可已经解决。
 
 ---
 

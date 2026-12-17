@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q5-references-primitives` (Q5 engineering + all 3 live eval rounds complete & unblinded; all Q5 paid calls permanently stopped; Draft PR #47 open, awaiting final Q5 closeout review & merge authorization)
+- Current branch: `antigravity/motion-q5-references-primitives` (Q5 formally closed; ready for PR #47 Squash Merge into `main`)
 - Base main commit: `5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b` (PR #46 Q4 closeout squash-merged to `main`)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 All Engineering & Live Evaluations Unblinded — Ready for Final Closeout Review** (`Q5 Offline Engineering Acceptance: PASS` / `Final Valid G1 (B02-01 gemini-4-neon, HEAD ffb54b98): UNBLINDED — POSITIVE EXPLORATORY SIGNAL (n=1 pair: G1-valid 4.857 vs frozen G0 4.000, 3/5 diagnostic dims improved, no mechanical copy; 4/6 calls, 98,886 tokens, cost=unknown, visualReferenceMode=vision_images with 2+1 C02 keyframes attached)` / `Q5 Primitives G2: UNPROVEN (0/4 autonomous adoption)` / `Default Strategy: Static Compatibility (Q3/Q4/Q5 default OFF)`; see `docs/motion-quality/Q5-final-g1-eval-report.md`, `docs/motion-quality/Q5-final-g1-blind-scores.csv`, `docs/motion-quality/Q5-final-g1-eval-index.json`, and `docs/motion-quality/Q6-roadmap-revision-recommendations.md`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 Ready for Final Closeout Review
-- Status: Q5 Complete & Unblinded — Awaiting Final Closeout Review (Draft PR #47)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 Formally Closed** (`Q5 Engineering Acceptance: PASS` / `Visual Reference Quality: PRELIMINARY POSITIVE (G1-valid 4.857 vs G0 4.000, +0.857, n=1 exploratory pair, 2+1 C02 keyframes attached)` / `Professional Primitives Quality: UNPROVEN (0/4 adoption)` / `Overall Stable Quality Improvement: NOT SUFFICIENTLY PROVEN` / `Paid Evaluation: CLOSED (27 calls, 697,323 measured tokens, cost=unknown)` / `Default Strategy: Static Compatibility` / `Q5 Visual References & Primitives: Experimental Opt-in`; unified frozen index: `docs/motion-quality/Q5-live-baseline-index.json`; Q0–Q5 retrospective: `docs/motion-quality/Q0-Q5-quality-retrospective.md`; Q6 R&D basis: `docs/motion-quality/Q6-roadmap-revision-recommendations.md`; GSAP third-party license applicability remains open for maintainer confirmation)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED (Awaiting Q6 Takeover Instruction)
+- Status: Q5 Formally Closed (PR #47)
 - Last verified at: 2026-12-16 America/Los_Angeles
 
 ## Baselines and protected history
