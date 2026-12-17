@@ -4,8 +4,8 @@
 - Base main commit: `ec7869aa35b0c84805c341523bb06578a33ba2bd` (PR #48 post-Q5 maintenance & branch governance merged; CI 5/5 green)
 - Product version: `0.5.0`
 - Current initiative: Motion Agent 2.5 Quality Enhancement — **Q6 M1–M6 + Final Review Fixes Complete (Draft PR #49; Awaiting Final Review & Round-1 4-Sample Paid Eval Authorization)** (`MotionSpec 2.0` v1/v2 compatible contract & 5-tier object capabilities, 4-state Q6 flag governance defaulting to `Static Compatibility`, `Narrative Director` fused into both `GenerateMotion` and Q4 `Design` paths, M3 ownership-verified static binding audit + real Chromium `sandbox="allow-scripts"` runtime probe, M4 P0 switch-bypass fix + P1 mandatory triple version lock + P0 `/patch/verify` runtime verification loop + 7-op declarative Patch Engine + strict sanitizer, M5 full QL2 production chain verified across 7 Mock HTTP scenarios A–G on OpenAI & Gemini protocols, M6 progressive frontend `Q6DirectorPanel` with unverified-preview verification controls + benchmark `--reuse-draft-dir` & `--custom-task-file`; zero paid model API calls; acceptance report: `docs/motion-quality/Q6-engineering-acceptance-report.md`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / **Q6 FINAL REVIEW FIXES COMPLETE (IN REVIEW)**
-- Status: Q6 Final Review Fixes & Round-1 Eval Prep Complete (Draft PR #49)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / **Q6 ROUND-1 LIVE EVAL GENERATED (AWAITING BLIND HUMAN REVIEW)**
+- Status: Q6 Round-1 4-Sample Narrative Director Live Eval Generated (8/12 calls on `b3f03145`, Draft PR #49; Awaiting Blind Review)
 - Last verified at: 2026-12-17 America/Los_Angeles
 
 ## Baselines and protected history
