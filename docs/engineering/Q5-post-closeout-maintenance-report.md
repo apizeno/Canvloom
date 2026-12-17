@@ -46,7 +46,11 @@
 ### 3.2 容器级冒烟测试（`scripts/docker_smoke_test.py`）
 
 - **本地 Windows 宿主环境状态（如实记录）**：本机已安装 Docker CLI `29.4.3`，但 Docker Desktop 守护进程未启动（`open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified`），故本地未运行容器。
-- **真实 Linux 容器实测（GitHub Actions `browser-e2e` 作业）**：已将 `scripts/docker_smoke_test.py` 正式纳入 `.github/workflows/ci.yml` 的 `browser-e2e` 作业，在 Ubuntu Linux 真实 Docker 守护进程下执行完整 12 项容器冒烟验证（镜像构建与大小统计、`--version`、非 root 启动与 `/api/v1/health`、前端与 Motion Runtime 访问、`ffmpeg`/`ffprobe` 可执行、6/6 Q5 正式参考资源准入与关键帧读取、Chromium 渲染中文 Motion HTML 并经容器 `POST /api/v1/motion/export-mp4` 导出 H.264 960×540 MP4 及 `ffprobe` 解码验证、`docker restart` 后 SQLite 项目持久化验证）。镜像实际大小与启动耗时以本次 PR 的 CI `browser-e2e` 实测日志为准。
+- **真实 Linux 容器实测（GitHub Actions `browser-e2e` 作业）**：已将 `scripts/docker_smoke_test.py` 正式纳入 `.github/workflows/ci.yml` 的 `browser-e2e` 作业，在 Ubuntu Linux 真实 Docker 守护进程下执行完整 12 项容器冒烟验证：
+  - **实测镜像大小**：**`63.4 MB`**（`66,451,128 bytes`，含 Alpine 3.21 + Go 静态二进制 + React 前端 + Q5 参考库媒体 + `ffmpeg`/`ffprobe`；对比此前缺少 `ffmpeg` 的空壳基础镜像约 ~30MB 增量，完全可控）。
+  - **实测启动时间**：**< 1 秒**即进入 `healthy`（非 root 用户 `canvloom`）。
+  - **同步捕获并修复原有 Dockerfile 真实构建缺陷**：首次容器实测发现原有 `deploy/Dockerfile` 未复制 `frontend/pnpm-workspace.yaml`，导致 pnpm 11 拦截 `esbuild` 构建脚本；已同步修复并固定 `corepack prepare pnpm@11 --activate`。
+  - **完整 12 项验证**：`--version` 与 `/api/v1/health` 版本/SHA、前端与 Motion Runtime 访问、非 root `ffmpeg`/`ffprobe`、6/6 Q5 正式参考资源准入与哈希（`C02 kf-01 = 18,409 bytes`）、Chromium 中文帧渲染 + 容器 `POST /api/v1/motion/export-mp4` 导出 H.264 960×540 MP4（`20,372 bytes`）及 `ffprobe` 解码验证、`docker restart` 后 SQLite 项目持久化验证。
 
 ---
 

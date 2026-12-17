@@ -194,7 +194,7 @@ def main() -> int:
             "height": 540,
             "frames": frames,
         })
-        asset_id = exp.get("assetId") or (exp.get("asset") or {}).get("id")
+        asset_id = exp.get("id") or exp.get("assetId") or (exp.get("asset") or {}).get("id")
         assert asset_id, f"Missing assetId in export response: {exp}"
         mp4_bytes = http_bytes(f"{base_url}/api/v1/assets/{asset_id}/content")
         assert len(mp4_bytes) > 2000, f"Exported MP4 too small: {len(mp4_bytes)}"
