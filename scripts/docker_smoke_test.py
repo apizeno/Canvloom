@@ -112,9 +112,10 @@ def render_motion_runtime_and_cjk_frames(base_url: str) -> tuple[list[str], dict
   tl.fromTo('#bar', {{ scaleX: 0.05 }}, {{ scaleX: 1.0, duration: 1.6, ease: 'power2.out' }}, 0.2);
   CanvloomMotion.registerTimeline(tl, 2);
   window.__smokeSeek = function(t) {{
-    window.postMessage({{ type: 'canvloom-pause' }}, '*');
-    window.postMessage({{ type: 'canvloom-seek', time: t }}, '*');
-    tl.pause(t, true);
+    if (window.__canvloomMotion && typeof window.__canvloomMotion.pause === 'function') {{
+      window.__canvloomMotion.pause();
+    }}
+    window.__canvloomMotion.seek(t);
   }};
 </script></body></html>"""
 
