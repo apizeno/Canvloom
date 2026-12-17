@@ -138,6 +138,9 @@ type CandidateSelector struct{}
 // IsEligible returns true only when a candidate is non-empty, non-truncated,
 // passes Layer 1 technical hard-gate, and has not suffered an actual browser render failure.
 func (CandidateSelector) IsEligible(rev CandidateRevision) bool {
+	if rev.VerificationState == "verification_failed_rolled_back" || rev.VerificationState == "user_rejected_rolled_back" {
+		return false
+	}
 	return strings.TrimSpace(rev.HTML) != "" &&
 		!rev.Truncated &&
 		rev.Technical.Passed &&
@@ -640,14 +643,31 @@ func (r *QualityRun) RefreshSelectionLocked(candID string) (promoted bool, reaso
 		return true, r.SelectionReason
 	}
 
+	if cand.Source == "quality_loop_local" && !cand.RuntimeVerified && cand.RenderStatus != "succeeded" {
+		r.RolledBack = true
+		r.SelectionReason = "quality_loop_local candidate cannot be promoted before real browser render/runtime verification"
+		return false, r.SelectionReason
+	}
+
 	ok, why := sel.ShouldPromoteCandidate(best, *cand)
 	if ok {
 		r.SelectedRevisionID = cand.RevisionID
+		r.ActiveRevisionID = cand.RevisionID
+		if cand.Source == "quality_loop_local" {
+			cand.RuntimeVerified = true
+			cand.VerificationState = "promoted_auto_repair"
+			cand.VerificationNote = "visually and runtime verified via QualityLoop re-critique: " + why
+		}
 		r.SelectionReason = why
 		return true, why
 	}
 	if best != nil && cand.Round > best.Round {
 		r.RolledBack = true
+		if cand.Source == "quality_loop_local" {
+			cand.VerificationState = "verification_failed_rolled_back"
+			cand.VerificationNote = "re-critique did not confirm visual improvement; rolled back: " + why
+			r.ActiveRevisionID = best.RevisionID
+		}
 	}
 	r.SelectionReason = why
 	return false, why

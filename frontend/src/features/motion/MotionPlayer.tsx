@@ -19,7 +19,11 @@ import {
 import type { AssetItem } from '../../api/client'
 import { useT } from '../../i18n'
 import type { MotionExportProfile } from './motionExporter'
-import { highlightObjectInIframe } from './runtimeProbe'
+import {
+  highlightObjectInIframe,
+  inspectBoundObjectsInIframe,
+  type RuntimeProbeResult,
+} from './runtimeProbe'
 import {
   MOTION_ASPECT_RATIOS,
   type MotionAspectRatio,
@@ -62,6 +66,18 @@ interface MotionPlayerProps {
   leadingSlot?: ReactNode
   externalSeekSec?: number | null
   highlightObjectId?: string | null
+  onRegisterProbeApi?: (
+    api: {
+      probeAt: (
+        timeSec: number,
+        runSessionId: string,
+      ) => Promise<{
+        probe: RuntimeProbeResult
+        jsErrors: string[]
+        blankFrameCount: number
+      }>
+    } | null,
+  ) => void
 }
 
 export function MotionPlayer({
@@ -90,9 +106,11 @@ export function MotionPlayer({
   leadingSlot,
   externalSeekSec = null,
   highlightObjectId = null,
+  onRegisterProbeApi,
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const runtimeErrorsRef = useRef<string[]>([])
   const toolbarRef = useRef<HTMLDivElement>(null)
   const moreMenuRef = useRef<HTMLDivElement>(null)
   const [toolbarWidth, setToolbarWidth] = useState(1100)
@@ -181,8 +199,38 @@ export function MotionPlayer({
   }, [externalSeekSec])
 
   useEffect(() => {
+    runtimeErrorsRef.current = []
     highlightObjectInIframe(iframeRef.current, highlightObjectId ?? null)
   }, [highlightObjectId, html])
+
+  useEffect(() => {
+    if (!onRegisterProbeApi) return
+    onRegisterProbeApi({
+      probeAt: async (targetTimeSec: number, runSessionId: string) => {
+        if (!iframeRef.current) {
+          throw new Error('Motion preview iframe is not mounted')
+        }
+        const probe = await inspectBoundObjectsInIframe(iframeRef.current, {
+          timeSec: targetTimeSec,
+          runSessionId,
+        })
+        const hasVisibleObject = probe.objects.some(
+          (o) =>
+            o.existsAtRuntime &&
+            o.visible &&
+            o.effectiveOpacity > 0.01 &&
+            o.bbox.width > 0 &&
+            o.bbox.height > 0,
+        )
+        return {
+          probe,
+          jsErrors: [...runtimeErrorsRef.current],
+          blankFrameCount: probe.objects.length > 0 && !hasVisibleObject ? 1 : 0,
+        }
+      },
+    })
+    return () => onRegisterProbeApi(null)
+  }, [onRegisterProbeApi])
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -190,11 +238,17 @@ export function MotionPlayer({
         return
       }
       const d = e.data as
-        | { type?: string; timeSec?: number; playing?: boolean }
+        | { type?: string; timeSec?: number; playing?: boolean; error?: string; message?: string }
         | undefined
       if (d?.type === 'canvloom-time' && typeof d.timeSec === 'number') {
         setTimeSec(d.timeSec)
         if (typeof d.playing === 'boolean') setPlaying(d.playing)
+      } else if (
+        d?.type === 'canvloom-error' ||
+        d?.type === 'canvloom-runtime-error'
+      ) {
+        const msg = String(d.error || d.message || 'unknown sandbox error').slice(0, 200)
+        runtimeErrorsRef.current = [...runtimeErrorsRef.current.slice(-9), msg]
       }
     }
     window.addEventListener('message', onMsg)

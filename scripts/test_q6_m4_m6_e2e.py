@@ -276,6 +276,76 @@ def main() -> int:
                     not page.locator(f'[data-testid="{tid}"]').is_checked()
                     for tid in ["q6-narrative-toggle", "q6-specv2-toggle", "q6-patch-toggle", "q6-ql2-toggle"]
                 )
+                assert evidence["checks"]["q6TogglesAllDefaultOff"] is True
+
+                # 4a-real-ui: REAL Playwright UI click-through (Enable toggles -> Generate -> Select object -> Edit -> Apply -> Verify in Sandbox -> Reject -> Undo)
+                verify_requests: list[dict] = []
+
+                def on_req(req):
+                    if "/patch/verify" in req.url and req.method == "POST":
+                        try:
+                            verify_requests.append(json.loads(req.post_data or "{}"))
+                        except Exception:
+                            pass
+
+                page.on("request", on_req)
+                page.locator('[data-testid="q6-narrative-toggle"]').check()
+                page.locator('[data-testid="q6-specv2-toggle"]').check()
+                page.locator('[data-testid="q6-patch-toggle"]').check()
+
+                prompt_box = page.locator("textarea").first
+                prompt_box.fill("制作6秒科普动画讲解芯片滤波和放大原理")
+                gen_btn = page.locator("button").filter(has_text=re.compile(r"生成动效|Generate", re.I)).first
+                gen_btn.click()
+
+                # Wait for Q6 Director Panel & obj-title button to render in real UI
+                obj_btn = page.locator('[data-testid="q6-obj-btn-obj-title"]')
+                obj_btn.wait_for(state="visible", timeout=15000)
+                page.wait_for_timeout(600)  # let sandbox iframe load and register runtime bridge
+                obj_btn.click()
+
+                txt_input = page.locator('[data-testid="q6-text-input"]')
+                txt_input.wait_for(state="visible", timeout=5000)
+                txt_input.fill("UI点击修改并验证")
+                page.locator('[data-testid="q6-apply-patch-btn"]').click()
+
+                # Verify unverified-preview banner appears, then click real Sandbox Verify button
+                page.locator('[data-testid="q6-patch-verify-banner"]').wait_for(state="visible", timeout=10000)
+                page.wait_for_timeout(600)  # let patched iframe render before probing
+                page.locator('[data-testid="q6-patch-verify-btn"]').click()
+                page.locator('[data-testid="q6-patch-verified-badge"]').wait_for(state="visible", timeout=10000)
+
+                # Assert the real UI submitted REAL beforeProbe & afterProbe (NOT empty/hardcoded!)
+                assert len(verify_requests) >= 1, "expected UI verify button to POST /patch/verify"
+                vreq = verify_requests[-1]
+                assert vreq.get("action") == "verify"
+                assert isinstance(vreq.get("beforeProbe"), dict) and len(vreq["beforeProbe"].get("objects", [])) >= 1, f"missing real beforeProbe: {vreq}"
+                assert isinstance(vreq.get("afterProbe"), dict) and len(vreq["afterProbe"].get("objects", [])) >= 1, f"missing real afterProbe: {vreq}"
+                assert vreq.get("runSessionId"), "missing runSessionId binding in UI verify request"
+
+                # Second UI edit -> Reject & Rollback button restores previous verified text
+                txt_input.fill("待拒绝测试文案")
+                page.locator('[data-testid="q6-apply-patch-btn"]').click()
+                page.locator('[data-testid="q6-patch-verify-banner"]').wait_for(state="visible", timeout=10000)
+                page.locator('[data-testid="q6-patch-reject-btn"]').click()
+                page.locator('[data-testid="q6-patch-verify-banner"]').wait_for(state="hidden", timeout=10000)
+                page.wait_for_timeout(300)
+                assert txt_input.input_value() == "UI点击修改并验证", f"expected reject to restore verified text, got {txt_input.input_value()!r}"
+
+                # Click real Undo button -> restores original rev-000 text
+                page.locator('[data-testid="q6-undo-btn"]').click()
+                page.wait_for_timeout(500)
+                assert txt_input.input_value() == "先滤波，再放大", f"expected undo to restore original text, got {txt_input.input_value()!r}"
+
+                evidence["checks"]["realUiClickVerification"] = {
+                    "verifyRequestCount": len(verify_requests),
+                    "beforeProbeObjects": len(vreq["beforeProbe"]["objects"]),
+                    "afterProbeObjects": len(vreq["afterProbe"]["objects"]),
+                    "runSessionIdBound": bool(vreq.get("runSessionId")),
+                    "rejectRestoredText": "UI点击修改并验证",
+                    "undoRestoredText": txt_input.input_value(),
+                }
+                page.screenshot(path=str(OUT_DIR / "motion-studio-q6-ui-verified.png"))
 
             # 4b. Inspect BEFORE and AFTER HTML in strict sandbox="allow-scripts" iframe
             page.set_content(

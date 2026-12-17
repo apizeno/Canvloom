@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Check,
@@ -72,6 +72,7 @@ import {
 import { runMotionQualityLoop } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
 import { Q6DirectorPanel } from './Q6DirectorPanel'
+import type { RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
   buildDemoMotionHtml,
@@ -288,6 +289,38 @@ export function MotionStudio({
   const [q6Verifying, setQ6Verifying] = useState(false)
   const [q6VerificationState, setQ6VerificationState] = useState<string | null>(null)
   const [q6PatchError, setQ6PatchError] = useState<string | null>(null)
+  const q6PlayerProbeRef = useRef<{
+    probeAt: (
+      timeSec: number,
+      runSessionId: string,
+    ) => Promise<{
+      probe: RuntimeProbeResult
+      jsErrors: string[]
+      blankFrameCount: number
+    }>
+  } | null>(null)
+  const q6BeforeProbeRef = useRef<{
+    probe: RuntimeProbeResult
+    timeSec: number
+    runSessionId: string
+  } | null>(null)
+  const registerQ6ProbeApi = useCallback(
+    (
+      api: {
+        probeAt: (
+          timeSec: number,
+          runSessionId: string,
+        ) => Promise<{
+          probe: RuntimeProbeResult
+          jsErrors: string[]
+          blankFrameCount: number
+        }>
+      } | null,
+    ) => {
+      q6PlayerProbeRef.current = api
+    },
+    [],
+  )
   const [q6ComparingBefore, setQ6ComparingBefore] = useState(false)
   const [q6PendingNarrativeOverride, setQ6PendingNarrativeOverride] =
     useState<MotionNarrativeOverride | null>(null)
@@ -2257,15 +2290,34 @@ export function MotionStudio({
                         setQ6Verifying(true)
                         setQ6PatchError(null)
                         try {
+                          if (!q6PlayerProbeRef.current) {
+                            throw new Error(
+                              locale === 'zh'
+                                ? '沙盒预览尚未就绪，无法采集真实运行时探针证据'
+                                : 'Sandbox preview not ready; cannot collect real runtime probe evidence',
+                            )
+                          }
+                          const sampleTimeSec = q6BeforeProbeRef.current?.timeSec ?? Math.min(1.5, Math.max(0.5, scene.durationSec / 2))
+                          const runSessionId = q6BeforeProbeRef.current?.runSessionId ?? q6ActiveRun.runId
+                          const afterEvidence = await q6PlayerProbeRef.current.probeAt(
+                            sampleTimeSec,
+                            runSessionId,
+                          )
                           const vRes = await verifyMotionPatchRunApi(q6ActiveRun.runId, {
                             revisionId: q6ActiveRun.revisionId,
                             htmlSha256: q6ActiveRun.htmlSha256,
                             specSha256: q6ActiveRun.specSha256,
                             action: 'verify',
-                            jsErrors: [],
-                            blankFrameCount: 0,
+                            runSessionId,
+                            jsErrors: afterEvidence.jsErrors,
+                            blankFrameCount: afterEvidence.blankFrameCount,
+                            beforeProbe: q6BeforeProbeRef.current?.probe as unknown as Record<string, unknown> | undefined,
+                            afterProbe: afterEvidence.probe as unknown as Record<string, unknown>,
                           })
                           setQ6VerificationState(vRes.verificationState)
+                          if (vRes.objectBindingReport) {
+                            setQ6BindingReport(vRes.objectBindingReport)
+                          }
                           if (vRes.rolledBack && vRes.html) {
                             setAiHtml(vRes.html)
                             if (vRes.spec) setAiSpec(vRes.spec)
@@ -2275,11 +2327,15 @@ export function MotionStudio({
                               htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
                               specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
                             })
+                            setVersionHistory((prev) =>
+                              prev.length > 1 ? prev.slice(0, -1) : prev,
+                            )
                             setQ6PatchError(
                               (vRes.reasons && vRes.reasons.join('; ')) ||
                                 'Runtime verification failed; rolled back',
                             )
                           } else if (vRes.verified && aiHtml) {
+                            q6BeforeProbeRef.current = null
                             try {
                               localStorage.setItem(
                                 'canvloom.motion.lastSavedWork',
@@ -2314,9 +2370,13 @@ export function MotionStudio({
                             specSha256: q6ActiveRun.specSha256,
                             action: 'reject',
                           })
+                          q6BeforeProbeRef.current = null
                           setQ6VerificationState(null)
                           if (vRes.html) setAiHtml(vRes.html)
                           if (vRes.spec) setAiSpec(vRes.spec)
+                          if (vRes.objectBindingReport) {
+                            setQ6BindingReport(vRes.objectBindingReport)
+                          }
                           setQ6ActiveRun({
                             runId: q6ActiveRun.runId,
                             revisionId: vRes.revisionId,
@@ -2350,6 +2410,32 @@ export function MotionStudio({
                         setQ6Patching(true)
                         setQ6PatchError(null)
                         try {
+                          // Capture real before-patch sandbox probe at a shared target timestamp
+                          let sampleTimeSec = Math.min(1.5, Math.max(0.5, scene.durationSec / 2))
+                          if (aiSpec?.scenes) {
+                            for (const sc of aiSpec.scenes) {
+                              const found = sc.objects?.find((o) => o.id === targetObjectId)
+                              if (found?.lifecycle && found.lifecycle.length === 2) {
+                                sampleTimeSec = Number(((found.lifecycle[0] + found.lifecycle[1]) / 2).toFixed(2))
+                                break
+                              }
+                            }
+                          }
+                          if (q6PlayerProbeRef.current) {
+                            try {
+                              const beforeEv = await q6PlayerProbeRef.current.probeAt(
+                                sampleTimeSec,
+                                q6ActiveRun.runId,
+                              )
+                              q6BeforeProbeRef.current = {
+                                probe: beforeEv.probe,
+                                timeSec: sampleTimeSec,
+                                runSessionId: q6ActiveRun.runId,
+                              }
+                            } catch {
+                              q6BeforeProbeRef.current = null
+                            }
+                          }
                           const pRes = await patchMotionRunApi(q6ActiveRun.runId, {
                             baseRevisionId: q6ActiveRun.revisionId,
                             baseHtmlSha256: q6ActiveRun.htmlSha256,
@@ -2407,6 +2493,9 @@ export function MotionStudio({
                             .then((rb) => {
                               setAiHtml(rb.html)
                               if (rb.spec) setAiSpec(rb.spec)
+                              if (rb.objectBindingReport) {
+                                setQ6BindingReport(rb.objectBindingReport)
+                              }
                               setQ6ActiveRun({
                                 runId: q6ActiveRun.runId,
                                 revisionId: rb.revisionId,
@@ -2985,6 +3074,7 @@ export function MotionStudio({
         durationSec={scene.durationSec}
         externalSeekSec={q6ExternalSeekSec}
         highlightObjectId={q6ComparingBefore ? null : q6SelectedObjectId}
+        onRegisterProbeApi={registerQ6ProbeApi}
         leadingSlot={
           !showSidebarPanel ? (
             <button

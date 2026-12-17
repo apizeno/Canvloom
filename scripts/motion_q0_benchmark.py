@@ -1788,8 +1788,8 @@ def run(args, suite, root):
                             fixed_html = fixed_draft.get("html") or ""
                             if not fixed_html:
                                 raise ValueError(f"fixed draft {draft_path} has empty html")
+                            fixed_sha = hashlib.sha256(fixed_html.encode("utf-8")).hexdigest()
                             directory.mkdir(parents=True, exist_ok=True)
-                            write_json(directory / "response.json", fixed_draft)
                             (directory / "index.html").write_text(fixed_html, encoding="utf-8")
                             audit_req = {
                                 "currentHtml": fixed_html,
@@ -1803,15 +1803,68 @@ def run(args, suite, root):
                                 "providerId": request["providerId"],
                                 "channelId": request["channelId"],
                                 "model": request["model"],
+                                "enableTaskRouting": request["enableTaskRouting"],
+                                "disableTaskRouting": request["disableTaskRouting"],
+                                "enableNarrativeDirector": request["enableNarrativeDirector"],
+                                "disableNarrativeDirector": request["disableNarrativeDirector"],
+                                "enableMotionSpecV2": request["enableMotionSpecV2"],
+                                "disableMotionSpecV2": request["disableMotionSpecV2"],
+                                "enableLocalPatchEdit": request["enableLocalPatchEdit"],
+                                "disableLocalPatchEdit": request["disableLocalPatchEdit"],
+                                "enableQualityLoopV2": request["enableQualityLoopV2"],
+                                "disableQualityLoopV2": request["disableQualityLoopV2"],
                             }
+                            if "visionEnabled" in request:
+                                audit_req["visionEnabled"] = request["visionEnabled"]
                             audit_status, audit_resp = api.json_request("POST", "/api/v1/motion/runs/audit", audit_req)
                             if audit_status != 200 or not isinstance(audit_resp, dict):
                                 raise ValueError(f"audit run creation failed for fixed draft ({audit_status}): {audit_resp}")
-                            render_res = render_html(context, args.origin, root, directory, fixed_html, request["durationSec"], request["aspectRatio"])
+                            # Build THIS run's authoritative metadata from audit_resp (NEVER copy historical q6Flags/runReport!)
+                            current_run_meta = {
+                                "runId": audit_resp.get("runId"),
+                                "revisionId": audit_resp.get("revisionId", "rev-000"),
+                                "html": fixed_html,
+                                "htmlSha256": audit_resp.get("htmlSha256", fixed_sha),
+                                "spec": fixed_draft.get("spec"),
+                                "specSha256": audit_resp.get("specSha256"),
+                                "durationSec": request["durationSec"],
+                                "aspectRatio": request["aspectRatio"],
+                                "mode": request["mode"],
+                                "model": request["model"],
+                                "routeMode": request["routeMode"],
+                                "samplingPlan": audit_resp.get("samplingPlan"),
+                                "qualityLoop": audit_resp.get("qualityLoop"),
+                                "q6Flags": audit_resp.get("q6Flags"),
+                                "objectBindingReport": audit_resp.get("objectBindingReport"),
+                                "reusedDraftPath": str(draft_path),
+                                "reusedDraftSha256": fixed_sha,
+                            }
+                            write_json(directory / "response.json", current_run_meta)
+                            ql_enabled_now = bool(args.quality_loop and not args.disable_quality_loop)
+                            ql_summary = None
+                            final_html = fixed_html
+                            gen_rec = task_record({
+                                "status": "reused_fixed_draft",
+                                "reusedDraftPath": str(draft_path),
+                                "reusedDraftSha256": fixed_sha,
+                                "auditRunId": audit_resp.get("runId"),
+                            })
+                            if ql_enabled_now:
+                                ql_summary, ql_final_html = run_quality_loop_for_sample(
+                                    context, args.origin, root, directory, current_run_meta,
+                                    mode=request["mode"], api_request=api,
+                                )
+                                if ql_final_html:
+                                    final_html = ql_final_html
+                                    (directory / "index.html").write_text(final_html, encoding="utf-8")
+                                if isinstance(ql_summary, dict) and isinstance(ql_summary.get("runReport"), dict):
+                                    apply_run_report_usage(gen_rec, ql_summary["runReport"], report_complete=True)
+                            render_res = render_html(context, args.origin, root, directory, final_html, request["durationSec"], request["aspectRatio"])
                             sample = {
-                                "generation": task_record({"status": "reused_fixed_draft", "reusedDraftPath": str(draft_path), "reusedDraftSha256": hashlib.sha256(fixed_html.encode("utf-8")).hexdigest(), "auditRunId": audit_resp.get("runId")}),
+                                "generation": gen_rec,
                                 "http": {"generateRequests": 0, "auditRequests": 1},
                                 "render": render_res,
+                                "qualityLoop": ql_summary,
                             }
                         elif request["enableCreativeDesign"]:
                             sample = live_sample_q4(context, args.origin, root, directory, request,

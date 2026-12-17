@@ -36,21 +36,29 @@ type critiqueRouteReq struct {
 }
 
 type motionRunAuditCreateReq struct {
-	CurrentHTML        string           `json:"currentHtml"`
-	Prompt             string           `json:"prompt,omitempty"`
-	Spec               *spec.MotionSpec `json:"spec,omitempty"`
-	AspectRatio        string           `json:"aspectRatio,omitempty"`
-	DurationSec        int              `json:"durationSec,omitempty"`
-	Language           string           `json:"language,omitempty"`
-	Mode               string           `json:"mode,omitempty"`
-	RouteMode          string           `json:"routeMode,omitempty"`
-	ProviderID         string           `json:"providerId,omitempty"`
-	ChannelID          string           `json:"channelId,omitempty"`
-	Model              string           `json:"model,omitempty"`
-	VisionEnabled      *bool            `json:"visionEnabled,omitempty"`
-	EnableTaskRouting  bool             `json:"enableTaskRouting,omitempty"`
-	DisableTaskRouting bool             `json:"disableTaskRouting,omitempty"`
-	Budget             *motionBudgetReq `json:"budget,omitempty"`
+	CurrentHTML              string           `json:"currentHtml"`
+	Prompt                   string           `json:"prompt,omitempty"`
+	Spec                     *spec.MotionSpec `json:"spec,omitempty"`
+	AspectRatio              string           `json:"aspectRatio,omitempty"`
+	DurationSec              int              `json:"durationSec,omitempty"`
+	Language                 string           `json:"language,omitempty"`
+	Mode                     string           `json:"mode,omitempty"`
+	RouteMode                string           `json:"routeMode,omitempty"`
+	ProviderID               string           `json:"providerId,omitempty"`
+	ChannelID                string           `json:"channelId,omitempty"`
+	Model                    string           `json:"model,omitempty"`
+	VisionEnabled            *bool            `json:"visionEnabled,omitempty"`
+	EnableTaskRouting        bool             `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting       bool             `json:"disableTaskRouting,omitempty"`
+	EnableNarrativeDirector  bool             `json:"enableNarrativeDirector,omitempty"`
+	DisableNarrativeDirector bool             `json:"disableNarrativeDirector,omitempty"`
+	EnableMotionSpecV2       bool             `json:"enableMotionSpecV2,omitempty"`
+	DisableMotionSpecV2      bool             `json:"disableMotionSpecV2,omitempty"`
+	EnableLocalPatchEdit     bool             `json:"enableLocalPatchEdit,omitempty"`
+	DisableLocalPatchEdit    bool             `json:"disableLocalPatchEdit,omitempty"`
+	EnableQualityLoopV2      bool             `json:"enableQualityLoopV2,omitempty"`
+	DisableQualityLoopV2     bool             `json:"disableQualityLoopV2,omitempty"`
+	Budget                   *motionBudgetReq `json:"budget,omitempty"`
 }
 
 type motionRunCritiqueReq struct {
@@ -314,17 +322,45 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 
 	tech := critic.RunTechnicalCheck(html, body.Spec)
 	htmlSHA := motionagent.HashHTML(html)
-	samplingPlan := critic.BuildSamplingPlan(dur, body.Spec, mode)
+	specSHA := motionpatch.HashSpec(body.Spec)
+	q6Req := motionagent.Q6RequestedFlags{
+		EnableNarrativeDirector:  body.EnableNarrativeDirector,
+		DisableNarrativeDirector: body.DisableNarrativeDirector,
+		EnableMotionSpecV2:       body.EnableMotionSpecV2,
+		DisableMotionSpecV2:      body.DisableMotionSpecV2,
+		EnableLocalPatchEdit:     body.EnableLocalPatchEdit,
+		DisableLocalPatchEdit:    body.DisableLocalPatchEdit,
+		EnableQualityLoopV2:      body.EnableQualityLoopV2,
+		DisableQualityLoopV2:     body.DisableQualityLoopV2,
+	}
+	var bindingRep *critic.ObjectBindingReport
+	verifiedBindings := 0
+	if body.Spec != nil && (body.Spec.IsV2() || q6Req.EnableMotionSpecV2 || q6Req.EnableLocalPatchEdit) {
+		bindingRep = critic.AuditHTMLObjectBindings(html, body.Spec)
+		verifiedBindings = bindingRep.EditableObjectCount
+	}
+	q6Eff := motionagent.ResolveQ6Flags(q6Req, verifiedBindings)
+	var samplingPlan critic.SamplingPlan
+	if q6Eff.QualityLoopV2 && !motionagent.IsQualityLoopV2GloballyDisabled() {
+		samplingPlan = critic.BuildAdaptiveSamplingPlan(dur, body.Spec, mode, decision.ProtocolType, nil, nil)
+	} else {
+		samplingPlan = critic.BuildSamplingPlan(dur, body.Spec, mode)
+	}
 
 	rev0 := motionagent.CandidateRevision{
-		RevisionID:   "rev-000",
-		Round:        0,
-		HTML:         html,
-		HTMLSHA256:   htmlSHA,
-		Truncated:    false,
-		Technical:    tech,
-		RenderStatus: "not_rendered",
-		Eligible:     tech.Passed,
+		RevisionID:        "rev-000",
+		Round:             0,
+		HTML:              html,
+		HTMLSHA256:        htmlSHA,
+		Spec:              body.Spec,
+		SpecSHA256:        specSHA,
+		Truncated:         false,
+		Technical:         tech,
+		RenderStatus:      "not_rendered",
+		RuntimeVerified:   false,
+		VerificationState: "initial_draft",
+		Eligible:          tech.Passed,
+		Source:            "manual_audit",
 	}
 
 	selectedID := ""
@@ -338,43 +374,49 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 	disableTR := body.DisableTaskRouting || (body.Budget != nil && body.Budget.DisableTaskRouting)
 	manualTaskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTR, disableTR)
 	run := &motionagent.QualityRun{
-		Source:             "manual_audit",
-		Deadline:           deadline,
-		Prompt:             strings.TrimSpace(body.Prompt),
-		AspectRatio:        ratio,
-		DurationSec:        dur,
-		Language:           lang,
-		Mode:               mode,
-		DisableTaskRouting: !manualTaskRoutingEnabled,
-		Spec:               body.Spec,
-		GenProviderID:      decision.ProviderID,
-		GenChannelID:       decision.ChannelID,
-		GenModelID:         decision.ProviderModelID,
-		GenProtocolType:    decision.ProtocolType,
-		GenRouteMode:       decision.RouteMode,
-		GenCapabilities:    caps,
-		GenInputPrice:      inP,
-		GenOutputPrice:     outP,
-		SamplingPlan:       samplingPlan,
-		MaxRepairRounds:    maxRepairRounds,
-		Enabled:            true,
-		Tracker:            tracker,
-		BaseReport:         motionagent.RunReport{SchemaVersion: "1.0", DynamicBudgetEnabled: plan.DynamicEnabled, Capabilities: caps, BudgetPlan: plan, PlanningStatus: "skipped_manual_audit"},
-		Revisions:          []motionagent.CandidateRevision{rev0},
-		ActiveRevisionID:   "rev-000",
-		SelectedRevisionID: selectedID,
-		SelectionReason:    selReason,
-		QualityLoopStatus:  "pending",
+		Source:              "manual_audit",
+		Deadline:            deadline,
+		Prompt:              strings.TrimSpace(body.Prompt),
+		AspectRatio:         ratio,
+		DurationSec:         dur,
+		Language:            lang,
+		Mode:                mode,
+		DisableTaskRouting:  !manualTaskRoutingEnabled,
+		Spec:                body.Spec,
+		GenProviderID:       decision.ProviderID,
+		GenChannelID:        decision.ChannelID,
+		GenModelID:          decision.ProviderModelID,
+		GenProtocolType:     decision.ProtocolType,
+		GenRouteMode:        decision.RouteMode,
+		GenCapabilities:     caps,
+		GenInputPrice:       inP,
+		GenOutputPrice:      outP,
+		SamplingPlan:        samplingPlan,
+		MaxRepairRounds:     maxRepairRounds,
+		Enabled:             true,
+		Tracker:             tracker,
+		BaseReport:          motionagent.RunReport{SchemaVersion: "1.0", DynamicBudgetEnabled: plan.DynamicEnabled, Capabilities: caps, BudgetPlan: plan, PlanningStatus: "skipped_manual_audit", Q6Flags: &q6Eff},
+		Q6RequestedFlags:    q6Req,
+		Q6EffectiveFlags:    &q6Eff,
+		ObjectBindingReport: bindingRep,
+		Revisions:           []motionagent.CandidateRevision{rev0},
+		ActiveRevisionID:    "rev-000",
+		SelectedRevisionID:  selectedID,
+		SelectionReason:     selReason,
+		QualityLoopStatus:   "pending",
 	}
 	runID := h.qualityRuns.Create(run)
 
 	c.JSON(http.StatusOK, gin.H{
-		"runId":           runID,
-		"source":          "manual_audit",
-		"revisionId":      "rev-000",
-		"htmlSha256":      htmlSHA,
-		"technicalReport": tech,
-		"samplingPlan":    samplingPlan,
+		"runId":               runID,
+		"source":              "manual_audit",
+		"revisionId":          "rev-000",
+		"htmlSha256":          htmlSHA,
+		"specSha256":          specSHA,
+		"technicalReport":     tech,
+		"samplingPlan":        samplingPlan,
+		"q6Flags":             q6Eff,
+		"objectBindingReport": bindingRep,
 		"qualityLoop": gin.H{
 			"runId":                runID,
 			"enabled":              true,
@@ -1238,12 +1280,14 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 							HTMLSHA256:        patchRes.NewHTMLSHA256,
 							Spec:              patchRes.NewSpec,
 							SpecSHA256:        patchRes.NewSpecSHA256,
+							TargetObjectIDs:   append([]string(nil), dec.TargetObjectIDs...),
+							PatchSummary:      fmt.Sprintf("QL2 local patch: %d op(s) on %v", patchRes.AppliedOps, dec.TargetObjectIDs),
 							Truncated:         false,
 							Technical:         tech,
 							RenderStatus:      "not_rendered",
 							RuntimeVerified:   false,
 							VerificationState: "pending_runtime_verification",
-							VerificationNote:  "QL2 local patch applied deterministically; awaiting runtime verification/re-critique before promotion",
+							VerificationNote:  "QL2 local patch applied deterministically; awaiting runtime verification and visual re-critique before promotion",
 							Eligible:          true,
 							Source:            "quality_loop_local",
 							EditMode:          "local_patch",
@@ -1254,8 +1298,12 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 						if patchRes.NewSpec != nil {
 							run.Spec = patchRes.NewSpec
 						}
-						// Preserve common sampling anchors from prior critique for before/after comparability.
-						run.SamplingPlan = critic.BuildAdaptiveSamplingPlan(run.DurationSec, run.Spec, run.Mode, "", nil, priorAnchors)
+						// Preserve original protocol, styleframe anchors, and prior common anchors for before/after comparability.
+						var sfAnchors []spec.StyleframeRef
+						if run.FrozenArtDirection != nil {
+							sfAnchors = run.FrozenArtDirection.StyleframeEvidence
+						}
+						run.SamplingPlan = critic.BuildAdaptiveSamplingPlan(run.DurationSec, run.Spec, run.Mode, run.GenProtocolType, sfAnchors, priorAnchors)
 						run.StageReports = append(run.StageReports, recordStageUsage("visual-repair-local-patch", nextRound, 0, "succeeded", nil, 0, "deterministic_patch", false, "0 LLM calls; local patch applied to "+strings.Join(dec.TargetObjectIDs, ",")))
 						rep := run.BuildRunReportLocked()
 						ql2St := &critic.QualityLoopV2Status{
@@ -1519,7 +1567,11 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 	})
 
 	if eligible && ql2Active && len(priorAnchors) > 0 {
-		run.SamplingPlan = critic.BuildAdaptiveSamplingPlan(run.DurationSec, run.Spec, run.Mode, decision.ProtocolType, nil, priorAnchors)
+		var sfAnchors []spec.StyleframeRef
+		if run.FrozenArtDirection != nil {
+			sfAnchors = run.FrozenArtDirection.StyleframeEvidence
+		}
+		run.SamplingPlan = critic.BuildAdaptiveSamplingPlan(run.DurationSec, run.Spec, run.Mode, decision.ProtocolType, sfAnchors, priorAnchors)
 	}
 	rep := run.BuildRunReportLocked()
 	resp := gin.H{

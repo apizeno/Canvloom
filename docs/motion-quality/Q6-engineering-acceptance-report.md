@@ -28,15 +28,20 @@
   - `PatchMotionRun` 强制要求请求同时携带 `baseRevisionId`、`baseHtmlSha256`、`baseSpecSha256`；任意缺失返回 `400 Bad Request`（**绝不将缺失 Spec 哈希视为自动通过**）；
   - 任意版本或哈希与当前权威活跃版本不匹配返回 `409 Conflict`，并在冲突响应中返回当前权威 `activeRevisionId`、`activeHtmlSha256`、`activeSpecSha256`。
 
-### 1.3 P0：生产级局部修改运行时验证闭环
-- **修正位置**：`internal/motion/agent/quality_run.go`、`internal/api/motion_patch.go`、`internal/api/router.go`、`frontend/src/features/motion/Q6DirectorPanel.tsx`、`frontend/src/features/motion/MotionStudio.tsx`
-- **状态机分离**：
-  - `PatchMotionRun` 创建新候选版本时，强制标记 `RenderStatus: "not_rendered"`、`RuntimeVerified: false`、`VerificationState: "pending_runtime_verification"`；仅更新 `ActiveRevisionID` 供前端快速预览，**`SelectedRevisionID` 保持在上一已验证版本（原版本完整保留）**；
-  - 新增 `POST /api/v1/motion/runs/:runId/patch/verify`，强制绑定 `revisionId + htmlSha256 + specSha256`，接收客户端 Chromium 沙盒的 `beforeProbe` / `afterProbe`、`jsErrors`、`blankFrameCount`，经 `ValidateAndClassifyRuntimeProbe` 校验后：
-    - 通过 → `RenderStatus: "rendered"`、`RuntimeVerified: true`、`VerificationState: "runtime_verified"`（自动修复为 `promoted_auto_repair`），晋升 `SelectedRevisionID`；
-    - 失败或用户拒绝 → `VerificationState: "verification_failed_rolled_back"`，恢复 `ActiveRevisionID` 至父版本；
-    - `action: "accept_unverified"` 仅限 `user_direct` 显式确认快速预览，对 `quality_loop_*` 自动修复一律返回 `403 Forbidden`。
-  - 诚实边界：探针来自 `sandbox="allow-scripts"` iframe，仅作为辅助观测证据（不作为不可伪造安全证明），有限关键帧验证仅证明已采样时刻表现，不宣称全时间点绝对不变。
+### 1.3 P0：生产级局部修改运行时验证闭环（真实前端探针 + 状态机封堵）
+- **修正位置**：`internal/motion/agent/quality_run.go`、`internal/api/motion_patch.go`、`internal/api/router.go`、`frontend/src/features/motion/MotionPlayer.tsx`、`frontend/src/features/motion/Q6DirectorPanel.tsx`、`frontend/src/features/motion/MotionStudio.tsx`
+- **真实前端运行时探针（零硬编码）**：
+  - `MotionPlayer.tsx` 通过 `onRegisterProbeApi` 暴露真实沙盒探针接口 `probeAt(timeSec, runSessionId)`，调用 `inspectBoundObjectsInIframe` 采集实时对象几何/文本/可见性，并采集真实 `canvloom-error` / `canvloom-runtime-error` 与可见对象空白帧检测；
+  - `MotionStudio.tsx` 在应用局部修改前自动采集真实 `beforeProbe`，点击「运行沙盒验证并确认」时采集同一采样时刻的真实 `afterProbe`、真实 `jsErrors` 与真实 `blankFrameCount`，连同 `runSessionId`、`revisionId`、`htmlSha256`、`specSha256` 提交至 `POST /api/v1/motion/runs/:runId/patch/verify`；
+  - 缺失探针证据、超时或验证失败时严禁晋升，并在验证失败或用户点击「放弃并回退」时同步恢复父版本 HTML、Spec、双哈希、`objectBindingReport` 与表单状态。
+- **状态机绕过封堵**：
+  - `VerifyMotionPatchRun` 仅允许当前活跃且处于 `pending_runtime_verification` 状态的候选进入状态转换；旧候选、已验证、已拒绝、失败或过期候选一律返回 `409 Conflict`；
+  - `RollbackMotionRun` 的 `select_revision` 严格校验 `isSelectableForRollback`，彻底封堵通过 `select_revision` 选中 `pending_runtime_verification`、`verification_failed_rolled_back`、`user_rejected_rolled_back` 或未视觉通过的 `quality_loop_*` 候选（返回 `409 Conflict`），同时保留合法安全回退；
+  - `CandidateSelector.IsEligible` 与 `RefreshSelectionLocked` 拒绝将失败/拒绝或未经真实渲染验证的 `quality_loop_local` 候选晋升。
+- **QL2 技术验证与视觉质量验证分离**：
+  - `RepairMotionRun` 自动局部修复候选完整记录 `TargetObjectIDs`，并在重采样时保留原 `GenProtocolType`、Styleframe 锚点与公共采样锚点；
+  - 对 `quality_loop_local` 候选，`/patch/verify` 通过仅标记 `technicalRuntimeVerified=true`、`visualQualityVerified=false`、`verificationState="runtime_verified_pending_visual"`，**保持原 `SelectedRevisionID` 不晋升**，直至真实视觉复审（`CritiqueMotionRun`）确认质量改善后方晋升为 `promoted_auto_repair`。
+- **状态机反例与全周期测试证据**：`TestQ6StateMachineBypassAndQL2VerifyRecritiqueLifecycle`（覆盖 `select_revision` 绕过拦截、缺失 `afterProbe` 自动回退、重复/过期验证 `409`、QL2 本地修复 → 技术验证不提前晋升 → 视觉复审确认后晋升）。
 
 ---
 
@@ -73,9 +78,9 @@
 | Go 静态检查与全量单测 | `go vet ./...` & `go test ./...` & `go build ./cmd/server` | **`PASS`**（Linux CI 执行 `go test -race ./...`） |
 | 前端类型检查与生产构建 | `cd frontend && pnpm typecheck && pnpm build` | **`PASS`**（`dist/assets/index-B2Zwt0gD.js`） |
 | 真实 Chromium M3 探针 & 8 个 M8 示例 | `python scripts/test_q6_m1_m3_probe.py`（`data/motion-quality/q6-m1-m3-probe-evidence/`） | **`PASS`**（`strictSandbox=allow-scripts`，SVG 位移 `320→470px`，高亮泄漏像素 `0`，8/8 M8 示例 `hasBridge=true`，`pageErrors=0`） |
-| 真实 Chromium + Go API + `/patch/verify` + FFmpeg MP4 端到端 | `python scripts/test_q6_m4_m6_e2e.py`（`data/motion-quality/q6-m4-m6-e2e-evidence/`：`before-patch-t1.5s.jpg`、`after-patch-t1.5s.jpg`、`patched-export.mp4`、`motion-studio-q6-ui.png`） | **`PASS`**：三重锁 Patch（0 LLM 调用）先进入 `pending_runtime_verification`（`selectedRevisionId=rev-000`）→ 真实 Chromium 探针验证文案 `先去噪，后精准放大`、位移 `72→95px`、真实时间轴 `0.1s→0.55s` 生效（`t=0.35s` 由可见变隐藏）、非目标 SVG 坐标 `360→360px` 不变 → `POST /patch/verify` 晋升 `rev-001`（`runtimeVerified=true`）→ 真实导出 H.264 `960×540` MP4（`9,781 bytes`、`12` 帧）→ Undo 恢复 `rev-000` |
-| Q0 基线与版本一致性 | `python scripts/test_motion_q0.py` & `python scripts/check_version_consistency.py` | **`PASS`**（`VERSION=0.5.0`，Q0～Q5 冻结证据零修改） |
-| GitHub Actions 5 项 CI | Draft PR #49 Checks | 见 PR #49 最新提交 CI 链接 |
+| 真实 Chromium + Go API + **真实 UI 点击** + `/patch/verify` + FFmpeg MP4 端到端 | `python scripts/test_q6_m4_m6_e2e.py`（已纳入 GitHub Actions `browser-e2e` 作业） | **`PASS`**：真实 UI 点击开启 Q6 开关 → 生成 → 点击选中 `obj-title` → 修改文案为 `UI点击修改并验证` → 点击应用 → 出现未验证提示条 → 点击「运行沙盒验证并确认」（实测拦截请求包含真实 `beforeProbe`/`afterProbe` 各 2 对象与 `runSessionId`）→ 出现已验证徽章 → 再次编辑后点击「放弃并回退」恢复 `UI点击修改并验证` → 点击「撤销」恢复 `先滤波，再放大`；同步验证时间轴 `0.1s→0.55s`、非目标 SVG `360→360px` 不变、真实 H.264 MP4（`9,781 bytes`）导出 |
+| 评测工具 `--reuse-draft-dir` & 第一轮 4 样本 Mock HTTP 预检 | `scripts/motion_q0_benchmark.py`、`TestQ6Round1NarrativeDirectorPreflightMockHTTP` | **`PASS`**：`--reuse-draft-dir` 透传全部 Q6 开关至 `/api/v1/motion/runs/audit` 并执行完整 `run_quality_loop_for_sample`（不复用历史开关值）；Mock 预检确认 B02/F01 仅 `NarrativeDirector` 开关变化、F01 无文字/非线性自由创作约束未被科普模板覆盖 |
+| GitHub Actions 5 项 CI（含 Q6 两条 Chromium 回归脚本） | `.github/workflows/ci.yml` · Draft PR #49 Checks | 见 PR #49 最新提交 CI 链接 |
 
 ---
 

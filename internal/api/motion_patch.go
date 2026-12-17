@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -289,6 +290,19 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"status": motionagent.RunStatusFailed, "error": "candidate revision not found"})
 		return
 	}
+	// P0 State-Machine Guard: ONLY the current active pending_runtime_verification candidate
+	// may transition. Stale, duplicate, already-verified, rejected, or failed candidates are
+	// strictly rejected with 409 Conflict so they can never mutate SelectedRevisionID.
+	if cand.RevisionID != run.ActiveRevisionID || cand.VerificationState != "pending_runtime_verification" {
+		c.JSON(http.StatusConflict, gin.H{
+			"status":             motionagent.RunStatusFailed,
+			"error":              fmt.Sprintf("revision %s is not the active pending_runtime_verification candidate (active=%s, state=%s)", cand.RevisionID, run.ActiveRevisionID, cand.VerificationState),
+			"activeRevisionId":   run.ActiveRevisionID,
+			"selectedRevisionId": run.SelectedRevisionID,
+			"verificationState":  cand.VerificationState,
+		})
+		return
+	}
 	candSpecHash := cand.SpecSHA256
 	if candSpecHash == "" {
 		candSpecHash = motionpatch.HashSpec(cand.Spec)
@@ -308,38 +322,76 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		action = "verify"
 	}
 
-	restoreParent := func(reason string) {
+	restoreParent := func(finalState, reason string) *motionagent.CandidateRevision {
 		cand.RenderStatus = "render_failed"
 		cand.RuntimeVerified = false
 		cand.Eligible = false
-		cand.VerificationState = "verification_failed_rolled_back"
+		cand.VerificationState = finalState
 		cand.VerificationNote = reason
 		run.RolledBack = true
+		var restored *motionagent.CandidateRevision
 		if parent := run.FindRevision(cand.ParentID); parent != nil {
-			run.SelectedRevisionID = parent.RevisionID
-			run.ActiveRevisionID = parent.RevisionID
-			if parent.Spec != nil {
-				run.Spec = parent.Spec
+			restored = parent
+		} else if sel := run.SelectedRevision(); sel != nil {
+			restored = sel
+		}
+		if restored != nil {
+			run.SelectedRevisionID = restored.RevisionID
+			run.ActiveRevisionID = restored.RevisionID
+			if restored.Spec != nil {
+				run.Spec = restored.Spec
 			}
+			run.ObjectBindingReport = critic.AuditHTMLObjectBindings(restored.HTML, restored.Spec)
 		}
 		run.SelectionReason = reason
+		return restored
+	}
+
+	buildRestoredPayload := func(restored *motionagent.CandidateRevision, reason string, failReasons []string) gin.H {
+		rep := run.BuildRunReportLocked()
+		payload := gin.H{
+			"runId":                    run.RunID,
+			"status":                   motionagent.RunStatusDegraded,
+			"candidateRevisionId":      cand.RevisionID,
+			"revisionId":               run.SelectedRevisionID,
+			"verified":                 false,
+			"runtimeVerified":          false,
+			"technicalRuntimeVerified": false,
+			"visualQualityVerified":    false,
+			"verificationState":        cand.VerificationState,
+			"verificationNote":         reason,
+			"selectedRevisionId":       run.SelectedRevisionID,
+			"activeRevisionId":         run.ActiveRevisionID,
+			"rolledBack":               true,
+			"reason":                   reason,
+			"objectBindingReport":      run.ObjectBindingReport,
+			"runReport":                rep,
+		}
+		if len(failReasons) > 0 {
+			payload["reasons"] = failReasons
+		}
+		if restored != nil {
+			rSpec := restored.Spec
+			if rSpec == nil {
+				rSpec = run.Spec
+			}
+			rSpecSHA := restored.SpecSHA256
+			if rSpecSHA == "" {
+				rSpecSHA = motionpatch.HashSpec(rSpec)
+			}
+			payload["revisionId"] = restored.RevisionID
+			payload["html"] = restored.HTML
+			payload["htmlSha256"] = restored.HTMLSHA256
+			payload["spec"] = rSpec
+			payload["specSha256"] = rSpecSHA
+		}
+		return payload
 	}
 
 	switch action {
 	case "reject":
-		restoreParent("candidate patch rejected; rolled back to parent revision")
-		rep := run.BuildRunReportLocked()
-		c.JSON(http.StatusOK, gin.H{
-			"runId":              run.RunID,
-			"revisionId":         cand.RevisionID,
-			"verified":           false,
-			"verificationState":  cand.VerificationState,
-			"selectedRevisionId": run.SelectedRevisionID,
-			"activeRevisionId":   run.ActiveRevisionID,
-			"rolledBack":         true,
-			"reason":             cand.VerificationNote,
-			"runReport":          rep,
-		})
+		restored := restoreParent("user_rejected_rolled_back", "candidate patch rejected by user; rolled back to parent revision")
+		c.JSON(http.StatusOK, buildRestoredPayload(restored, cand.VerificationNote, nil))
 		return
 
 	case "accept_unverified":
@@ -359,17 +411,24 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		if cand.Spec != nil {
 			run.Spec = cand.Spec
 		}
+		run.ObjectBindingReport = critic.AuditHTMLObjectBindings(cand.HTML, cand.Spec)
 		run.SelectionReason = cand.VerificationNote
 		rep := run.BuildRunReportLocked()
 		c.JSON(http.StatusOK, gin.H{
-			"runId":              run.RunID,
-			"revisionId":         cand.RevisionID,
-			"verified":           false,
-			"verificationState":  cand.VerificationState,
-			"selectedRevisionId": run.SelectedRevisionID,
-			"activeRevisionId":   run.ActiveRevisionID,
-			"rolledBack":         false,
-			"runReport":          rep,
+			"runId":                    run.RunID,
+			"status":                   motionagent.RunStatusSucceeded,
+			"revisionId":               cand.RevisionID,
+			"verified":                 false,
+			"runtimeVerified":          false,
+			"technicalRuntimeVerified": false,
+			"visualQualityVerified":    false,
+			"verificationState":        cand.VerificationState,
+			"verificationNote":         cand.VerificationNote,
+			"selectedRevisionId":       run.SelectedRevisionID,
+			"activeRevisionId":         run.ActiveRevisionID,
+			"rolledBack":               false,
+			"objectBindingReport":      run.ObjectBindingReport,
+			"runReport":                rep,
 		})
 		return
 
@@ -383,7 +442,17 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		}
 		if body.AfterProbe == nil {
 			failReasons = append(failReasons, "missing afterProbe snapshot for runtime verification")
-		} else {
+		}
+		if cand.Source == "quality_loop_local" && body.BeforeProbe == nil {
+			failReasons = append(failReasons, "quality_loop_local verification requires beforeProbe at the same sampling timestamp")
+		}
+		if body.BeforeProbe != nil {
+			beforeAssess := critic.ValidateAndClassifyRuntimeProbe(*body.BeforeProbe, body.BeforeProbe.RequestID, body.ExpectedSession)
+			if !beforeAssess.Valid {
+				failReasons = append(failReasons, "invalid beforeProbe: "+beforeAssess.RejectionReason)
+			}
+		}
+		if body.AfterProbe != nil {
 			assess := critic.ValidateAndClassifyRuntimeProbe(*body.AfterProbe, body.AfterProbe.RequestID, body.ExpectedSession)
 			if !assess.Valid {
 				failReasons = append(failReasons, "invalid afterProbe: "+assess.RejectionReason)
@@ -401,14 +470,25 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 						failReasons = append(failReasons, fmt.Sprintf("target object %q missing at runtime after patch", tid))
 					}
 				}
-				// Compare non-target runtime survival against beforeProbe at the shared timestamp.
+				// Compare non-target runtime survival and layout stability against beforeProbe at the shared timestamp.
 				if body.BeforeProbe != nil {
+					if math.Abs(body.BeforeProbe.TimeSec-body.AfterProbe.TimeSec) > 0.25 {
+						failReasons = append(failReasons, fmt.Sprintf("beforeProbe (t=%.2fs) and afterProbe (t=%.2fs) timestamps do not match", body.BeforeProbe.TimeSec, body.AfterProbe.TimeSec))
+					}
 					for _, bo := range body.BeforeProbe.Objects {
-						if targetSet[bo.ObjectID] {
+						if targetSet[bo.ObjectID] || targetSet[bo.ParentObjectID] {
 							continue
 						}
-						if _, ok := afterMap[bo.ObjectID]; !ok {
+						ao, ok := afterMap[bo.ObjectID]
+						if !ok {
 							failReasons = append(failReasons, fmt.Sprintf("non-target object %q disappeared at runtime after patch", bo.ObjectID))
+							continue
+						}
+						if bo.Visible && !ao.Visible {
+							failReasons = append(failReasons, fmt.Sprintf("non-target object %q became invisible at runtime after patch", bo.ObjectID))
+						}
+						if math.Abs(ao.BBox.X-bo.BBox.X) > 0.25 || math.Abs(ao.BBox.Y-bo.BBox.Y) > 0.25 {
+							failReasons = append(failReasons, fmt.Sprintf("non-target object %q shifted unexpectedly (dx=%.2f, dy=%.2f)", bo.ObjectID, ao.BBox.X-bo.BBox.X, ao.BBox.Y-bo.BBox.Y))
 						}
 					}
 				}
@@ -417,35 +497,35 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 
 		if len(failReasons) > 0 {
 			reason := "runtime patch verification failed (" + strings.Join(failReasons, "; ") + "); rolled back to parent revision"
-			restoreParent(reason)
-			rep := run.BuildRunReportLocked()
-			c.JSON(http.StatusOK, gin.H{
-				"runId":              run.RunID,
-				"revisionId":         cand.RevisionID,
-				"verified":           false,
-				"verificationState":  cand.VerificationState,
-				"selectedRevisionId": run.SelectedRevisionID,
-				"activeRevisionId":   run.ActiveRevisionID,
-				"rolledBack":         true,
-				"reason":             reason,
-				"runReport":          rep,
-			})
+			restored := restoreParent("verification_failed_rolled_back", reason)
+			c.JSON(http.StatusOK, buildRestoredPayload(restored, reason, failReasons))
 			return
 		}
 
-		// Runtime verification succeeded at sampled timestamp(s)!
+		// Technical runtime verification succeeded at sampled timestamp(s)!
 		cand.RenderStatus = "succeeded"
 		cand.RuntimeVerified = true
+		visualVerified := cand.Critique != nil && cand.Critique.Passed
 		if cand.Source == "quality_loop_local" {
-			cand.VerificationState = "promoted_auto_repair"
-			cand.VerificationNote = "runtime verified at sampled timestamp(s); QualityLoop local patch promoted (finite sampling does not prove un-sampled timestamps)"
+			if visualVerified {
+				cand.VerificationState = "promoted_auto_repair"
+				cand.VerificationNote = "runtime and visual re-critique both verified; QualityLoop local patch promoted"
+				run.SelectedRevisionID = cand.RevisionID
+				run.ActiveRevisionID = cand.RevisionID
+			} else {
+				// Separate technical runtime verification from visual quality verification:
+				// heuristic local patch is NOT promoted until visual re-critique confirms improvement!
+				cand.VerificationState = "runtime_verified_pending_visual"
+				cand.VerificationNote = "technical runtime probe passed at sampled timestamp; awaiting visual re-critique to confirm defect resolution before promotion"
+				run.ActiveRevisionID = cand.RevisionID
+			}
 		} else {
 			cand.VerificationState = "runtime_verified"
 			cand.VerificationNote = "runtime verified at sampled timestamp(s); user local patch promoted (finite sampling does not prove un-sampled timestamps)"
+			run.SelectedRevisionID = cand.RevisionID
+			run.ActiveRevisionID = cand.RevisionID
 		}
-		run.SelectedRevisionID = cand.RevisionID
-		run.ActiveRevisionID = cand.RevisionID
-		if cand.Spec != nil {
+		if run.SelectedRevisionID == cand.RevisionID && cand.Spec != nil {
 			run.Spec = cand.Spec
 		}
 		run.ObjectBindingReport = critic.AuditHTMLObjectBindings(cand.HTML, cand.Spec)
@@ -453,17 +533,21 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 
 		rep := run.BuildRunReportLocked()
 		c.JSON(http.StatusOK, gin.H{
-			"runId":               run.RunID,
-			"revisionId":          cand.RevisionID,
-			"verified":            true,
-			"runtimeVerified":     true,
-			"verificationState":   cand.VerificationState,
-			"selectedRevisionId":  run.SelectedRevisionID,
-			"activeRevisionId":    run.ActiveRevisionID,
-			"rolledBack":          false,
-			"objectBindingReport": run.ObjectBindingReport,
-			"samplingScopeNote":   "finite keyframe probe verifies sampled timestamp(s) only; advisory evidence combined with server static checks",
-			"runReport":           rep,
+			"runId":                    run.RunID,
+			"status":                   motionagent.RunStatusSucceeded,
+			"revisionId":               cand.RevisionID,
+			"verified":                 true,
+			"runtimeVerified":          true,
+			"technicalRuntimeVerified": true,
+			"visualQualityVerified":    visualVerified,
+			"verificationState":        cand.VerificationState,
+			"verificationNote":         cand.VerificationNote,
+			"selectedRevisionId":       run.SelectedRevisionID,
+			"activeRevisionId":         run.ActiveRevisionID,
+			"rolledBack":               false,
+			"objectBindingReport":      run.ObjectBindingReport,
+			"samplingScopeNote":        "finite keyframe probe verifies sampled timestamp(s) only; advisory evidence combined with server static checks",
+			"runReport":                rep,
 		})
 		return
 
@@ -497,26 +581,53 @@ func (h *Handlers) RollbackMotionRun(c *gin.Context) {
 		action = "undo"
 	}
 
+	isSelectableForRollback := func(rev *motionagent.CandidateRevision) bool {
+		if rev == nil || !rev.Eligible {
+			return false
+		}
+		switch rev.VerificationState {
+		case "pending_runtime_verification", "verification_failed_rolled_back", "user_rejected_rolled_back", "runtime_verified_pending_visual":
+			return false
+		}
+		if rev.Source == "quality_loop_local" || rev.Source == "quality_loop_full" {
+			return rev.RuntimeVerified && (rev.VerificationState == "promoted_auto_repair" || (rev.Critique != nil && rev.Critique.Passed))
+		}
+		return true
+	}
+
 	var target *motionagent.CandidateRevision
 	switch action {
 	case "select_revision":
 		target = run.FindRevision(strings.TrimSpace(body.TargetRevisionID))
 	case "undo":
 		cur := run.SelectedRevision()
-		if cur != nil && cur.ParentID != "" {
-			target = run.FindRevision(cur.ParentID)
-		} else if len(run.Revisions) >= 2 {
-			target = &run.Revisions[len(run.Revisions)-2]
+		visited := make(map[string]bool)
+		for cur != nil && cur.ParentID != "" && !visited[cur.RevisionID] {
+			visited[cur.RevisionID] = true
+			p := run.FindRevision(cur.ParentID)
+			if isSelectableForRollback(p) {
+				target = p
+				break
+			}
+			cur = p
+		}
+		if target == nil && len(run.Revisions) >= 2 {
+			for i := len(run.Revisions) - 2; i >= 0; i-- {
+				if isSelectableForRollback(&run.Revisions[i]) && run.Revisions[i].RevisionID != run.SelectedRevisionID {
+					target = &run.Revisions[i]
+					break
+				}
+			}
 		}
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": "unsupported rollback action"})
 		return
 	}
 
-	if target == nil || !target.Eligible {
+	if !isSelectableForRollback(target) {
 		c.JSON(http.StatusConflict, gin.H{
 			"status": motionagent.RunStatusFailed,
-			"error":  "no eligible target revision available for rollback",
+			"error":  "target revision is not verified/eligible for selection or rollback",
 		})
 		return
 	}

@@ -119,7 +119,13 @@ export function Q6DirectorPanel({
     setZVal(selectedEntry.obj.zIndex ?? 10)
     setStartVal(selectedEntry.obj.lifecycle?.[0] ?? 0)
     setEndVal(selectedEntry.obj.lifecycle?.[1] ?? 4)
-  }, [selectedEntry?.obj.id])
+  }, [
+    selectedEntry?.obj.id,
+    selectedEntry?.obj.copyText,
+    selectedEntry?.obj.zIndex,
+    selectedEntry?.obj.lifecycle?.[0],
+    selectedEntry?.obj.lifecycle?.[1],
+  ])
 
   if (!narrative && allObjects.length === 0) {
     return null
@@ -288,6 +294,7 @@ export function Q6DirectorPanel({
                 <button
                   key={obj.id}
                   type="button"
+                  data-testid={`q6-obj-btn-${obj.id}`}
                   onClick={() =>
                     onSelectObject(
                       active ? null : obj,
@@ -365,6 +372,7 @@ export function Q6DirectorPanel({
                       </label>
                       <input
                         type="text"
+                        data-testid="q6-text-input"
                         value={textVal}
                         onChange={(e) => setTextVal(e.target.value)}
                         className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 text-[10px] text-[var(--cv-text)]"
@@ -484,6 +492,7 @@ export function Q6DirectorPanel({
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     <button
                       type="button"
+                      data-testid="q6-apply-patch-btn"
                       disabled={!canPatch || patching}
                       onClick={() => void handleApplyDirectPatch()}
                       className="inline-flex items-center gap-1 rounded bg-[var(--cv-accent)] px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-50"
@@ -494,6 +503,7 @@ export function Q6DirectorPanel({
                     {canUndo && (
                       <button
                         type="button"
+                        data-testid="q6-undo-btn"
                         onClick={onUndo}
                         className="inline-flex items-center gap-1 rounded border border-[var(--cv-border)] px-2 py-1 text-[10px] text-[var(--cv-text)] hover:border-[var(--cv-accent)]"
                       >

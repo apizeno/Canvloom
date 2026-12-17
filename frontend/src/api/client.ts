@@ -1224,6 +1224,8 @@ export interface MotionPatchVerifyResponse {
   status: string
   verified: boolean
   runtimeVerified: boolean
+  technicalRuntimeVerified?: boolean
+  visualQualityVerified?: boolean
   verificationState: string
   verificationNote?: string
   revisionId: string
@@ -1234,6 +1236,7 @@ export interface MotionPatchVerifyResponse {
   htmlSha256?: string
   spec?: MotionSpec | null
   specSha256?: string
+  objectBindingReport?: MotionObjectBindingReport | null
   reasons?: string[]
 }
 
@@ -1246,6 +1249,7 @@ export interface MotionRollbackResponse {
   htmlSha256: string
   spec?: MotionSpec | null
   specSha256?: string
+  objectBindingReport?: MotionObjectBindingReport | null
 }
 
 export interface MotionResult {
@@ -1397,6 +1401,7 @@ export async function verifyMotionPatchRunApi(
     htmlSha256: string
     specSha256: string
     action: 'verify' | 'accept_unverified' | 'reject'
+    runSessionId?: string
     jsErrors?: string[]
     blankFrameCount?: number
     beforeProbe?: Record<string, unknown>
