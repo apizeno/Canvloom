@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q5-references-primitives` (Q5 final single valid G1 sample executed on `ffb54b98` with real `C02` `vision_images` attached — all Q5 paid calls permanently stopped; Draft PR #47 open, awaiting final human review & Q5 closeout decision)
+- Current branch: `antigravity/motion-q5-references-primitives` (Q5 engineering + all 3 live eval rounds complete & unblinded; all Q5 paid calls permanently stopped; Draft PR #47 open, awaiting final Q5 closeout review & merge authorization)
 - Base main commit: `5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b` (PR #46 Q4 closeout squash-merged to `main`)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 Final Valid G1 Executed — Pending Last Human Review** (`Q5 Offline Engineering Acceptance: PASS` / `Final Valid G1 (B02-01 gemini-4-neon, HEAD ffb54b98): EXECUTED (4/6 calls, 98,886 tokens, cost=unknown, visualReferenceMode=vision_images with 2 Planning + 1 Implementing C02 keyframes attached, QL rolled back to rev-000, Final==Draft deduplicated, 0 contamination) — PENDING HUMAN REVIEW` / `Default Strategy: Static Compatibility`; see `docs/motion-quality/Q5-final-g1-eval-report.md`, `docs/motion-quality/Q5-final-g1-eval-index.json`, and `docs/motion-quality/Q6-roadmap-revision-recommendations.md`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 Final Valid G1 Pending Human Review
-- Status: Q5 Final Valid G1 Executed — Awaiting Final Human Review & Closeout (Draft PR #47)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 All Engineering & Live Evaluations Unblinded — Ready for Final Closeout Review** (`Q5 Offline Engineering Acceptance: PASS` / `Final Valid G1 (B02-01 gemini-4-neon, HEAD ffb54b98): UNBLINDED — POSITIVE EXPLORATORY SIGNAL (n=1 pair: G1-valid 4.857 vs frozen G0 4.000, 3/5 diagnostic dims improved, no mechanical copy; 4/6 calls, 98,886 tokens, cost=unknown, visualReferenceMode=vision_images with 2+1 C02 keyframes attached)` / `Q5 Primitives G2: UNPROVEN (0/4 autonomous adoption)` / `Default Strategy: Static Compatibility (Q3/Q4/Q5 default OFF)`; see `docs/motion-quality/Q5-final-g1-eval-report.md`, `docs/motion-quality/Q5-final-g1-blind-scores.csv`, `docs/motion-quality/Q5-final-g1-eval-index.json`, and `docs/motion-quality/Q6-roadmap-revision-recommendations.md`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 Ready for Final Closeout Review
+- Status: Q5 Complete & Unblinded — Awaiting Final Closeout Review (Draft PR #47)
 - Last verified at: 2026-12-16 America/Los_Angeles
 
 ## Baselines and protected history
