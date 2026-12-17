@@ -43,20 +43,26 @@ const (
 	defaultRunTTL        = 30 * time.Minute
 )
 
-// CandidateRevision is an immutable snapshot of an initial or repaired HTML candidate.
+// CandidateRevision is an immutable snapshot of an initial, user-patched, or repaired HTML candidate.
 type CandidateRevision struct {
-	RevisionID   string                       `json:"revisionId"`
-	ParentID     string                       `json:"parentId,omitempty"`
-	Round        int                          `json:"round"`
-	HTML         string                       `json:"-"`
-	HTMLSHA256   string                       `json:"htmlSha256"`
-	Truncated    bool                         `json:"truncated"`
-	Technical    critic.TechnicalReport       `json:"technical"`
-	RenderStatus string                       `json:"renderStatus"` // not_rendered | succeeded | partial | capture_failed | render_failed | timeout
-	Capture      *critic.RenderCaptureResult  `json:"capture,omitempty"`
-	Critique     *critic.VisualCritiqueReport `json:"critique,omitempty"`
-	RepairPlan   *RepairPlan                  `json:"repairPlan,omitempty"`
-	Eligible     bool                         `json:"eligible"`
+	RevisionID      string                       `json:"revisionId"`
+	ParentID        string                       `json:"parentId,omitempty"`
+	Round           int                          `json:"round"`
+	Source          string                       `json:"source,omitempty"`          // initial | user_edit | quality_loop_local | quality_loop_full | rollback
+	EditMode        string                       `json:"editMode,omitempty"`        // full_gen | local_patch | full_repair | rollback
+	TargetObjectIDs []string                     `json:"targetObjectIds,omitempty"` // objects touched by local patch
+	PatchSummary    string                       `json:"patchSummary,omitempty"`
+	HTML            string                       `json:"-"`
+	HTMLSHA256      string                       `json:"htmlSha256"`
+	Spec            *spec.MotionSpec             `json:"-"`
+	SpecSHA256      string                       `json:"specSha256,omitempty"`
+	Truncated       bool                         `json:"truncated"`
+	Technical       critic.TechnicalReport       `json:"technical"`
+	RenderStatus    string                       `json:"renderStatus"` // not_rendered | succeeded | partial | capture_failed | render_failed | timeout
+	Capture         *critic.RenderCaptureResult  `json:"capture,omitempty"`
+	Critique        *critic.VisualCritiqueReport `json:"critique,omitempty"`
+	RepairPlan      *RepairPlan                  `json:"repairPlan,omitempty"`
+	Eligible        bool                         `json:"eligible"`
 }
 
 // QualityLoopRevisionSummary is the sanitized per-revision summary embedded in RunReport.
@@ -64,7 +70,10 @@ type QualityLoopRevisionSummary struct {
 	RevisionID       string   `json:"revisionId"`
 	ParentID         string   `json:"parentId,omitempty"`
 	Round            int      `json:"round"`
+	Source           string   `json:"source,omitempty"`
+	EditMode         string   `json:"editMode,omitempty"`
 	HTMLSHA256       string   `json:"htmlSha256"`
+	SpecSHA256       string   `json:"specSha256,omitempty"`
 	Truncated        bool     `json:"truncated"`
 	TechnicalPassed  bool     `json:"technicalPassed"`
 	RenderStatus     string   `json:"renderStatus"`
@@ -709,7 +718,10 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 			RevisionID:       rev.RevisionID,
 			ParentID:         rev.ParentID,
 			Round:            rev.Round,
+			Source:           rev.Source,
+			EditMode:         rev.EditMode,
 			HTMLSHA256:       rev.HTMLSHA256,
+			SpecSHA256:       rev.SpecSHA256,
 			Truncated:        rev.Truncated,
 			TechnicalPassed:  rev.Technical.Passed,
 			RenderStatus:     rev.RenderStatus,

@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q6-narrative-object-control` (Q6 M1–M3 engineering implementation in Draft PR; awaiting independent technical review before M4–M6)
+- Current branch: `antigravity/motion-q6-narrative-object-control` (Q6 M1–M6 engineering implementation complete in Draft PR #49; awaiting final technical review and paid evaluation authorization)
 - Base main commit: `ec7869aa35b0c84805c341523bb06578a33ba2bd` (PR #48 post-Q5 maintenance & branch governance merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q6 M1–M3 Engineering Complete (Awaiting Review; M4–M6 Pending Authorization)** (`MotionSpec 2.0` v1/v2 compatible contract & 5-tier object capabilities, 4-switch Q6 dependency matrix defaulting to `Static Compatibility`, `Narrative Director` fused into both `GenerateMotion` and Q4 `Design` paths with zero extra default calls, M3 `golang.org/x/net/html` static binding audit + real Chromium `sandbox="allow-scripts"` runtime probe & highlight export isolation; zero paid model API calls; engineering report: `docs/motion-quality/Q6-M1-M3-engineering-report.md`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / **Q6 M1–M3 IN REVIEW**
-- Status: Q6 M1–M3 Engineering Verification Complete (Draft PR)
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q6 M1–M6 Offline Engineering Complete (Draft PR #49; Awaiting Review & Paid Eval Authorization)** (`MotionSpec 2.0` v1/v2 compatible contract & 5-tier object capabilities, 4-state Q6 flag governance defaulting to `Static Compatibility`, `Narrative Director` fused into both `GenerateMotion` and Q4 `Design` paths, M3 ownership-verified static binding audit + real Chromium `sandbox="allow-scripts"` runtime probe, M4 7-op declarative Patch Engine + strict HTML/SVG sanitizer + `/patch` & `/rollback` APIs, M5 QualityLoop 2.0 orthogonal statuses + safe frame dedup + Gemini `responseMimeType` & budget-counted fallback, M6 progressive frontend `Q6DirectorPanel` + benchmark Q6 flags; zero paid model API calls; acceptance report: `docs/motion-quality/Q6-engineering-acceptance-report.md`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / **Q6 M1–M6 ENGINEERING COMPLETE (IN REVIEW)**
+- Status: Q6 M1–M6 Offline Engineering Verification Complete (Draft PR #49)
 - Last verified at: 2026-12-16 America/Los_Angeles
 
 ## Baselines and protected history

@@ -1562,6 +1562,10 @@ def run(args, suite, root):
     effective_model = model_override.strip() if isinstance(model_override, str) and model_override.strip() else suite["model"]
     visual_refs_enabled = bool(getattr(args, "enable_visual_references", False) and not getattr(args, "disable_visual_references", False))
     q5_primitives_enabled = bool(getattr(args, "enable_q5_primitives", False) and not getattr(args, "disable_q5_primitives", False))
+    q6_narrative_enabled = bool(getattr(args, "enable_narrative_director", False) and not getattr(args, "disable_narrative_director", False))
+    q6_spec_v2_enabled = bool(getattr(args, "enable_motion_spec_v2", False) and not getattr(args, "disable_motion_spec_v2", False))
+    q6_local_patch_enabled = bool(getattr(args, "enable_local_patch_edit", False) and not getattr(args, "disable_local_patch_edit", False))
+    q6_ql2_enabled = bool(getattr(args, "enable_quality_loop_v2", False) and not getattr(args, "disable_quality_loop_v2", False))
     runtime_sha256 = compute_local_runtime_sha256()
     run_config = {
         "checkoutCommit": checkout_sha,
@@ -1573,6 +1577,10 @@ def run(args, suite, root):
         "creativeDesignEnabled": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False)),
         "visualReferencesEnabled": visual_refs_enabled,
         "q5PrimitivesEnabled": q5_primitives_enabled,
+        "q6NarrativeDirectorEnabled": q6_narrative_enabled,
+        "q6MotionSpecV2Enabled": q6_spec_v2_enabled,
+        "q6LocalPatchEditEnabled": q6_local_patch_enabled,
+        "q6QualityLoopV2Enabled": q6_ql2_enabled,
         "referenceDigests": compute_admitted_reference_digests() if visual_refs_enabled else {},
         "runtimeSha256": runtime_sha256,
         "visionDisabled": bool(getattr(args, "disable_vision", False)),
@@ -1757,7 +1765,15 @@ def run(args, suite, root):
                                "enableVisualReferences": bool(getattr(args, "enable_visual_references", False) and not getattr(args, "disable_visual_references", False)),
                                "disableVisualReferences": bool(getattr(args, "disable_visual_references", False)),
                                "enableQ5Primitives": bool(getattr(args, "enable_q5_primitives", False) and not getattr(args, "disable_q5_primitives", False)),
-                               "disableQ5Primitives": bool(getattr(args, "disable_q5_primitives", False))}
+                               "disableQ5Primitives": bool(getattr(args, "disable_q5_primitives", False)),
+                               "enableNarrativeDirector": q6_narrative_enabled,
+                               "disableNarrativeDirector": bool(getattr(args, "disable_narrative_director", False)),
+                               "enableMotionSpecV2": q6_spec_v2_enabled,
+                               "disableMotionSpecV2": bool(getattr(args, "disable_motion_spec_v2", False)),
+                               "enableLocalPatchEdit": q6_local_patch_enabled,
+                               "disableLocalPatchEdit": bool(getattr(args, "disable_local_patch_edit", False)),
+                               "enableQualityLoopV2": q6_ql2_enabled,
+                               "disableQualityLoopV2": bool(getattr(args, "disable_quality_loop_v2", False))}
                     if getattr(args, "disable_vision", False):
                         request["visionEnabled"] = False
                     try:
@@ -2005,6 +2021,22 @@ def main():
                         help="explicitly opt-in to Q5 composable primitive contracts (G2/G3, default off)")
     parser.add_argument("--disable-q5-primitives", action="store_true",
                         help="explicitly force-disable Q5 primitive contracts")
+    parser.add_argument("--enable-narrative-director", action="store_true",
+                        help="explicitly opt-in to Q6-A Narrative Director (default off)")
+    parser.add_argument("--disable-narrative-director", action="store_true",
+                        help="explicitly force-disable Q6-A Narrative Director")
+    parser.add_argument("--enable-motion-spec-v2", action="store_true",
+                        help="explicitly opt-in to Q6-B MotionSpec 2.0 object bindings (default off)")
+    parser.add_argument("--disable-motion-spec-v2", action="store_true",
+                        help="explicitly force-disable Q6-B MotionSpec 2.0")
+    parser.add_argument("--enable-local-patch-edit", action="store_true",
+                        help="explicitly opt-in to Q6-C local patch edit (default off)")
+    parser.add_argument("--disable-local-patch-edit", action="store_true",
+                        help="explicitly force-disable Q6-C local patch edit")
+    parser.add_argument("--enable-quality-loop-v2", action="store_true",
+                        help="explicitly opt-in to Q6-D QualityLoop 2.0 (default off)")
+    parser.add_argument("--disable-quality-loop-v2", action="store_true",
+                        help="explicitly force-disable Q6-D QualityLoop 2.0")
     parser.add_argument("--mode", choices=["fast", "standard", "pro"], default=None,
                         help="override suite mode (fast|standard|pro) for controlled Q4 Pro/Standard pairs")
     parser.add_argument("--model", default=None,

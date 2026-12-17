@@ -390,8 +390,11 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	initialRev := motionagent.CandidateRevision{
 		RevisionID:   "rev-000",
 		Round:        0,
+		Source:       "initial",
+		EditMode:     "full_gen",
 		HTML:         orchOut.HTML,
 		HTMLSHA256:   htmlSHA,
+		Spec:         orchOut.Spec,
 		Truncated:    protocol.IsTruncatedFinishReason(orchOut.FinishReason),
 		Technical:    techReport,
 		RenderStatus: "not_rendered",

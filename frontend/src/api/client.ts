@@ -1111,6 +1111,121 @@ export interface MotionRunFinalizeResponse {
   stopReason?: string
 }
 
+export interface MotionObjectBindingAuditItem {
+  objectId: string
+  sceneId: string
+  renderKind: string
+  status: string
+  capabilityTier: string
+  domMatchCount: number
+  matchedTag?: string
+  hasTextSlot: boolean
+  textEditMode?: string
+  hasTimingAnchor: boolean
+  hasChildObjects?: boolean
+  verifiedCapabilities?: MotionEditableCapability[]
+  notes?: string[]
+}
+
+export interface MotionObjectBindingReport {
+  staticOnly: boolean
+  declaredObjects: number
+  uniqueMatchedObjects: number
+  editableObjectCount: number
+  missingBindings?: string[]
+  duplicateBindings?: string[]
+  unregisteredObjects?: string[]
+  unsupportedObjects?: string[]
+  sceneBindingsFound?: string[]
+  effectiveBindingCoverage: number
+  items?: MotionObjectBindingAuditItem[]
+}
+
+export interface MotionQ6EffectiveFlags {
+  requested: Record<string, boolean>
+  configured: Record<string, boolean>
+  available: Record<string, boolean>
+  activeInRun: Record<string, boolean>
+  narrativeDirector: boolean
+  motionSpecV2: boolean
+  localPatchEdit: boolean
+  qualityLoopV2: boolean
+  objectLevelCheckAvailable: boolean
+  degradedReasons?: string[]
+}
+
+export interface MotionNarrativeOverride {
+  contentCategory?: string
+  narrativeMode?: string
+  audience?: string
+  audienceKnowledgeLevel?: string
+  coreThesis?: string
+  viewerTakeaway?: string
+  allowMultiTheme?: boolean
+  allowTextless?: boolean
+  factConstraints?: string[]
+}
+
+export interface MotionPatchOp {
+  op:
+    | 'set_text'
+    | 'set_transform'
+    | 'set_style'
+    | 'set_z_index'
+    | 'set_visibility'
+    | 'set_timing'
+    | 'replace_object_subtree'
+  objectId: string
+  text?: string
+  dx?: number
+  dy?: number
+  scale?: number
+  color?: string
+  backgroundColor?: string
+  fill?: string
+  stroke?: string
+  opacity?: number
+  zIndex?: number
+  visible?: boolean
+  startSec?: number
+  endSec?: number
+  replacementHtml?: string
+}
+
+export interface MotionPatchResponse {
+  runId: string
+  status: string
+  applied: boolean
+  revisionId?: string
+  parentRevisionId?: string
+  source?: string
+  html?: string
+  htmlSha256?: string
+  spec?: MotionSpec | null
+  specSha256?: string
+  appliedOps?: number
+  affectedObjectIds?: string[]
+  nonTargetCheckPassed?: boolean
+  objectBindingReport?: MotionObjectBindingReport | null
+  warnings?: string[]
+  fallbackReason?: string
+  error?: string
+  fullRefineAvailable?: boolean
+  autoFullRegenBlocked?: boolean
+  llmCallsUsed?: number
+}
+
+export interface MotionRollbackResponse {
+  runId: string
+  status: string
+  revisionId: string
+  selectedRevisionId: string
+  html: string
+  htmlSha256: string
+  spec?: MotionSpec | null
+  specSha256?: string
+}
+
 export interface MotionResult {
   status?: 'succeeded' | 'degraded' | 'failed'
   runId?: string
@@ -1136,6 +1251,8 @@ export interface MotionResult {
   routeMode?: string
   samplingPlan?: MotionSamplingPlan
   qualityLoop?: MotionQualityLoopInfo
+  q6Flags?: MotionQ6EffectiveFlags | null
+  objectBindingReport?: MotionObjectBindingReport | null
 }
 
 export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
@@ -1209,6 +1326,15 @@ export async function generateMotionApi(
     disableVisualReferences?: boolean
     enableQ5Primitives?: boolean
     disableQ5Primitives?: boolean
+    enableNarrativeDirector?: boolean
+    disableNarrativeDirector?: boolean
+    enableMotionSpecV2?: boolean
+    disableMotionSpecV2?: boolean
+    enableLocalPatchEdit?: boolean
+    disableLocalPatchEdit?: boolean
+    enableQualityLoopV2?: boolean
+    disableQualityLoopV2?: boolean
+    narrativeOverride?: MotionNarrativeOverride
     referenceIds?: string[]
   },
   signal?: AbortSignal,
@@ -1218,6 +1344,43 @@ export async function generateMotionApi(
     body: JSON.stringify(params),
     signal,
   })
+}
+
+export async function patchMotionRunApi(
+  runId: string,
+  params: {
+    baseRevisionId: string
+    baseHtmlSha256: string
+    baseSpecSha256?: string
+    source?: 'user_direct' | 'user_nl_local' | 'quality_loop_local'
+    targetObjectIds?: string[]
+    ops: MotionPatchOp[]
+    idempotencyKey?: string
+  },
+): Promise<MotionPatchResponse> {
+  return apiJson<MotionPatchResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/patch`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  )
+}
+
+export async function rollbackMotionRunApi(
+  runId: string,
+  params: {
+    action?: 'undo' | 'select_revision'
+    targetRevisionId?: string
+  },
+): Promise<MotionRollbackResponse> {
+  return apiJson<MotionRollbackResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/rollback`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  )
 }
 
 export async function refineMotionApi(

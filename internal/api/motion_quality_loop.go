@@ -685,8 +685,31 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	callCtx, cancelCall := run.DeriveCallContext(c.Request.Context())
 	defer cancelCall()
 
-	// Build protocol-level structured output config only for protocols that enforce it (OpenAI Responses).
-	// Never pretend structured output enforcement occurred on protocols where it is prompt-only.
+	// M5 QualityLoop 2.0: when enabled, apply safe frame deduplication (protecting transitions,
+	// anchors, and blank/anomaly frames) and optional Gemini responseMimeType=application/json.
+	ql2Active := run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.QualityLoopV2 && motionagent.ResolveQualityLoopV2Enabled(true, false)
+	framesBeforeDedup := len(critiqueImages)
+	framesAfterDedup := len(critiqueImages)
+	if ql2Active && len(body.Capture.Frames) > 2 {
+		dedup := critic.DeduplicateCapturedFrames(body.Capture.Frames, nil, 3.5)
+		framesBeforeDedup = dedup.FramesBeforeDedup
+		framesAfterDedup = dedup.FramesAfterDedup
+		if dedup.FramesAfterDedup < dedup.FramesBeforeDedup && dedup.FramesAfterDedup > 0 {
+			dedupImgs := make([]protocol.ImageInput, 0, dedup.FramesAfterDedup)
+			for _, f := range dedup.Frames {
+				if f.Base64 != "" {
+					dedupImgs = append(dedupImgs, protocol.ImageInput{MimeType: f.MimeType, Base64: f.Base64})
+				}
+			}
+			if len(dedupImgs) > 0 {
+				critiqueImages = dedupImgs
+			}
+		}
+	}
+
+	// Build protocol-level structured output config:
+	// - OpenAI Responses: strict json_schema.
+	// - Gemini Generate (QL2): json_object (responseMimeType=application/json; NOT strict json_schema).
 	var respFormat *protocol.ResponseFormat
 	structMode := "prompt_only"
 	structApplied := false
@@ -698,6 +721,12 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			Strict: true,
 		}
 		structMode = "json_schema"
+		structApplied = true
+	} else if ql2Active && decision.ProtocolType == "gemini.generate" {
+		respFormat = &protocol.ResponseFormat{
+			Type: "json_object",
+		}
+		structMode = "json_object"
 		structApplied = true
 	}
 
@@ -728,6 +757,32 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		},
 	}, nil)
 	elapsedMs := time.Since(start).Milliseconds()
+
+	// M5: If Gemini structured responseMimeType is rejected by upstream, allow ONE explicit
+	// prompt_only fallback retry ONLY if shared BudgetTracker permits; every HTTP attempt is counted!
+	if invokeErr != nil && ql2Active && respFormat != nil && decision.ProtocolType == "gemini.generate" {
+		failCat, _, _ := classifyQualityLoopInvokeError(run, "visual critique", invokeErr)
+		if failCat == "unsupported_structured_output" && run.Tracker.CanAffordCalls(1) {
+			run.Tracker.ReconcileWithPricing(resv, nil, critInPrice, critOutPrice, nil)
+			run.StageReports = append(run.StageReports, recordStageUsage("visual-critique", rev.Round+1, maxTok, "failed", nil, elapsedMs, "", false, "gemini_json_object_unsupported_retrying_prompt_only"))
+			if retryResv, retryBudErr := run.Tracker.Reserve("visual-critique-fallback", maxTok); retryBudErr == nil {
+				resv = retryResv
+				respFormat = nil
+				structMode = "prompt_only"
+				structApplied = false
+				retryStart := time.Now()
+				res, invokeErr = h.invokeTextProtocol(callCtx, decision, protocol.ChatRequest{
+					Model:     decision.ProviderModelID,
+					MaxTokens: &maxTok,
+					Messages: []protocol.ChatMessage{
+						{Role: "system", Content: sysPrompt},
+						{Role: "user", Content: userPrompt, Images: critiqueImages},
+					},
+				}, nil)
+				elapsedMs = time.Since(retryStart).Milliseconds()
+			}
+		}
+	}
 
 	if invokeErr != nil || res == nil {
 		run.Tracker.ReconcileWithPricing(resv, nil, critInPrice, critOutPrice, nil)
@@ -939,6 +994,48 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		!run.IsCanceled() &&
 		(run.Deadline.IsZero() || time.Now().Before(run.Deadline))
 
+	// M5 QualityLoop 2.0 on-demand repair gate & orthogonal status reporting.
+	var ql2Decision *critic.QL2RepairDecision
+	var ql2Status *critic.QualityLoopV2Status
+	if ql2Active {
+		localAvail := run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.LocalPatchEdit
+		dec := critic.DecideQL2Repair(visReport, run.ObjectBindingReport, localAvail, run.Tracker.RemainingCalls())
+		ql2Decision = &dec
+		if dec.Action == "stop_accept" || dec.Action == "stop_budget" {
+			canRepair = false
+			if repairPlan.SkipReason == "" {
+				repairPlan.SkipReason = dec.Reason
+			}
+		}
+		visSt := "visually_failed"
+		if visReport.Passed {
+			visSt = "visually_passed"
+		} else if visReport.EvaluationStatus == "partial" {
+			visSt = "partial"
+		}
+		selSt := "kept_initial"
+		if run.RolledBack {
+			selSt = "rolled_back_to_best"
+		} else if promoted && rev.Round > 0 {
+			selSt = "promoted_repaired"
+		}
+		repSt := "not_needed"
+		if canRepair {
+			repSt = "pending"
+		} else if dec.Action == "stop_budget" {
+			repSt = "skipped_budget"
+		}
+		ql2Status = &critic.QualityLoopV2Status{
+			TechnicalStatus:         "passed",
+			VisualEvaluationStatus:  visSt,
+			ContentEvaluationStatus: "not_evaluated",
+			RepairStatus:            repSt,
+			SelectionStatus:         selSt,
+			RolledBack:              run.RolledBack,
+			RollbackReason:          run.StopReason,
+		}
+	}
+
 	switch {
 	case visReport.Passed && promoted:
 		run.QualityLoopStatus = "passed"
@@ -965,7 +1062,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	}
 
 	rep := run.BuildRunReportLocked()
-	writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+	respPayload := gin.H{
 		"runId":              run.RunID,
 		"revisionId":         rev.RevisionID,
 		"status":             rep.Status,
@@ -978,7 +1075,14 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		"selectionReason":    selReason,
 		"stopReason":         run.StopReason,
 		"runReport":          rep,
-	})
+	}
+	if ql2Active {
+		respPayload["ql2Decision"] = ql2Decision
+		respPayload["ql2Status"] = ql2Status
+		respPayload["framesBeforeDedup"] = framesBeforeDedup
+		respPayload["framesAfterDedup"] = framesAfterDedup
+	}
+	writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, respPayload)
 }
 
 // RepairMotionRun executes a bounded, targeted Q2 visual repair pass against the active critiqued revision,

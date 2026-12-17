@@ -47,8 +47,9 @@ type geminiContent struct {
 }
 
 type geminiGenConfig struct {
-	Temperature     *float64 `json:"temperature,omitempty"`
-	MaxOutputTokens *int     `json:"maxOutputTokens,omitempty"`
+	Temperature      *float64 `json:"temperature,omitempty"`
+	MaxOutputTokens  *int     `json:"maxOutputTokens,omitempty"`
+	ResponseMimeType string   `json:"responseMimeType,omitempty"`
 }
 
 type geminiRequest struct {
@@ -136,10 +137,15 @@ func (a *GenerateAdapter) StreamChat(
 	if len(systemParts) > 0 {
 		payload.SystemInstruction = &geminiContent{Parts: systemParts}
 	}
-	if req.Temperature != nil || req.MaxTokens != nil {
+	var respMime string
+	if req.ResponseFormat != nil && (req.ResponseFormat.Type == "json_object" || req.ResponseFormat.Type == "json_schema") {
+		respMime = "application/json"
+	}
+	if req.Temperature != nil || req.MaxTokens != nil || respMime != "" {
 		payload.GenerationConfig = &geminiGenConfig{
-			Temperature:     req.Temperature,
-			MaxOutputTokens: req.MaxTokens,
+			Temperature:      req.Temperature,
+			MaxOutputTokens:  req.MaxTokens,
+			ResponseMimeType: respMime,
 		}
 	}
 

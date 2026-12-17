@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -105,5 +106,48 @@ func TestGeminiStreamChatCapturesUpstreamModelVersion(t *testing.T) {
 	}
 	if res.Model != "gemini-4-neon-upstream" {
 		t.Fatalf("expected upstream modelVersion %q, got %q", "gemini-4-neon-upstream", res.Model)
+	}
+}
+
+func TestGeminiStreamChatResponseMimeTypeAndMaxTokensTruncation(t *testing.T) {
+	var seenMime string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var reqBody struct {
+			GenerationConfig *struct {
+				ResponseMimeType string `json:"responseMimeType"`
+			} `json:"generationConfig"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&reqBody)
+		if reqBody.GenerationConfig != nil {
+			seenMime = reqBody.GenerationConfig.ResponseMimeType
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"scoreScale\\\":\\\"0-100\\\"\"}]},\"finishReason\":\"MAX_TOKENS\"}],\"usageMetadata\":{\"promptTokenCount\":1200,\"candidatesTokenCount\":3072,\"totalTokenCount\":4272}}\n\n"))
+	}))
+	defer srv.Close()
+
+	adapter := NewGenerateAdapter(srv.Client())
+	res, err := adapter.StreamChat(
+		context.Background(),
+		protocol.ChannelConfig{
+			BaseURL:     srv.URL,
+			BaseURLMode: protocol.ModeRoot,
+			APIKey:      "AIza-test",
+		},
+		protocol.ChatRequest{
+			Model:          "gemini-4-neon",
+			ResponseFormat: &protocol.ResponseFormat{Type: "json_object"},
+			Messages:       []protocol.ChatMessage{{Role: "user", Content: "critique"}},
+		},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("StreamChat error: %v", err)
+	}
+	if seenMime != "application/json" {
+		t.Fatalf("expected responseMimeType=application/json, got %q", seenMime)
+	}
+	if !protocol.IsTruncatedFinishReason(res.FinishReason) {
+		t.Fatalf("expected MAX_TOKENS recognized as truncated finishReason, got %q", res.FinishReason)
 	}
 }

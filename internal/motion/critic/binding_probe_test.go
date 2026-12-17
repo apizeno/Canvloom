@@ -143,3 +143,65 @@ func TestValidateAndClassifyRuntimeProbeOverlapAndSecurity(t *testing.T) {
 		t.Errorf("expected indeterminate for rotated text AABB, got %+v", res.Findings)
 	}
 }
+
+func TestAuditHTMLObjectBindingsTextSlotOwnershipAndAntiLeak(t *testing.T) {
+	sp := &spec.MotionSpec{
+		SchemaVersion: "2.0",
+		Title:         "Text Ownership Boundary Test",
+		Canvas:        spec.CanvasSpec{Width: 1920, Height: 1080, FPS: 60, Duration: 8},
+		Scenes: []spec.Scene{
+			{
+				ID: "s01", Start: 0, End: 8, Purpose: "test", Visual: "ownership", Engine: "gsap-svg",
+				Objects: []spec.SceneObject{
+					{ID: "obj-a", Label: "Obj A (rogue cross text)", Role: "headline", RenderKind: "html", Lifecycle: [2]float64{0, 8}, EditableProps: []string{"text", "position"}},
+					{ID: "obj-b", Label: "Obj B (owns child text)", Role: "subtitle", RenderKind: "html", Lifecycle: [2]float64{0, 8}, EditableProps: []string{"text", "position"}},
+					{ID: "obj-mixed", Label: "Mixed HTML with icon", Role: "callout", RenderKind: "html", Lifecycle: [2]float64{0, 8}, EditableProps: []string{"text"}},
+					{ID: "obj-svg-tspan", Label: "SVG text with tspan", Role: "label", RenderKind: "svg", Lifecycle: [2]float64{0, 8}, EditableProps: []string{"text"}},
+					{ID: "obj-svg-leaf", Label: "Pure SVG leaf text", Role: "label", RenderKind: "svg", Lifecycle: [2]float64{0, 8}, EditableProps: []string{"text"}},
+				},
+			},
+		},
+	}
+	sp.Normalize(8, "16:9")
+
+	// Rogue data-cv-text="obj-a" placed INSIDE obj-b!
+	// obj-mixed has an <i> icon child -> cannot overwrite textContent safely.
+	// obj-svg-tspan has <tspan> children -> cannot overwrite textContent safely.
+	// obj-svg-leaf is a pure leaf <text> -> safe for svg_leaf_text.
+	htmlDoc := `<!doctype html><html><body>
+		<div data-cv-scene="s01">
+			<div data-cv-obj="obj-a"><span class="wrap"><em>A</em></span></div>
+			<div data-cv-obj="obj-b">
+				<span data-cv-text="obj-a">ROGUE IN B</span>
+				<span data-cv-text="obj-b">Valid B Text</span>
+			</div>
+			<div data-cv-obj="obj-mixed">Label <i>icon</i></div>
+			<svg>
+				<text data-cv-obj="obj-svg-tspan"><tspan x="0">Line 1</tspan><tspan x="0" dy="20">Line 2</tspan></text>
+				<text data-cv-obj="obj-svg-leaf">Pure SVG Label</text>
+			</svg>
+		</div>
+	</body></html>`
+
+	rep := AuditHTMLObjectBindings(htmlDoc, sp)
+	byID := map[string]ObjectBindingAuditItem{}
+	for _, it := range rep.Items {
+		byID[it.ObjectID] = it
+	}
+
+	if byID["obj-a"].HasTextSlot {
+		t.Fatalf("obj-a must NOT gain text editing from a cross-object data-cv-text placed inside obj-b")
+	}
+	if !byID["obj-b"].HasTextSlot || byID["obj-b"].TextEditMode != "html_text_slot" {
+		t.Fatalf("obj-b should have valid owned html_text_slot, got %+v", byID["obj-b"])
+	}
+	if byID["obj-mixed"].HasTextSlot {
+		t.Fatalf("obj-mixed with child <i> icon must NOT allow unsafe text replacement")
+	}
+	if byID["obj-svg-tspan"].HasTextSlot {
+		t.Fatalf("obj-svg-tspan with <tspan> children must NOT allow unsafe text replacement")
+	}
+	if !byID["obj-svg-leaf"].HasTextSlot || byID["obj-svg-leaf"].TextEditMode != "svg_leaf_text" {
+		t.Fatalf("obj-svg-leaf should allow svg_leaf_text, got %+v", byID["obj-svg-leaf"])
+	}
+}

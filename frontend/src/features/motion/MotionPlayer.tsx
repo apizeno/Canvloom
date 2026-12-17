@@ -19,6 +19,7 @@ import {
 import type { AssetItem } from '../../api/client'
 import { useT } from '../../i18n'
 import type { MotionExportProfile } from './motionExporter'
+import { highlightObjectInIframe } from './runtimeProbe'
 import {
   MOTION_ASPECT_RATIOS,
   type MotionAspectRatio,
@@ -59,6 +60,8 @@ interface MotionPlayerProps {
   onAcceptDraft?: () => void
   sourceKind?: 'preset' | 'ai'
   leadingSlot?: ReactNode
+  externalSeekSec?: number | null
+  highlightObjectId?: string | null
 }
 
 export function MotionPlayer({
@@ -85,6 +88,8 @@ export function MotionPlayer({
   onAcceptDraft,
   sourceKind = 'preset',
   leadingSlot,
+  externalSeekSec = null,
+  highlightObjectId = null,
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -164,6 +169,20 @@ export function MotionPlayer({
     setPlaying(true)
     setTimeSec(0)
   }, [html])
+
+  useEffect(() => {
+    if (externalSeekSec === null || externalSeekSec === undefined) return
+    setTimeSec(externalSeekSec)
+    setPlaying(false)
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: 'canvloom-seek', timeSec: externalSeekSec },
+      '*',
+    )
+  }, [externalSeekSec])
+
+  useEffect(() => {
+    highlightObjectInIframe(iframeRef.current, highlightObjectId ?? null)
+  }, [highlightObjectId, html])
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {

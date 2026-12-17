@@ -34,7 +34,9 @@ import {
   importAsset,
   listAssets,
   listMotionResourcesApi,
+  patchMotionRunApi,
   refineMotionApi,
+  rollbackMotionRunApi,
   selectMotionConceptApi,
   submitStyleframeRenderApi,
   uploadAsset,
@@ -45,7 +47,11 @@ import {
   type MotionDesignRunResponse,
   type MotionFrozenArtDirection,
   type MotionMode,
+  type MotionNarrativeOverride,
+  type MotionObjectBindingReport,
+  type MotionPatchOp,
   type MotionSamplingPlan,
+  type MotionSceneObject,
   type MotionSpec,
   type MotionStageTrace,
   type MotionStyleframeArtifact,
@@ -64,6 +70,7 @@ import {
 } from './motionExporter'
 import { runMotionQualityLoop } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
+import { Q6DirectorPanel } from './Q6DirectorPanel'
 import { loadBundledMotionExample } from './motionExamples'
 import {
   buildDemoMotionHtml,
@@ -261,6 +268,26 @@ export function MotionStudio({
   // Q5 Reference Library 2.0 & Composable Primitives dual independent switches (both default false)
   const [enableVisualReferences, setEnableVisualReferences] = useState(false)
   const [enableQ5Primitives, setEnableQ5Primitives] = useState(false)
+  // Q6 experimental opt-in flags (all default false -> Static Compatibility)
+  const [enableNarrativeDirector, setEnableNarrativeDirector] = useState(false)
+  const [enableMotionSpecV2, setEnableMotionSpecV2] = useState(false)
+  const [enableLocalPatchEdit, setEnableLocalPatchEdit] = useState(false)
+  const [enableQualityLoopV2, setEnableQualityLoopV2] = useState(false)
+  const [q6BindingReport, setQ6BindingReport] =
+    useState<MotionObjectBindingReport | null>(null)
+  const [q6ActiveRun, setQ6ActiveRun] = useState<{
+    runId: string
+    revisionId: string
+    htmlSha256: string
+    specSha256?: string
+  } | null>(null)
+  const [q6SelectedObjectId, setQ6SelectedObjectId] = useState<string | null>(null)
+  const [q6ExternalSeekSec, setQ6ExternalSeekSec] = useState<number | null>(null)
+  const [q6Patching, setQ6Patching] = useState(false)
+  const [q6PatchError, setQ6PatchError] = useState<string | null>(null)
+  const [q6ComparingBefore, setQ6ComparingBefore] = useState(false)
+  const [q6PendingNarrativeOverride, setQ6PendingNarrativeOverride] =
+    useState<MotionNarrativeOverride | null>(null)
   const [q5VisualRefs, setQ5VisualRefs] = useState<MotionVisualReference[]>([])
   const [selectedReferenceIds, setSelectedReferenceIds] = useState<string[]>([])
   const [q5DrawerOpen, setQ5DrawerOpen] = useState(false)
@@ -688,12 +715,45 @@ export function MotionStudio({
           model: routeMode === 'manual' ? modelId.trim() : undefined,
           enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
           enableQ5Primitives,
+          enableNarrativeDirector,
+          enableMotionSpecV2,
+          enableLocalPatchEdit,
+          enableQualityLoopV2,
+          narrativeOverride: q6PendingNarrativeOverride ?? undefined,
           referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
         },
         controller.signal,
       )
+      setQ6PendingNarrativeOverride(null)
       setAiHtml(res.html)
       setAiSpec(res.spec ?? null)
+      setQ6BindingReport(res.objectBindingReport ?? null)
+      setQ6SelectedObjectId(null)
+      setQ6PatchError(null)
+      setQ6ComparingBefore(false)
+      if (res.runId && res.revisionId && res.htmlSha256) {
+        setQ6ActiveRun({
+          runId: res.runId,
+          revisionId: res.revisionId,
+          htmlSha256: res.htmlSha256,
+        })
+      } else {
+        setQ6ActiveRun(null)
+      }
+      try {
+        localStorage.setItem(
+          'canvloom.motion.lastSavedWork',
+          JSON.stringify({
+            html: res.html,
+            spec: res.spec ?? null,
+            durationSec: res.durationSec || scene.durationSec,
+            aspectRatio: res.aspectRatio || scene.aspectRatio,
+            savedAt: Date.now(),
+          }),
+        )
+      } catch {
+        // ignore storage quota errors
+      }
       setAiSkillRefs(res.skillRefs ?? [])
       const rt = (res as unknown as {
         retrievalTrace?: {
@@ -1751,6 +1811,60 @@ export function MotionStudio({
             )}
           </div>
 
+          {/* 2.555 Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches (collapsed, all default off) */}
+          <details
+            data-testid="q6-experimental-panel"
+            className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
+          >
+            <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
+              {locale === 'zh'
+                ? 'Q6 实验能力（默认关闭 · 叙事导演与对象控制）'
+                : 'Q6 Experimental (Off by default · Narrative & Objects)'}
+            </summary>
+            <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '智能叙事导演 (Q6-A)' : 'Narrative Director (Q6-A)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-narrative-toggle"
+                  checked={enableNarrativeDirector}
+                  onChange={(e) => setEnableNarrativeDirector(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? 'MotionSpec 2.0 对象绑定 (Q6-B)' : 'MotionSpec 2.0 Objects (Q6-B)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-specv2-toggle"
+                  checked={enableMotionSpecV2}
+                  onChange={(e) => setEnableMotionSpecV2(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '对象局部编辑 (Q6-C)' : 'Local Patch Edit (Q6-C)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-patch-toggle"
+                  checked={enableLocalPatchEdit}
+                  onChange={(e) => setEnableLocalPatchEdit(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? 'QualityLoop 2.0 按需审片 (Q6-D)' : 'QualityLoop 2.0 (Q6-D)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-ql2-toggle"
+                  checked={enableQualityLoopV2}
+                  onChange={(e) => setEnableQualityLoopV2(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+            </div>
+          </details>
+
           {/* 2.56 Optional Q5 Reference Library 2.0 & Composable Primitives (dual independent switches, default off) */}
           <div
             data-testid="q5-reference-panel"
@@ -2176,6 +2290,124 @@ export function MotionStudio({
                         )
                       })}
                     </div>
+                  )}
+
+                  {aiSpec && (
+                    <Q6DirectorPanel
+                      spec={aiSpec}
+                      bindingReport={q6BindingReport}
+                      canPatch={Boolean(q6ActiveRun)}
+                      patching={q6Patching}
+                      patchError={q6PatchError}
+                      canUndo={versionHistory.length > 1}
+                      comparingBefore={q6ComparingBefore}
+                      onToggleCompareBefore={setQ6ComparingBefore}
+                      selectedObjectId={q6SelectedObjectId}
+                      onSelectObject={(obj: MotionSceneObject | null, seekSec?: number) => {
+                        setQ6SelectedObjectId(obj?.id ?? null)
+                        setQ6PatchError(null)
+                        if (typeof seekSec === 'number') {
+                          setQ6ExternalSeekSec(seekSec)
+                        }
+                      }}
+                      onApplyPatchOps={async (targetObjectId: string, ops: MotionPatchOp[]) => {
+                        if (!q6ActiveRun) return
+                        setQ6Patching(true)
+                        setQ6PatchError(null)
+                        try {
+                          const pRes = await patchMotionRunApi(q6ActiveRun.runId, {
+                            baseRevisionId: q6ActiveRun.revisionId,
+                            baseHtmlSha256: q6ActiveRun.htmlSha256,
+                            baseSpecSha256: q6ActiveRun.specSha256,
+                            source: 'user_direct',
+                            targetObjectIds: [targetObjectId],
+                            ops,
+                            idempotencyKey: `ui-patch-${Date.now()}`,
+                          })
+                          if (!pRes.applied || !pRes.html) {
+                            setQ6PatchError(
+                              pRes.error || pRes.fallbackReason || 'Local patch rejected',
+                            )
+                            return
+                          }
+                          setAiHtml(pRes.html)
+                          if (pRes.spec) setAiSpec(pRes.spec)
+                          if (pRes.objectBindingReport) {
+                            setQ6BindingReport(pRes.objectBindingReport)
+                          }
+                          if (pRes.revisionId && pRes.htmlSha256) {
+                            setQ6ActiveRun({
+                              runId: q6ActiveRun.runId,
+                              revisionId: pRes.revisionId,
+                              htmlSha256: pRes.htmlSha256,
+                              specSha256: pRes.specSha256,
+                            })
+                          }
+                          const nextVer = aiVersion + 1
+                          setAiVersion(nextVer)
+                          setVersionHistory((prev) => [
+                            ...prev,
+                            {
+                              version: nextVer,
+                              label: `v${nextVer} · patch:${targetObjectId}`,
+                              html: pRes.html!,
+                              spec: pRes.spec ?? aiSpec,
+                              model: aiModelUsed,
+                            },
+                          ])
+                        } catch (err) {
+                          setQ6PatchError(
+                            err instanceof Error ? err.message : 'Local patch failed',
+                          )
+                        } finally {
+                          setQ6Patching(false)
+                        }
+                      }}
+                      onUndo={() => {
+                        if (q6ActiveRun) {
+                          void rollbackMotionRunApi(q6ActiveRun.runId, { action: 'undo' })
+                            .then((rb) => {
+                              setAiHtml(rb.html)
+                              if (rb.spec) setAiSpec(rb.spec)
+                              setQ6ActiveRun({
+                                runId: q6ActiveRun.runId,
+                                revisionId: rb.revisionId,
+                                htmlSha256: rb.htmlSha256,
+                                specSha256: rb.specSha256,
+                              })
+                              setVersionHistory((prev) =>
+                                prev.length > 1 ? prev.slice(0, -1) : prev,
+                              )
+                            })
+                            .catch(() => {
+                              // fallback to local in-memory history undo if server run expired
+                              if (versionHistory.length > 1) {
+                                const prevItem = versionHistory[versionHistory.length - 2]
+                                setAiHtml(prevItem.html)
+                                setAiSpec(prevItem.spec)
+                                setVersionHistory((prev) => prev.slice(0, -1))
+                              }
+                            })
+                        } else if (versionHistory.length > 1) {
+                          const prevItem = versionHistory[versionHistory.length - 2]
+                          setAiHtml(prevItem.html)
+                          setAiSpec(prevItem.spec)
+                          setVersionHistory((prev) => prev.slice(0, -1))
+                        }
+                      }}
+                      onReplanWithNarrativeOverride={(ov) => {
+                        setQ6PendingNarrativeOverride(ov)
+                        setEnableNarrativeDirector(true)
+                        void handleGenerate()
+                      }}
+                      onFallbackFullRefine={(label) => {
+                        setRefineInput(
+                          locale === 'zh'
+                            ? `请微调对象「${label}」：`
+                            : `Please refine object "${label}": `,
+                        )
+                      }}
+                    />
                   )}
 
                   {aiSkillRefs.length > 0 && (
@@ -2652,8 +2884,14 @@ export function MotionStudio({
 
       {/* Right: Live 60fps Dot-Grid Stage + Precision Timeline Dock */}
       <MotionPlayer
-        html={activeHtml}
+        html={
+          q6ComparingBefore && versionHistory.length > 1
+            ? versionHistory[versionHistory.length - 2].html
+            : activeHtml
+        }
         durationSec={scene.durationSec}
+        externalSeekSec={q6ExternalSeekSec}
+        highlightObjectId={q6ComparingBefore ? null : q6SelectedObjectId}
         leadingSlot={
           !showSidebarPanel ? (
             <button

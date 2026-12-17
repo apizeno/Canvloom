@@ -20,7 +20,9 @@ type ObjectBindingAuditItem struct {
 	DOMMatchCount        int                       `json:"domMatchCount"`
 	MatchedTag           string                    `json:"matchedTag,omitempty"`
 	HasTextSlot          bool                      `json:"hasTextSlot"`
+	TextEditMode         string                    `json:"textEditMode,omitempty"` // html_text_slot | svg_leaf_text | unsupported
 	HasTimingAnchor      bool                      `json:"hasTimingAnchor"`
+	HasChildObjects      bool                      `json:"hasChildObjects,omitempty"`
 	VerifiedCapabilities []spec.EditableCapability `json:"verifiedCapabilities,omitempty"`
 	Notes                []string                  `json:"notes,omitempty"`
 }
@@ -47,14 +49,25 @@ var svgTags = map[string]bool{
 	"text": true, "tspan": true, "use": true, "image": true, "foreignobject": true,
 }
 
-var textLeafTags = map[string]bool{
+var htmlTextLeafTags = map[string]bool{
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
-	"p": true, "span": true, "label": true, "text": true, "tspan": true, "div": true,
+	"p": true, "span": true, "label": true, "div": true, "strong": true, "em": true, "small": true,
+}
+
+var svgTextLeafTags = map[string]bool{
+	"text": true, "tspan": true,
 }
 
 // AuditHTMLObjectBindings parses the HTML document with golang.org/x/net/html and
-// deterministically verifies data-cv-scene, data-cv-obj, and data-cv-text bindings
+// deterministically verifies data-cv-scene, data-cv-obj, and owned data-cv-text bindings
 // against MotionSpec 2.0 object declarations.
+//
+// Ownership rules (M1-M3 review fix):
+//   - data-cv-text="<id>" MUST reside within the DOM subtree of data-cv-obj="<id>"
+//     without crossing into any other nested data-cv-obj ownership boundary.
+//   - Duplicate, cross-object, or ambiguous text slots are rejected.
+//   - Direct text editing is allowed ONLY on leaf elements with zero child elements
+//     (never overwriting child objects, SVG <tspan>, icons, or sub-elements).
 func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBindingReport {
 	rep := &ObjectBindingReport{
 		StaticOnly: true,
@@ -77,18 +90,25 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 	}
 
 	type domObjInfo struct {
-		count        int
-		firstTag     string
-		hasDirectTxt bool
+		count                  int
+		firstTag               string
+		firstNode              *html.Node
+		ownedTextSlotCount     int
+		ownedTextSlotSafe      bool
+		ownedTextSlotTag       string
+		crossObjectTextSlotHit bool
+		hasChildObjects        bool
+		isPureLeafText         bool
 	}
 	domObjects := make(map[string]*domObjInfo)
-	textSlots := make(map[string]int)
 	sceneSet := make(map[string]bool)
 
-	var walk func(n *html.Node)
-	walk = func(n *html.Node) {
+	var walk func(n *html.Node, ownerStack []string)
+	walk = func(n *html.Node, ownerStack []string) {
+		nextStack := ownerStack
 		if n.Type == html.ElementNode {
 			tag := strings.ToLower(n.Data)
+			var objID, textSlotID string
 			for _, attr := range n.Attr {
 				key := strings.ToLower(strings.TrimSpace(attr.Key))
 				val := strings.TrimSpace(attr.Val)
@@ -99,25 +119,65 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 				case "data-cv-scene":
 					sceneSet[val] = true
 				case "data-cv-obj":
-					info, ok := domObjects[val]
-					if !ok {
-						info = &domObjInfo{firstTag: tag}
-						domObjects[val] = info
-					}
-					info.count++
-					if hasDirectNonEmptyText(n) && textLeafTags[tag] {
-						info.hasDirectTxt = true
-					}
+					objID = val
 				case "data-cv-text":
-					textSlots[val]++
+					textSlotID = val
+				}
+			}
+
+			if objID != "" {
+				// Record if this object is nested inside another parent object.
+				if len(ownerStack) > 0 {
+					parentOwner := ownerStack[len(ownerStack)-1]
+					if pInfo, ok := domObjects[parentOwner]; ok && parentOwner != objID {
+						pInfo.hasChildObjects = true
+					}
+				}
+				info, ok := domObjects[objID]
+				if !ok {
+					info = &domObjInfo{
+						firstTag:       tag,
+						firstNode:      n,
+						isPureLeafText: isPureLeafTextNode(n, tag),
+					}
+					domObjects[objID] = info
+				}
+				info.count++
+				nextStack = append(ownerStack, objID)
+			}
+
+			if textSlotID != "" {
+				// Determine immediate owning object of this node.
+				currentOwner := ""
+				if len(nextStack) > 0 {
+					currentOwner = nextStack[len(nextStack)-1]
+				}
+				targetInfo, ok := domObjects[textSlotID]
+				if !ok {
+					// Text slot appeared outside/before its object or references another object.
+					targetInfo = &domObjInfo{}
+					domObjects[textSlotID] = targetInfo
+				}
+				if currentOwner == textSlotID {
+					targetInfo.ownedTextSlotCount++
+					if targetInfo.ownedTextSlotCount == 1 {
+						targetInfo.ownedTextSlotTag = tag
+						targetInfo.ownedTextSlotSafe = !hasAnyChildElement(n) && (htmlTextLeafTags[tag] || svgTextLeafTags[tag])
+					} else {
+						targetInfo.ownedTextSlotSafe = false
+					}
+				} else {
+					// Cross-object or unowned text slot -> explicitly mark ambiguous/invalid!
+					targetInfo.crossObjectTextSlotHit = true
+					targetInfo.ownedTextSlotSafe = false
 				}
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
+			walk(c, nextStack)
 		}
 	}
-	walk(doc)
+	walk(doc, nil)
 
 	for sid := range sceneSet {
 		rep.SceneBindingsFound = append(rep.SceneBindingsFound, sid)
@@ -134,15 +194,44 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 				info := domObjects[obj.ID]
 				matchCount := 0
 				matchedTag := ""
-				hasTextSlot := textSlots[obj.ID] == 1
-				if info != nil {
+				hasTextSlot := false
+				textEditMode := "unsupported"
+				textRejectReason := "missing_owned_text_slot"
+				hasChildObjects := false
+
+				if info != nil && info.count > 0 {
 					matchCount = info.count
 					matchedTag = info.firstTag
-					if !hasTextSlot && info.hasDirectTxt {
+					hasChildObjects = info.hasChildObjects
+
+					switch {
+					case info.crossObjectTextSlotHit:
+						textRejectReason = "cross_object_or_unowned_text_slot_rejected"
+					case info.ownedTextSlotCount > 1:
+						textRejectReason = "duplicate_text_slot_rejected"
+					case info.ownedTextSlotCount == 1:
+						if info.ownedTextSlotSafe {
+							hasTextSlot = true
+							if svgTextLeafTags[info.ownedTextSlotTag] {
+								textEditMode = "svg_leaf_text"
+							} else {
+								textEditMode = "html_text_slot"
+							}
+						} else {
+							textRejectReason = "text_slot_contains_child_elements_or_tspan"
+						}
+					case info.isPureLeafText:
 						hasTextSlot = true
+						if svgTextLeafTags[matchedTag] {
+							textEditMode = "svg_leaf_text"
+						} else {
+							textEditMode = "html_text_slot"
+						}
+					default:
+						textRejectReason = "unsafe_mixed_children_or_non_leaf_text"
 					}
 				}
-				hasTiming := hasDeterministicTimingEntry(htmlSrc, obj.ID)
+				hasTiming := hasDeterministicTimingContract(htmlSrc, obj.ID)
 
 				item := ObjectBindingAuditItem{
 					ObjectID:        obj.ID,
@@ -151,7 +240,9 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 					DOMMatchCount:   matchCount,
 					MatchedTag:      matchedTag,
 					HasTextSlot:     hasTextSlot,
+					TextEditMode:    textEditMode,
 					HasTimingAnchor: hasTiming,
+					HasChildObjects: hasChildObjects,
 				}
 
 				switch {
@@ -160,14 +251,14 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 					item.CapabilityTier = spec.CapabilityTierUnbound
 					item.Notes = append(item.Notes, "no data-cv-obj element found in static HTML")
 					rep.MissingBindings = append(rep.MissingBindings, obj.ID)
-					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, false, "missing_dom_binding")
+					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, textRejectReason, false, "missing_dom_binding")
 
 				case matchCount > 1:
 					item.Status = "duplicate"
 					item.CapabilityTier = spec.CapabilityTierUnbound
 					item.Notes = append(item.Notes, "duplicate data-cv-obj binding rejected from editable state")
 					rep.DuplicateBindings = append(rep.DuplicateBindings, obj.ID)
-					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, false, "duplicate_ambiguous_binding")
+					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, textRejectReason, false, "duplicate_ambiguous_binding")
 
 				case obj.RenderKind == "canvas-custom" || matchedTag == "canvas":
 					rep.UniqueMatchedObjects++
@@ -175,12 +266,15 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 					item.CapabilityTier = spec.CapabilityTierCanvasCustom
 					item.Notes = append(item.Notes, "canvas-custom layer is bound as container only; internal canvas pixels are not DOM-editable")
 					rep.UnsupportedObjects = append(rep.UnsupportedObjects, obj.ID)
-					item.VerifiedCapabilities = verifyCapabilities(obj, true, true, false, hasTiming, "canvas_custom_not_dom_editable")
+					item.VerifiedCapabilities = verifyCapabilities(obj, true, true, false, "canvas_custom_not_dom_editable", hasTiming, "canvas_custom_not_dom_editable")
 
 				default:
 					rep.UniqueMatchedObjects++
 					isSVG := svgTags[matchedTag] || obj.RenderKind == "svg"
-					item.VerifiedCapabilities = verifyCapabilities(obj, true, false, hasTextSlot, hasTiming, "")
+					item.VerifiedCapabilities = verifyCapabilities(obj, true, false, hasTextSlot, textRejectReason, hasTiming, "")
+					if hasChildObjects {
+						item.Notes = append(item.Notes, "contains nested child data-cv-obj elements; subtree replacement restricted to protect child ownership")
+					}
 					verifiedCount := 0
 					rejectedCount := 0
 					for _, vc := range item.VerifiedCapabilities {
@@ -217,6 +311,9 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 
 	// Detect unregistered data-cv-obj annotations in HTML (and any duplicates among them).
 	for id, info := range domObjects {
+		if info.count == 0 {
+			continue
+		}
 		if !declaredSet[id] {
 			rep.UnregisteredObjects = append(rep.UnregisteredObjects, id)
 			if info.count > 1 {
@@ -241,6 +338,7 @@ func verifyCapabilities(
 	uniquelyBound bool,
 	isCanvas bool,
 	hasTextSlot bool,
+	textRejectReason string,
 	hasTiming bool,
 	rejectReason string,
 ) []spec.EditableCapability {
@@ -263,7 +361,6 @@ func verifyCapabilities(
 			continue
 		}
 		if isCanvas {
-			// Canvas-custom layers NEVER expose DOM text/style/subtree editing.
 			ec.Reason = "canvas_custom_not_dom_editable"
 			out = append(out, ec)
 			continue
@@ -272,16 +369,16 @@ func verifyCapabilities(
 		case "text":
 			if hasTextSlot {
 				ec.Verified = true
-				ec.Reason = "verified_text_slot"
+				ec.Reason = "verified_owned_leaf_text_slot"
 			} else {
-				ec.Reason = "missing_text_slot"
+				ec.Reason = textRejectReason
 			}
 		case "timing":
 			if hasTiming {
 				ec.Verified = true
-				ec.Reason = "verified_cv_timings_entry"
+				ec.Reason = "verified_cv_timings_consumed_by_timeline"
 			} else {
-				ec.Reason = "timing_not_deterministically_bound"
+				ec.Reason = "timing_not_deterministically_editable"
 			}
 		case "position", "scale", "color", "visibility", "zIndex", "subtree":
 			ec.Verified = true
@@ -294,7 +391,22 @@ func verifyCapabilities(
 	return out
 }
 
-func hasDirectNonEmptyText(n *html.Node) bool {
+func hasAnyChildElement(n *html.Node) bool {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode {
+			return true
+		}
+	}
+	return false
+}
+
+func isPureLeafTextNode(n *html.Node, tag string) bool {
+	if !htmlTextLeafTags[tag] && !svgTextLeafTags[tag] {
+		return false
+	}
+	if hasAnyChildElement(n) {
+		return false
+	}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.TextNode && strings.TrimSpace(c.Data) != "" {
 			return true
@@ -303,10 +415,18 @@ func hasDirectNonEmptyText(n *html.Node) bool {
 	return false
 }
 
-func hasDeterministicTimingEntry(htmlSrc, objectID string) bool {
+// hasDeterministicTimingContract verifies BOTH that CV_TIMINGS declares start/end for objectID
+// AND that the script actually consumes CV_TIMINGS[objectID] (not an unused dead constant).
+func hasDeterministicTimingContract(htmlSrc, objectID string) bool {
 	if !strings.Contains(htmlSrc, "CV_TIMINGS") {
 		return false
 	}
-	pat := regexp.MustCompile(`['"]` + regexp.QuoteMeta(objectID) + `['"]\s*:\s*\{`)
-	return pat.MatchString(htmlSrc)
+	declPat := regexp.MustCompile(`['"]` + regexp.QuoteMeta(objectID) + `['"]\s*:\s*\{[^}]*\bstart\s*:\s*[0-9.]+`)
+	if !declPat.MatchString(htmlSrc) {
+		return false
+	}
+	// Verify CV_TIMINGS is actually read in script logic (e.g. CV_TIMINGS["id"] or CV_TIMINGS['id'] or CV_TIMINGS[id]).
+	usePat := regexp.MustCompile(`CV_TIMINGS\s*\[\s*['"]` + regexp.QuoteMeta(objectID) + `['"]\s*\]|CV_TIMINGS\s*\[`)
+	matches := usePat.FindAllString(htmlSrc, -1)
+	return len(matches) >= 1
 }

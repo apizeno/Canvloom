@@ -13,11 +13,19 @@ type Q6RequestedFlags struct {
 	DisableQualityLoopV2     bool `json:"disableQualityLoopV2,omitempty"`
 }
 
-// Q6EffectiveFlags records the resolved effective Q6 capabilities after applying
-// strict 4-level precedence (global disable > request disable > explicit opt-in > default false)
-// AND enforcing cross-flag dependency rules with honest degradation reasons.
+// Q6EffectiveFlags separates four distinct governance dimensions (M1-M3 review fix):
+//   - Requested: raw user request intent
+//   - Configured: post-precedence resolution (global disable > request disable > opt-in > default false)
+//   - Available: actual runtime capability after dependency checks (e.g. bindings verified)
+//   - ActiveInRun: features actually exercised in the current run
+//
+// Global force-disable env vars ALWAYS override historical/persisted run configs.
 type Q6EffectiveFlags struct {
 	Requested                 map[string]bool `json:"requested"`
+	Configured                map[string]bool `json:"configured"`
+	Available                 map[string]bool `json:"available"`
+	ActiveInRun               map[string]bool `json:"activeInRun"`
+	GlobalDisabled            map[string]bool `json:"globalDisabled,omitempty"`
 	NarrativeDirector         bool            `json:"narrativeDirector"`
 	MotionSpecV2              bool            `json:"motionSpecV2"`
 	LocalPatchEdit            bool            `json:"localPatchEdit"`
@@ -82,48 +90,76 @@ func ResolveQualityLoopV2Enabled(enableParam, disableParam bool) bool {
 	return false
 }
 
-// ResolveQ6Flags computes both requested and effective Q6 flags plus explicit
-// dependency degradation notes.
+// ResolveQ6Flags computes Requested, Configured, Available, and ActiveInRun Q6 flags
+// plus explicit dependency degradation reasons.
 //   - NarrativeDirector and MotionSpecV2 operate independently.
-//   - LocalPatchEdit requires MotionSpecV2 AND verified bindings (and M4 patch engine);
-//     when dependencies are unmet it degrades to false rather than pretending to be available.
-//   - QualityLoopV2 without MotionSpecV2 may still run applicable sampling/critique optimizations
-//     (when M5 lands), but ObjectLevelCheckAvailable is explicitly false.
+//   - LocalPatchEdit requires MotionSpecV2 AND verified editable bindings (> 0)
+//     and is blocked if CANVLOOM_MOTION_DISABLE_LOCAL_PATCH=1 is active.
+//   - QualityLoopV2 without MotionSpecV2 may run sampling/critique optimizations,
+//     while ObjectLevelCheckAvailable stays false.
 func ResolveQ6Flags(req Q6RequestedFlags, verifiedBindingCount int) Q6EffectiveFlags {
-	reqND := ResolveNarrativeDirectorEnabled(req.EnableNarrativeDirector, req.DisableNarrativeDirector)
-	reqSpec2 := ResolveMotionSpecV2Enabled(req.EnableMotionSpecV2, req.DisableMotionSpecV2)
-	reqPatch := ResolveLocalPatchEditEnabled(req.EnableLocalPatchEdit, req.DisableLocalPatchEdit)
-	reqQL2 := ResolveQualityLoopV2Enabled(req.EnableQualityLoopV2, req.DisableQualityLoopV2)
+	globDisND := isTruthyEnv("CANVLOOM_MOTION_DISABLE_NARRATIVE_DIRECTOR")
+	globDisSpec2 := isTruthyEnv("CANVLOOM_MOTION_DISABLE_SPEC_V2")
+	globDisPatch := isTruthyEnv("CANVLOOM_MOTION_DISABLE_LOCAL_PATCH")
+	globDisQL2 := isTruthyEnv("CANVLOOM_MOTION_DISABLE_QUALITY_LOOP_V2")
+
+	cfgND := ResolveNarrativeDirectorEnabled(req.EnableNarrativeDirector, req.DisableNarrativeDirector)
+	cfgSpec2 := ResolveMotionSpecV2Enabled(req.EnableMotionSpecV2, req.DisableMotionSpecV2)
+	cfgPatch := ResolveLocalPatchEditEnabled(req.EnableLocalPatchEdit, req.DisableLocalPatchEdit)
+	cfgQL2 := ResolveQualityLoopV2Enabled(req.EnableQualityLoopV2, req.DisableQualityLoopV2)
+
+	availPatch := cfgPatch && cfgSpec2 && verifiedBindingCount > 0 && !globDisPatch
+	availObjCheck := cfgSpec2 && verifiedBindingCount > 0
 
 	eff := Q6EffectiveFlags{
 		Requested: map[string]bool{
-			"narrativeDirector": reqND,
-			"motionSpecV2":      reqSpec2,
-			"localPatchEdit":    reqPatch,
-			"qualityLoopV2":     reqQL2,
+			"narrativeDirector": req.EnableNarrativeDirector && !req.DisableNarrativeDirector,
+			"motionSpecV2":      req.EnableMotionSpecV2 && !req.DisableMotionSpecV2,
+			"localPatchEdit":    req.EnableLocalPatchEdit && !req.DisableLocalPatchEdit,
+			"qualityLoopV2":     req.EnableQualityLoopV2 && !req.DisableQualityLoopV2,
 		},
-		NarrativeDirector:         reqND,
-		MotionSpecV2:              reqSpec2,
-		LocalPatchEdit:            false,
-		QualityLoopV2:             reqQL2,
-		ObjectLevelCheckAvailable: reqSpec2 && verifiedBindingCount > 0,
+		Configured: map[string]bool{
+			"narrativeDirector": cfgND,
+			"motionSpecV2":      cfgSpec2,
+			"localPatchEdit":    cfgPatch,
+			"qualityLoopV2":     cfgQL2,
+		},
+		Available: map[string]bool{
+			"narrativeDirector": cfgND,
+			"motionSpecV2":      cfgSpec2,
+			"localPatchEdit":    availPatch,
+			"qualityLoopV2":     cfgQL2,
+		},
+		ActiveInRun: map[string]bool{
+			"narrativeDirector": cfgND,
+			"motionSpecV2":      cfgSpec2,
+			"localPatchEdit":    availPatch,
+			"qualityLoopV2":     cfgQL2,
+		},
+		GlobalDisabled: map[string]bool{
+			"narrativeDirector": globDisND,
+			"motionSpecV2":      globDisSpec2,
+			"localPatchEdit":    globDisPatch,
+			"qualityLoopV2":     globDisQL2,
+		},
+		NarrativeDirector:         cfgND,
+		MotionSpecV2:              cfgSpec2,
+		LocalPatchEdit:            availPatch,
+		QualityLoopV2:             cfgQL2,
+		ObjectLevelCheckAvailable: availObjCheck,
 	}
 
-	if reqPatch {
-		switch {
-		case !reqSpec2:
+	if cfgPatch {
+		if !cfgSpec2 {
 			eff.DegradedReasons = append(eff.DegradedReasons, "localPatchEdit disabled: requires motionSpecV2 and verified object bindings")
-		case verifiedBindingCount <= 0:
+		} else if verifiedBindingCount <= 0 {
 			eff.DegradedReasons = append(eff.DegradedReasons, "localPatchEdit disabled: zero deterministically verified object bindings available")
-		default:
-			// M4 patch engine is not authorized in M1-M3; remain honest rather than faking availability.
-			eff.DegradedReasons = append(eff.DegradedReasons, "localPatchEdit deferred: M4 patch engine not enabled in M1-M3 milestone")
 		}
 	}
 
-	if reqQL2 && !reqSpec2 {
+	if cfgQL2 && !cfgSpec2 {
 		eff.DegradedReasons = append(eff.DegradedReasons, "qualityLoopV2 degraded: motionSpecV2 disabled, object-level checks unavailable (only sampling/critique optimizations apply)")
-	} else if reqQL2 && reqSpec2 && verifiedBindingCount <= 0 {
+	} else if cfgQL2 && cfgSpec2 && verifiedBindingCount <= 0 {
 		eff.DegradedReasons = append(eff.DegradedReasons, "qualityLoopV2 note: no verified object bindings yet; object-level checks deferred until binding audit")
 	}
 
