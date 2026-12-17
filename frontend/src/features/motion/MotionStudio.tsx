@@ -1811,60 +1811,6 @@ export function MotionStudio({
             )}
           </div>
 
-          {/* 2.555 Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches (collapsed, all default off) */}
-          <details
-            data-testid="q6-experimental-panel"
-            className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
-          >
-            <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
-              {locale === 'zh'
-                ? 'Q6 实验能力（默认关闭 · 叙事导演与对象控制）'
-                : 'Q6 Experimental (Off by default · Narrative & Objects)'}
-            </summary>
-            <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
-              <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? '智能叙事导演 (Q6-A)' : 'Narrative Director (Q6-A)'}</span>
-                <input
-                  type="checkbox"
-                  data-testid="q6-narrative-toggle"
-                  checked={enableNarrativeDirector}
-                  onChange={(e) => setEnableNarrativeDirector(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? 'MotionSpec 2.0 对象绑定 (Q6-B)' : 'MotionSpec 2.0 Objects (Q6-B)'}</span>
-                <input
-                  type="checkbox"
-                  data-testid="q6-specv2-toggle"
-                  checked={enableMotionSpecV2}
-                  onChange={(e) => setEnableMotionSpecV2(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? '对象局部编辑 (Q6-C)' : 'Local Patch Edit (Q6-C)'}</span>
-                <input
-                  type="checkbox"
-                  data-testid="q6-patch-toggle"
-                  checked={enableLocalPatchEdit}
-                  onChange={(e) => setEnableLocalPatchEdit(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? 'QualityLoop 2.0 按需审片 (Q6-D)' : 'QualityLoop 2.0 (Q6-D)'}</span>
-                <input
-                  type="checkbox"
-                  data-testid="q6-ql2-toggle"
-                  checked={enableQualityLoopV2}
-                  onChange={(e) => setEnableQualityLoopV2(e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
-                />
-              </label>
-            </div>
-          </details>
-
           {/* 2.56 Optional Q5 Reference Library 2.0 & Composable Primitives (dual independent switches, default off) */}
           <div
             data-testid="q5-reference-panel"
@@ -2846,6 +2792,60 @@ export function MotionStudio({
               </div>
             </div>
           )}
+
+          {/* Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches (placed below Style DNA to preserve 1080p zero-scroll layout) */}
+          <details
+            data-testid="q6-experimental-panel"
+            className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
+          >
+            <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
+              {locale === 'zh'
+                ? 'Q6 实验能力（默认关闭 · 叙事导演与对象控制）'
+                : 'Q6 Experimental (Off by default · Narrative & Objects)'}
+            </summary>
+            <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '智能叙事导演 (Q6-A)' : 'Narrative Director (Q6-A)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-narrative-toggle"
+                  checked={enableNarrativeDirector}
+                  onChange={(e) => setEnableNarrativeDirector(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? 'MotionSpec 2.0 对象绑定 (Q6-B)' : 'MotionSpec 2.0 Objects (Q6-B)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-specv2-toggle"
+                  checked={enableMotionSpecV2}
+                  onChange={(e) => setEnableMotionSpecV2(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '对象局部编辑 (Q6-C)' : 'Local Patch Edit (Q6-C)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-patch-toggle"
+                  checked={enableLocalPatchEdit}
+                  onChange={(e) => setEnableLocalPatchEdit(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? 'QualityLoop 2.0 按需审片 (Q6-D)' : 'QualityLoop 2.0 (Q6-D)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-ql2-toggle"
+                  checked={enableQualityLoopV2}
+                  onChange={(e) => setEnableQualityLoopV2(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+            </div>
+          </details>
         </div>
 
         {/* Sticky Bottom CTA + Cancel */}
