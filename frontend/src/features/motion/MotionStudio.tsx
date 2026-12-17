@@ -69,7 +69,7 @@ import {
   type MotionExportOutcome,
   type MotionExportProfile,
 } from './motionExporter'
-import { runMotionQualityLoop } from './qualityLoop'
+import { runMotionQualityLoop, runZeroPaidIntegrityCheck } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
 import { Q6DirectorPanel } from './Q6DirectorPanel'
 import type { RuntimeProbeResult } from './runtimeProbe'
@@ -861,9 +861,65 @@ export function MotionStudio({
           status: 'needs_review',
           message:
             locale === 'zh'
-              ? '初稿已生成（快速模式或已关闭自动审片，尚未完成艺术审片）'
-              : 'Draft ready (fast mode or quality loop disabled; artistic critique not run)',
+              ? '初稿已生成 · 正在执行零付费成片完整性检查（未开启艺术审片）…'
+              : 'Draft ready · Running zero-paid piece integrity check (artistic critique off)…',
         })
+        const integrityToken = ++qualityRunTokenRef.current
+        void runZeroPaidIntegrityCheck({
+          html: res.html,
+          durationSec: res.durationSec || scene.durationSec,
+          aspectRatio: (res.aspectRatio as MotionAspectRatio) || scene.aspectRatio,
+          spec: res.spec ?? null,
+          runId: res.runId,
+          revisionId: res.revisionId || 'rev-000',
+          samplingPlan: res.samplingPlan ?? null,
+        })
+          .then((intRes) => {
+            if (qualityRunTokenRef.current !== integrityToken) return
+            if (intRes.status === 'PIECE_INTEGRITY_FAILED') {
+              setCritiqueBanner({
+                status: 'failed',
+                message:
+                  locale === 'zh'
+                    ? `成片完整性检测未通过 [${intRes.failureCategory}]：${intRes.integrityReport.summary}（保留预览/手动编辑与知情导出，未自动发起付费重生成）`
+                    : `Piece integrity failed [${intRes.failureCategory}]: ${intRes.integrityReport.summary} (preview, manual edit & informed export preserved; no paid regeneration triggered)`,
+              })
+            } else if (intRes.status === 'INVALID_RENDER') {
+              setCritiqueBanner({
+                status: 'failed',
+                message:
+                  locale === 'zh'
+                    ? `渲染环境异常 [INVALID_RENDER]：${intRes.integrityReport.summary}（非模型作品故障）`
+                    : `Render environment issue [INVALID_RENDER]: ${intRes.integrityReport.summary}`,
+              })
+            } else if (intRes.status === 'INSUFFICIENT_EVIDENCE') {
+              setCritiqueBanner({
+                status: 'needs_review',
+                message:
+                  locale === 'zh'
+                    ? '成片完整性证据不足（未完成视觉评估），建议预览确认后再导出。'
+                    : 'Insufficient integrity evidence (not evaluated); preview before exporting.',
+              })
+            } else {
+              setCritiqueBanner({
+                status: 'needs_review',
+                message:
+                  locale === 'zh'
+                    ? '初稿已通过零付费基础完整性技术检查（快速模式或已关闭自动审片，尚未完成艺术质量评估）'
+                    : 'Draft passed zero-paid technical integrity check (fast mode or quality loop off; artistic quality not evaluated)',
+              })
+            }
+          })
+          .catch(() => {
+            if (qualityRunTokenRef.current !== integrityToken) return
+            setCritiqueBanner({
+              status: 'needs_review',
+              message:
+                locale === 'zh'
+                  ? '初稿已生成（完整性检查未完成，尚未完成艺术审片）'
+                  : 'Draft ready (integrity check incomplete; artistic critique not run)',
+            })
+          })
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {

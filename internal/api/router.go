@@ -163,6 +163,7 @@ func NewRouter(
 		v1.POST("/motion/generate", h.GenerateMotion)
 		v1.POST("/motion/refine", h.RefineMotion)
 		v1.POST("/motion/critique", h.CritiqueMotion)
+		v1.POST("/motion/integrity-check", h.CheckMotionIntegrity)
 		v1.POST("/motion/runs/audit", h.CreateManualAuditRun)
 		v1.POST("/motion/runs/design", h.CreateMotionDesignRun)
 		v1.POST("/motion/runs/:runId/select-concept", h.SelectMotionConcept)

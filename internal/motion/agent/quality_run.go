@@ -63,6 +63,7 @@ type CandidateRevision struct {
 	VerificationState string                       `json:"verificationState,omitempty"` // pending_runtime_verification | runtime_verified | user_accepted_unverified | promoted_auto_repair | verification_failed_rolled_back
 	VerificationNote  string                       `json:"verificationNote,omitempty"`
 	Capture           *critic.RenderCaptureResult  `json:"capture,omitempty"`
+	IntegrityReport   *critic.IntegrityReport      `json:"integrityReport,omitempty"`
 	Critique          *critic.VisualCritiqueReport `json:"critique,omitempty"`
 	RepairPlan        *RepairPlan                  `json:"repairPlan,omitempty"`
 	Eligible          bool                         `json:"eligible"`
@@ -79,10 +80,12 @@ type QualityLoopRevisionSummary struct {
 	SpecSHA256        string   `json:"specSha256,omitempty"`
 	Truncated         bool     `json:"truncated"`
 	TechnicalPassed   bool     `json:"technicalPassed"`
-	RenderStatus      string   `json:"renderStatus"`
-	RuntimeVerified   bool     `json:"runtimeVerified,omitempty"`
-	VerificationState string   `json:"verificationState,omitempty"`
-	EvaluationStatus  string   `json:"evaluationStatus"`
+	RenderStatus             string   `json:"renderStatus"`
+	RuntimeVerified          bool     `json:"runtimeVerified,omitempty"`
+	VerificationState        string   `json:"verificationState,omitempty"`
+	IntegrityStatus          string   `json:"integrityStatus,omitempty"`
+	IntegrityFailureCategory string   `json:"integrityFailureCategory,omitempty"`
+	EvaluationStatus         string   `json:"evaluationStatus"`
 	ArtisticScore     *float64 `json:"artisticScore,omitempty"`
 	CriticalDefects   int      `json:"criticalDefects"`
 	MajorDefects      int      `json:"majorDefects"`
@@ -748,20 +751,27 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 			c, _, _, m := countDefects(rev.Critique)
 			critCnt, majCnt = c, m
 		}
+		var intSt, intCat string
+		if rev.IntegrityReport != nil {
+			intSt = rev.IntegrityReport.Status
+			intCat = rev.IntegrityReport.FailureCategory
+		}
 		revs = append(revs, QualityLoopRevisionSummary{
-			RevisionID:        rev.RevisionID,
-			ParentID:          rev.ParentID,
-			Round:             rev.Round,
-			Source:            rev.Source,
-			EditMode:          rev.EditMode,
-			HTMLSHA256:        rev.HTMLSHA256,
-			SpecSHA256:        rev.SpecSHA256,
-			Truncated:         rev.Truncated,
-			TechnicalPassed:   rev.Technical.Passed,
-			RenderStatus:      rev.RenderStatus,
-			RuntimeVerified:   rev.RuntimeVerified,
-			VerificationState: rev.VerificationState,
-			EvaluationStatus:  evalSt,
+			RevisionID:               rev.RevisionID,
+			ParentID:                 rev.ParentID,
+			Round:                    rev.Round,
+			Source:                   rev.Source,
+			EditMode:                 rev.EditMode,
+			HTMLSHA256:               rev.HTMLSHA256,
+			SpecSHA256:               rev.SpecSHA256,
+			Truncated:                rev.Truncated,
+			TechnicalPassed:          rev.Technical.Passed,
+			RenderStatus:             rev.RenderStatus,
+			RuntimeVerified:          rev.RuntimeVerified,
+			VerificationState:        rev.VerificationState,
+			IntegrityStatus:          intSt,
+			IntegrityFailureCategory: intCat,
+			EvaluationStatus:         evalSt,
 			ArtisticScore:     artScore,
 			CriticalDefects:   critCnt,
 			MajorDefects:      majCnt,

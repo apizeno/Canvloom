@@ -59,3 +59,18 @@
 ## 4. 工程修复与永久回归保护
 1. 修复 `frontend/public/motion/canvloom-primitives.js` 中 `wipeTransition`（与 `shapeMaskTransition`），使 `inEls` 使用 `autoAlpha: 1`（`immediateRender: false`）兼容 `visibility: hidden` 场景；
 2. 将该「正常开场 + 转场后 `visibility: hidden` 长时间空白」模式纳入 Go 单元测试与 Chromium 负面回归套件（`scripts/test_q6_integrity_and_patch_matrix.py`），确保即使模型在不使用原语时手写类似缺陷，也能被确定性成片完整性检测立即拦截为 `PIECE_INTEGRITY_FAILED`。
+
+## 6. 独立 Runtime 修复验证完整成片归档（零模型调用）
+
+在不修改第一轮冻结 `B02-OFF/index.html`、原始 `video.mp4` 及 `1.000/5` 人工评分的前提下，使用最新正式 Runtime 与修复后的 `canvloom-primitives.js` 重新渲染了完整 8 秒 / 24fps / 960×540 H.264 MP4，并独立归档为 Runtime 修复验证产物（**不冒充新的模型生成样本**）：
+
+- **独立归档目录（本地 gitignored）**：`data/motion-quality/q6-b02-off-runtime-fix-verification/`
+  - 修复前后完整视频与四场景/转场对比页：`data/motion-quality/q6-b02-off-runtime-fix-verification/compare.html`
+  - 修复前冻结 MP4 副本：`video-before-frozen-copy.mp4`（SHA-256：`8853b564ebc95c8db9179f40dfe8e0c386949dc656f328836c448d692dee4b8e`）
+  - 修复后完整 8s / 24fps MP4：`video-after-runtime-fix.mp4`（`h264`, `960x540`, `24fps`, `192 frames`, `8.000s`，SHA-256：`d797aa79b7ae59a29ff17c3e54515a7d808949a188a8c350a9b89e98407e58fe`）
+  - 四个场景与关键转场对照帧：`keyframes-before/` vs `keyframes-after/`（`t = 1.00s, 2.25s, 3.20s, 4.30s, 5.20s, 6.30s, 7.00s, 7.80s`）
+- **不可变 SHA-256 核验**：
+  - 原始冻结 `B02-OFF/index.html`（未修改）：`fc682811429666664a193caa230537acdabf56c546d9ce52c8f58296acb73c47`
+  - 旧版 `canvloom-primitives.js` (`b4ae329`)：`be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022`
+  - 新版 `canvloom-primitives.js`（已修复 `autoAlpha`）：`1fbed627b256850554978d034f17a8a1e5fde3fac6423f6e92ca9c87c04708d9`
+  - 正式 `canvloom-runtime.js`：`1ebc6860cacd85c2858faf6f94473e8bb29116806b6182af4fce0264503b871f`

@@ -10,10 +10,19 @@ import (
 )
 
 const (
-	IntegrityPassed        = "PASSED"
-	IntegrityWarning       = "WARNING"
-	IntegrityPieceFailed   = "PIECE_INTEGRITY_FAILED"
-	IntegrityInvalidRender = "INVALID_RENDER"
+	IntegrityPassed               = "PASSED"
+	IntegrityWarning              = "WARNING"
+	IntegrityPieceFailed          = "PIECE_INTEGRITY_FAILED"
+	IntegrityInvalidRender        = "INVALID_RENDER"
+	IntegrityInsufficientEvidence = "INSUFFICIENT_EVIDENCE"
+)
+
+const (
+	FailureCategoryNone                 = "none"
+	FailureCategoryRenderEnvironment    = "render_environment"
+	FailureCategoryRuntimeDefect        = "runtime_defect"
+	FailureCategoryPieceCodeDefect      = "piece_code_defect"
+	FailureCategoryInsufficientEvidence = "insufficient_evidence"
 )
 
 // IntegrityIssue records a single deterministic piece-integrity or render-environment finding.
@@ -28,9 +37,11 @@ type IntegrityIssue struct {
 // IntegrityReport is the deterministic technical integrity verdict separating
 // render-environment failures (INVALID_RENDER) from authored piece failures (PIECE_INTEGRITY_FAILED).
 type IntegrityReport struct {
-	Status                  string           `json:"status"` // PASSED | WARNING | PIECE_INTEGRITY_FAILED | INVALID_RENDER
+	Status                  string           `json:"status"`          // PASSED | WARNING | PIECE_INTEGRITY_FAILED | INVALID_RENDER | INSUFFICIENT_EVIDENCE
+	FailureCategory         string           `json:"failureCategory"` // none | render_environment | runtime_defect | piece_code_defect | insufficient_evidence
 	Passed                  bool             `json:"passed"`
 	InvalidRender           bool             `json:"invalidRender"`
+	InsufficientEvidence    bool             `json:"insufficientEvidence,omitempty"`
 	Issues                  []IntegrityIssue `json:"issues,omitempty"`
 	BlankFrameCount         int              `json:"blankFrameCount"`
 	MaxConsecutiveBlankSec  float64          `json:"maxConsecutiveBlankSec"`
@@ -62,6 +73,7 @@ type IntegrityCheckInput struct {
 func EvaluatePieceIntegrity(in IntegrityCheckInput) IntegrityReport {
 	rep := IntegrityReport{
 		Status:                  IntegrityPassed,
+		FailureCategory:         FailureCategoryNone,
 		Passed:                  true,
 		DeclaredDurationSec:     in.DeclaredDurationSec,
 		ActualTimelineDuration:  in.ActualTimelineDuration,
@@ -98,6 +110,7 @@ func EvaluatePieceIntegrity(in IntegrityCheckInput) IntegrityReport {
 	for _, iss := range rep.Issues {
 		if iss.Severity == "invalid_render" {
 			rep.Status = IntegrityInvalidRender
+			rep.FailureCategory = FailureCategoryRenderEnvironment
 			rep.Passed = false
 			rep.InvalidRender = true
 			rep.Summary = "INVALID_RENDER: render environment or runtime failed to initialize; evidence invalid."
@@ -105,12 +118,33 @@ func EvaluatePieceIntegrity(in IntegrityCheckInput) IntegrityReport {
 		}
 	}
 
-	// 2. JavaScript initialization or execution exceptions -> PIECE_INTEGRITY_FAILED.
+	// 1.5. Insufficient evidence gate: never silently mark PASSED when neither rendered frames nor probes nor runtime errors were supplied.
+	hasFrames := in.Capture != nil && len(in.Capture.Frames) > 0
+	hasProbes := len(in.ProbeSnapshots) > 0
+	if !hasFrames && !hasProbes && len(in.JSErrors) == 0 && in.ActualTimelineDuration == nil {
+		rep.Status = IntegrityInsufficientEvidence
+		rep.FailureCategory = FailureCategoryInsufficientEvidence
+		rep.Passed = false
+		rep.InsufficientEvidence = true
+		rep.Summary = "INSUFFICIENT_EVIDENCE: no rendered frames or runtime probe evidence supplied; piece integrity was not evaluated."
+		return rep
+	}
+
+	// 2. JavaScript initialization or execution exceptions -> PIECE_INTEGRITY_FAILED (distinguishing runtime vs piece defect).
+	runtimeDefect := false
 	if len(in.JSErrors) > 0 {
+		firstErr := SanitizeDiagnosticText(in.JSErrors[0])
+		lowErr := strings.ToLower(firstErr)
+		code := "js_runtime_error"
+		if strings.Contains(lowErr, "canvloom-runtime") || strings.Contains(lowErr, "canvloom-primitives") ||
+			strings.Contains(lowErr, "canvloomprimitives") || strings.Contains(lowErr, "canvloommotion") {
+			code = "runtime_implementation_error"
+			runtimeDefect = true
+		}
 		rep.Issues = append(rep.Issues, IntegrityIssue{
-			Code:       "js_runtime_error",
+			Code:       code,
 			Severity:   "blocking",
-			Detail:     fmt.Sprintf("%d JavaScript runtime error(s): %s", len(in.JSErrors), SanitizeDiagnosticText(in.JSErrors[0])),
+			Detail:     fmt.Sprintf("%d JavaScript runtime error(s): %s", len(in.JSErrors), firstErr),
 			Suggestion: "Inspect timeline script and selector bindings to eliminate uncaught JS exceptions.",
 		})
 	}
@@ -151,9 +185,10 @@ func EvaluatePieceIntegrity(in IntegrityCheckInput) IntegrityReport {
 		for i, f := range frames {
 			grids[i] = downsampleFrameLumaGrid(f.Base64)
 			isBlank := f.IsBlank
-			if !isBlank && len(f.Base64) > 250 && grids[i] != nil {
-				// Pure uniform flat real-capture frame check (variance near zero) -> only blank if ALSO no visible runtime objects at this timestamp.
-				if gridStdDev(grids[i]) < 0.8 && !hasVisibleProbeAt(in.ProbeSnapshots, f.TimeSec) {
+			if !isBlank && len(f.Base64) > 1000 && grids[i] != nil {
+				// Pure uniform or empty vignette background check -> only blank if ALSO no visible runtime objects at this timestamp.
+				fullStd := gridStdDev(grids[i])
+				if (fullStd < 0.8 || (fullStd < 3.5 && gridRange(grids[i]) < 16.0)) && !hasVisibleProbeAt(in.ProbeSnapshots, f.TimeSec) {
 					isBlank = true
 				}
 			}
@@ -282,13 +317,20 @@ func EvaluatePieceIntegrity(in IntegrityCheckInput) IntegrityReport {
 	}
 	if hasBlocking {
 		rep.Status = IntegrityPieceFailed
+		if runtimeDefect {
+			rep.FailureCategory = FailureCategoryRuntimeDefect
+		} else {
+			rep.FailureCategory = FailureCategoryPieceCodeDefect
+		}
 		rep.Passed = false
 		rep.Summary = fmt.Sprintf("PIECE_INTEGRITY_FAILED: %d blocking integrity defect(s) detected.", len(rep.Issues))
 	} else if len(rep.Issues) > 0 {
 		rep.Status = IntegrityWarning
+		rep.FailureCategory = FailureCategoryNone
 		rep.Passed = true
 		rep.Summary = fmt.Sprintf("PASSED with %d advisory warning(s).", len(rep.Issues))
 	} else {
+		rep.FailureCategory = FailureCategoryNone
 		rep.Summary = "PASSED: deterministic piece integrity checks succeeded."
 	}
 	return rep
@@ -309,6 +351,25 @@ func gridStdDev(grid []float64) float64 {
 		varSq += d * d
 	}
 	return math.Sqrt(varSq / float64(len(grid)))
+}
+
+// gridRange computes max(grid) - min(grid) on the downsampled luma grid.
+// Empty flat or paper-vignette canvases have tiny luma range (< 24/255), whereas even
+// ultra-minimalist single-line typography or abstract shapes produce high contrast (> 40/255).
+func gridRange(grid []float64) float64 {
+	if len(grid) == 0 {
+		return 0
+	}
+	minV, maxV := grid[0], grid[0]
+	for _, v := range grid[1:] {
+		if v < minV {
+			minV = v
+		}
+		if v > maxV {
+			maxV = v
+		}
+	}
+	return maxV - minV
 }
 
 func maxAbsGridDiff(a, b []float64) float64 {

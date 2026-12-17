@@ -1014,18 +1014,39 @@ func TestQ6StateMachineBypassAndQL2VerifyRecritiqueLifecycle(t *testing.T) {
 		t.Fatalf("expected QL2 local_patch repair, got %+v", rRes)
 	}
 
-	// Technical runtime verify of QL2 local patch -> technicalRuntimeVerified=true, visualQualityVerified=false,
+	// Technical runtime verify of QL2 local patch requires >= 3 distinct valid timestamps across lifecycle
+	// AND observable target modification -> technicalRuntimeVerified=true, visualQualityVerified=false,
 	// SelectedRevisionID MUST STILL BE rev-000!
 	ql2VerifyBody, _ := json.Marshal(map[string]any{
 		"revisionId": rRes.RevisionID, "htmlSha256": rRes.HTMLSHA256, "specSha256": rRes.SpecSHA256, "action": "verify",
-		"beforeProbe": map[string]any{"timeSec": 1.0, "objects": []map[string]any{
-			{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}},
-			{"objectId": "obj-filter", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.4, "y": 0.4, "width": 0.3, "height": 0.2}},
-		}},
-		"afterProbe": map[string]any{"timeSec": 1.0, "objects": []map[string]any{
-			{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.3, "height": 0.1}},
-			{"objectId": "obj-filter", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.4, "y": 0.4, "width": 0.3, "height": 0.2}},
-		}},
+		"beforeProbes": []map[string]any{
+			{"timeSec": 0.5, "objects": []map[string]any{
+				{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}},
+				{"objectId": "obj-filter", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.4, "y": 0.4, "width": 0.3, "height": 0.2}},
+			}},
+			{"timeSec": 4.0, "objects": []map[string]any{
+				{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}},
+				{"objectId": "obj-filter", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.4, "y": 0.4, "width": 0.3, "height": 0.2}},
+			}},
+			{"timeSec": 7.5, "objects": []map[string]any{
+				{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}},
+				{"objectId": "obj-filter", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.4, "y": 0.4, "width": 0.3, "height": 0.2}},
+			}},
+		},
+		"afterProbes": []map[string]any{
+			{"timeSec": 0.5, "objects": []map[string]any{
+				{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.3, "height": 0.1}},
+				{"objectId": "obj-filter", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.4, "y": 0.4, "width": 0.3, "height": 0.2}},
+			}},
+			{"timeSec": 4.0, "objects": []map[string]any{
+				{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.3, "height": 0.1}},
+				{"objectId": "obj-filter", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.4, "y": 0.4, "width": 0.3, "height": 0.2}},
+			}},
+			{"timeSec": 7.5, "objects": []map[string]any{
+				{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.3, "height": 0.1}},
+				{"objectId": "obj-filter", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.4, "y": 0.4, "width": 0.3, "height": 0.2}},
+			}},
+		},
 	})
 	qvRec := httptest.NewRecorder()
 	qvReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(ql2VerifyBody))
@@ -1522,5 +1543,263 @@ func TestQ6IntegrityHardFloorAndMultiTimestampPatchVerify(t *testing.T) {
 	_ = json.Unmarshal(mtRec.Body.Bytes(), &mtRes)
 	if mtRes.Verified || !mtRes.RolledBack || mtRes.VerificationState != "verification_failed_rolled_back" || mtRes.SelectedRevisionID != "rev-000" {
 		t.Fatalf("expected non-first-timestamp non-target regression at t=4.5s to roll back, got %+v", mtRes)
+	}
+}
+
+// TestQ6DefaultPathIntegrityAndAutoRepairMultiTimestampGate verifies:
+// 1. Standalone zero-paid POST /api/v1/motion/integrity-check for QualityLoop=OFF (INSUFFICIENT_EVIDENCE, INVALID_RENDER, PIECE_INTEGRITY_FAILED, PASSED).
+// 2. CritiqueMotionRun preserves PIECE_INTEGRITY_FAILED even when VLM vision is unavailable (!SupportsVision).
+// 3. VerifyMotionPatchRun for quality_loop_local REJECTS single-timestamp, duplicate-timestamp, out-of-bounds,
+//    and no-observable-target-effect verification attempts, and ONLY passes with >= 3 distinct valid timestamps + real target effect.
+func TestQ6DefaultPathIntegrityAndAutoRepairMultiTimestampGate(t *testing.T) {
+	v2SpecJSON := `{"schemaVersion":"2.0","title":"信号滤波","intent":{"type":"knowledge-explainer","objective":"解释滤波与放大"},"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨图解","palette":["#F4F2EB","#182A34"],"typography":"无衬线","composition":"居中","motionLanguage":"清晰"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"mechanism","visual":"滤波演示","engine":"gsap-svg","objects":[{"id":"obj-title","label":"标题","role":"headline","renderKind":"html","lifecycle":[0.1,7.8],"copyText":"先滤波再放大","editableProps":["text","position","color","visibility"]},{"id":"obj-filter","label":"滤波器","role":"hero_subject","renderKind":"svg","lifecycle":[0.2,7.8],"editableProps":["position","scale"]}]}]}`
+	boundHTML := `<!doctype html><html><head><meta charset="utf-8"></head><body><div data-cv-scene="s01"><h1 data-cv-obj="obj-title" data-cv-text="obj-title">先滤波再放大</h1><svg><g data-cv-obj="obj-filter"><rect width="120" height="80"/></g></svg></div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>`
+
+	routerEngine, provID, _, captured, mu := setupQ3CapturingEnv(t, func(callIdx int, req capturedUpstreamReq) mockChatResp {
+		switch {
+		case strings.Contains(req.SystemPrompt, "Stage 1: Planning"):
+			return mockChatResp{text: v2SpecJSON, finishReason: "stop"}
+		case strings.Contains(req.SystemPrompt, "scoreScale"):
+			return mockChatResp{text: `{"scoreScale":"0-100","passed":false,"summary":"Overlap","dimensions":{"visualBeauty":72,"creativity":80,"motion":80,"visualDetail":75,"rhythm":80,"intent":82,"consistency":80},"defects":[{"severity":"major","category":"vlm_visual_defect","type":"text_overlap","description":"Title overlaps filter","elementHint":"obj-title","frameIds":[1]}],"reviewLimitations":[]}`, finishReason: "stop"}
+		default:
+			return mockChatResp{text: boundHTML, finishReason: "stop"}
+		}
+	})
+
+	// 1A. Standalone /api/v1/motion/integrity-check with empty input -> INSUFFICIENT_EVIDENCE (0 model calls)
+	insuffBody, _ := json.Marshal(map[string]any{"declaredDurationSec": 8})
+	insuffRec := httptest.NewRecorder()
+	insuffReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/integrity-check", bytes.NewReader(insuffBody))
+	insuffReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(insuffRec, insuffReq)
+	if insuffRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from integrity-check, got %d: %s", insuffRec.Code, insuffRec.Body.String())
+	}
+	var insuffRes struct {
+		Status          string `json:"status"`
+		FailureCategory string `json:"failureCategory"`
+		Passed          bool   `json:"passed"`
+		ModelCalls      int    `json:"modelCalls"`
+	}
+	_ = json.Unmarshal(insuffRec.Body.Bytes(), &insuffRes)
+	if insuffRes.Status != "INSUFFICIENT_EVIDENCE" || insuffRes.Passed || insuffRes.FailureCategory != "insufficient_evidence" || insuffRes.ModelCalls != 0 {
+		t.Fatalf("expected INSUFFICIENT_EVIDENCE with 0 model calls, got %+v", insuffRes)
+	}
+
+	// 1B. Standalone /api/v1/motion/integrity-check with B02-OFF prolonged blank -> PIECE_INTEGRITY_FAILED
+	fTrue := true
+	blankPNG := makeSolidTestPNG(245, 242, 234)
+	contentPNG := makeSolidTestPNG(30, 40, 50)
+	blankBody, _ := json.Marshal(map[string]any{
+		"declaredDurationSec": 8,
+		"runtimeLoaded":       fTrue,
+		"gsapLoaded":          fTrue,
+		"capture": map[string]any{
+			"status": "succeeded",
+			"frames": []map[string]any{
+				{"index": 1, "timeSec": 0.5, "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + contentPNG},
+				{"index": 2, "timeSec": 3.0, "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + blankPNG, "isBlank": true},
+				{"index": 3, "timeSec": 5.5, "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + blankPNG, "isBlank": true},
+				{"index": 4, "timeSec": 7.5, "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + blankPNG, "isBlank": true},
+			},
+		},
+	})
+	blankRec := httptest.NewRecorder()
+	blankReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/integrity-check", bytes.NewReader(blankBody))
+	blankReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(blankRec, blankReq)
+	var blankRes struct {
+		Status          string `json:"status"`
+		FailureCategory string `json:"failureCategory"`
+		Passed          bool   `json:"passed"`
+		ModelCalls      int    `json:"modelCalls"`
+	}
+	_ = json.Unmarshal(blankRec.Body.Bytes(), &blankRes)
+	if blankRes.Status != "PIECE_INTEGRITY_FAILED" || blankRes.Passed || blankRes.FailureCategory != "piece_code_defect" || blankRes.ModelCalls != 0 {
+		t.Fatalf("expected PIECE_INTEGRITY_FAILED from standalone integrity-check, got %+v", blankRes)
+	}
+	mu.Lock()
+	cNow := len(*captured)
+	mu.Unlock()
+	if cNow != 0 {
+		t.Fatalf("expected 0 model calls from standalone integrity-check, got %d", cNow)
+	}
+
+	// 2. Generate a real Q6 run and verify CritiqueMotionRun preserves PIECE_INTEGRITY_FAILED when vision is disabled!
+	genBody, _ := json.Marshal(map[string]any{
+		"prompt": "Explain attention", "durationSec": 8, "aspectRatio": "16:9", "mode": "standard",
+		"routeMode": "manual", "providerId": provID, "model": "gpt-4o",
+		"enableMotionSpecV2": true, "enableLocalPatchEdit": true, "enableQualityLoopV2": true,
+	})
+	gRec := httptest.NewRecorder()
+	gReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+	gReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(gRec, gReq)
+	var gRes struct {
+		RunID      string `json:"runId"`
+		HTMLSHA256 string `json:"htmlSha256"`
+	}
+	_ = json.Unmarshal(gRec.Body.Bytes(), &gRes)
+
+	fFalse := false
+	noVisCritBody, _ := json.Marshal(map[string]any{
+		"revisionId": "rev-000", "htmlSha256": gRes.HTMLSHA256,
+		"runtimeLoaded": fTrue, "gsapLoaded": fTrue,
+		"critiqueRoute": map[string]any{"visionEnabled": fFalse},
+		"capture": map[string]any{
+			"status": "succeeded",
+			"frames": []map[string]any{
+				{"index": 1, "timeSec": 0.5, "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + contentPNG},
+				{"index": 2, "timeSec": 3.0, "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + blankPNG, "isBlank": true},
+				{"index": 3, "timeSec": 5.5, "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + blankPNG, "isBlank": true},
+				{"index": 4, "timeSec": 7.5, "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + blankPNG, "isBlank": true},
+			},
+		},
+	})
+	nvRec := httptest.NewRecorder()
+	nvReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/critique", bytes.NewReader(noVisCritBody))
+	nvReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(nvRec, nvReq)
+	var nvRes struct {
+		IntegrityReport *struct {
+			Status string `json:"status"`
+		} `json:"integrityReport"`
+		RunReport struct {
+			QualityLoop *struct {
+				Status string `json:"status"`
+			} `json:"qualityLoop"`
+		} `json:"runReport"`
+	}
+	_ = json.Unmarshal(nvRec.Body.Bytes(), &nvRes)
+	if nvRes.IntegrityReport == nil || nvRes.IntegrityReport.Status != "PIECE_INTEGRITY_FAILED" {
+		t.Fatalf("expected PIECE_INTEGRITY_FAILED preserved when VLM vision unavailable, got %s", nvRec.Body.String())
+	}
+	if nvRes.RunReport.QualityLoop == nil || nvRes.RunReport.QualityLoop.Status != "piece_integrity_failed" {
+		t.Fatalf("expected qualityLoop.status=piece_integrity_failed when VLM vision unavailable, got %+v", nvRes.RunReport.QualityLoop)
+	}
+
+	// 3. Enforce multi-timestamp gate on real quality_loop_local candidates!
+	pngB := makeSolidTestPNG(210, 210, 200)
+	spawnAutoRepair := func() (string, string, string, string) {
+		gb, _ := json.Marshal(map[string]any{
+			"prompt": "Explain attention", "durationSec": 8, "aspectRatio": "16:9", "mode": "standard",
+			"routeMode": "manual", "providerId": provID, "model": "gpt-4o",
+			"enableMotionSpecV2": true, "enableLocalPatchEdit": true, "enableQualityLoopV2": true,
+		})
+		gr := httptest.NewRecorder()
+		reqG := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(gb))
+		reqG.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(gr, reqG)
+		var g struct {
+			RunID      string `json:"runId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+		}
+		_ = json.Unmarshal(gr.Body.Bytes(), &g)
+		cb, _ := json.Marshal(map[string]any{
+			"revisionId": "rev-000", "htmlSha256": g.HTMLSHA256,
+			"capture": map[string]any{
+				"status": "succeeded",
+				"frames": []map[string]any{
+					{"index": 1, "timeSec": 0.5, "event": "opening", "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + contentPNG},
+					{"index": 2, "timeSec": 7.5, "event": "ending", "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + pngB},
+				},
+			},
+		})
+		cr := httptest.NewRecorder()
+		reqC := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+g.RunID+"/critique", bytes.NewReader(cb))
+		reqC.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(cr, reqC)
+		rb, _ := json.Marshal(map[string]any{"parentRevisionId": "rev-000"})
+		rr := httptest.NewRecorder()
+		reqR := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+g.RunID+"/repair", bytes.NewReader(rb))
+		reqR.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(rr, reqR)
+		var rep struct {
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+			SpecSHA256 string `json:"specSha256"`
+		}
+		_ = json.Unmarshal(rr.Body.Bytes(), &rep)
+		return g.RunID, rep.RevisionID, rep.HTMLSHA256, rep.SpecSHA256
+	}
+
+	// Negative Case A: single timestamp pair on quality_loop_local -> MUST REJECT & ROLL BACK!
+	runA, revA, shaA, specA := spawnAutoRepair()
+	singleBody, _ := json.Marshal(map[string]any{
+		"revisionId": revA, "htmlSha256": shaA, "specSha256": specA, "action": "verify",
+		"beforeProbe": map[string]any{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}},
+		}},
+		"afterProbe": map[string]any{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.3, "height": 0.1}},
+		}},
+	})
+	recA := httptest.NewRecorder()
+	reqA := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+runA+"/patch/verify", bytes.NewReader(singleBody))
+	reqA.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(recA, reqA)
+	var resA struct {
+		Verified   bool `json:"verified"`
+		RolledBack bool `json:"rolledBack"`
+	}
+	_ = json.Unmarshal(recA.Body.Bytes(), &resA)
+	if resA.Verified || !resA.RolledBack {
+		t.Fatalf("expected single-timestamp quality_loop_local verify to be REJECTED, got %s", recA.Body.String())
+	}
+
+	// Negative Case B: 3 duplicate timestamps [1.0, 1.02, 1.05] -> MUST REJECT!
+	runB, revB, shaB, specB := spawnAutoRepair()
+	dupBody, _ := json.Marshal(map[string]any{
+		"revisionId": revB, "htmlSha256": shaB, "specSha256": specB, "action": "verify",
+		"beforeProbes": []map[string]any{
+			{"timeSec": 1.0, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+			{"timeSec": 1.02, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+			{"timeSec": 1.05, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+		},
+		"afterProbes": []map[string]any{
+			{"timeSec": 1.0, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.3, "height": 0.1}}}},
+			{"timeSec": 1.02, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.3, "height": 0.1}}}},
+			{"timeSec": 1.05, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.3, "height": 0.1}}}},
+		},
+	})
+	recB := httptest.NewRecorder()
+	reqB := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+runB+"/patch/verify", bytes.NewReader(dupBody))
+	reqB.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(recB, reqB)
+	var resB struct {
+		Verified   bool `json:"verified"`
+		RolledBack bool `json:"rolledBack"`
+	}
+	_ = json.Unmarshal(recB.Body.Bytes(), &resB)
+	if resB.Verified || !resB.RolledBack {
+		t.Fatalf("expected duplicate-timestamp quality_loop_local verify to be REJECTED, got %s", recB.Body.String())
+	}
+
+	// Negative Case C: 3 distinct timestamps but target object had ZERO observable change -> MUST REJECT!
+	runC, revC, shaC, specC := spawnAutoRepair()
+	noEffBody, _ := json.Marshal(map[string]any{
+		"revisionId": revC, "htmlSha256": shaC, "specSha256": specC, "action": "verify",
+		"beforeProbes": []map[string]any{
+			{"timeSec": 0.5, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+			{"timeSec": 4.0, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+			{"timeSec": 7.5, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+		},
+		"afterProbes": []map[string]any{
+			{"timeSec": 0.5, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+			{"timeSec": 4.0, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+			{"timeSec": 7.5, "objects": []map[string]any{{"objectId": "obj-title", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.3, "height": 0.1}}}},
+		},
+	})
+	recC := httptest.NewRecorder()
+	reqC := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+runC+"/patch/verify", bytes.NewReader(noEffBody))
+	reqC.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(recC, reqC)
+	var resC struct {
+		Verified   bool `json:"verified"`
+		RolledBack bool `json:"rolledBack"`
+	}
+	_ = json.Unmarshal(recC.Body.Bytes(), &resC)
+	if resC.Verified || !resC.RolledBack {
+		t.Fatalf("expected no-observable-effect quality_loop_local verify to be REJECTED, got %s", recC.Body.String())
 	}
 }

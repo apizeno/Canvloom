@@ -1,8 +1,10 @@
 import {
+  checkMotionIntegrityApi,
   critiqueMotionRunApi,
   finalizeMotionRunApi,
   repairMotionRunApi,
   verifyMotionPatchRunApi,
+  type MotionIntegrityCheckResponse,
   type MotionMode,
   type MotionRunFinalizeResponse,
   type MotionSamplingPlan,
@@ -296,5 +298,62 @@ export async function runMotionQualityLoop(
       return await handleAbort()
     }
     throw err
+  }
+}
+
+/**
+ * Zero-paid production piece-integrity diagnostic for QualityLoop=OFF default creation paths.
+ * Reuses captureEventAwareKeyframes + POST /api/v1/motion/integrity-check (0 model calls).
+ */
+export async function runZeroPaidIntegrityCheck(opts: {
+  html: string
+  durationSec: number
+  aspectRatio: MotionAspectRatio
+  spec?: MotionSpec | null
+  runId?: string
+  revisionId?: string
+  samplingPlan?: MotionSamplingPlan | null
+  signal?: AbortSignal
+}): Promise<MotionIntegrityCheckResponse> {
+  const dur = Math.max(1, opts.durationSec || 8)
+  try {
+    const capture = await captureEventAwareKeyframes({
+      html: opts.html,
+      durationSec: dur,
+      aspectRatio: opts.aspectRatio,
+      spec: opts.spec ?? null,
+      samplingPlan: opts.samplingPlan ?? null,
+      mode: 'fast',
+      signal: opts.signal,
+    })
+    const runtimeLoaded = capture.status !== 'capture_failed' && capture.status !== 'timeout'
+    return await checkMotionIntegrityApi(
+      {
+        runId: opts.runId,
+        revisionId: opts.revisionId,
+        capture,
+        spec: opts.spec ?? null,
+        declaredDurationSec: dur,
+        runtimeLoaded,
+        gsapLoaded: runtimeLoaded,
+      },
+      opts.signal,
+    )
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw err
+    }
+    return await checkMotionIntegrityApi(
+      {
+        runId: opts.runId,
+        revisionId: opts.revisionId,
+        spec: opts.spec ?? null,
+        declaredDurationSec: dur,
+        runtimeLoaded: false,
+        gsapLoaded: false,
+        jsErrors: [err instanceof Error ? err.message : String(err)],
+      },
+      opts.signal,
+    )
   }
 }

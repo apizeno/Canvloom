@@ -152,4 +152,21 @@ func TestEvaluatePieceIntegrityMatrix(t *testing.T) {
 	if r6.Status != IntegrityPieceFailed || len(r6.Issues) < 3 {
 		t.Fatalf("expected 3 blocking issues (js, duration, unrendered objects), got %+v", r6)
 	}
+
+	// 7. Insufficient evidence (no frames, no probes, no errors) -> INSUFFICIENT_EVIDENCE (never silently PASSED!)
+	r7 := EvaluatePieceIntegrity(IntegrityCheckInput{DeclaredDurationSec: 8})
+	if r7.Status != IntegrityInsufficientEvidence || r7.Passed || !r7.InsufficientEvidence || r7.FailureCategory != FailureCategoryInsufficientEvidence {
+		t.Fatalf("expected INSUFFICIENT_EVIDENCE when no frames/probes supplied, got %+v", r7)
+	}
+
+	// 8. Runtime implementation JS error -> PIECE_INTEGRITY_FAILED with failureCategory=runtime_defect
+	r8 := EvaluatePieceIntegrity(IntegrityCheckInput{
+		DeclaredDurationSec: 8,
+		RuntimeLoaded:       &fTrue,
+		GSAPLoaded:          &fTrue,
+		JSErrors:            []string{"TypeError in canvloom-primitives.js: wipeTransition failed"},
+	})
+	if r8.Status != IntegrityPieceFailed || r8.FailureCategory != FailureCategoryRuntimeDefect {
+		t.Fatalf("expected runtime_defect failureCategory for primitives JS error, got %+v", r8)
+	}
 }

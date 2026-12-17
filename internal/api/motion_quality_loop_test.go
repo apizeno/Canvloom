@@ -111,7 +111,11 @@ func setupQ2MockEnv(t *testing.T, handler func(model string, callIdx int) mockCh
 
 func makeTestCapture(status string) map[string]any {
 	im := image.NewRGBA(image.Rect(0, 0, 160, 90))
-	im.Set(10, 10, color.RGBA{R: 50, G: 180, B: 240, A: 255})
+	for y := 15; y < 75; y++ {
+		for x := 20; x < 100; x++ {
+			im.Set(x, y, color.RGBA{R: 50, G: 180, B: 240, A: 255})
+		}
+	}
 	var buf bytes.Buffer
 	_ = jpeg.Encode(&buf, im, &jpeg.Options{Quality: 80})
 	img := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())

@@ -279,9 +279,9 @@ func downsampleFrameLumaGrid(b64 string) []float64 {
 	const cols, rows = 16, 9
 	grid := make([]float64, 0, cols*rows)
 	for r := 0; r < rows; r++ {
-		y := b.Min.Y + (r*h)/rows
+		y := b.Min.Y + ((r*2+1)*h)/(rows*2)
 		for c := 0; c < cols; c++ {
-			x := b.Min.X + (c*w)/cols
+			x := b.Min.X + ((c*2+1)*w)/(cols*2)
 			r16, g16, b16, _ := img.At(x, y).RGBA()
 			luma := 0.2126*float64(r16>>8) + 0.7152*float64(g16>>8) + 0.0722*float64(b16>>8)
 			grid = append(grid, luma)

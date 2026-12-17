@@ -454,16 +454,53 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			failReasons = append(failReasons, "missing afterProbe/afterProbes snapshot for runtime verification")
 		}
 		if cand.Source == "quality_loop_local" && len(beforeList) == 0 {
-			failReasons = append(failReasons, "quality_loop_local verification requires beforeProbe(s) at shared sampling timestamps")
+			failReasons = append(failReasons, "quality_loop_local verification requires beforeProbes at shared multi-timestamp anchors")
 		}
 		if len(beforeList) > 0 && len(afterList) > 0 && len(beforeList) != len(afterList) {
 			failReasons = append(failReasons, fmt.Sprintf("beforeProbes count (%d) does not match afterProbes count (%d)", len(beforeList), len(afterList)))
 		}
+
+		maxDur := float64(run.DurationSec)
+		if maxDur <= 0 {
+			maxDur = 8.0
+		}
+		var distinctTimes []float64
+		addDistinctTime := func(t float64) {
+			for _, existing := range distinctTimes {
+				if math.Abs(existing-t) < 0.15 {
+					return
+				}
+			}
+			distinctTimes = append(distinctTimes, t)
+		}
+		for idx, ap := range afterList {
+			if ap.TimeSec < 0 || ap.TimeSec > maxDur+0.25 {
+				failReasons = append(failReasons, fmt.Sprintf("afterProbe[%d] timestamp %.2fs out of bounds [0, %.2f]", idx, ap.TimeSec, maxDur))
+			} else {
+				addDistinctTime(ap.TimeSec)
+			}
+		}
+		for idx, bp := range beforeList {
+			if bp.TimeSec < 0 || bp.TimeSec > maxDur+0.25 {
+				failReasons = append(failReasons, fmt.Sprintf("beforeProbe[%d] timestamp %.2fs out of bounds [0, %.2f]", idx, bp.TimeSec, maxDur))
+			}
+		}
+		if cand.Source == "quality_loop_local" {
+			minDistinct := 3
+			if maxDur < 2.0 {
+				minDistinct = 2
+			}
+			if len(distinctTimes) < minDistinct {
+				failReasons = append(failReasons, fmt.Sprintf("quality_loop_local requires at least %d distinct valid timestamps across piece lifecycle, got %d", minDistinct, len(distinctTimes)))
+			}
+		}
+
 		targetSet := make(map[string]bool, len(cand.TargetObjectIDs))
 		for _, tid := range cand.TargetObjectIDs {
 			targetSet[tid] = true
 		}
 		targetSeenEver := make(map[string]bool, len(cand.TargetObjectIDs))
+		targetEffectObserved := make(map[string]bool, len(cand.TargetObjectIDs))
 
 		for idx, ap := range afterList {
 			assess := critic.ValidateAndClassifyRuntimeProbe(ap, ap.RequestID, body.ExpectedSession)
@@ -491,6 +528,28 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 				if math.Abs(bp.TimeSec-ap.TimeSec) > 0.25 {
 					failReasons = append(failReasons, fmt.Sprintf("probe[%d] timestamp mismatch: before=%.2fs vs after=%.2fs", idx, bp.TimeSec, ap.TimeSec))
 				}
+				beforeMap := make(map[string]critic.RuntimeProbeObject, len(bp.Objects))
+				for _, bo := range bp.Objects {
+					beforeMap[bo.ObjectID] = bo
+				}
+				for tid := range targetSet {
+					bo, bOk := beforeMap[tid]
+					ao, aOk := afterMap[tid]
+					if bOk != aOk {
+						targetEffectObserved[tid] = true
+					} else if bOk && aOk {
+						if bo.Text != ao.Text ||
+							bo.Visible != ao.Visible ||
+							bo.ExistsAtRuntime != ao.ExistsAtRuntime ||
+							math.Abs(bo.EffectiveOpacity-ao.EffectiveOpacity) > 0.02 ||
+							math.Abs(bo.BBox.X-ao.BBox.X) > 0.005 ||
+							math.Abs(bo.BBox.Y-ao.BBox.Y) > 0.005 ||
+							math.Abs(bo.BBox.Width-ao.BBox.Width) > 0.005 ||
+							math.Abs(bo.BBox.Height-ao.BBox.Height) > 0.005 {
+							targetEffectObserved[tid] = true
+						}
+					}
+				}
 				for _, bo := range bp.Objects {
 					if targetSet[bo.ObjectID] || targetSet[bo.ParentObjectID] {
 						continue
@@ -513,6 +572,8 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			for tid := range targetSet {
 				if !targetSeenEver[tid] {
 					failReasons = append(failReasons, fmt.Sprintf("target object %q missing across all %d runtime afterProbe(s)", tid, len(afterList)))
+				} else if cand.Source == "quality_loop_local" && len(beforeList) > 0 && !targetEffectObserved[tid] {
+					failReasons = append(failReasons, fmt.Sprintf("target object %q modification had no observable runtime effect across %d paired probe(s)", tid, len(beforeList)))
 				}
 			}
 		}
@@ -553,23 +614,31 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		run.ObjectBindingReport = critic.AuditHTMLObjectBindings(cand.HTML, cand.Spec)
 		run.SelectionReason = cand.VerificationNote
 
+		verScope := "single_timestamp_user_edit"
+		if cand.Source == "quality_loop_local" {
+			verScope = "multi_timestamp_auto_repair"
+		} else if len(distinctTimes) >= 2 {
+			verScope = "multi_timestamp_user_edit"
+		}
 		rep := run.BuildRunReportLocked()
 		c.JSON(http.StatusOK, gin.H{
-			"runId":                    run.RunID,
-			"status":                   motionagent.RunStatusSucceeded,
-			"revisionId":               cand.RevisionID,
-			"verified":                 true,
-			"runtimeVerified":          true,
-			"technicalRuntimeVerified": true,
-			"visualQualityVerified":    visualVerified,
-			"verificationState":        cand.VerificationState,
-			"verificationNote":         cand.VerificationNote,
-			"selectedRevisionId":       run.SelectedRevisionID,
-			"activeRevisionId":         run.ActiveRevisionID,
-			"rolledBack":               false,
-			"objectBindingReport":      run.ObjectBindingReport,
-			"samplingScopeNote":        "finite keyframe probe verifies sampled timestamp(s) only; advisory evidence combined with server static checks",
-			"runReport":                rep,
+			"runId":                      run.RunID,
+			"status":                     motionagent.RunStatusSucceeded,
+			"revisionId":                 cand.RevisionID,
+			"verified":                   true,
+			"runtimeVerified":            true,
+			"technicalRuntimeVerified":   true,
+			"visualQualityVerified":      visualVerified,
+			"verificationState":          cand.VerificationState,
+			"verificationNote":           cand.VerificationNote,
+			"verificationScope":          verScope,
+			"distinctTimestampsVerified": len(distinctTimes),
+			"selectedRevisionId":         run.SelectedRevisionID,
+			"activeRevisionId":           run.ActiveRevisionID,
+			"rolledBack":                 false,
+			"objectBindingReport":        run.ObjectBindingReport,
+			"samplingScopeNote":          "finite keyframe probe verifies sampled timestamp(s) only; advisory evidence combined with server static checks",
+			"runReport":                  rep,
 		})
 		return
 

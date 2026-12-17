@@ -1200,6 +1200,52 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
         t_final = time.perf_counter()
         result["render"] = render(context, origin, root, directory, final_html, metadata)
         timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+        # P0: Zero-paid production piece-integrity check on QualityLoop=OFF default creation path.
+        try:
+            render_info = result.get("render") or {}
+            kf_list = render_info.get("keyframes") or []
+            frames_payload = []
+            for idx_f, kf in enumerate(kf_list, start=1):
+                rel_p = kf.get("path")
+                if not rel_p:
+                    continue
+                fp = root / rel_p
+                if not fp.exists():
+                    continue
+                frames_payload.append({
+                    "index": idx_f,
+                    "timeSec": float(kf.get("timeSec") or 0.0),
+                    "mimeType": "image/jpeg",
+                    "dataUrl": "data:image/jpeg;base64," + base64.b64encode(fp.read_bytes()).decode("ascii"),
+                    "width": int(kf.get("width") or 960),
+                    "height": int(kf.get("height") or 540),
+                    "isBlank": bool(kf.get("isBlank", False)),
+                })
+            r_loaded = render_info.get("status") == "succeeded"
+            int_payload = {
+                "runId": metadata.get("runId") or "",
+                "revisionId": metadata.get("revisionId") or "rev-000",
+                "declaredDurationSec": int(metadata.get("durationSec") or request.get("durationSec") or 8),
+                "spec": metadata.get("spec"),
+                "runtimeLoaded": r_loaded,
+                "gsapLoaded": r_loaded,
+                "capture": {
+                    "status": "succeeded" if frames_payload else ("capture_failed" if not r_loaded else "empty"),
+                    "frames": frames_payload,
+                },
+            }
+            int_resp = api.post("/api/v1/motion/integrity-check", data=int_payload, timeout=30_000)
+            if int_resp.ok:
+                int_body = int_resp.json()
+                result["productionIntegrity"] = int_body
+                if int_body.get("status") == "PIECE_INTEGRITY_FAILED":
+                    result["generation"]["status"] = "piece_integrity_failed"
+                    result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
+                elif int_body.get("status") == "INVALID_RENDER":
+                    result["generation"]["status"] = "invalid_render"
+                    result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
+        except Exception as exc:
+            result["productionIntegrity"] = {"status": "INSUFFICIENT_EVIDENCE", "error": str(exc)[:160]}
     else:
         result["render"] = {
             "status": "not_run",
@@ -1644,6 +1690,52 @@ def live_sample_q4(context, origin, root, directory, request, enable_quality_loo
         t_final = time.perf_counter()
         result["render"] = render(context, origin, root, directory, final_html, metadata)
         timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+        # P0: Zero-paid production piece-integrity check on QualityLoop=OFF default creation path.
+        try:
+            render_info = result.get("render") or {}
+            kf_list = render_info.get("keyframes") or []
+            frames_payload = []
+            for idx_f, kf in enumerate(kf_list, start=1):
+                rel_p = kf.get("path")
+                if not rel_p:
+                    continue
+                fp = root / rel_p
+                if not fp.exists():
+                    continue
+                frames_payload.append({
+                    "index": idx_f,
+                    "timeSec": float(kf.get("timeSec") or 0.0),
+                    "mimeType": "image/jpeg",
+                    "dataUrl": "data:image/jpeg;base64," + base64.b64encode(fp.read_bytes()).decode("ascii"),
+                    "width": int(kf.get("width") or 960),
+                    "height": int(kf.get("height") or 540),
+                    "isBlank": bool(kf.get("isBlank", False)),
+                })
+            r_loaded = render_info.get("status") == "succeeded"
+            int_payload = {
+                "runId": metadata.get("runId") or "",
+                "revisionId": metadata.get("revisionId") or "rev-000",
+                "declaredDurationSec": int(metadata.get("durationSec") or request.get("durationSec") or 8),
+                "spec": metadata.get("spec"),
+                "runtimeLoaded": r_loaded,
+                "gsapLoaded": r_loaded,
+                "capture": {
+                    "status": "succeeded" if frames_payload else ("capture_failed" if not r_loaded else "empty"),
+                    "frames": frames_payload,
+                },
+            }
+            int_resp = api.post("/api/v1/motion/integrity-check", data=int_payload, timeout=30_000)
+            if int_resp.ok:
+                int_body = int_resp.json()
+                result["productionIntegrity"] = int_body
+                if int_body.get("status") == "PIECE_INTEGRITY_FAILED":
+                    result["generation"]["status"] = "piece_integrity_failed"
+                    result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
+                elif int_body.get("status") == "INVALID_RENDER":
+                    result["generation"]["status"] = "invalid_render"
+                    result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
+        except Exception as exc:
+            result["productionIntegrity"] = {"status": "INSUFFICIENT_EVIDENCE", "error": str(exc)[:160]}
 
     timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
     return result

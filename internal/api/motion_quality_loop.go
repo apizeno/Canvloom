@@ -634,48 +634,9 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		}
 	}
 
-	// Vision capability gate: never send images to non-vision model or silently switch models.
-	criticCaps := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, critCapOverride)
-	if !criticCaps.SupportsVision {
-		noVisReport := &critic.VisualCritiqueReport{
-			SchemaVersion:     critic.VisualCritiqueSchemaVersion,
-			EvaluationStatus:  "not_evaluated",
-			Technical:         rev.Technical,
-			Coverage:          []string{},
-			ArtisticScore:     nil,
-			Passed:            false,
-			Defects:           []critic.VisualDefect{},
-			Summary:           "Selected model does not support vision input; artistic quality was not evaluated.",
-			ReviewLimitations: []string{"No vision-capable model configured or vision input explicitly disabled."},
-			Model:             decision.ProviderModelID,
-			RouteMode:         decision.RouteMode,
-			SampledFrameCount: len(body.Capture.Frames),
-		}
-		rev.Critique = noVisReport
-		if run.FrozenArtDirection != nil && len(run.FrozenArtDirection.StyleframeEvidence) > 0 {
-			run.ConsistencyReport = buildUnevaluatedConsistencyReport(run, body.Capture, "not_evaluated_no_vision", "Selected model does not support vision input; Styleframe-to-final visual consistency was not evaluated.")
-		}
-		run.QualityLoopStatus = "degraded_no_vision"
-		run.StopReason = "selected model does not support vision input"
-		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
-		rep := run.BuildRunReportLocked()
-		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
-			"runId":              run.RunID,
-			"revisionId":         rev.RevisionID,
-			"status":             rep.Status,
-			"critique":           noVisReport,
-			"shouldRepair":       false,
-			"selectedRevisionId": run.SelectedRevisionID,
-			"rolledBack":         run.RolledBack,
-			"selectionReason":    run.SelectionReason,
-			"stopReason":         run.StopReason,
-			"runReport":          rep,
-		})
-		return
-	}
-
 	// Deterministic piece integrity check (always active, independent of Q3-Q6 experimental flags).
-	// Runs BEFORE reserving a VLM budget call so INVALID_RENDER never consumes model budget.
+	// Runs BEFORE vision capability gate & VLM budget reservation so INVALID_RENDER never consumes model budget,
+	// and PIECE_INTEGRITY_FAILED is ALWAYS preserved even when VLM is unavailable, budget is exhausted, or critique fails.
 	integrityRep := critic.EvaluatePieceIntegrity(critic.IntegrityCheckInput{
 		Capture:                body.Capture,
 		ProbeSnapshots:         body.ProbeSnapshots,
@@ -686,6 +647,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		ActualTimelineDuration: body.ActualTimelineDuration,
 		JSErrors:               body.JSErrors,
 	})
+	rev.IntegrityReport = &integrityRep
 	if integrityRep.InvalidRender {
 		run.QualityLoopStatus = "degraded_invalid_render"
 		run.StopReason = integrityRep.Summary
@@ -719,6 +681,54 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		return
 	}
 
+	// Vision capability gate: never send images to non-vision model or silently switch models.
+	criticCaps := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, critCapOverride)
+	if !criticCaps.SupportsVision {
+		noVisReport := &critic.VisualCritiqueReport{
+			SchemaVersion:     critic.VisualCritiqueSchemaVersion,
+			EvaluationStatus:  "not_evaluated",
+			Technical:         rev.Technical,
+			Coverage:          []string{},
+			ArtisticScore:     nil,
+			Passed:            false,
+			Defects:           []critic.VisualDefect{},
+			Summary:           "Selected model does not support vision input; artistic quality was not evaluated.",
+			ReviewLimitations: []string{"No vision-capable model configured or vision input explicitly disabled."},
+			Model:             decision.ProviderModelID,
+			RouteMode:         decision.RouteMode,
+			SampledFrameCount: len(body.Capture.Frames),
+		}
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			noVisReport.Summary = integrityRep.Summary + " (VLM vision unavailable; deterministic integrity failure preserved)"
+		}
+		rev.Critique = noVisReport
+		if run.FrozenArtDirection != nil && len(run.FrozenArtDirection.StyleframeEvidence) > 0 {
+			run.ConsistencyReport = buildUnevaluatedConsistencyReport(run, body.Capture, "not_evaluated_no_vision", "Selected model does not support vision input; Styleframe-to-final visual consistency was not evaluated.")
+		}
+		run.QualityLoopStatus = "degraded_no_vision"
+		run.StopReason = "selected model does not support vision input"
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			run.QualityLoopStatus = "piece_integrity_failed"
+			run.StopReason = noVisReport.Summary
+		}
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
+		rep := run.BuildRunReportLocked()
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+			"runId":              run.RunID,
+			"revisionId":         rev.RevisionID,
+			"status":             rep.Status,
+			"integrityReport":    integrityRep,
+			"critique":           noVisReport,
+			"shouldRepair":       false,
+			"selectedRevisionId": run.SelectedRevisionID,
+			"rolledBack":         run.RolledBack,
+			"selectionReason":    run.SelectionReason,
+			"stopReason":         run.StopReason,
+			"runReport":          rep,
+		})
+		return
+	}
+
 	// Reserve on the SHARED cross-request BudgetTracker.
 	critTokens := run.Tracker.Plan().Critique.MaxOutputTokens
 	if critTokens <= 0 {
@@ -731,12 +741,16 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	if budErr != nil {
 		run.QualityLoopStatus = "degraded_budget"
 		run.StopReason = budErr.Error()
-		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, budErr.Error())
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			run.StopReason = integrityRep.Summary + " (" + budErr.Error() + ")"
+		}
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId":              run.RunID,
 			"revisionId":         rev.RevisionID,
 			"status":             rep.Status,
+			"integrityReport":    integrityRep,
 			"shouldRepair":       false,
 			"selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack":         run.RolledBack,
@@ -939,9 +953,14 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			Diagnostics:       diag,
 		}
 		rev.Critique = failedReport
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			run.QualityLoopStatus = "piece_integrity_failed"
+			run.StopReason = integrityRep.Summary + " (" + stopWhy + ")"
+		}
 		rep := run.BuildRunReportLocked()
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
+			"integrityReport": integrityRep,
 			"critique": failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
 		})
@@ -993,10 +1012,15 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		rev.Critique = failedReport
 		run.QualityLoopStatus = "degraded_critique_error"
 		run.StopReason = failWhy
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			run.QualityLoopStatus = "piece_integrity_failed"
+			run.StopReason = integrityRep.Summary + " (" + failWhy + ")"
+		}
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
+			"integrityReport": integrityRep,
 			"critique": failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
 		})
@@ -2063,4 +2087,109 @@ func buildDeterministicQL2LocalPatch(
 		return req, fmt.Errorf("no actionable local patch operations could be derived from blocking defects")
 	}
 	return req, nil
+}
+
+type motionIntegrityCheckReq struct {
+	RunID                  string                       `json:"runId,omitempty"`
+	RevisionID             string                       `json:"revisionId,omitempty"`
+	Capture                *critic.RenderCaptureResult  `json:"capture,omitempty"`
+	ProbeSnapshots         []critic.RuntimeProbeSnapshot `json:"probeSnapshots,omitempty"`
+	Spec                   *spec.MotionSpec             `json:"spec,omitempty"`
+	DeclaredDurationSec    int                          `json:"declaredDurationSec,omitempty"`
+	RuntimeLoaded          *bool                        `json:"runtimeLoaded,omitempty"`
+	GSAPLoaded             *bool                        `json:"gsapLoaded,omitempty"`
+	ActualTimelineDuration *float64                     `json:"actualTimelineDuration,omitempty"`
+	JSErrors               []string                     `json:"jsErrors,omitempty"`
+	AllowIntentionalBlank  bool                         `json:"allowIntentionalBlank,omitempty"`
+	AllowStaticPiece       bool                         `json:"allowStaticPiece,omitempty"`
+}
+
+// CheckMotionIntegrity provides the zero-paid, always-on production piece-integrity diagnostic
+// contract shared by QualityLoop=OFF Studio generation, Benchmark runs, and CI regression suites.
+// It NEVER invokes any LLM and NEVER mutates Q3-Q6 experimental switches.
+func (h *Handlers) CheckMotionIntegrity(c *gin.Context) {
+	var body motionIntegrityCheckReq
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": "invalid integrity-check request body"})
+		return
+	}
+
+	specObj := body.Spec
+	declDur := body.DeclaredDurationSec
+	var attachedRun *motionagent.QualityRun
+	if strings.TrimSpace(body.RunID) != "" {
+		if r, err := h.qualityRuns.Get(strings.TrimSpace(body.RunID)); err == nil && r != nil {
+			attachedRun = r
+			r.Lock()
+			if specObj == nil {
+				specObj = r.Spec
+			}
+			if declDur <= 0 {
+				declDur = r.DurationSec
+			}
+			r.Unlock()
+		}
+	}
+	if declDur <= 0 && specObj != nil && specObj.Canvas.Duration > 0 {
+		declDur = specObj.Canvas.Duration
+	}
+	if declDur <= 0 {
+		declDur = 8
+	}
+
+	if body.Capture != nil && len(body.Capture.Frames) > 0 {
+		if _, valErr := critic.ValidateAndDecodeCapture(body.Capture, "standard", declDur); valErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": valErr.Error()})
+			return
+		}
+	}
+
+	rep := critic.EvaluatePieceIntegrity(critic.IntegrityCheckInput{
+		Capture:                body.Capture,
+		ProbeSnapshots:         body.ProbeSnapshots,
+		Spec:                   specObj,
+		DeclaredDurationSec:    declDur,
+		RuntimeLoaded:          body.RuntimeLoaded,
+		GSAPLoaded:             body.GSAPLoaded,
+		ActualTimelineDuration: body.ActualTimelineDuration,
+		JSErrors:               body.JSErrors,
+		AllowIntentionalBlank:  body.AllowIntentionalBlank,
+		AllowStaticPiece:       body.AllowStaticPiece,
+	})
+
+	if attachedRun != nil {
+		attachedRun.Lock()
+		revID := strings.TrimSpace(body.RevisionID)
+		if revID == "" {
+			revID = attachedRun.SelectedRevisionID
+		}
+		if revID == "" {
+			revID = attachedRun.ActiveRevisionID
+		}
+		if rev := attachedRun.FindRevision(revID); rev != nil {
+			repCopy := rep
+			rev.IntegrityReport = &repCopy
+		}
+		if rep.Status == critic.IntegrityPieceFailed {
+			attachedRun.PriorDegradedReasons = appendUniqueReason(attachedRun.PriorDegradedReasons, rep.Summary)
+			if attachedRun.QualityLoopStatus == "" || attachedRun.QualityLoopStatus == "passed" || attachedRun.QualityLoopStatus == "pending" {
+				attachedRun.QualityLoopStatus = "piece_integrity_failed"
+			}
+		} else if rep.InvalidRender {
+			attachedRun.PriorDegradedReasons = appendUniqueReason(attachedRun.PriorDegradedReasons, rep.Summary)
+			if attachedRun.QualityLoopStatus == "" || attachedRun.QualityLoopStatus == "passed" || attachedRun.QualityLoopStatus == "pending" {
+				attachedRun.QualityLoopStatus = "degraded_invalid_render"
+			}
+		}
+		attachedRun.Unlock()
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":          rep.Status,
+		"failureCategory": rep.FailureCategory,
+		"passed":          rep.Passed,
+		"invalidRender":   rep.InvalidRender,
+		"modelCalls":      0,
+		"integrityReport": rep,
+	})
 }

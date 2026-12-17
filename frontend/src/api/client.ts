@@ -1846,6 +1846,62 @@ export async function implementMotionRunApi(
   )
 }
 
+export interface MotionIntegrityIssue {
+  code: string
+  severity: 'invalid_render' | 'blocking' | 'warning'
+  timeRange?: number[]
+  detail: string
+  suggestion?: string
+}
+
+export interface MotionIntegrityReport {
+  status: 'PASSED' | 'WARNING' | 'PIECE_INTEGRITY_FAILED' | 'INVALID_RENDER' | 'INSUFFICIENT_EVIDENCE'
+  failureCategory: 'none' | 'render_environment' | 'runtime_defect' | 'piece_code_defect' | 'insufficient_evidence'
+  passed: boolean
+  invalidRender: boolean
+  insufficientEvidence?: boolean
+  issues?: MotionIntegrityIssue[]
+  blankFrameCount: number
+  maxConsecutiveBlankSec: number
+  distinctVisualFrames: number
+  totalSampledFrames: number
+  actualTimelineDuration?: number
+  declaredDurationSec: number
+  summary: string
+  technicalOnlyDisclaimer: string
+}
+
+export interface MotionIntegrityCheckResponse {
+  status: MotionIntegrityReport['status']
+  failureCategory: MotionIntegrityReport['failureCategory']
+  passed: boolean
+  invalidRender: boolean
+  modelCalls: number
+  integrityReport: MotionIntegrityReport
+}
+
+export function checkMotionIntegrityApi(
+  req: {
+    runId?: string
+    revisionId?: string
+    capture?: MotionRenderCapturePayload | null
+    probeSnapshots?: Array<Record<string, unknown>>
+    spec?: MotionSpec | null
+    declaredDurationSec?: number
+    runtimeLoaded?: boolean
+    gsapLoaded?: boolean
+    actualTimelineDuration?: number
+    jsErrors?: string[]
+  },
+  signal?: AbortSignal,
+) {
+  return apiJson<MotionIntegrityCheckResponse>('/api/v1/motion/integrity-check', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    signal,
+  })
+}
+
 export function previewEndpointUrl(
   baseUrl: string,
   mode: URLMode,
