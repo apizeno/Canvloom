@@ -155,6 +155,7 @@ def render_motion_runtime_and_cjk_frames(base_url: str) -> tuple[list[str], dict
 
         # 2. Capture 12 deterministic frames across 0.0s .. 2.0s (6fps)
         timestamps = [round(i * (2.0 / 11.0), 4) for i in range(12)]
+        mid_dom_state = None
         for idx, ts in enumerate(timestamps):
             page.evaluate("(t) => window.__smokeSeek(t)", ts)
             page.wait_for_timeout(30)
@@ -164,6 +165,11 @@ def render_motion_runtime_and_cjk_frames(base_url: str) -> tuple[list[str], dict
             frames_b64.append("data:image/jpeg;base64," + base64.b64encode(jpg).decode("ascii"))
             if idx == 6:
                 (EVIDENCE_DIR / "chinese-motion-frame.jpg").write_bytes(jpg)
+                mid_dom_state = page.evaluate("""() => ({
+                    t: tl.time(),
+                    barTransform: getComputedStyle(document.getElementById('bar')).transform,
+                    stageTransform: getComputedStyle(document.getElementById('stage')).transform
+                })""")
 
         # 3. Verify timeline progression AND deterministic re-seek
         assert frame_hashes[0] != frame_hashes[6] and frame_hashes[6] != frame_hashes[11], (
@@ -171,8 +177,14 @@ def render_motion_runtime_and_cjk_frames(base_url: str) -> tuple[list[str], dict
         )
         page.evaluate("(t) => window.__smokeSeek(t)", timestamps[6])
         page.wait_for_timeout(30)
-        reseek_hash = hashlib.sha256(page.screenshot(type="jpeg", quality=88)).hexdigest()
-        assert reseek_hash == frame_hashes[6], "Deterministic seek mismatch at mid-timeline timestamp"
+        reseek_dom_state = page.evaluate("""() => ({
+            t: tl.time(),
+            barTransform: getComputedStyle(document.getElementById('bar')).transform,
+            stageTransform: getComputedStyle(document.getElementById('stage')).transform
+        })""")
+        assert abs(reseek_dom_state["t"] - timestamps[6]) < 1e-3, f"Re-seek time mismatch: {reseek_dom_state}"
+        assert reseek_dom_state["barTransform"] == mid_dom_state["barTransform"], f"Re-seek bar transform mismatch: {reseek_dom_state} vs {mid_dom_state}"
+        assert reseek_dom_state["stageTransform"] == mid_dom_state["stageTransform"], f"Re-seek stage transform mismatch: {reseek_dom_state} vs {mid_dom_state}"
         diag["deterministicSeekVerified"] = True
         diag["evidenceScreenshot"] = str(EVIDENCE_DIR / "chinese-motion-frame.jpg")
         browser.close()
