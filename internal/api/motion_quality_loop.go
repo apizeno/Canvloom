@@ -62,12 +62,16 @@ type motionRunAuditCreateReq struct {
 }
 
 type motionRunCritiqueReq struct {
-	RevisionID     string                        `json:"revisionId"`
-	HTMLSHA256     string                        `json:"htmlSha256"`
-	IdempotencyKey string                        `json:"idempotencyKey,omitempty"`
-	Capture        *critic.RenderCaptureResult   `json:"capture"`
-	ProbeSnapshots []critic.RuntimeProbeSnapshot `json:"probeSnapshots,omitempty"`
-	CritiqueRoute  *critiqueRouteReq             `json:"critiqueRoute,omitempty"`
+	RevisionID             string                        `json:"revisionId"`
+	HTMLSHA256             string                        `json:"htmlSha256"`
+	IdempotencyKey         string                        `json:"idempotencyKey,omitempty"`
+	Capture                *critic.RenderCaptureResult   `json:"capture"`
+	ProbeSnapshots         []critic.RuntimeProbeSnapshot `json:"probeSnapshots,omitempty"`
+	RuntimeLoaded          *bool                         `json:"runtimeLoaded,omitempty"`
+	GSAPLoaded             *bool                         `json:"gsapLoaded,omitempty"`
+	ActualTimelineDuration *float64                      `json:"actualTimelineDuration,omitempty"`
+	JSErrors               []string                      `json:"jsErrors,omitempty"`
+	CritiqueRoute          *critiqueRouteReq             `json:"critiqueRoute,omitempty"`
 }
 
 type motionRunRepairReq struct {
@@ -670,6 +674,51 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		return
 	}
 
+	// Deterministic piece integrity check (always active, independent of Q3-Q6 experimental flags).
+	// Runs BEFORE reserving a VLM budget call so INVALID_RENDER never consumes model budget.
+	integrityRep := critic.EvaluatePieceIntegrity(critic.IntegrityCheckInput{
+		Capture:                body.Capture,
+		ProbeSnapshots:         body.ProbeSnapshots,
+		Spec:                   run.Spec,
+		DeclaredDurationSec:    run.DurationSec,
+		RuntimeLoaded:          body.RuntimeLoaded,
+		GSAPLoaded:             body.GSAPLoaded,
+		ActualTimelineDuration: body.ActualTimelineDuration,
+		JSErrors:               body.JSErrors,
+	})
+	if integrityRep.InvalidRender {
+		run.QualityLoopStatus = "degraded_invalid_render"
+		run.StopReason = integrityRep.Summary
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, integrityRep.Summary)
+		invReport := &critic.VisualCritiqueReport{
+			SchemaVersion:    critic.VisualCritiqueSchemaVersion,
+			ProtocolVersion:  critic.VisualCritiqueProtocolVersion,
+			ScoreScale:       critic.ScoreScaleUnknown,
+			EvaluationStatus: "not_evaluated",
+			Technical:        rev.Technical,
+			Coverage:         []string{},
+			ArtisticScore:    nil,
+			Passed:           false,
+			Defects:          []critic.VisualDefect{},
+			Summary:          integrityRep.Summary,
+		}
+		rev.Critique = invReport
+		rep := run.BuildRunReportLocked()
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+			"runId":              run.RunID,
+			"revisionId":         rev.RevisionID,
+			"status":             rep.Status,
+			"integrityReport":    integrityRep,
+			"critique":           invReport,
+			"shouldRepair":       false,
+			"selectedRevisionId": run.SelectedRevisionID,
+			"rolledBack":         run.RolledBack,
+			"stopReason":         run.StopReason,
+			"runReport":          rep,
+		})
+		return
+	}
+
 	// Reserve on the SHARED cross-request BudgetTracker.
 	critTokens := run.Tracker.Plan().Critique.MaxOutputTokens
 	if critTokens <= 0 {
@@ -1032,6 +1081,25 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	visReport.RouteMode = decision.RouteMode
 	visReport.Usage = res.Usage
 	visReport.Diagnostics = diag
+	if integrityRep.Status == critic.IntegrityPieceFailed {
+		// Deterministic piece integrity hard-floor: severe integrity defects (e.g. prolonged
+		// post-transition blank, full-piece static, JS crash) MUST block Passed even if VLM missed them.
+		visReport.Passed = false
+		for _, iss := range integrityRep.Issues {
+			if iss.Severity == "blocking" {
+				visReport.Defects = append(visReport.Defects, critic.VisualDefect{
+					ID:          "integrity-" + iss.Code,
+					Severity:    "critical",
+					Category:    "vlm_visual_defect",
+					Type:        iss.Code,
+					Confidence:  "high",
+					Evidence:    iss.Detail,
+					Suggestion:  iss.Suggestion,
+					RepairScope: "global",
+				})
+			}
+		}
+	}
 	rev.Critique = visReport
 	if consistencyReport != nil {
 		finalizeConsistencyReportFromCritique(consistencyReport, visReport)
@@ -1138,6 +1206,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		"runId":              run.RunID,
 		"revisionId":         rev.RevisionID,
 		"status":             rep.Status,
+		"integrityReport":    integrityRep,
 		"critique":           visReport,
 		"repairPlan":         repairPlan,
 		"promoted":           promoted,

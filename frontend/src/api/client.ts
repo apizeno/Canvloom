@@ -1408,6 +1408,8 @@ export async function verifyMotionPatchRunApi(
     blankFrameCount?: number
     beforeProbe?: Record<string, unknown>
     afterProbe?: Record<string, unknown>
+    beforeProbes?: Record<string, unknown>[]
+    afterProbes?: Record<string, unknown>[]
     notes?: string
   },
 ): Promise<MotionPatchVerifyResponse> {

@@ -13,15 +13,49 @@ import { captureEventAwareKeyframes } from './motionExporter'
 import type { MotionAspectRatio } from './motionPresets'
 import { inspectBoundObjectsInIframe, type RuntimeProbeResult } from './runtimeProbe'
 
-async function probeHtmlInIsolatedSandbox(
+function probeDimensionsForAspectRatio(aspectRatio: string): { width: number; height: number } {
+  switch (aspectRatio) {
+    case '9:16':
+      return { width: 540, height: 960 }
+    case '1:1':
+      return { width: 720, height: 720 }
+    case '4:3':
+      return { width: 800, height: 600 }
+    case '21:9':
+      return { width: 1050, height: 450 }
+    default:
+      return { width: 960, height: 540 }
+  }
+}
+
+function buildMultiTimestampSchedule(
+  durationSec: number,
+  plan?: MotionSamplingPlan | null,
+): number[] {
+  const dur = Math.max(1, durationSec || 8)
+  const raw = new Set<number>()
+  if (plan?.plannedFrames?.length) {
+    raw.add(plan.plannedFrames[0].timeSec)
+    raw.add(plan.plannedFrames[Math.floor(plan.plannedFrames.length / 2)].timeSec)
+    raw.add(plan.plannedFrames[plan.plannedFrames.length - 1].timeSec)
+  } else {
+    raw.add(Number(Math.min(0.6, dur * 0.1).toFixed(2)))
+    raw.add(Number((dur * 0.45).toFixed(2)))
+    raw.add(Number(Math.max(0.5, dur - 0.5).toFixed(2)))
+  }
+  return Array.from(raw).sort((a, b) => a - b).slice(0, 4)
+}
+
+async function probeHtmlMultiTimestampInSandbox(
   html: string,
-  timeSec: number,
+  timestamps: number[],
+  aspectRatio: string,
   runSessionId: string,
-): Promise<{ probe: RuntimeProbeResult; jsErrors: string[]; blankFrameCount: number }> {
+): Promise<{ probes: RuntimeProbeResult[]; jsErrors: string[]; blankFrameCount: number }> {
+  const { width, height } = probeDimensionsForAspectRatio(aspectRatio)
   const iframe = document.createElement('iframe')
   iframe.sandbox.add('allow-scripts')
-  iframe.style.cssText =
-    'position:fixed;left:-9999px;top:-9999px;width:960px;height:540px;border:0;visibility:hidden;pointer-events:none;'
+  iframe.style.cssText = `position:fixed;left:-9999px;top:-9999px;width:${width}px;height:${height}px;border:0;visibility:hidden;pointer-events:none;`
   const jsErrors: string[] = []
   const onErrMsg = (e: MessageEvent) => {
     if (e.source !== iframe.contentWindow) return
@@ -35,15 +69,19 @@ async function probeHtmlInIsolatedSandbox(
   try {
     iframe.srcdoc = html
     await new Promise((r) => window.setTimeout(r, 550))
-    const probe = await inspectBoundObjectsInIframe(iframe, { timeSec, runSessionId })
-    const hasVisible = probe.objects.some(
-      (o) => o.existsAtRuntime && o.visible && o.effectiveOpacity > 0.01 && o.bbox.width > 0 && o.bbox.height > 0,
-    )
-    return {
-      probe,
-      jsErrors,
-      blankFrameCount: probe.objects.length > 0 && !hasVisible ? 1 : 0,
+    const probes: RuntimeProbeResult[] = []
+    let blankFrameCount = 0
+    for (const ts of timestamps) {
+      const probe = await inspectBoundObjectsInIframe(iframe, { timeSec: ts, runSessionId })
+      probes.push(probe)
+      const hasVisible = probe.objects.some(
+        (o) => o.existsAtRuntime && o.visible && o.effectiveOpacity > 0.01 && o.bbox.width > 0 && o.bbox.height > 0,
+      )
+      if (probe.objects.length > 0 && !hasVisible) {
+        blankFrameCount++
+      }
     }
+    return { probes, jsErrors, blankFrameCount }
   } finally {
     window.removeEventListener('message', onErrMsg)
     iframe.remove()
@@ -193,15 +231,23 @@ export async function runMotionQualityLoop(
         break
       }
 
-      // P0 QL2 Guard: local_patch candidates MUST pass real object-level sandbox probe
-      // verification via POST /patch/verify before proceeding to visual re-critique!
+      // P0 QL2 Guard: local_patch candidates MUST pass real multi-timestamp, aspect-ratio-aware
+      // object-level sandbox probe verification via POST /patch/verify before visual re-critique!
       if (repRes.repairMode === 'local_patch') {
-        const sampleTimeSec =
-          currentPlan?.plannedFrames?.[0]?.timeSec ??
-          Math.min(1.5, Math.max(0.5, opts.durationSec / 2))
+        const probeTimes = buildMultiTimestampSchedule(opts.durationSec, currentPlan)
         try {
-          const beforeEv = await probeHtmlInIsolatedSandbox(currentHtml, sampleTimeSec, runId)
-          const afterEv = await probeHtmlInIsolatedSandbox(repRes.html, sampleTimeSec, runId)
+          const beforeEv = await probeHtmlMultiTimestampInSandbox(
+            currentHtml,
+            probeTimes,
+            opts.aspectRatio,
+            runId,
+          )
+          const afterEv = await probeHtmlMultiTimestampInSandbox(
+            repRes.html,
+            probeTimes,
+            opts.aspectRatio,
+            runId,
+          )
           const verifyRes = await verifyMotionPatchRunApi(runId, {
             revisionId: repRes.revisionId,
             htmlSha256: repRes.htmlSha256 || '',
@@ -210,8 +256,8 @@ export async function runMotionQualityLoop(
             runSessionId: runId,
             jsErrors: afterEv.jsErrors,
             blankFrameCount: afterEv.blankFrameCount,
-            beforeProbe: beforeEv.probe as unknown as Record<string, unknown>,
-            afterProbe: afterEv.probe as unknown as Record<string, unknown>,
+            beforeProbes: beforeEv.probes as unknown as Record<string, unknown>[],
+            afterProbes: afterEv.probes as unknown as Record<string, unknown>[],
           })
           if (!verifyRes.technicalRuntimeVerified || verifyRes.rolledBack) {
             break

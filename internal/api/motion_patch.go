@@ -23,16 +23,18 @@ type motionRunPatchReq struct {
 }
 
 type motionRunPatchVerifyReq struct {
-	RevisionID      string                       `json:"revisionId"`
-	HTMLSHA256      string                       `json:"htmlSha256"`
-	SpecSHA256      string                       `json:"specSha256"`
-	Action          string                       `json:"action,omitempty"` // verify | accept_unverified | reject
-	ExpectedSession string                       `json:"runSessionId,omitempty"`
-	JSErrors        []string                     `json:"jsErrors,omitempty"`
-	BlankFrameCount int                          `json:"blankFrameCount,omitempty"`
-	BeforeProbe     *critic.RuntimeProbeSnapshot `json:"beforeProbe,omitempty"`
-	AfterProbe      *critic.RuntimeProbeSnapshot `json:"afterProbe,omitempty"`
-	IdempotencyKey  string                       `json:"idempotencyKey,omitempty"`
+	RevisionID      string                        `json:"revisionId"`
+	HTMLSHA256      string                        `json:"htmlSha256"`
+	SpecSHA256      string                        `json:"specSha256"`
+	Action          string                        `json:"action,omitempty"` // verify | accept_unverified | reject
+	ExpectedSession string                        `json:"runSessionId,omitempty"`
+	JSErrors        []string                      `json:"jsErrors,omitempty"`
+	BlankFrameCount int                           `json:"blankFrameCount,omitempty"`
+	BeforeProbe     *critic.RuntimeProbeSnapshot  `json:"beforeProbe,omitempty"`
+	AfterProbe      *critic.RuntimeProbeSnapshot  `json:"afterProbe,omitempty"`
+	BeforeProbes    []critic.RuntimeProbeSnapshot `json:"beforeProbes,omitempty"`
+	AfterProbes     []critic.RuntimeProbeSnapshot `json:"afterProbes,omitempty"`
+	IdempotencyKey  string                        `json:"idempotencyKey,omitempty"`
 }
 
 type motionRunRollbackReq struct {
@@ -440,57 +442,77 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		if body.BlankFrameCount > 0 {
 			failReasons = append(failReasons, fmt.Sprintf("blank frames detected (%d)", body.BlankFrameCount))
 		}
-		if body.AfterProbe == nil {
-			failReasons = append(failReasons, "missing afterProbe snapshot for runtime verification")
+		beforeList := append([]critic.RuntimeProbeSnapshot(nil), body.BeforeProbes...)
+		if len(beforeList) == 0 && body.BeforeProbe != nil {
+			beforeList = append(beforeList, *body.BeforeProbe)
 		}
-		if cand.Source == "quality_loop_local" && body.BeforeProbe == nil {
-			failReasons = append(failReasons, "quality_loop_local verification requires beforeProbe at the same sampling timestamp")
+		afterList := append([]critic.RuntimeProbeSnapshot(nil), body.AfterProbes...)
+		if len(afterList) == 0 && body.AfterProbe != nil {
+			afterList = append(afterList, *body.AfterProbe)
 		}
-		if body.BeforeProbe != nil {
-			beforeAssess := critic.ValidateAndClassifyRuntimeProbe(*body.BeforeProbe, body.BeforeProbe.RequestID, body.ExpectedSession)
-			if !beforeAssess.Valid {
-				failReasons = append(failReasons, "invalid beforeProbe: "+beforeAssess.RejectionReason)
+		if len(afterList) == 0 {
+			failReasons = append(failReasons, "missing afterProbe/afterProbes snapshot for runtime verification")
+		}
+		if cand.Source == "quality_loop_local" && len(beforeList) == 0 {
+			failReasons = append(failReasons, "quality_loop_local verification requires beforeProbe(s) at shared sampling timestamps")
+		}
+		if len(beforeList) > 0 && len(afterList) > 0 && len(beforeList) != len(afterList) {
+			failReasons = append(failReasons, fmt.Sprintf("beforeProbes count (%d) does not match afterProbes count (%d)", len(beforeList), len(afterList)))
+		}
+		targetSet := make(map[string]bool, len(cand.TargetObjectIDs))
+		for _, tid := range cand.TargetObjectIDs {
+			targetSet[tid] = true
+		}
+		targetSeenEver := make(map[string]bool, len(cand.TargetObjectIDs))
+
+		for idx, ap := range afterList {
+			assess := critic.ValidateAndClassifyRuntimeProbe(ap, ap.RequestID, body.ExpectedSession)
+			if !assess.Valid {
+				failReasons = append(failReasons, fmt.Sprintf("invalid afterProbe[%d] (t=%.2fs): %s", idx, ap.TimeSec, assess.RejectionReason))
+				continue
+			}
+			if assess.HasHardFailure {
+				failReasons = append(failReasons, fmt.Sprintf("confirmed technical anomaly in afterProbe[%d] (t=%.2fs)", idx, ap.TimeSec))
+			}
+			afterMap := make(map[string]critic.RuntimeProbeObject, len(ap.Objects))
+			for _, o := range ap.Objects {
+				afterMap[o.ObjectID] = o
+				if targetSet[o.ObjectID] {
+					targetSeenEver[o.ObjectID] = true
+				}
+			}
+			if idx < len(beforeList) {
+				bp := beforeList[idx]
+				beforeAssess := critic.ValidateAndClassifyRuntimeProbe(bp, bp.RequestID, body.ExpectedSession)
+				if !beforeAssess.Valid {
+					failReasons = append(failReasons, fmt.Sprintf("invalid beforeProbe[%d] (t=%.2fs): %s", idx, bp.TimeSec, beforeAssess.RejectionReason))
+					continue
+				}
+				if math.Abs(bp.TimeSec-ap.TimeSec) > 0.25 {
+					failReasons = append(failReasons, fmt.Sprintf("probe[%d] timestamp mismatch: before=%.2fs vs after=%.2fs", idx, bp.TimeSec, ap.TimeSec))
+				}
+				for _, bo := range bp.Objects {
+					if targetSet[bo.ObjectID] || targetSet[bo.ParentObjectID] {
+						continue
+					}
+					ao, ok := afterMap[bo.ObjectID]
+					if !ok {
+						failReasons = append(failReasons, fmt.Sprintf("non-target object %q disappeared at t=%.2fs after patch", bo.ObjectID, ap.TimeSec))
+						continue
+					}
+					if bo.Visible && !ao.Visible {
+						failReasons = append(failReasons, fmt.Sprintf("non-target object %q became invisible at t=%.2fs after patch", bo.ObjectID, ap.TimeSec))
+					}
+					if math.Abs(ao.BBox.X-bo.BBox.X) > 0.25 || math.Abs(ao.BBox.Y-bo.BBox.Y) > 0.25 {
+						failReasons = append(failReasons, fmt.Sprintf("non-target object %q shifted unexpectedly at t=%.2fs (dx=%.2f, dy=%.2f)", bo.ObjectID, ap.TimeSec, ao.BBox.X-bo.BBox.X, ao.BBox.Y-bo.BBox.Y))
+					}
+				}
 			}
 		}
-		if body.AfterProbe != nil {
-			assess := critic.ValidateAndClassifyRuntimeProbe(*body.AfterProbe, body.AfterProbe.RequestID, body.ExpectedSession)
-			if !assess.Valid {
-				failReasons = append(failReasons, "invalid afterProbe: "+assess.RejectionReason)
-			} else if assess.HasHardFailure {
-				failReasons = append(failReasons, "confirmed technical anomaly in afterProbe")
-			} else {
-				afterMap := make(map[string]critic.RuntimeProbeObject, len(body.AfterProbe.Objects))
-				for _, o := range body.AfterProbe.Objects {
-					afterMap[o.ObjectID] = o
-				}
-				targetSet := make(map[string]bool, len(cand.TargetObjectIDs))
-				for _, tid := range cand.TargetObjectIDs {
-					targetSet[tid] = true
-					if _, exists := afterMap[tid]; !exists {
-						failReasons = append(failReasons, fmt.Sprintf("target object %q missing at runtime after patch", tid))
-					}
-				}
-				// Compare non-target runtime survival and layout stability against beforeProbe at the shared timestamp.
-				if body.BeforeProbe != nil {
-					if math.Abs(body.BeforeProbe.TimeSec-body.AfterProbe.TimeSec) > 0.25 {
-						failReasons = append(failReasons, fmt.Sprintf("beforeProbe (t=%.2fs) and afterProbe (t=%.2fs) timestamps do not match", body.BeforeProbe.TimeSec, body.AfterProbe.TimeSec))
-					}
-					for _, bo := range body.BeforeProbe.Objects {
-						if targetSet[bo.ObjectID] || targetSet[bo.ParentObjectID] {
-							continue
-						}
-						ao, ok := afterMap[bo.ObjectID]
-						if !ok {
-							failReasons = append(failReasons, fmt.Sprintf("non-target object %q disappeared at runtime after patch", bo.ObjectID))
-							continue
-						}
-						if bo.Visible && !ao.Visible {
-							failReasons = append(failReasons, fmt.Sprintf("non-target object %q became invisible at runtime after patch", bo.ObjectID))
-						}
-						if math.Abs(ao.BBox.X-bo.BBox.X) > 0.25 || math.Abs(ao.BBox.Y-bo.BBox.Y) > 0.25 {
-							failReasons = append(failReasons, fmt.Sprintf("non-target object %q shifted unexpectedly (dx=%.2f, dy=%.2f)", bo.ObjectID, ao.BBox.X-bo.BBox.X, ao.BBox.Y-bo.BBox.Y))
-						}
-					}
+		if len(afterList) > 0 {
+			for tid := range targetSet {
+				if !targetSeenEver[tid] {
+					failReasons = append(failReasons, fmt.Sprintf("target object %q missing across all %d runtime afterProbe(s)", tid, len(afterList)))
 				}
 			}
 		}
