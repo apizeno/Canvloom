@@ -23,8 +23,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Version exposes the canonical application version for backward compatibility.
-var Version = version.Version
+// Version exposes the canonical application version from root VERSION for backward compatibility.
+var Version = version.DefaultVersion()
 
 // NewRouter constructs the HTTP router for Canvloom API and optional static frontend.
 func NewRouter(
@@ -64,9 +64,11 @@ func NewRouter(
 					"version":      vinfo.Version,
 					"fullVersion":  vinfo.FullVersion,
 					"commit":       vinfo.GitCommit,
+					"commitTime":   vinfo.CommitTime,
 					"buildDate":    vinfo.BuildDate,
 					"buildChannel": vinfo.BuildChannel,
 					"isRelease":    vinfo.IsRelease,
+					"dirty":        vinfo.Dirty,
 					"time":         time.Now().UTC().Format(time.RFC3339),
 				})
 				return
@@ -79,9 +81,11 @@ func NewRouter(
 				"version":      vinfo.Version,
 				"fullVersion":  vinfo.FullVersion,
 				"commit":       vinfo.GitCommit,
+				"commitTime":   vinfo.CommitTime,
 				"buildDate":    vinfo.BuildDate,
 				"buildChannel": vinfo.BuildChannel,
 				"isRelease":    vinfo.IsRelease,
+				"dirty":        vinfo.Dirty,
 				"time":         time.Now().UTC().Format(time.RFC3339),
 			})
 		})

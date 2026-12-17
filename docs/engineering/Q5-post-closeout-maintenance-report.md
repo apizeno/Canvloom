@@ -15,13 +15,13 @@
 | 仓库根目录 `VERSION` | *不存在* | **`0.5.0`**（唯一可信来源） | 当前正式发布版本基线 |
 | `frontend/package.json` | `0.5.0`（历史曾为 `0.4.0`，`main` 实查已为 `0.5.0`） | `0.5.0`（受自动化脚本校验） | 前端包声明版本 |
 | `frontend/vite.config.ts` / `main.tsx` | 无构建版本注入 | 优先读取 `../VERSION` + Git SHA 注入 `__CANVLOOM_VERSION__` / `__CANVLOOM_COMMIT__` / `__CANVLOOM_BUILD_CHANNEL__`（无 `.git` 优雅回退 `unknown`） | 前端运行时可观测版本 |
-| `internal/version/version.go` | *不存在*（`internal/api/router.go` 硬编码 `const Version = "0.5.0"`） | 统一 `version.Current()`，支持 `-ldflags` 覆盖与 Go VCS 自动回退，区分 `dev`（`0.5.0-dev+<sha>`）与 `release`（`0.5.0`） | 后端运行时版本 |
-| `cmd/server/main.go` | 不支持 `--version` | 新增 `--version` 标志，输出完整版本/SHA/通道/构建时间 | CLI 构建自检 |
-| `GET /api/v1/health` | 仅返回 `"version": "0.5.0"` | 向后兼容保留 `"version"`，新增 `fullVersion`、`commit`、`buildDate`、`buildChannel`、`isRelease` | API 运行时版本 |
-| `deploy/Dockerfile` | 无 OCI 版本/修订标签，无版本注入 | 新增 `--build-arg` 与 `org.opencontainers.image.{version,revision,created}` 标准 OCI 标签 | 容器镜像元数据 |
+| `internal/version/version.go` | *不存在*（`internal/api/router.go` 硬编码 `const Version = "0.5.0"`） | 通过根包 `version_embed.go` (`//go:embed VERSION`) 单一来源读取，无重复硬编码；区分 `commitTime`（`vcs.time`）与真实 `buildDate`（未注入保持 `unknown`）；即便注入 `-ldflags` 仍准确读取 `vcs.modified`（`dirty`），提供 `ValidateRelease()` 校验 | 后端运行时版本 |
+| `cmd/server/main.go` | 不支持 `--version` | 新增 `--version` 标志，输出完整版本/SHA/commitTime/built/channel/dirty | CLI 构建自检 |
+| `GET /api/v1/health` | 仅返回 `"version": "0.5.0"` | 向后兼容保留 `"version"`，新增 `fullVersion`、`commit`、`commitTime`、`buildDate`、`buildChannel`、`isRelease`、`dirty` | API 运行时版本 |
+| `deploy/Dockerfile` | 无 OCI 标签；初始版本曾默认 `ARG APP_VERSION=0.5.0` | 移除硬编码 `0.5.0`，Stage 1/2 严格校验 `APP_VERSION` 与 `/src/VERSION` 一致（不一致立即中止构建），OCI 标签绑定单一来源 | 容器镜像元数据 |
 | `cmd/server` / `deploy` GitHub 列表显示 `v0.1.0` | 历史首次提交标题，非运行版本 | **保持原样（不作无意义文件修改）** | 历史提交标题 |
 | Git Tags / GitHub Releases | `v0.1.0`～`v0.5.0` + `motion-m8-quality-baseline` | 保持完全不变 | 历史发布与基线标签 |
-| 自动化版本一致性校验 | *不存在* | 新增 `scripts/check_version_consistency.py`（支持 `--release-tag vX.Y.Z` 发布前校验），已纳入 CI `engineering-docs` 与 `Makefile` | 自动化治理 |
+| 自动化版本一致性与 0.6.0 模拟测试 | *不存在* | `scripts/check_version_consistency.py` + `scripts/test_version_simulation.py`（隔离临时目录模拟 `0.6.0`，端到端验证 Go embed、CLI、Health API、Frontend 与 Dockerfile/OCI 一致性） | 自动化治理 |
 
 ---
 
@@ -50,7 +50,7 @@
   - **实测镜像大小**：**`63.4 MB`**（`66,451,128 bytes`，含 Alpine 3.21 + Go 静态二进制 + React 前端 + Q5 参考库媒体 + `ffmpeg`/`ffprobe`；对比此前缺少 `ffmpeg` 的空壳基础镜像约 ~30MB 增量，完全可控）。
   - **实测启动时间**：**< 1 秒**即进入 `healthy`（非 root 用户 `canvloom`）。
   - **同步捕获并修复原有 Dockerfile 真实构建缺陷**：首次容器实测发现原有 `deploy/Dockerfile` 未复制 `frontend/pnpm-workspace.yaml`，导致 pnpm 11 拦截 `esbuild` 构建脚本；已同步修复并固定 `corepack prepare pnpm@11 --activate`。
-  - **完整 12 项验证**：`--version` 与 `/api/v1/health` 版本/SHA、前端与 Motion Runtime 访问、非 root `ffmpeg`/`ffprobe`、6/6 Q5 正式参考资源准入与哈希（`C02 kf-01 = 18,409 bytes`）、Chromium 中文帧渲染 + 容器 `POST /api/v1/motion/export-mp4` 导出 H.264 960×540 MP4（`20,372 bytes`）及 `ffprobe` 解码验证、`docker restart` 后 SQLite 项目持久化验证。
+  - **真实容器冒烟增强验证**：CI 安装 `fonts-noto-cjk` 并运行 `scripts/docker_smoke_test.py`，验证：① 镜像逻辑大小 / `docker images` 大小 / `tar.gz` 压缩大小三口径统计与 OCI 标签一致性；② 容器自身 Docker `HEALTHCHECK` 进入 **`healthy`** 状态（非仅 HTTP 200）；③ 直接加载容器 `/motion/{gsap.min.js,canvloom-runtime.js,canvloom-primitives.js}` 运行固定中文 Motion HTML、Canvas 2D 中文字形实际像素覆盖验证与确定性时间轴 seek（并上传固定截图 CI 产物 `docker-smoke-chinese-evidence`）；④ 容器 `POST /api/v1/motion/export-mp4` 导出 H.264 960×540 MP4、`ffprobe` 校验编码/分辨率/帧数/时长、`ffmpeg` 实际解码首尾帧确认非空白且存在动态变化；⑤ `docker restart` 后 `healthy` 与 SQLite 项目持久化。
 
 ---
 

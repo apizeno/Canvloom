@@ -1,12 +1,17 @@
 # Stage 1: Build React frontend
 FROM node:22-alpine AS frontend-builder
 WORKDIR /src
+ARG APP_VERSION=
 ARG CANVLOOM_GIT_COMMIT=unknown
 ARG CANVLOOM_BUILD_CHANNEL=dev
 ENV CANVLOOM_GIT_COMMIT=${CANVLOOM_GIT_COMMIT} \
     CANVLOOM_BUILD_CHANNEL=${CANVLOOM_BUILD_CHANNEL}
 RUN corepack enable && corepack prepare pnpm@11 --activate
 COPY VERSION ./VERSION
+RUN VER="$(tr -d ' \r\n' < /src/VERSION)" && \
+    if [ -n "${APP_VERSION}" ] && [ "${APP_VERSION}" != "${VER}" ]; then \
+      echo "ERROR: APP_VERSION (${APP_VERSION}) != root VERSION (${VER})" >&2; exit 1; \
+    fi
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/pnpm-lock.yaml* frontend/pnpm-workspace.yaml* ./
 RUN pnpm install --frozen-lockfile
@@ -21,19 +26,23 @@ ARG CANVLOOM_GIT_COMMIT=unknown
 ARG CANVLOOM_BUILD_DATE=unknown
 ARG CANVLOOM_BUILD_CHANNEL=dev
 COPY VERSION ./VERSION
+COPY version_embed.go ./version_embed.go
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 COPY migrations/ ./migrations/
-RUN VER="${APP_VERSION:-$(tr -d ' \r\n' < /src/VERSION)}" && \
+RUN VER="$(tr -d ' \r\n' < /src/VERSION)" && \
+    if [ -n "${APP_VERSION}" ] && [ "${APP_VERSION}" != "${VER}" ]; then \
+      echo "ERROR: APP_VERSION (${APP_VERSION}) != root VERSION (${VER})" >&2; exit 1; \
+    fi && \
     CGO_ENABLED=0 GOOS=linux go build -trimpath \
       -ldflags="-s -w -X github.com/apizeno/Canvloom/internal/version.Version=${VER} -X github.com/apizeno/Canvloom/internal/version.GitCommit=${CANVLOOM_GIT_COMMIT} -X github.com/apizeno/Canvloom/internal/version.BuildDate=${CANVLOOM_BUILD_DATE} -X github.com/apizeno/Canvloom/internal/version.BuildChannel=${CANVLOOM_BUILD_CHANNEL}" \
       -o /out/canvloom ./cmd/server
 
 # Stage 3: Minimal production runtime image with FFmpeg/FFprobe for MP4 export & video compose
 FROM alpine:3.21
-ARG APP_VERSION=0.5.0
+ARG APP_VERSION=
 ARG CANVLOOM_GIT_COMMIT=unknown
 ARG CANVLOOM_BUILD_DATE=unknown
 
