@@ -18,8 +18,8 @@ plus real FFmpeg H.264 MP4 verification:
 
 from __future__ import annotations
 
+import base64
 import hashlib
-import io
 import json
 import math
 import re
@@ -27,7 +27,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,9 +47,26 @@ def inline_scripts(html: str) -> str:
     return html
 
 
-def frame_stddev_and_grid(jpeg_bytes: bytes) -> tuple[float, list[float]]:
-    im = Image.open(io.BytesIO(jpeg_bytes)).convert("L").resize((24, 14))
-    px = list(im.getdata())
+def frame_stddev_and_grid(page, jpeg_bytes: bytes) -> tuple[float, list[float]]:
+    b64 = base64.b64encode(jpeg_bytes).decode("ascii")
+    px = page.evaluate(
+        """async (b64) => {
+            const img = new Image();
+            img.src = "data:image/jpeg;base64," + b64;
+            await img.decode();
+            const c = document.createElement("canvas");
+            c.width = 24; c.height = 14;
+            const ctx = c.getContext("2d");
+            ctx.drawImage(img, 0, 0, 24, 14);
+            const data = ctx.getImageData(0, 0, 24, 14).data;
+            const out = [];
+            for (let i = 0; i < data.length; i += 4) {
+                out.push(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+            }
+            return out;
+        }""",
+        b64,
+    )
     mean = sum(px) / len(px)
     std = math.sqrt(sum((v - mean) ** 2 for v in px) / len(px))
     return std, [float(v) for v in px]
@@ -93,7 +109,7 @@ def evaluate_doc(page, html: str, times: list[float], duration_sec: float = 8.0,
         frame.evaluate("ts => window.__canvloomMotion.seek(ts)", t)
         page.wait_for_timeout(25)
         raw = page.screenshot(type="jpeg", quality=82, clip={"x": 0, "y": 0, "width": 640, "height": 360})
-        std, g = frame_stddev_and_grid(raw)
+        std, g = frame_stddev_and_grid(page, raw)
         grids.append(g)
         if std < 1.2:
             blank_times.append(t)
