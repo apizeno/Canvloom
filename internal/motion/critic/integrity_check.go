@@ -192,7 +192,7 @@ func EvaluatePieceIntegrity(in IntegrityCheckInput) IntegrityReport {
 				if lastGrid == nil {
 					distinct++
 					lastGrid = grids[i]
-				} else if meanAbsGridDiff(lastGrid, grids[i]) >= 1.5 {
+				} else if meanAbsGridDiff(lastGrid, grids[i]) >= 0.35 || maxAbsGridDiff(lastGrid, grids[i]) >= 3.0 {
 					distinct++
 					lastGrid = grids[i]
 				}
@@ -309,6 +309,20 @@ func gridStdDev(grid []float64) float64 {
 		varSq += d * d
 	}
 	return math.Sqrt(varSq / float64(len(grid)))
+}
+
+func maxAbsGridDiff(a, b []float64) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 0
+	}
+	maxD := 0.0
+	for i := range a {
+		d := math.Abs(a[i] - b[i])
+		if d > maxD {
+			maxD = d
+		}
+	}
+	return maxD
 }
 
 func hasVisibleProbeAt(snaps []RuntimeProbeSnapshot, t float64) bool {
