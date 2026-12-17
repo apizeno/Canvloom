@@ -220,16 +220,19 @@ def main() -> int:
         run_id = gen["runId"]
         rev0_id = gen["revisionId"]
         rev0_sha = gen["htmlSha256"]
+        rev0_spec_sha = gen["specSha256"]
         rev0_html = gen["html"]
         assert gen["q6Flags"]["narrativeDirector"] is True
         assert gen["q6Flags"]["motionSpecV2"] is True
         assert gen["q6Flags"]["localPatchEdit"] is True
         assert gen["objectBindingReport"]["editableObjectCount"] == 2
+        assert rev0_spec_sha, "expected non-empty specSha256"
 
         # 3. Apply M4 Local Patch (0 LLM calls): text + transform + color + timing (0.1s -> 0.55s)
         _, patched = http_json(f"{base}/api/v1/motion/runs/{run_id}/patch", {
             "baseRevisionId": rev0_id,
             "baseHtmlSha256": rev0_sha,
+            "baseSpecSha256": rev0_spec_sha,
             "source": "user_direct",
             "targetObjectIds": ["obj-title"],
             "idempotencyKey": "e2e-patch-01",
@@ -241,6 +244,12 @@ def main() -> int:
             ],
         })
         assert patched["applied"] is True and patched["llmCallsUsed"] == 0 and patched["nonTargetCheckPassed"] is True
+        assert patched["runtimeVerified"] is False
+        assert patched["verificationState"] == "pending_runtime_verification"
+        assert patched["selectedRevisionId"] == rev0_id
+        rev1_id = patched["revisionId"]
+        rev1_sha = patched["htmlSha256"]
+        rev1_spec_sha = patched["specSha256"]
         rev1_html = patched["html"]
 
         # 4. Real Chromium verification: before vs after patch + real timing shift + MP4 export + Studio UI
@@ -333,6 +342,21 @@ def main() -> int:
             # Verify non-target obj-hero SVG bbox stayed identical!
             assert abs(a150["obj-hero"]["bbox"]["px"] - b150["obj-hero"]["bbox"]["px"]) <= 1.0
 
+            # 4c. Submit real Chromium before/after probes to POST /patch/verify -> promotes rev-001!
+            _, verify_res = http_json(f"{base}/api/v1/motion/runs/{run_id}/patch/verify", {
+                "revisionId": rev1_id,
+                "htmlSha256": rev1_sha,
+                "specSha256": rev1_spec_sha,
+                "action": "verify",
+                "jsErrors": [],
+                "blankFrameCount": 0,
+                "beforeProbe": before_probes["t=1.5s"],
+                "afterProbe": after_probes["t=1.5s"],
+            })
+            assert verify_res["verified"] is True and verify_res["runtimeVerified"] is True
+            assert verify_res["verificationState"] == "runtime_verified"
+            assert verify_res["selectedRevisionId"] == rev1_id
+
             evidence["checks"]["chromiumBeforeAfterPatch"] = {
                 "beforeBytes": before_bytes,
                 "afterBytes": after_bytes,
@@ -341,6 +365,9 @@ def main() -> int:
                 "titleTextAfter": a150["obj-title"]["text"],
                 "titlePxShift": [b150["obj-title"]["bbox"]["px"], a150["obj-title"]["bbox"]["px"]],
                 "nonTargetHeroPx": [b150["obj-hero"]["bbox"]["px"], a150["obj-hero"]["bbox"]["px"]],
+                "runtimeVerified": verify_res["runtimeVerified"],
+                "verificationState": verify_res["verificationState"],
+                "selectedRevisionAfterVerify": verify_res["selectedRevisionId"],
             }
 
             # 5. Real MP4 Export via POST /api/v1/motion/export-mp4 using captured frames

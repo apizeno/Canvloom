@@ -15,6 +15,7 @@ import (
 
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
+	motionpatch "github.com/apizeno/Canvloom/internal/motion/patch"
 	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/skills"
@@ -1178,25 +1179,36 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 	}
 
 	htmlSHA := motionagent.HashHTML(html)
+	specSHA := motionpatch.HashSpec(run.Spec)
 	if (run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.MotionSpecV2) || (run.Spec != nil && run.Spec.IsV2()) {
 		bindingRep := critic.AuditHTMLObjectBindings(html, run.Spec)
 		run.ObjectBindingReport = bindingRep
 		updatedQ6 := motionagent.ResolveQ6Flags(run.Q6RequestedFlags, bindingRep.EditableObjectCount)
 		run.Q6EffectiveFlags = &updatedQ6
 	}
-	samplingPlan := critic.BuildSamplingPlanWithAnchors(run.DurationSec, run.Spec, run.Mode, frozen.StyleframeEvidence)
+	var samplingPlan critic.SamplingPlan
+	if run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.QualityLoopV2 && !motionagent.IsQualityLoopV2GloballyDisabled() {
+		samplingPlan = critic.BuildAdaptiveSamplingPlan(run.DurationSec, run.Spec, run.Mode, decision.ProtocolType, frozen.StyleframeEvidence, nil)
+	} else {
+		samplingPlan = critic.BuildSamplingPlanWithAnchors(run.DurationSec, run.Spec, run.Mode, frozen.StyleframeEvidence)
+	}
 	run.SamplingPlan = samplingPlan
 	run.DesignPhase = "implemented"
 
 	rev0 := motionagent.CandidateRevision{
-		RevisionID:   "rev-000",
-		Round:        0,
-		HTML:         html,
-		HTMLSHA256:   htmlSHA,
-		Truncated:    false,
-		Technical:    tech,
-		RenderStatus: "not_rendered",
-		Eligible:     true,
+		RevisionID:        "rev-000",
+		Round:             0,
+		HTML:              html,
+		HTMLSHA256:        htmlSHA,
+		Spec:              run.Spec,
+		SpecSHA256:        specSHA,
+		Truncated:         false,
+		Technical:         tech,
+		RenderStatus:      "not_rendered",
+		RuntimeVerified:   false,
+		VerificationState: "initial_draft",
+		Eligible:          true,
+		Source:            "initial_gen",
 	}
 	run.Revisions = []motionagent.CandidateRevision{rev0}
 	run.MarkImplementedMotion()
@@ -1212,6 +1224,7 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		"runId":                    run.RunID,
 		"revisionId":               "rev-000",
 		"htmlSha256":               htmlSHA,
+		"specSha256":               specSHA,
 		"html":                     html,
 		"spec":                     run.Spec,
 		"skillRefs":                engSkillIDs,

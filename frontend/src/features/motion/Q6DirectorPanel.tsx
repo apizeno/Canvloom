@@ -24,6 +24,10 @@ interface Q6DirectorPanelProps {
   canPatch: boolean
   patching: boolean
   patchError: string | null
+  verificationState?: string | null
+  verifying?: boolean
+  onVerifyPatch?: () => Promise<void>
+  onRejectPatch?: () => Promise<void>
   canUndo: boolean
   comparingBefore: boolean
   onToggleCompareBefore: (comparing: boolean) => void
@@ -41,6 +45,10 @@ export function Q6DirectorPanel({
   canPatch,
   patching,
   patchError,
+  verificationState,
+  verifying,
+  onVerifyPatch,
+  onRejectPatch,
   canUndo,
   comparingBefore,
   onToggleCompareBefore,
@@ -510,6 +518,55 @@ export function Q6DirectorPanel({
                     )}
                   </div>
 
+                  {verificationState === 'pending_runtime_verification' && (
+                    <div
+                      data-testid="q6-patch-verify-banner"
+                      className="space-y-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-300"
+                    >
+                      <div>
+                        {zh
+                          ? '当前为未验证的快速预览候选（原版本仍完整保留）。请完成沙盒运行时验证后再确认。'
+                          : 'Unverified quick-preview candidate (prior version preserved). Run sandbox verification to promote.'}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {onVerifyPatch && (
+                          <button
+                            type="button"
+                            data-testid="q6-patch-verify-btn"
+                            disabled={verifying}
+                            onClick={() => void onVerifyPatch()}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            {verifying && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                            {zh ? '运行沙盒验证并确认' : 'Verify in Sandbox & Promote'}
+                          </button>
+                        )}
+                        {onRejectPatch && (
+                          <button
+                            type="button"
+                            data-testid="q6-patch-reject-btn"
+                            disabled={verifying}
+                            onClick={() => void onRejectPatch()}
+                            className="rounded border border-amber-500/40 px-2 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
+                          >
+                            {zh ? '放弃并回退' : 'Reject & Rollback'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {verificationState === 'runtime_verified' && (
+                    <div
+                      data-testid="q6-patch-verified-badge"
+                      className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[9px] text-emerald-400"
+                    >
+                      {zh
+                        ? '已通过沙盒运行时验证（局部修改已确认为当前版本）'
+                        : 'Sandbox runtime verified (local patch promoted)'}
+                    </div>
+                  )}
+
                   {patchError && (
                     <div className="rounded border border-red-500/30 bg-red-500/10 p-1.5 text-[9px] text-red-400">
                       {patchError}
@@ -520,11 +577,18 @@ export function Q6DirectorPanel({
             </div>
           )}
 
-          {/* Honest persistence scope notice */}
-          <div className="text-[9px] leading-snug text-[var(--cv-text-muted)]">
-            {zh
-              ? '版本历史保存在当前会话内存（QualityRun）；当前最新作品可通过本地快照或发送到画布持久恢复。'
-              : 'Revision history is session-scoped (in-memory QualityRun); latest work persists via local snapshot or Send to Canvas.'}
+          {/* Honest scope & persistence notice */}
+          <div className="space-y-0.5 text-[9px] leading-snug text-[var(--cv-text-muted)]">
+            <div>
+              {zh
+                ? '版本历史保存在当前会话内存（QualityRun）；当前最新作品可通过本地快照或发送到画布持久恢复。'
+                : 'Revision history is session-scoped (in-memory QualityRun); latest work persists via local snapshot or Send to Canvas.'}
+            </div>
+            <div>
+              {zh
+                ? '注：当前已接入 0 调用确定性属性局部修改与整页对话微调；自然语言局部子树重生成尚未接入模型调用链。'
+                : 'Note: 0-call deterministic property edits & full-page refine are active; NL local subtree LLM regeneration is not yet wired.'}
+            </div>
           </div>
         </div>
       )}

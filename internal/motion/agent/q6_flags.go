@@ -62,6 +62,17 @@ func ResolveMotionSpecV2Enabled(enableParam, disableParam bool) bool {
 	return false
 }
 
+// IsLocalPatchGloballyDisabled returns true when CANVLOOM_MOTION_DISABLE_LOCAL_PATCH is truthy.
+// Global force-disable ALWAYS overrides historical/persisted run configs.
+func IsLocalPatchGloballyDisabled() bool {
+	return isTruthyEnv("CANVLOOM_MOTION_DISABLE_LOCAL_PATCH")
+}
+
+// IsQualityLoopV2GloballyDisabled returns true when CANVLOOM_MOTION_DISABLE_QUALITY_LOOP_V2 is truthy.
+func IsQualityLoopV2GloballyDisabled() bool {
+	return isTruthyEnv("CANVLOOM_MOTION_DISABLE_QUALITY_LOOP_V2")
+}
+
 // ResolveLocalPatchEditEnabled enforces 4-level precedence (default false).
 func ResolveLocalPatchEditEnabled(enableParam, disableParam bool) bool {
 	if isTruthyEnv("CANVLOOM_MOTION_DISABLE_LOCAL_PATCH") {

@@ -10,6 +10,7 @@ import (
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	"github.com/apizeno/Canvloom/internal/motion/knowledge"
+	motionpatch "github.com/apizeno/Canvloom/internal/motion/patch"
 	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
@@ -369,7 +370,13 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 
 	// Q2: Create server-authoritative QualityRun sharing the live BudgetTracker and deadline.
 	htmlSHA := motionagent.HashHTML(orchOut.HTML)
-	samplingPlan := critic.BuildSamplingPlan(orchOut.DurationSec, orchOut.Spec, orchOut.Mode)
+	specSHA := motionpatch.HashSpec(orchOut.Spec)
+	var samplingPlan critic.SamplingPlan
+	if orchOut.Q6Flags != nil && orchOut.Q6Flags.QualityLoopV2 && !motionagent.IsQualityLoopV2GloballyDisabled() {
+		samplingPlan = critic.BuildAdaptiveSamplingPlan(orchOut.DurationSec, orchOut.Spec, orchOut.Mode, decision.ProtocolType, nil, nil)
+	} else {
+		samplingPlan = critic.BuildSamplingPlan(orchOut.DurationSec, orchOut.Spec, orchOut.Mode)
+	}
 	maxRepairRounds := motionagent.MaxRepairRoundsForMode(orchOut.Mode, disableQL)
 	qlEnabled := maxRepairRounds > 0
 	genCaps := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, capOverride)
@@ -395,6 +402,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		HTML:         orchOut.HTML,
 		HTMLSHA256:   htmlSHA,
 		Spec:         orchOut.Spec,
+		SpecSHA256:   specSHA,
 		Truncated:    protocol.IsTruncatedFinishReason(orchOut.FinishReason),
 		Technical:    techReport,
 		RenderStatus: "not_rendered",
@@ -454,6 +462,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"runId":                 runID,
 		"revisionId":            "rev-000",
 		"htmlSha256":            htmlSHA,
+		"specSha256":            specSHA,
 		"html":                  orchOut.HTML,
 		"spec":                  orchOut.Spec,
 		"skillRefs":             orchOut.SkillRefs,

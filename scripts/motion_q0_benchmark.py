@@ -1777,7 +1777,43 @@ def run(args, suite, root):
                     if getattr(args, "disable_vision", False):
                         request["visionEnabled"] = False
                     try:
-                        if request["enableCreativeDesign"]:
+                        reuse_dir = getattr(args, "reuse_draft_dir", None)
+                        if reuse_dir is not None:
+                            cand_a = reuse_dir / "samples" / sample_id / "response.json"
+                            cand_b = reuse_dir / sample_id / "response.json"
+                            draft_path = cand_a if cand_a.exists() else cand_b
+                            if not draft_path.exists():
+                                raise ValueError(f"--reuse-draft-dir missing fixed draft for {sample_id}: {cand_a}")
+                            fixed_draft = read_json(draft_path)
+                            fixed_html = fixed_draft.get("html") or ""
+                            if not fixed_html:
+                                raise ValueError(f"fixed draft {draft_path} has empty html")
+                            directory.mkdir(parents=True, exist_ok=True)
+                            write_json(directory / "response.json", fixed_draft)
+                            (directory / "index.html").write_text(fixed_html, encoding="utf-8")
+                            audit_req = {
+                                "currentHtml": fixed_html,
+                                "prompt": request["prompt"],
+                                "spec": fixed_draft.get("spec"),
+                                "aspectRatio": request["aspectRatio"],
+                                "durationSec": request["durationSec"],
+                                "language": request["language"],
+                                "mode": request["mode"],
+                                "routeMode": request["routeMode"],
+                                "providerId": request["providerId"],
+                                "channelId": request["channelId"],
+                                "model": request["model"],
+                            }
+                            audit_status, audit_resp = api.json_request("POST", "/api/v1/motion/runs/audit", audit_req)
+                            if audit_status != 200 or not isinstance(audit_resp, dict):
+                                raise ValueError(f"audit run creation failed for fixed draft ({audit_status}): {audit_resp}")
+                            render_res = render_html(context, args.origin, root, directory, fixed_html, request["durationSec"], request["aspectRatio"])
+                            sample = {
+                                "generation": task_record({"status": "reused_fixed_draft", "reusedDraftPath": str(draft_path), "reusedDraftSha256": hashlib.sha256(fixed_html.encode("utf-8")).hexdigest(), "auditRunId": audit_resp.get("runId")}),
+                                "http": {"generateRequests": 0, "auditRequests": 1},
+                                "render": render_res,
+                            }
+                        elif request["enableCreativeDesign"]:
                             sample = live_sample_q4(context, args.origin, root, directory, request,
                                                     enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
                                                     api_request=api)
@@ -1804,8 +1840,25 @@ def run(args, suite, root):
                             "render": {"status": "not_run", "failureReason": "sample execution raised exception"},
                         }
                     resp_disk_meta = read_json(directory / "response.json") if (directory / "response.json").exists() else {}
+                    ql_disk_meta = read_json(directory / "quality-loop.json") if (directory / "quality-loop.json").exists() else {}
                     sample["modelRouting"] = build_model_routing_audit(request, resp_disk_meta, selected_channel, resolved_model_row)
                     sample["primitiveAudit"] = build_sample_primitive_audit(resp_disk_meta, sample.get("render"), q5_primitives_enabled)
+                    sample["q6Audit"] = {
+                        "requestedFlags": {
+                            "narrativeDirector": q6_narrative_enabled,
+                            "motionSpecV2": q6_spec_v2_enabled,
+                            "localPatchEdit": q6_local_patch_enabled,
+                            "qualityLoopV2": q6_ql2_enabled,
+                        },
+                        "serverEffectiveFlags": resp_disk_meta.get("q6Flags"),
+                        "specSha256": resp_disk_meta.get("specSha256"),
+                        "specSchemaVersion": (resp_disk_meta.get("spec") or {}).get("schemaVersion") if isinstance(resp_disk_meta.get("spec"), dict) else None,
+                        "narrativePresent": isinstance((resp_disk_meta.get("spec") or {}).get("narrative"), dict) if isinstance(resp_disk_meta.get("spec"), dict) else False,
+                        "objectBindingReport": resp_disk_meta.get("objectBindingReport"),
+                        "ql2Status": ql_disk_meta.get("ql2Status"),
+                        "ql2Decision": ql_disk_meta.get("ql2Decision"),
+                        "reuseDraftDir": str(args.reuse_draft_dir) if getattr(args, "reuse_draft_dir", None) else None,
+                    }
                     report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
 
                     is_up_fail, up_reason = is_systematic_upstream_failure(sample)
@@ -2043,6 +2096,10 @@ def main():
                         help="explicitly override suite model ID in API requests without mutating motion_q0.json")
     parser.add_argument("--disable-vision", action="store_true",
                         help="explicitly pass visionEnabled=false to test non-vision branch")
+    parser.add_argument("--reuse-draft-dir", type=Path, default=None,
+                        help="Q6 paired-experiment option: directory of fixed draft samples (response.json) for paired local-patch / QL2 evaluation without regenerating initial drafts")
+    parser.add_argument("--custom-task-file", type=Path, default=None,
+                        help="optional JSON file of additional tasks (e.g. textless/non-linear freeform task) merged in memory without mutating frozen motion_q0.json")
     parser.add_argument("--max-consecutive-upstream-failures", type=int, default=2,
                         help="stop live batch after N consecutive systematic upstream EOF/5xx failures (default 2, 0 disables)")
     args = parser.parse_args()
@@ -2061,6 +2118,15 @@ def main():
                                     0 < (args.approved_budget_usd or 0) < float("inf")):
         parser.error("live requires --provider, --channel and a positive provider-side budget cap")
     suite = read_json(SUITE)
+    if getattr(args, "custom_task_file", None):
+        extra = read_json(args.custom_task_file)
+        extra_tasks = extra.get("tasks") if isinstance(extra, dict) else extra
+        if isinstance(extra_tasks, list):
+            existing_ids = {t["id"] for t in suite["tasks"]}
+            for et in extra_tasks:
+                if isinstance(et, dict) and et.get("id") and et["id"] not in existing_ids:
+                    suite["tasks"].append(et)
+                    existing_ids.add(et["id"])
     if args.task and (args.track != "archive" or args.task not in {
         task["id"] for task in suite["tasks"] if task.get("exampleId")
     }):

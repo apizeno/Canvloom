@@ -40,6 +40,7 @@ import {
   selectMotionConceptApi,
   submitStyleframeRenderApi,
   uploadAsset,
+  verifyMotionPatchRunApi,
   type AssetItem,
   type MotionCreativeBrief,
   type MotionCreativeExploration,
@@ -284,6 +285,8 @@ export function MotionStudio({
   const [q6SelectedObjectId, setQ6SelectedObjectId] = useState<string | null>(null)
   const [q6ExternalSeekSec, setQ6ExternalSeekSec] = useState<number | null>(null)
   const [q6Patching, setQ6Patching] = useState(false)
+  const [q6Verifying, setQ6Verifying] = useState(false)
+  const [q6VerificationState, setQ6VerificationState] = useState<string | null>(null)
   const [q6PatchError, setQ6PatchError] = useState<string | null>(null)
   const [q6ComparingBefore, setQ6ComparingBefore] = useState(false)
   const [q6PendingNarrativeOverride, setQ6PendingNarrativeOverride] =
@@ -730,12 +733,14 @@ export function MotionStudio({
       setQ6BindingReport(res.objectBindingReport ?? null)
       setQ6SelectedObjectId(null)
       setQ6PatchError(null)
+      setQ6VerificationState(null)
       setQ6ComparingBefore(false)
       if (res.runId && res.revisionId && res.htmlSha256) {
         setQ6ActiveRun({
           runId: res.runId,
           revisionId: res.revisionId,
           htmlSha256: res.htmlSha256,
+          specSha256: res.specSha256,
         })
       } else {
         setQ6ActiveRun(null)
@@ -2242,9 +2247,93 @@ export function MotionStudio({
                     <Q6DirectorPanel
                       spec={aiSpec}
                       bindingReport={q6BindingReport}
-                      canPatch={Boolean(q6ActiveRun)}
+                      canPatch={Boolean(q6ActiveRun && q6ActiveRun.specSha256)}
                       patching={q6Patching}
                       patchError={q6PatchError}
+                      verificationState={q6VerificationState}
+                      verifying={q6Verifying}
+                      onVerifyPatch={async () => {
+                        if (!q6ActiveRun || !q6ActiveRun.specSha256) return
+                        setQ6Verifying(true)
+                        setQ6PatchError(null)
+                        try {
+                          const vRes = await verifyMotionPatchRunApi(q6ActiveRun.runId, {
+                            revisionId: q6ActiveRun.revisionId,
+                            htmlSha256: q6ActiveRun.htmlSha256,
+                            specSha256: q6ActiveRun.specSha256,
+                            action: 'verify',
+                            jsErrors: [],
+                            blankFrameCount: 0,
+                          })
+                          setQ6VerificationState(vRes.verificationState)
+                          if (vRes.rolledBack && vRes.html) {
+                            setAiHtml(vRes.html)
+                            if (vRes.spec) setAiSpec(vRes.spec)
+                            setQ6ActiveRun({
+                              runId: q6ActiveRun.runId,
+                              revisionId: vRes.revisionId,
+                              htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
+                              specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
+                            })
+                            setQ6PatchError(
+                              (vRes.reasons && vRes.reasons.join('; ')) ||
+                                'Runtime verification failed; rolled back',
+                            )
+                          } else if (vRes.verified && aiHtml) {
+                            try {
+                              localStorage.setItem(
+                                'canvloom.motion.lastSavedWork',
+                                JSON.stringify({
+                                  html: aiHtml,
+                                  spec: aiSpec,
+                                  durationSec: scene.durationSec,
+                                  aspectRatio: scene.aspectRatio,
+                                  savedAt: Date.now(),
+                                }),
+                              )
+                            } catch {
+                              // ignore storage quota
+                            }
+                          }
+                        } catch (err) {
+                          setQ6PatchError(
+                            err instanceof Error ? err.message : 'Patch verification failed',
+                          )
+                        } finally {
+                          setQ6Verifying(false)
+                        }
+                      }}
+                      onRejectPatch={async () => {
+                        if (!q6ActiveRun || !q6ActiveRun.specSha256) return
+                        setQ6Verifying(true)
+                        setQ6PatchError(null)
+                        try {
+                          const vRes = await verifyMotionPatchRunApi(q6ActiveRun.runId, {
+                            revisionId: q6ActiveRun.revisionId,
+                            htmlSha256: q6ActiveRun.htmlSha256,
+                            specSha256: q6ActiveRun.specSha256,
+                            action: 'reject',
+                          })
+                          setQ6VerificationState(null)
+                          if (vRes.html) setAiHtml(vRes.html)
+                          if (vRes.spec) setAiSpec(vRes.spec)
+                          setQ6ActiveRun({
+                            runId: q6ActiveRun.runId,
+                            revisionId: vRes.revisionId,
+                            htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
+                            specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
+                          })
+                          setVersionHistory((prev) =>
+                            prev.length > 1 ? prev.slice(0, -1) : prev,
+                          )
+                        } catch (err) {
+                          setQ6PatchError(
+                            err instanceof Error ? err.message : 'Reject rollback failed',
+                          )
+                        } finally {
+                          setQ6Verifying(false)
+                        }
+                      }}
                       canUndo={versionHistory.length > 1}
                       comparingBefore={q6ComparingBefore}
                       onToggleCompareBefore={setQ6ComparingBefore}
@@ -2264,7 +2353,7 @@ export function MotionStudio({
                           const pRes = await patchMotionRunApi(q6ActiveRun.runId, {
                             baseRevisionId: q6ActiveRun.revisionId,
                             baseHtmlSha256: q6ActiveRun.htmlSha256,
-                            baseSpecSha256: q6ActiveRun.specSha256,
+                            baseSpecSha256: q6ActiveRun.specSha256 || '',
                             source: 'user_direct',
                             targetObjectIds: [targetObjectId],
                             ops,
@@ -2281,6 +2370,9 @@ export function MotionStudio({
                           if (pRes.objectBindingReport) {
                             setQ6BindingReport(pRes.objectBindingReport)
                           }
+                          setQ6VerificationState(
+                            pRes.verificationState || 'pending_runtime_verification',
+                          )
                           if (pRes.revisionId && pRes.htmlSha256) {
                             setQ6ActiveRun({
                               runId: q6ActiveRun.runId,
@@ -2321,6 +2413,7 @@ export function MotionStudio({
                                 htmlSha256: rb.htmlSha256,
                                 specSha256: rb.specSha256,
                               })
+                              setQ6VerificationState(null)
                               setVersionHistory((prev) =>
                                 prev.length > 1 ? prev.slice(0, -1) : prev,
                               )

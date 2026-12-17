@@ -1198,6 +1198,10 @@ export interface MotionPatchResponse {
   applied: boolean
   revisionId?: string
   parentRevisionId?: string
+  selectedRevisionId?: string
+  activeRevisionId?: string
+  runtimeVerified?: boolean
+  verificationState?: string
   source?: string
   html?: string
   htmlSha256?: string
@@ -1213,6 +1217,24 @@ export interface MotionPatchResponse {
   fullRefineAvailable?: boolean
   autoFullRegenBlocked?: boolean
   llmCallsUsed?: number
+}
+
+export interface MotionPatchVerifyResponse {
+  runId: string
+  status: string
+  verified: boolean
+  runtimeVerified: boolean
+  verificationState: string
+  verificationNote?: string
+  revisionId: string
+  selectedRevisionId: string
+  activeRevisionId: string
+  rolledBack?: boolean
+  html?: string
+  htmlSha256?: string
+  spec?: MotionSpec | null
+  specSha256?: string
+  reasons?: string[]
 }
 
 export interface MotionRollbackResponse {
@@ -1231,6 +1253,7 @@ export interface MotionResult {
   runId?: string
   revisionId?: string
   htmlSha256?: string
+  specSha256?: string
   html: string
   spec?: MotionSpec | null
   skillRefs?: string[]
@@ -1351,7 +1374,7 @@ export async function patchMotionRunApi(
   params: {
     baseRevisionId: string
     baseHtmlSha256: string
-    baseSpecSha256?: string
+    baseSpecSha256: string
     source?: 'user_direct' | 'user_nl_local' | 'quality_loop_local'
     targetObjectIds?: string[]
     ops: MotionPatchOp[]
@@ -1360,6 +1383,29 @@ export async function patchMotionRunApi(
 ): Promise<MotionPatchResponse> {
   return apiJson<MotionPatchResponse>(
     `/api/v1/motion/runs/${encodeURIComponent(runId)}/patch`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  )
+}
+
+export async function verifyMotionPatchRunApi(
+  runId: string,
+  params: {
+    revisionId: string
+    htmlSha256: string
+    specSha256: string
+    action: 'verify' | 'accept_unverified' | 'reject'
+    jsErrors?: string[]
+    blankFrameCount?: number
+    beforeProbe?: Record<string, unknown>
+    afterProbe?: Record<string, unknown>
+    notes?: string
+  },
+): Promise<MotionPatchVerifyResponse> {
+  return apiJson<MotionPatchVerifyResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/patch/verify`,
     {
       method: 'POST',
       body: JSON.stringify(params),
@@ -1693,6 +1739,7 @@ export interface MotionImplementResponse {
   runId: string
   revisionId: string
   htmlSha256: string
+  specSha256?: string
   html: string
   spec?: MotionSpec | null
   skillRefs?: string[]

@@ -2,12 +2,31 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func makeSolidTestPNG(r, g, b uint8) string {
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	c := color.RGBA{R: r, G: g, B: b, A: 255}
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
 
 func TestQ6GenerateMotionAndDesignRunMockHTTP(t *testing.T) {
 	v2SpecJSON := `{"schemaVersion":"2.0","title":"信号滤波","intent":{"type":"knowledge-explainer","objective":"解释滤波与放大"},"narrative":{"contentCategory":"explainer_science","narrativeMode":"progressive_explanation","audience":"大众","audienceKnowledgeLevel":"general","coreThesis":"先滤波去噪再放大","viewerTakeaway":"理解先去噪原因","externalFactChecked":false},"semanticBindings":[{"concept":"滤波","visualEntityId":"obj-filter","visualForm":"双层栅格","motionBehavior":"杂波被拦截"}],"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨图解","palette":["#F4F2EB","#182A34"],"typography":"无衬线","composition":"居中","motionLanguage":"清晰"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"mechanism","visual":"滤波演示","engine":"gsap-svg","objects":[{"id":"obj-title","label":"标题","role":"headline","renderKind":"html","lifecycle":[0.1,7.8],"copyText":"先滤波再放大","editableProps":["text","position"]},{"id":"obj-filter","label":"滤波器","role":"hero_subject","renderKind":"svg","lifecycle":[0.2,7.8],"editableProps":["position","scale"]}]}]}`
@@ -55,7 +74,8 @@ func TestQ6GenerateMotionAndDesignRunMockHTTP(t *testing.T) {
 	}
 
 	var genResp struct {
-		Q6Flags struct {
+		SpecSHA256 string `json:"specSha256"`
+		Q6Flags    struct {
 			NarrativeDirector         bool     `json:"narrativeDirector"`
 			MotionSpecV2              bool     `json:"motionSpecV2"`
 			LocalPatchEdit            bool     `json:"localPatchEdit"`
@@ -71,6 +91,9 @@ func TestQ6GenerateMotionAndDesignRunMockHTTP(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &genResp); err != nil {
 		t.Fatalf("decode generate response: %v", err)
+	}
+	if genResp.SpecSHA256 == "" {
+		t.Fatalf("expected non-empty specSha256 in GenerateMotion response")
 	}
 	if !genResp.Q6Flags.NarrativeDirector || !genResp.Q6Flags.MotionSpecV2 || !genResp.Q6Flags.LocalPatchEdit {
 		t.Fatalf("unexpected Q6Flags: %+v", genResp.Q6Flags)
@@ -113,7 +136,7 @@ func TestQ6GenerateMotionAndDesignRunMockHTTP(t *testing.T) {
 	}
 }
 
-func TestQ6PatchMotionRunAtomicityConflictIdempotencyAndRollback(t *testing.T) {
+func TestQ6PatchSwitchBypassTripleLockAndVerifyLoop(t *testing.T) {
 	v2SpecJSON := `{"schemaVersion":"2.0","title":"信号滤波","intent":{"type":"knowledge-explainer","objective":"解释滤波与放大"},"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨图解","palette":["#F4F2EB","#182A34"],"typography":"无衬线","composition":"居中","motionLanguage":"清晰"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"mechanism","visual":"滤波演示","engine":"gsap-svg","objects":[{"id":"obj-title","label":"标题","role":"headline","renderKind":"html","lifecycle":[0.1,7.8],"copyText":"先滤波再放大","editableProps":["text","position","color","visibility"]},{"id":"obj-filter","label":"滤波器","role":"hero_subject","renderKind":"svg","lifecycle":[0.2,7.8],"editableProps":["position","scale"]}]}]}`
 	boundHTML := `<!doctype html><html><head><meta charset="utf-8"></head><body><div data-cv-scene="s01"><h1 data-cv-obj="obj-title" data-cv-text="obj-title">先滤波再放大</h1><svg><g data-cv-obj="obj-filter"><rect width="120" height="80"/></g></svg></div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>`
 
@@ -124,8 +147,8 @@ func TestQ6PatchMotionRunAtomicityConflictIdempotencyAndRollback(t *testing.T) {
 		return mockChatResp{text: boundHTML, finishReason: "stop"}
 	})
 
-	// 1. Generate initial v2 work
-	genBody, _ := json.Marshal(map[string]any{
+	// P0: Run with LocalPatch default OFF -> direct /patch call MUST return 403 (even with source=user_direct).
+	genOffBody, _ := json.Marshal(map[string]any{
 		"prompt":             "科普滤波",
 		"mode":               "standard",
 		"durationSec":        8,
@@ -137,8 +160,52 @@ func TestQ6PatchMotionRunAtomicityConflictIdempotencyAndRollback(t *testing.T) {
 		"disableQualityLoop": true,
 		"enableMotionSpecV2": true,
 	})
+	offRec := httptest.NewRecorder()
+	offReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genOffBody))
+	offReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(offRec, offReq)
+	if offRec.Code != http.StatusOK {
+		t.Fatalf("generate default-off failed: %d", offRec.Code)
+	}
+	var offRes struct {
+		RunID      string `json:"runId"`
+		RevisionID string `json:"revisionId"`
+		HTMLSHA256 string `json:"htmlSha256"`
+		SpecSHA256 string `json:"specSha256"`
+	}
+	_ = json.Unmarshal(offRec.Body.Bytes(), &offRes)
+
+	bypassBytes, _ := json.Marshal(map[string]any{
+		"baseRevisionId": offRes.RevisionID,
+		"baseHtmlSha256": offRes.HTMLSHA256,
+		"baseSpecSha256": offRes.SpecSHA256,
+		"source":         "user_direct",
+		"ops":            []map[string]any{{"op": "set_text", "objectId": "obj-title", "text": "Bypass"}},
+	})
+	bypassRec := httptest.NewRecorder()
+	bypassReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+offRes.RunID+"/patch", bytes.NewReader(bypassBytes))
+	bypassReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(bypassRec, bypassReq)
+	if bypassRec.Code != http.StatusForbidden {
+		t.Fatalf("P0 switch bypass: expected 403 on default-off run, got %d: %s", bypassRec.Code, bypassRec.Body.String())
+	}
+
+	// Now generate a run with LocalPatch explicitly ENABLED.
+	genOnBody, _ := json.Marshal(map[string]any{
+		"prompt":               "科普滤波",
+		"mode":                 "standard",
+		"durationSec":          8,
+		"aspectRatio":          "16:9",
+		"language":             "zh",
+		"routeMode":            "manual",
+		"providerId":           provID,
+		"model":                "gpt-4o",
+		"disableQualityLoop":   true,
+		"enableMotionSpecV2":   true,
+		"enableLocalPatchEdit": true,
+	})
 	genRec := httptest.NewRecorder()
-	genReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+	genReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genOnBody))
 	genReq.Header.Set("Content-Type", "application/json")
 	routerEngine.ServeHTTP(genRec, genReq)
 	if genRec.Code != http.StatusOK {
@@ -148,27 +215,45 @@ func TestQ6PatchMotionRunAtomicityConflictIdempotencyAndRollback(t *testing.T) {
 		RunID      string `json:"runId"`
 		RevisionID string `json:"revisionId"`
 		HTMLSHA256 string `json:"htmlSha256"`
+		SpecSHA256 string `json:"specSha256"`
 	}
 	_ = json.Unmarshal(genRec.Body.Bytes(), &genRes)
 
-	// 2. Patch with wrong hash -> 409 Conflict
-	badHashBody, _ := json.Marshal(map[string]any{
+	// P1: Missing baseSpecSha256 MUST return 400 (never auto-pass).
+	missingSpecBytes, _ := json.Marshal(map[string]any{
 		"baseRevisionId": genRes.RevisionID,
-		"baseHtmlSha256": "deadbeef",
-		"ops":            []map[string]any{{"op": "set_text", "objectId": "obj-title", "text": "Bad"}},
+		"baseHtmlSha256": genRes.HTMLSHA256,
+		"ops":            []map[string]any{{"op": "set_text", "objectId": "obj-title", "text": "NoSpecHash"}},
 	})
-	badRec := httptest.NewRecorder()
-	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+genRes.RunID+"/patch", bytes.NewReader(badHashBody))
-	badReq.Header.Set("Content-Type", "application/json")
-	routerEngine.ServeHTTP(badRec, badReq)
-	if badRec.Code != http.StatusConflict {
-		t.Fatalf("expected 409 on hash mismatch, got %d", badRec.Code)
+	msRec := httptest.NewRecorder()
+	msReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+genRes.RunID+"/patch", bytes.NewReader(missingSpecBytes))
+	msReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(msRec, msReq)
+	if msRec.Code != http.StatusBadRequest {
+		t.Fatalf("P1 triple lock: expected 400 when baseSpecSha256 missing, got %d: %s", msRec.Code, msRec.Body.String())
 	}
 
-	// 3. Valid direct user patch (0 LLM calls) with idempotencyKey
+	// P1: Mismatched baseSpecSha256 MUST return 409 with authoritative activeSpecSha256.
+	badSpecBytes, _ := json.Marshal(map[string]any{
+		"baseRevisionId": genRes.RevisionID,
+		"baseHtmlSha256": genRes.HTMLSHA256,
+		"baseSpecSha256": "deadbeefspec",
+		"ops":            []map[string]any{{"op": "set_text", "objectId": "obj-title", "text": "BadSpecHash"}},
+	})
+	bsRec := httptest.NewRecorder()
+	bsReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+genRes.RunID+"/patch", bytes.NewReader(badSpecBytes))
+	bsReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(bsRec, bsReq)
+	if bsRec.Code != http.StatusConflict || !strings.Contains(bsRec.Body.String(), genRes.SpecSHA256) {
+		t.Fatalf("P1 triple lock: expected 409 with authoritative spec hash, got %d: %s", bsRec.Code, bsRec.Body.String())
+	}
+
+	// P0 + P1: Valid triple-locked patch creates pending_runtime_verification candidate;
+	// SelectedRevisionID remains rev-000 until verified!
 	patchPayload := map[string]any{
 		"baseRevisionId":  genRes.RevisionID,
 		"baseHtmlSha256":  genRes.HTMLSHA256,
+		"baseSpecSha256":  genRes.SpecSHA256,
 		"source":          "user_direct",
 		"targetObjectIds": []string{"obj-title"},
 		"idempotencyKey":  "idem-patch-1",
@@ -188,7 +273,13 @@ func TestQ6PatchMotionRunAtomicityConflictIdempotencyAndRollback(t *testing.T) {
 	var pRes struct {
 		Applied              bool   `json:"applied"`
 		RevisionID           string `json:"revisionId"`
+		SelectedRevisionID   string `json:"selectedRevisionId"`
+		ActiveRevisionID     string `json:"activeRevisionId"`
 		HTML                 string `json:"html"`
+		HTMLSHA256           string `json:"htmlSha256"`
+		SpecSHA256           string `json:"specSha256"`
+		RuntimeVerified      bool   `json:"runtimeVerified"`
+		VerificationState    string `json:"verificationState"`
 		NonTargetCheckPassed bool   `json:"nonTargetCheckPassed"`
 		LLMCallsUsed         int    `json:"llmCallsUsed"`
 	}
@@ -196,8 +287,11 @@ func TestQ6PatchMotionRunAtomicityConflictIdempotencyAndRollback(t *testing.T) {
 	if !pRes.Applied || !pRes.NonTargetCheckPassed || pRes.LLMCallsUsed != 0 || !strings.Contains(pRes.HTML, "先去噪，后放大") {
 		t.Fatalf("unexpected patch result: %+v", pRes)
 	}
+	if pRes.RuntimeVerified || pRes.VerificationState != "pending_runtime_verification" || pRes.SelectedRevisionID != "rev-000" || pRes.ActiveRevisionID != "rev-001" {
+		t.Fatalf("P0 verification loop violation: %+v", pRes)
+	}
 
-	// 4. Replay same idempotencyKey -> returns identical 200 response without duplicating revision
+	// Idempotent replay -> identical 200 response.
 	pRec2 := httptest.NewRecorder()
 	pReq2 := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+genRes.RunID+"/patch", bytes.NewReader(pBytes))
 	pReq2.Header.Set("Content-Type", "application/json")
@@ -206,16 +300,576 @@ func TestQ6PatchMotionRunAtomicityConflictIdempotencyAndRollback(t *testing.T) {
 		t.Fatalf("expected idempotent replay match, got %d", pRec2.Code)
 	}
 
-	// 5. Undo rollback -> restores rev-000 original HTML & Spec
+	// P0: Verify via POST /patch/verify with hash-bound before/after runtime probes -> promotes rev-001!
+	verifyBytes, _ := json.Marshal(map[string]any{
+		"revisionId": pRes.RevisionID,
+		"htmlSha256": pRes.HTMLSHA256,
+		"specSha256": pRes.SpecSHA256,
+		"action":     "verify",
+		"beforeProbe": map[string]any{
+			"timeSec": 1.0,
+			"objects": []map[string]any{
+				{"objectId": "obj-title", "present": true, "visible": true, "text": "先滤波再放大", "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.4, "height": 0.1}},
+				{"objectId": "obj-filter", "present": true, "visible": true, "bbox": map[string]any{"x": 0.3, "y": 0.4, "width": 0.3, "height": 0.2}},
+			},
+		},
+		"afterProbe": map[string]any{
+			"timeSec": 1.0,
+			"objects": []map[string]any{
+				{"objectId": "obj-title", "present": true, "visible": true, "text": "先去噪，后放大", "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.4, "height": 0.1}},
+				{"objectId": "obj-filter", "present": true, "visible": true, "bbox": map[string]any{"x": 0.3, "y": 0.4, "width": 0.3, "height": 0.2}},
+			},
+		},
+	})
+	vRec := httptest.NewRecorder()
+	vReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+genRes.RunID+"/patch/verify", bytes.NewReader(verifyBytes))
+	vReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(vRec, vReq)
+	if vRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on patch verify, got %d: %s", vRec.Code, vRec.Body.String())
+	}
+	var vRes struct {
+		Verified           bool   `json:"verified"`
+		RuntimeVerified    bool   `json:"runtimeVerified"`
+		VerificationState  string `json:"verificationState"`
+		SelectedRevisionID string `json:"selectedRevisionId"`
+	}
+	_ = json.Unmarshal(vRec.Body.Bytes(), &vRes)
+	if !vRes.Verified || !vRes.RuntimeVerified || vRes.VerificationState != "runtime_verified" || vRes.SelectedRevisionID != "rev-001" {
+		t.Fatalf("unexpected verify response: %+v", vRes)
+	}
+
+	// P0: Global kill-switch CANVLOOM_MOTION_DISABLE_LOCAL_PATCH=1 blocks further /patch (403)
+	// while STILL allowing safe /rollback recovery (200)!
+	t.Setenv("CANVLOOM_MOTION_DISABLE_LOCAL_PATCH", "1")
+	p2Bytes, _ := json.Marshal(map[string]any{
+		"baseRevisionId": pRes.RevisionID,
+		"baseHtmlSha256": pRes.HTMLSHA256,
+		"baseSpecSha256": pRes.SpecSHA256,
+		"source":         "user_direct",
+		"ops":            []map[string]any{{"op": "set_text", "objectId": "obj-title", "text": "BlockedByEnv"}},
+	})
+	p2Rec := httptest.NewRecorder()
+	p2Req := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+genRes.RunID+"/patch", bytes.NewReader(p2Bytes))
+	p2Req.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(p2Rec, p2Req)
+	if p2Rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when CANVLOOM_MOTION_DISABLE_LOCAL_PATCH=1, got %d", p2Rec.Code)
+	}
+
 	rbBytes, _ := json.Marshal(map[string]any{"action": "undo"})
 	rbRec := httptest.NewRecorder()
 	rbReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+genRes.RunID+"/rollback", bytes.NewReader(rbBytes))
 	rbReq.Header.Set("Content-Type", "application/json")
 	routerEngine.ServeHTTP(rbRec, rbReq)
-	if rbRec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on undo rollback, got %d: %s", rbRec.Code, rbRec.Body.String())
+	if rbRec.Code != http.StatusOK || !strings.Contains(rbRec.Body.String(), "先滤波再放大") {
+		t.Fatalf("expected rollback to succeed even under global patch disable, got %d: %s", rbRec.Code, rbRec.Body.String())
 	}
-	if !strings.Contains(rbRec.Body.String(), "先滤波再放大") {
-		t.Fatalf("expected rollback to restore original text, got: %s", rbRec.Body.String())
+}
+
+func TestQ6QualityLoopV2ProductionScenariosAG(t *testing.T) {
+	v2SpecJSON := `{"schemaVersion":"2.0","title":"信号滤波","intent":{"type":"knowledge-explainer","objective":"解释滤波与放大"},"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨图解","palette":["#F4F2EB","#182A34"],"typography":"无衬线","composition":"居中","motionLanguage":"清晰"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"mechanism","visual":"滤波演示","engine":"gsap-svg","objects":[{"id":"obj-title","label":"标题","role":"headline","renderKind":"html","lifecycle":[0.1,7.8],"copyText":"先滤波再放大","editableProps":["text","position","color","visibility"]},{"id":"obj-filter","label":"滤波器","role":"hero_subject","renderKind":"svg","lifecycle":[0.2,7.8],"editableProps":["position","scale"]}]}]}`
+	boundHTML := `<!doctype html><html><head><meta charset="utf-8"></head><body><div data-cv-scene="s01"><h1 data-cv-obj="obj-title" data-cv-text="obj-title">先滤波再放大</h1><svg><g data-cv-obj="obj-filter"><rect width="120" height="80"/></g></svg></div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>`
+
+	pngA := makeSolidTestPNG(20, 30, 40)
+	pngB := makeSolidTestPNG(220, 210, 200)
+
+	makeCapture := func() map[string]any {
+		return map[string]any{
+			"status": "succeeded",
+			"frames": []map[string]any{
+				{"index": 1, "timeSec": 0.5, "event": "opening", "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + pngA},
+				{"index": 2, "timeSec": 2.0, "event": "mid", "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + pngA},
+				{"index": 3, "timeSec": 4.0, "event": "mid", "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + pngA},
+				{"index": 4, "timeSec": 7.5, "event": "ending", "width": 512, "height": 288, "mimeType": "image/png", "dataUrl": "data:image/png;base64," + pngB},
+			},
+		}
 	}
+
+	// --- Scenario A: High-quality draft (subjective-only defect, 0 blocking) -> stop_accept, 0 repair calls ---
+	t.Run("ScenarioA_HighQualityDraftStopsRepair", func(t *testing.T) {
+		highQualityCritique := `{"scoreScale":"0-100","passed":false,"summary":"Strong draft with minor subjective pacing note","dimensions":{"visualBeauty":88,"creativity":85,"motion":86,"visualDetail":84,"rhythm":85,"intent":88,"consistency":86},"defects":[{"severity":"major","category":"subjective_aesthetic","type":"pacing","description":"Could feel slightly snappier","frameIds":[2]}],"reviewLimitations":[]}`
+		routerEngine, provID, _, captured, mu := setupQ3CapturingEnv(t, func(callIdx int, req capturedUpstreamReq) mockChatResp {
+			switch {
+			case strings.Contains(req.SystemPrompt, "Stage 1: Planning"):
+				return mockChatResp{text: v2SpecJSON, finishReason: "stop"}
+			case strings.Contains(req.SystemPrompt, "Visual Critic") || strings.Contains(req.UserPrompt, "Evaluate") || len(req.UserPrompt) > 0 && strings.Contains(req.SystemPrompt, "scoreScale"):
+				return mockChatResp{text: highQualityCritique, finishReason: "stop"}
+			default:
+				return mockChatResp{text: boundHTML, finishReason: "stop"}
+			}
+		})
+		genBody, _ := json.Marshal(map[string]any{
+			"prompt": "科普滤波", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9", "language": "zh",
+			"routeMode": "manual", "providerId": provID, "model": "gpt-4o",
+			"enableMotionSpecV2": true, "enableLocalPatchEdit": true, "enableQualityLoopV2": true,
+		})
+		gRec := httptest.NewRecorder()
+		gReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+		gReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(gRec, gReq)
+		var gRes struct {
+			RunID      string `json:"runId"`
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+		}
+		_ = json.Unmarshal(gRec.Body.Bytes(), &gRes)
+
+		cBody, _ := json.Marshal(map[string]any{
+			"revisionId": gRes.RevisionID, "htmlSha256": gRes.HTMLSHA256, "capture": makeCapture(),
+		})
+		cRec := httptest.NewRecorder()
+		cReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/critique", bytes.NewReader(cBody))
+		cReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(cRec, cReq)
+		if cRec.Code != http.StatusOK {
+			t.Fatalf("Scenario A critique failed: %d %s", cRec.Code, cRec.Body.String())
+		}
+		var cRes struct {
+			ShouldRepair      bool `json:"shouldRepair"`
+			FramesBeforeDedup int  `json:"framesBeforeDedup"`
+			FramesAfterDedup  int  `json:"framesAfterDedup"`
+			QL2Decision       struct {
+				Action string `json:"action"`
+			} `json:"ql2Decision"`
+		}
+		_ = json.Unmarshal(cRec.Body.Bytes(), &cRes)
+		if cRes.ShouldRepair || cRes.QL2Decision.Action != "stop_accept" {
+			t.Fatalf("Scenario A expected stop_accept & shouldRepair=false, got %+v", cRes)
+		}
+		if cRes.FramesBeforeDedup != 4 || cRes.FramesAfterDedup != 2 {
+			t.Fatalf("Scenario A expected dedup 4->2 frames, got %d->%d", cRes.FramesBeforeDedup, cRes.FramesAfterDedup)
+		}
+		mu.Lock()
+		callCount := len(*captured)
+		mu.Unlock()
+		if callCount != 3 { // 1 plan + 1 impl + 1 critique (0 repair!)
+			t.Fatalf("Scenario A expected 3 total upstream calls, got %d", callCount)
+		}
+	})
+
+	// --- Scenario B: Localized defect + Layer 1.5 probe protects timestamp -> Patch Engine (0 LLM repair calls) -> verify ---
+	t.Run("ScenarioB_LocalizedDefectPatchedAndVerified", func(t *testing.T) {
+		overlapCritique := `{"scoreScale":"0-100","passed":false,"summary":"Title overlaps filter","dimensions":{"visualBeauty":72,"creativity":80,"motion":80,"visualDetail":75,"rhythm":80,"intent":82,"consistency":80},"defects":[{"severity":"major","category":"vlm_visual_defect","type":"text_overlap","description":"Title overlaps filter","elementHint":"obj-title","frameIds":[2]}],"reviewLimitations":[]}`
+		routerEngine, provID, _, captured, mu := setupQ3CapturingEnv(t, func(callIdx int, req capturedUpstreamReq) mockChatResp {
+			switch {
+			case strings.Contains(req.SystemPrompt, "Stage 1: Planning"):
+				return mockChatResp{text: v2SpecJSON, finishReason: "stop"}
+			case strings.Contains(req.SystemPrompt, "scoreScale"):
+				return mockChatResp{text: overlapCritique, finishReason: "stop"}
+			default:
+				return mockChatResp{text: boundHTML, finishReason: "stop"}
+			}
+		})
+		genBody, _ := json.Marshal(map[string]any{
+			"prompt": "科普滤波", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9", "language": "zh",
+			"routeMode": "manual", "providerId": provID, "model": "gpt-4o",
+			"enableMotionSpecV2": true, "enableLocalPatchEdit": true, "enableQualityLoopV2": true,
+		})
+		gRec := httptest.NewRecorder()
+		gReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+		gReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(gRec, gReq)
+		var gRes struct {
+			RunID      string `json:"runId"`
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+		}
+		_ = json.Unmarshal(gRec.Body.Bytes(), &gRes)
+
+		// Include Layer 1.5 probe snapshot flagging suspected_layout_issue at t=2.0s so dedup protects t=2.0s!
+		cBody, _ := json.Marshal(map[string]any{
+			"revisionId": gRes.RevisionID, "htmlSha256": gRes.HTMLSHA256,
+			"capture": makeCapture(),
+			"probeSnapshots": []map[string]any{
+				{
+					"timeSec": 2.0,
+					"objects": []map[string]any{
+						{"objectId": "obj-title", "role": "headline", "present": true, "visible": true, "effectiveOpacity": 1.0, "text": "先滤波再放大", "bbox": map[string]any{"x": 0.2, "y": 0.2, "width": 0.4, "height": 0.2}},
+						{"objectId": "obj-filter", "role": "headline", "present": true, "visible": true, "effectiveOpacity": 1.0, "text": "滤波器说明", "bbox": map[string]any{"x": 0.25, "y": 0.22, "width": 0.4, "height": 0.2}},
+					},
+				},
+			},
+		})
+		cRec := httptest.NewRecorder()
+		cReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/critique", bytes.NewReader(cBody))
+		cReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(cRec, cReq)
+		var cRes struct {
+			ShouldRepair     bool `json:"shouldRepair"`
+			FramesAfterDedup int  `json:"framesAfterDedup"`
+			QL2Decision      struct {
+				Action string `json:"action"`
+			} `json:"ql2Decision"`
+		}
+		_ = json.Unmarshal(cRec.Body.Bytes(), &cRes)
+		if !cRes.ShouldRepair || cRes.QL2Decision.Action != "local_patch_first" {
+			t.Fatalf("Scenario B expected local_patch_first, got %+v", cRes)
+		}
+		if cRes.FramesAfterDedup != 3 { // t=2.0s protected by Layer 1.5 probe!
+			t.Fatalf("Scenario B expected Layer 1.5 to protect t=2.0s (3 frames kept), got %d", cRes.FramesAfterDedup)
+		}
+
+		// Execute /repair -> MUST use deterministic local_patch with 0 extra LLM calls!
+		mu.Lock()
+		callsBeforeRepair := len(*captured)
+		mu.Unlock()
+		rBody, _ := json.Marshal(map[string]any{"parentRevisionId": gRes.RevisionID})
+		rRec := httptest.NewRecorder()
+		rReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/repair", bytes.NewReader(rBody))
+		rReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(rRec, rReq)
+		if rRec.Code != http.StatusOK {
+			t.Fatalf("Scenario B repair failed: %d %s", rRec.Code, rRec.Body.String())
+		}
+		mu.Lock()
+		callsAfterRepair := len(*captured)
+		mu.Unlock()
+		if callsAfterRepair != callsBeforeRepair {
+			t.Fatalf("Scenario B expected 0 LLM calls during local_patch repair, got +%d", callsAfterRepair-callsBeforeRepair)
+		}
+		var rRes struct {
+			RepairMode         string `json:"repairMode"`
+			RevisionID         string `json:"revisionId"`
+			SelectedRevisionID string `json:"selectedRevisionId"`
+			HTMLSHA256         string `json:"htmlSha256"`
+			SpecSHA256         string `json:"specSha256"`
+			RuntimeVerified    bool   `json:"runtimeVerified"`
+			VerificationState  string `json:"verificationState"`
+		}
+		_ = json.Unmarshal(rRec.Body.Bytes(), &rRes)
+		if rRes.RepairMode != "local_patch" || rRes.RuntimeVerified || rRes.SelectedRevisionID != "rev-000" {
+			t.Fatalf("Scenario B unexpected repair result: %+v", rRes)
+		}
+
+		// QualityLoop auto-repair MUST NOT be allowed accept_unverified (403)!
+		accBytes, _ := json.Marshal(map[string]any{
+			"revisionId": rRes.RevisionID, "htmlSha256": rRes.HTMLSHA256, "specSha256": rRes.SpecSHA256, "action": "accept_unverified",
+		})
+		accRec := httptest.NewRecorder()
+		accReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(accBytes))
+		accReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(accRec, accReq)
+		if accRec.Code != http.StatusForbidden {
+			t.Fatalf("Scenario B expected 403 for accept_unverified on quality_loop_local, got %d", accRec.Code)
+		}
+	})
+
+	// --- Scenario C: Local patch fails -> preserves original rev-000 ---
+	t.Run("ScenarioC_LocalPatchFailurePreservesOriginal", func(t *testing.T) {
+		unmappableDefect := `{"scoreScale":"0-100","passed":false,"summary":"Intent mismatch","dimensions":{"visualBeauty":65,"creativity":65,"motion":70,"visualDetail":70,"rhythm":70,"intent":55,"consistency":70},"defects":[{"severity":"major","category":"vlm_visual_defect","type":"intent_mismatch","description":"Wrong concept","elementHint":"obj-title","frameIds":[1]}],"reviewLimitations":[]}`
+		routerEngine, provID, _, _, _ := setupQ3CapturingEnv(t, func(callIdx int, req capturedUpstreamReq) mockChatResp {
+			switch {
+			case strings.Contains(req.SystemPrompt, "Stage 1: Planning"):
+				return mockChatResp{text: v2SpecJSON, finishReason: "stop"}
+			case strings.Contains(req.SystemPrompt, "scoreScale"):
+				return mockChatResp{text: unmappableDefect, finishReason: "stop"}
+			default:
+				return mockChatResp{text: boundHTML, finishReason: "stop"}
+			}
+		})
+		genBody, _ := json.Marshal(map[string]any{
+			"prompt": "科普滤波", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9", "language": "zh",
+			"routeMode": "manual", "providerId": provID, "model": "gpt-4o",
+			"enableMotionSpecV2": true, "enableLocalPatchEdit": true, "enableQualityLoopV2": true,
+		})
+		gRec := httptest.NewRecorder()
+		gReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+		gReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(gRec, gReq)
+		var gRes struct {
+			RunID      string `json:"runId"`
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+		}
+		_ = json.Unmarshal(gRec.Body.Bytes(), &gRes)
+
+		cBody, _ := json.Marshal(map[string]any{"revisionId": gRes.RevisionID, "htmlSha256": gRes.HTMLSHA256, "capture": makeCapture()})
+		cRec := httptest.NewRecorder()
+		cReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/critique", bytes.NewReader(cBody))
+		cReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(cRec, cReq)
+
+		rBody, _ := json.Marshal(map[string]any{"parentRevisionId": gRes.RevisionID, "fallbackToFullRepair": false})
+		rRec := httptest.NewRecorder()
+		rReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/repair", bytes.NewReader(rBody))
+		rReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(rRec, rReq)
+		var rRes struct {
+			RepairMode         string `json:"repairMode"`
+			RolledBack         bool   `json:"rolledBack"`
+			SelectedRevisionID string `json:"selectedRevisionId"`
+		}
+		_ = json.Unmarshal(rRec.Body.Bytes(), &rRes)
+		if rRes.RepairMode != "local_patch_failed" || !rRes.RolledBack || rRes.SelectedRevisionID != "rev-000" {
+			t.Fatalf("Scenario C expected local_patch_failed + rolledBack + rev-000, got %+v", rRes)
+		}
+	})
+
+	// --- Scenario D: No object binding -> degrades cleanly to full_repair_fallback ---
+	t.Run("ScenarioD_NoObjectBindingDegradesCleanly", func(t *testing.T) {
+		critique := `{"scoreScale":"0-100","passed":false,"summary":"Clipping","dimensions":{"visualBeauty":68,"creativity":75,"motion":75,"visualDetail":72,"rhythm":75,"intent":78,"consistency":75},"defects":[{"severity":"major","category":"vlm_visual_defect","type":"text_clipping","description":"Clipped","frameIds":[1]}],"reviewLimitations":[]}`
+		routerEngine, provID, _, _, _ := setupQ3CapturingEnv(t, func(callIdx int, req capturedUpstreamReq) mockChatResp {
+			switch {
+			case strings.Contains(req.SystemPrompt, "Stage 1: Planning"):
+				return mockChatResp{text: `{"schemaVersion":"1.0","title":"滤波","canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"scenes":[{"id":"s01","start":0,"end":8,"visual":"滤波","engine":"gsap-svg"}]}`, finishReason: "stop"}
+			case strings.Contains(req.SystemPrompt, "scoreScale"):
+				return mockChatResp{text: critique, finishReason: "stop"}
+			default:
+				return mockChatResp{text: boundHTML, finishReason: "stop"}
+			}
+		})
+		genBody, _ := json.Marshal(map[string]any{
+			"prompt": "科普滤波", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9", "language": "zh",
+			"routeMode": "manual", "providerId": provID, "model": "gpt-4o",
+			"enableQualityLoopV2": true,
+		})
+		gRec := httptest.NewRecorder()
+		gReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+		gReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(gRec, gReq)
+		var gRes struct {
+			RunID      string `json:"runId"`
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+		}
+		_ = json.Unmarshal(gRec.Body.Bytes(), &gRes)
+
+		cBody, _ := json.Marshal(map[string]any{"revisionId": gRes.RevisionID, "htmlSha256": gRes.HTMLSHA256, "capture": makeCapture()})
+		cRec := httptest.NewRecorder()
+		cReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/critique", bytes.NewReader(cBody))
+		cReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(cRec, cReq)
+		var cRes struct {
+			QL2Decision struct {
+				Action string `json:"action"`
+			} `json:"ql2Decision"`
+		}
+		_ = json.Unmarshal(cRec.Body.Bytes(), &cRes)
+		if cRes.QL2Decision.Action != "full_repair_fallback" {
+			t.Fatalf("Scenario D expected full_repair_fallback without bindings, got %+v", cRes)
+		}
+	})
+
+	// --- Scenarios E, F, G: Real Gemini Mock HTTP (structured output fallback retry counted in budget, budget exhaustion = 0 calls, MAX_TOKENS rejected) ---
+	t.Run("ScenariosEFG_GeminiStructuredFallbackBudgetAndMaxTokens", func(t *testing.T) {
+		var geminiCalls int32
+		var mode atomic.Value
+		mode.Store("scenario_e")
+
+		geminiMock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := atomic.AddInt32(&geminiCalls, 1)
+			rawBody, _ := io.ReadAll(r.Body)
+			bodyStr := string(rawBody)
+			writeSSE := func(resp map[string]any) {
+				b, _ := json.Marshal(resp)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: " + string(b) + "\n\n"))
+			}
+
+			curMode := mode.Load().(string)
+			// Planning & Implementing calls
+			if strings.Contains(bodyStr, "Stage 1: Planning") {
+				writeSSE(map[string]any{
+					"candidates":    []map[string]any{{"content": map[string]any{"parts": []map[string]any{{"text": v2SpecJSON}}}, "finishReason": "STOP"}},
+					"usageMetadata": map[string]any{"promptTokenCount": 120, "candidatesTokenCount": 80, "totalTokenCount": 200},
+				})
+				return
+			}
+			if !strings.Contains(bodyStr, "scoreScale") {
+				writeSSE(map[string]any{
+					"candidates":    []map[string]any{{"content": map[string]any{"parts": []map[string]any{{"text": boundHTML}}}, "finishReason": "STOP"}},
+					"usageMetadata": map[string]any{"promptTokenCount": 200, "candidatesTokenCount": 150, "totalTokenCount": 350},
+				})
+				return
+			}
+
+			// Visual critique calls
+			if curMode == "scenario_e" && strings.Contains(bodyStr, "responseMimeType") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"code":400,"message":"unsupported responseMimeType parameter"}}`))
+				return
+			}
+			if curMode == "scenario_g" {
+				writeSSE(map[string]any{
+					"candidates":    []map[string]any{{"content": map[string]any{"parts": []map[string]any{{"text": `{"scoreScale":"0-100","passed":true,"summary":"Truncated`}}}, "finishReason": "MAX_TOKENS"}},
+					"usageMetadata": map[string]any{"promptTokenCount": 300, "candidatesTokenCount": 64, "totalTokenCount": 364},
+				})
+				return
+			}
+			_ = n
+			okCrit := `{"scoreScale":"0-100","passed":true,"summary":"Clean pass after fallback","dimensions":{"visualBeauty":88,"creativity":86,"motion":85,"visualDetail":84,"rhythm":85,"intent":88,"consistency":87},"defects":[],"reviewLimitations":[]}`
+			writeSSE(map[string]any{
+				"candidates":    []map[string]any{{"content": map[string]any{"parts": []map[string]any{{"text": okCrit}}}, "finishReason": "STOP"}},
+				"usageMetadata": map[string]any{"promptTokenCount": 300, "candidatesTokenCount": 110, "totalTokenCount": 410},
+			})
+		}))
+		defer geminiMock.Close()
+
+		routerEngine := setupTestRouter(t)
+		// Register Gemini provider + model
+		provBytes, _ := json.Marshal(map[string]any{
+			"name":    "MockGemini",
+			"baseUrl": geminiMock.URL,
+			"apiKey":  "test-gemini-key",
+			"channels": []map[string]any{
+				{
+					"name":                "Gemini Primary",
+					"modality":            "text",
+					"protocolType":        "gemini.generate",
+					"baseUrl":             geminiMock.URL,
+					"defaultModel":        "gemini-4-neon",
+					"allowPrivateNetwork": true,
+					"extraConfig":         map[string]any{"allowPrivateNetwork": true},
+				},
+			},
+			"extraConfig": map[string]any{"allowPrivateNetwork": true},
+		})
+		pRec := httptest.NewRecorder()
+		pReq := httptest.NewRequest(http.MethodPost, "/api/v1/providers", bytes.NewReader(provBytes))
+		pReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(pRec, pReq)
+		if pRec.Code != http.StatusCreated {
+			t.Fatalf("create gemini provider failed: %d %s", pRec.Code, pRec.Body.String())
+		}
+		var provOut struct {
+			ID       string `json:"id"`
+			Channels []struct {
+				ID string `json:"id"`
+			} `json:"channels"`
+		}
+		_ = json.Unmarshal(pRec.Body.Bytes(), &provOut)
+
+		modBytes, _ := json.Marshal(map[string]any{
+			"providerId":      provOut.ID,
+			"channelId":       provOut.Channels[0].ID,
+			"providerModelId": "gemini-4-neon",
+			"displayName":     "Gemini 4 Neon",
+			"modality":        "text",
+			"enabled":         true,
+		})
+		mRec := httptest.NewRecorder()
+		mReq := httptest.NewRequest(http.MethodPost, "/api/v1/models", bytes.NewReader(modBytes))
+		mReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(mRec, mReq)
+		if mRec.Code != http.StatusCreated {
+			t.Fatalf("create gemini model failed: %d %s", mRec.Code, mRec.Body.String())
+		}
+
+		// Generate with QL2 ON -> verifies Gemini adaptive sampling (512px)
+		genBody, _ := json.Marshal(map[string]any{
+			"prompt": "科普滤波", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9", "language": "zh",
+			"routeMode": "manual", "providerId": provOut.ID, "model": "gemini-4-neon",
+			"enableMotionSpecV2": true, "enableQualityLoopV2": true,
+		})
+		gRec := httptest.NewRecorder()
+		gReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+		gReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(gRec, gReq)
+		if gRec.Code != http.StatusOK {
+			t.Fatalf("Gemini generate failed: %d %s", gRec.Code, gRec.Body.String())
+		}
+		var gRes struct {
+			RunID        string `json:"runId"`
+			RevisionID   string `json:"revisionId"`
+			HTMLSHA256   string `json:"htmlSha256"`
+			SamplingPlan struct {
+				MaxLongEdgePx int `json:"maxLongEdgePx"`
+			} `json:"samplingPlan"`
+		}
+		_ = json.Unmarshal(gRec.Body.Bytes(), &gRes)
+		if gRes.SamplingPlan.MaxLongEdgePx != 512 {
+			t.Fatalf("expected Gemini QL2 adaptive sampling 512px, got %d", gRes.SamplingPlan.MaxLongEdgePx)
+		}
+
+		// Scenario E: Critique hits unsupported responseMimeType -> executes 1 budget-counted prompt_only retry!
+		callsBeforeE := atomic.LoadInt32(&geminiCalls)
+		cBody, _ := json.Marshal(map[string]any{"revisionId": gRes.RevisionID, "htmlSha256": gRes.HTMLSHA256, "capture": makeCapture()})
+		cRec := httptest.NewRecorder()
+		cReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/critique", bytes.NewReader(cBody))
+		cReq.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(cRec, cReq)
+		callsAfterE := atomic.LoadInt32(&geminiCalls)
+		if callsAfterE-callsBeforeE != 2 {
+			t.Fatalf("Scenario E expected 2 upstream HTTP calls (1 failed json_object + 1 prompt_only retry), got %d", callsAfterE-callsBeforeE)
+		}
+		var eRes struct {
+			Critique struct {
+				Passed      bool `json:"passed"`
+				Diagnostics struct {
+					StructuredOutputMode string `json:"structuredOutputMode"`
+				} `json:"diagnostics"`
+			} `json:"critique"`
+			RunReport struct {
+				TotalCalls int `json:"totalCalls"`
+			} `json:"runReport"`
+		}
+		_ = json.Unmarshal(cRec.Body.Bytes(), &eRes)
+		if !eRes.Critique.Passed || eRes.Critique.Diagnostics.StructuredOutputMode != "prompt_only" || eRes.RunReport.TotalCalls != 4 {
+			t.Fatalf("Scenario E expected passed via prompt_only with 4 total budget calls (2 gen + 2 critique), got %+v", eRes)
+		}
+
+		// Scenario G: MAX_TOKENS truncation MUST NOT be treated as valid critique!
+		mode.Store("scenario_g")
+		gRec2 := httptest.NewRecorder()
+		gReq2 := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+		gReq2.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(gRec2, gReq2)
+		var gRes2 struct {
+			RunID      string `json:"runId"`
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+		}
+		_ = json.Unmarshal(gRec2.Body.Bytes(), &gRes2)
+
+		cBodyG, _ := json.Marshal(map[string]any{"revisionId": gRes2.RevisionID, "htmlSha256": gRes2.HTMLSHA256, "capture": makeCapture()})
+		cRecG := httptest.NewRecorder()
+		cReqG := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes2.RunID+"/critique", bytes.NewReader(cBodyG))
+		cReqG.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(cRecG, cReqG)
+		var resG struct {
+			Critique struct {
+				EvaluationStatus string `json:"evaluationStatus"`
+				Passed           bool   `json:"passed"`
+				Truncated        bool   `json:"truncated"`
+				Diagnostics      struct {
+					FailureCategory string `json:"failureCategory"`
+				} `json:"diagnostics"`
+			} `json:"critique"`
+		}
+		_ = json.Unmarshal(cRecG.Body.Bytes(), &resG)
+		if resG.Critique.Passed || resG.Critique.EvaluationStatus != "failed" || !resG.Critique.Truncated || resG.Critique.Diagnostics.FailureCategory != "truncated" {
+			t.Fatalf("Scenario G expected MAX_TOKENS to fail as truncated, got %+v", resG)
+		}
+
+		// Scenario F: Budget exhausted (maxTotalCalls=2 consumed by Plan+Impl) -> 0 extra upstream HTTP calls!
+		genTightBody, _ := json.Marshal(map[string]any{
+			"prompt": "科普滤波", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9", "language": "zh",
+			"routeMode": "manual", "providerId": provOut.ID, "model": "gemini-4-neon",
+			"enableMotionSpecV2": true, "enableQualityLoopV2": true,
+			"budget": map[string]any{"maxCalls": 2},
+		})
+		gRecF := httptest.NewRecorder()
+		gReqF := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genTightBody))
+		gReqF.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(gRecF, gReqF)
+		var gResF struct {
+			RunID      string `json:"runId"`
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+		}
+		_ = json.Unmarshal(gRecF.Body.Bytes(), &gResF)
+
+		callsBeforeF := atomic.LoadInt32(&geminiCalls)
+		cBodyF, _ := json.Marshal(map[string]any{"revisionId": gResF.RevisionID, "htmlSha256": gResF.HTMLSHA256, "capture": makeCapture()})
+		cRecF := httptest.NewRecorder()
+		cReqF := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gResF.RunID+"/critique", bytes.NewReader(cBodyF))
+		cReqF.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(cRecF, cReqF)
+		callsAfterF := atomic.LoadInt32(&geminiCalls)
+		if callsAfterF != callsBeforeF {
+			t.Fatalf("Scenario F expected 0 upstream HTTP calls when budget exhausted, got +%d", callsAfterF-callsBeforeF)
+		}
+	})
 }

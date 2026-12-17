@@ -1,73 +1,68 @@
-# Canvloom Motion Agent 2.5 · Q6 完整工程验收报告（M1～M6）
+# Canvloom Motion Agent 2.5 · Q6 完整工程验收报告（M1～M6 + 最终审查修正）
 
-- **阶段**：Q6（`MotionSpec 2.0 · 智能叙事导演与对象级制作控制`）完整工程实施（M1～M6）
+- **阶段**：Q6（`MotionSpec 2.0 · 智能叙事导演与对象级制作控制`）完整工程实施（M1～M6）及最终工程审查修正
 - **分支 / Draft PR**：`antigravity/motion-q6-narrative-object-control` · [Draft PR #49](https://github.com/apizeno/Canvloom/pull/49)
 - **基线 `main` SHA**：`ec7869aa35b0c84805c341523bb06578a33ba2bd`
 - **产品版本**：`0.5.0`（`VERSION` 单一来源未变更）
 - **保护基线**：`motion-m8-quality-baseline` → `95592a3403943779755f6af807ec2935e3f146df`（未改动）；Q0～Q5 冻结质量证据、历史人工评分与 8 个 M8 默认示例零改动
 - **默认策略**：`Static Compatibility`（Q3/Q4/Q5/Q6 实验开关全部默认关闭）
-- **付费调用**：**零付费模型 API 调用**（真实质量消融评测待维护者审批预算后另行执行）
+- **付费调用**：**零付费模型 API 调用**（第一轮 4 样本叙事导演对照评测待维护者审批预算后另行执行）
 
 ---
 
-## 1. 实际实现文件清单（M1～M6）
+## 1. 最终工程审查三项核心修正（P0 / P1 / QL2 生产链路）
 
-### 后端（Go）
-- **M1 契约底座与四态开关治理**：
-  - `internal/motion/spec/spec.go`、`internal/motion/spec/v2.go`、`internal/motion/spec/v2_test.go`
-  - `internal/motion/agent/q6_flags.go`、`internal/motion/agent/q6_flags_test.go`（区分 `Requested` / `Configured` / `Available` / `ActiveInRun` + `GlobalDisabled`）
-- **M2 智能叙事导演（双路径覆盖）**：
-  - `internal/motion/agent/analysis.go`、`internal/motion/agent/narrative_director.go`、`internal/motion/agent/q6_m1_m3_test.go`
-  - `internal/motion/agent/orchestrator.go`、`internal/motion/agent/prompt_builder.go`
-  - `internal/api/motion.go`、`internal/api/motion_design.go`
-- **M3 对象绑定审计（含文本槽归属边界修正）与运行时探针**：
-  - `internal/motion/critic/binding_audit.go`（基于 `golang.org/x/net/html` 跟踪 `ownerStack`，拒绝跨对象/重复/含子元素或 `<tspan>` 的文本槽，并校验 `CV_TIMINGS` 实际被脚本消费）
-  - `internal/motion/critic/runtime_probe.go`、`internal/motion/critic/binding_probe_test.go`
-- **M4 声明式局部编辑引擎与版本提交治理**：
-  - `internal/motion/patch/patch.go`、`internal/motion/patch/sanitize.go`、`internal/motion/patch/patch_test.go`
-  - `internal/motion/agent/quality_run.go`（扩展不可变 `CandidateRevision` 携带 `Spec`/`SpecSHA256`/`Source`/`EditMode`/`TargetObjectIDs`）
-  - `internal/api/motion_patch.go`（`POST /api/v1/motion/runs/:runId/patch` 与 `/rollback`）、`internal/api/router.go`、`internal/api/motion_q6_test.go`
-- **M5 QualityLoop 2.0 与 Gemini 适配**：
-  - `internal/motion/critic/ql2_policy.go`、`internal/motion/critic/ql2_policy_test.go`
-  - `internal/protocol/adapters/gemini/generate.go`、`internal/protocol/adapters/gemini/generate_test.go`
-  - `internal/api/motion_quality_loop.go`
+### 1.1 P0：修复 Local Patch 实验开关绕过
+- **修正位置**：`internal/motion/agent/q6_flags.go`、`internal/api/motion_patch.go`、`internal/api/motion_quality_loop.go`
+- **实际行为**：
+  - `PatchMotionRun` 严格读取当前 `QualityRun` 固定的 `Q6RequestedFlags` 与已验证对象绑定数，重新计算有效配置 `ResolveQ6Flags(...)`；
+  - 默认关闭、请求显式禁用、或缺少 Q6 配置的旧版运行直接调用 `POST /api/v1/motion/runs/:runId/patch` 一律返回 `403 Forbidden`，**无法通过客户端伪造 `source: "user_direct"` 绕过**；
+  - 全局环境变量 `CANVLOOM_MOTION_DISABLE_LOCAL_PATCH=1` 具有最高优先级，即使历史运行曾开启 `LocalPatch`，仍返回 `403` 拦截新 Patch；
+  - `RollbackMotionRun` 刻意不受 `CANVLOOM_MOTION_DISABLE_LOCAL_PATCH` 阻断，保障用户在全局禁用后仍可安全恢复已有合法版本。
+- **HTTP API 实测证据**：`TestQ6PatchSwitchBypassTripleLockAndVerifyLoop`（默认关闭 `403`、全局禁用 `403` + `/rollback` 仍返回 `200`）。
 
-### 可信运行时、前端与验证脚本
-- `frontend/public/motion/canvloom-runtime.js`（维持 `StrictCSP` 与 `sandbox="allow-scripts"`，零 `allow-same-origin`）
-- `frontend/src/features/motion/runtimeProbe.ts`、`frontend/src/features/motion/Q6DirectorPanel.tsx`
-- `frontend/src/features/motion/MotionPlayer.tsx`、`frontend/src/features/motion/MotionStudio.tsx`、`frontend/src/api/client.ts`
-- `scripts/motion_q0_benchmark.py`（新增 4 个 Q6 开关及 `runConfig` 续跑漂移拦截）
-- `scripts/test_q6_m1_m3_probe.py`、`scripts/test_q6_m4_m6_e2e.py`
+### 1.2 P1：强制三重版本乐观锁
+- **修正位置**：`internal/api/motion.go`、`internal/api/motion_design.go`、`internal/api/motion_patch.go`、`frontend/src/api/client.ts`、`frontend/src/features/motion/MotionStudio.tsx`
+- **实际行为**：
+  - `GenerateMotion` 与 `ImplementMotionRun` 均在 `rev-000` 上写入权威 `Spec` 与 `SpecSHA256`，并在响应中返回 `specSha256`；
+  - `PatchMotionRun` 强制要求请求同时携带 `baseRevisionId`、`baseHtmlSha256`、`baseSpecSha256`；任意缺失返回 `400 Bad Request`（**绝不将缺失 Spec 哈希视为自动通过**）；
+  - 任意版本或哈希与当前权威活跃版本不匹配返回 `409 Conflict`，并在冲突响应中返回当前权威 `activeRevisionId`、`activeHtmlSha256`、`activeSpecSha256`。
 
----
-
-## 2. M4 Patch 协议、能力矩阵与安全边界
-
-### 2.1 七类声明式操作与实际能力矩阵
-
-| 操作 | 适用对象类型 | 校验与执行机制 | LLM 调用 | 不适用/拒绝条件 |
-| --- | --- | --- | ---: | --- |
-| `set_text` | 具有唯一归属纯叶子文本槽的 HTML / SVG `<text>` | 仅改归属文本槽，同步 `MotionSpec.copyText` | `0` | 跨对象 `data-cv-text`、重复文本槽、含子元素/`<tspan>`/图标、`canvas-custom` |
-| `set_transform` | 唯一绑定 HTML / SVG | 写入 `<style id="cv-patch-overrides">` 独立 `translate`/`scale`（与 GSAP `transform` 矩阵安全叠加，SVG 附加 `transform-box: fill-box`） | `0` | 越界 `dx/dy ∉ [-960,960]`、`scale ∉ [0.1,4.0]`、`canvas-custom` |
-| `set_style` | 唯一绑定 HTML / SVG | 白名单属性（`color`/`backgroundColor`/`fill`/`stroke`/`opacity`）+ 正则色值校验 | `0` | 非法色值、`url()`、`expression()`、任意 CSS |
-| `set_z_index` | HTML（`z-index`） / SVG（父节点 DOM 重排） | HTML 写 `z-index`，SVG 重排父容器子元素顺序，同步 `MotionSpec.zIndex` | `0` | `zIndex ∉ [0,999]`、`canvas-custom` |
-| `set_visibility` | 唯一绑定 HTML / SVG | 受控 `display:none !important; visibility:hidden !important;` 切换 | `0` | 未绑定/重复绑定 |
-| `set_timing` | 经验证消费 `CV_TIMINGS["<id>"]` 的对象 | 仅改 `CV_TIMINGS` 内 `start`/`end` 数值 + 校验 `dependsOn` 顺序 + 同步 `MotionSpec.lifecycle` | `0` | 未消费 `CV_TIMINGS` 返回 `timing_not_deterministically_editable` |
-| `replace_object_subtree` | 无嵌套子对象的唯一绑定 HTML / SVG | 严格白名单消毒（禁 `<script>`/`<style>`/`<iframe>`/`<foreignObject>`/`on*`/`javascript:`/外部 `<use>`/CSS `url()`），校验非目标 ID 冲突与 `<script>` 引用 `#id` 保留 | 按需 | 含子 `data-cv-obj`、破坏脚本引用 `#id`（`broken_animation_selector_dependency`）、恶意负载 |
-
-### 2.2 原子提交、冲突处理与用户 vs 自动修复策略
-- **乐观锁与幂等**：`PatchMotionRun` 校验 `baseRevisionId`、`baseHtmlSha256`、`baseSpecSha256`，失配返回 `409 Conflict`；同 `idempotencyKey` 原样重放不重复创建版本；全局禁用环境变量 `CANVLOOM_MOTION_DISABLE_LOCAL_PATCH=1` 始终返回 `403` 覆盖历史配置。
-- **失败保护**：Patch 拒绝时保留原作品，返回 `fallbackReason` 与 `fullRefineAvailable: true`、`autoFullRegenBlocked: true`，**绝不未经用户确认自动触发付费整页重生成**。
-- **用户修改优先**：`source=user_direct` 立即晋升 `SelectedRevisionID`，不会被 QualityLoop 自动选择器静默回退。
+### 1.3 P0：生产级局部修改运行时验证闭环
+- **修正位置**：`internal/motion/agent/quality_run.go`、`internal/api/motion_patch.go`、`internal/api/router.go`、`frontend/src/features/motion/Q6DirectorPanel.tsx`、`frontend/src/features/motion/MotionStudio.tsx`
+- **状态机分离**：
+  - `PatchMotionRun` 创建新候选版本时，强制标记 `RenderStatus: "not_rendered"`、`RuntimeVerified: false`、`VerificationState: "pending_runtime_verification"`；仅更新 `ActiveRevisionID` 供前端快速预览，**`SelectedRevisionID` 保持在上一已验证版本（原版本完整保留）**；
+  - 新增 `POST /api/v1/motion/runs/:runId/patch/verify`，强制绑定 `revisionId + htmlSha256 + specSha256`，接收客户端 Chromium 沙盒的 `beforeProbe` / `afterProbe`、`jsErrors`、`blankFrameCount`，经 `ValidateAndClassifyRuntimeProbe` 校验后：
+    - 通过 → `RenderStatus: "rendered"`、`RuntimeVerified: true`、`VerificationState: "runtime_verified"`（自动修复为 `promoted_auto_repair`），晋升 `SelectedRevisionID`；
+    - 失败或用户拒绝 → `VerificationState: "verification_failed_rolled_back"`，恢复 `ActiveRevisionID` 至父版本；
+    - `action: "accept_unverified"` 仅限 `user_direct` 显式确认快速预览，对 `quality_loop_*` 自动修复一律返回 `403 Forbidden`。
+  - 诚实边界：探针来自 `sandbox="allow-scripts"` iframe，仅作为辅助观测证据（不作为不可伪造安全证明），有限关键帧验证仅证明已采样时刻表现，不宣称全时间点绝对不变。
 
 ---
 
-## 3. M5 QualityLoop 2.0 决策与六维正交状态矩阵
+## 2. 能力成熟度五层分类清单
 
-- **六维正交状态**（`critic.QualityLoopV2Status`）：独立记录 `technicalStatus`、`visualEvaluationStatus`、`contentEvaluationStatus`、`repairStatus`、`selectionStatus`、`rolledBack`，不混淆技术通过与视觉合格，不将新增内容诊断混入历史七维均分。
-- **安全去重与公共锚点**：`DeduplicateCapturedFrames` 严禁删除 `opening`、`ending`、`transition_pre/post`、`styleframe_anchor`、`prior_defect_anchor`、空白帧及 Layer 1.5 标记的异常时间戳；`BuildAdaptiveSamplingPlan` 保留前后对比公共采样锚点。
-- **Gemini 协议适配**：`gemini.GenerateAdapter` 在 `ResponseFormat` 存在时发送 `responseMimeType: "application/json"`（诚实标注 `structuredOutputMode="json_object"` 而非严格 `json_schema`）；遇上游返回 `unsupported_structured_output` 且共享预算允许时，执行 1 次计入 `BudgetTracker` 的 `prompt_only` 兼容降级重试；`MAX_TOKENS` 准确识别为截断。
-- **按需修复门控**：无客观阻塞缺陷且高分初稿（仅余主观审美建议）触发 `stop_accept`；缺陷精准定位至已验证对象时优先 `local_patch_first`。
+| 分类层级 | 能力与模块 | 实际验证方式与证据 |
+| --- | --- | --- |
+| **1. 已完成能力** | MotionSpec 2.0 Schema 与 v1 兼容、四态开关与依赖降级、七类声明式 Patch 引擎与严格白名单消毒器、Gemini `responseMimeType` 适配、六维正交状态、Benchmark 四开关与固定初稿复用（`--reuse-draft-dir`） | Go 源码与单元测试全量通过 |
+| **2. 已通过固定场景测试的能力** | 跨对象文本槽边界拦截、重复/未注册/Canvas 对象能力分级、七类 Patch 边界与恶意 HTML/SVG/CSS 注入拒绝、`CV_TIMINGS` 消费校验、重叠四分类（含合法艺术重叠与故意构造排版异常对照） | `v2_test.go`、`q6_flags_test.go`、`q6_m1_m3_test.go`、`binding_probe_test.go`、`patch_test.go`、`ql2_policy_test.go`、`generate_test.go` |
+| **3. 已通过完整生产链路测试的能力** | `GenerateMotion` + `DesignRun` 双路径叙事导演注入；P0 开关拦截 + P1 三重锁 + P0 `/patch/verify` 验证闭环；**QL2 A～G 七个真实 Mock HTTP + Go API 场景**（OpenAI + Gemini 协议）；**真实 Go 二进制 + Chromium 沙盒 + `/patch/verify` + FFmpeg MP4 导出 + Rollback 端到端**；8 个 M8 示例回归与高亮相邻帧零泄漏 | `motion_q6_test.go`（A～G 全绿）、`scripts/test_q6_m1_m3_probe.py`、`scripts/test_q6_m4_m6_e2e.py`、GitHub Actions 5 项 CI |
+| **4. 仍存在限制的能力** | ① **自然语言局部子树重生成**（`user_nl_local` → LLM）**尚未接入模型调用链**，前端仅开放 0 调用确定性属性修改与“改用整页对话微调（需确认）”；② `QualityRun` 完整多版本修订链保存在服务端内存（TTL 30 分钟），最新作品通过 `localStorage` 快照及“发送到画布”持久化至 SQLite；③ 有限时间点探针无法证明全部帧零回归；④ Windows 本地无 gcc/Docker，race 与容器冒烟由 Linux CI 覆盖 | 已在前端 UI 与本文档中如实标注 |
+| **5. 尚待真实质量评测的假设** | Narrative Director 在真实模型下的内容/叙事质量提升；MotionSpec 2.0 对象标注对自由视觉美感是否无损；QL2 Gemini 512px / 5～8 帧配置与去重是否真实降本且保质；局部修复在真实复杂作品上的成功率 | 待第一轮 4 样本及后续消融评测实测验证（本轮零付费调用） |
+
+---
+
+## 3. QL2 生产链路七场景 Mock HTTP 实测证据（`TestQ6QualityLoopV2ProductionScenariosAG`）
+
+| 场景 | 协议与模型 | 上游 HTTP 调用与帧/状态实测 | 结论 |
+| --- | --- | --- | --- |
+| **A. 高质量初稿停止修复** | Mock OpenAI (`gpt-4o`) | 总计 `3` 次调用（1 Plan + 1 Impl + 1 Critique，**0 次修复调用**）；帧去重 `4→2`；`ql2Decision.action="stop_accept"`、`shouldRepair=false` | **`PASS`** |
+| **B. 局部缺陷 Patch 修复并验证** | Mock OpenAI (`gpt-4o`) | Layer 1.5 探针标记 `t=2.0s` 疑似重叠 → 去重保护该帧（保留 `3` 帧）；`ql2Decision.action="local_patch_first"`；`/repair` 调用 `motionpatch.ApplyPatch` 消耗 **`0` 次 LLM 调用**；生成 `rev-001`（`pending_runtime_verification`，`selectedRevisionId` 保持 `rev-000`）；对 `quality_loop_local` 调用 `accept_unverified` 返回 `403` | **`PASS`** |
+| **C. 局部修复失败保留原候选** | Mock OpenAI (`gpt-4o`) | 无法映射的语义缺陷 + `fallbackToFullRepair=false` → `repairMode="local_patch_failed"`、`rolledBack=true`、`selectedRevisionId="rev-000"` 完整保留 | **`PASS`** |
+| **D. 无对象绑定合理降级** | Mock OpenAI (`gpt-4o`) | v1.0 无对象绑定 + `QL2=ON` → `ql2Decision.action="full_repair_fallback"`，不伪称对象级修复可用 | **`PASS`** |
+| **E. Gemini 结构化输出不兼容重试** | Mock Gemini (`gemini.generate`, `gemini-4-neon`) | 自适应采样 `MaxLongEdgePx=512`；首次带 `responseMimeType` 遇 HTTP 400 `unsupported responseMimeType` → 在共享预算内执行 **1 次 `prompt_only` 重试**；实际 HTTP 调用 `+2` 次，共享 `BudgetTracker.TotalCalls=4`（2 生成 + 2 审片），最终通过 | **`PASS`** |
+| **F. 预算耗尽零额外请求** | Mock Gemini (`gemini.generate`, `maxCalls=2`) | 生成消耗 2/2 调用后，`/critique` 产生 **`0` 次额外上游 HTTP 请求**（Mock 计数器增量为 `0`） | **`PASS`** |
+| **G. `MAX_TOKENS` 截断拒判** | Mock Gemini (`gemini.generate`) | 上游返回 `finishReason="MAX_TOKENS"` → `evaluationStatus="failed"`、`passed=false`、`truncated=true`、`failureCategory="truncated"`，绝不误判为有效审片 | **`PASS`** |
 
 ---
 
@@ -75,34 +70,119 @@
 
 | 验证项目 | 命令与产物 | 实测结果 |
 | --- | --- | --- |
-| Go 静态检查 & 全量单测 | `go vet ./...` & `go test ./...`（含 `v2_test.go`、`q6_flags_test.go`、`q6_m1_m3_test.go`、`binding_probe_test.go`、`ql2_policy_test.go`、`patch_test.go`、`generate_test.go`、`motion_q6_test.go`） | **`PASS`**（Linux CI 执行 `go test -race ./...`） |
-| 前端类型检查与生产构建 | `pnpm typecheck` & `pnpm build` | **`PASS`**（`dist/assets/index-DbeSWuOc.js`） |
+| Go 静态检查与全量单测 | `go vet ./...` & `go test ./...` & `go build ./cmd/server` | **`PASS`**（Linux CI 执行 `go test -race ./...`） |
+| 前端类型检查与生产构建 | `cd frontend && pnpm typecheck && pnpm build` | **`PASS`**（`dist/assets/index-B2Zwt0gD.js`） |
 | 真实 Chromium M3 探针 & 8 个 M8 示例 | `python scripts/test_q6_m1_m3_probe.py`（`data/motion-quality/q6-m1-m3-probe-evidence/`） | **`PASS`**（`strictSandbox=allow-scripts`，SVG 位移 `320→470px`，高亮泄漏像素 `0`，8/8 M8 示例 `hasBridge=true`，`pageErrors=0`） |
-| 真实 Chromium + Go API + FFmpeg MP4 端到端 | `python scripts/test_q6_m4_m6_e2e.py`（`data/motion-quality/q6-m4-m6-e2e-evidence/`：`before-patch-t1.5s.jpg`、`after-patch-t1.5s.jpg`、`patched-export.mp4`、`motion-studio-q6-ui.png`） | **`PASS`**：0 调用 Patch 修改文案为 `先去噪，后精准放大`、位移动画 `72→95px`、真实时间轴 `0.1s→0.55s` 生效（`t=0.35s` 由可见变隐藏）、非目标 SVG 坐标 `360→360px` 不变、真实导出 H.264 `960×540` MP4（`9,781 bytes`、`12` 帧）、Undo 精确恢复 `rev-000` |
-| Q0 基线与版本一致性 | `python scripts/test_motion_q0.py` & `python scripts/check_version_consistency.py` | **`PASS`**（`VERSION=0.5.0`） |
+| 真实 Chromium + Go API + `/patch/verify` + FFmpeg MP4 端到端 | `python scripts/test_q6_m4_m6_e2e.py`（`data/motion-quality/q6-m4-m6-e2e-evidence/`：`before-patch-t1.5s.jpg`、`after-patch-t1.5s.jpg`、`patched-export.mp4`、`motion-studio-q6-ui.png`） | **`PASS`**：三重锁 Patch（0 LLM 调用）先进入 `pending_runtime_verification`（`selectedRevisionId=rev-000`）→ 真实 Chromium 探针验证文案 `先去噪，后精准放大`、位移 `72→95px`、真实时间轴 `0.1s→0.55s` 生效（`t=0.35s` 由可见变隐藏）、非目标 SVG 坐标 `360→360px` 不变 → `POST /patch/verify` 晋升 `rev-001`（`runtimeVerified=true`）→ 真实导出 H.264 `960×540` MP4（`9,781 bytes`、`12` 帧）→ Undo 恢复 `rev-000` |
+| Q0 基线与版本一致性 | `python scripts/test_motion_q0.py` & `python scripts/check_version_consistency.py` | **`PASS`**（`VERSION=0.5.0`，Q0～Q5 冻结证据零修改） |
 | GitHub Actions 5 项 CI | Draft PR #49 Checks | 见 PR #49 最新提交 CI 链接 |
 
 ---
 
-## 5. Q6 真实付费质量评测方案与预算申请（待维护者授权，本轮零付费）
+## 5. 第一轮最小规模真实质量评测方案与预算申请（4 样本 · 待维护者授权）
 
-严格遵循“不得将逐步累加实验误称为完全独立四因素因果验证”，建议后续采用独立对照实验组（默认优先 `gemini-4-neon`，不硬编码为唯一模型，控制协议/运行时/预算一致）：
+严格隔离 **Narrative Director** 对初稿的内容与叙事影响，第一轮仅执行 **4 条样本**：
 
-| 实验组 | 对照设计 | 任务样本 | 预计调用上限 | 独立验证目标 |
-| --- | --- | --- | ---: | --- |
-| **A（Narrative Director 独立对照）** | `G0 (全关)` vs `A1 (仅 NarrativeDirector=ON)` | B01 / B02 / B03 各 1 对 | ≤ 18 calls | 独立验证内容清晰度、受众可理解性、信息价值、叙事递进与事实安全性 |
-| **B（MotionSpec 2.0 独立对照）** | `G0` vs `B1 (仅 MotionSpecV2=ON)` | B01 / B02 各 1 对 | ≤ 12 calls | 独立验证对象绑定覆盖率、可编辑对象比例及是否损伤自由视觉美感 |
-| **C（局部编辑 vs 整页重生成）** | 固定同一已生成 v2 初稿 + 同一修改需求 | 1 个固定初稿 × 2 路径 | ≤ 2 calls（直调 0 call） | 对比 Token/耗时、目标修复效果及非目标对象零破坏率 |
-| **D（QL 2.0 vs 旧版 QualityLoop）** | 固定同一初稿 + 同模型 | 1 个固定初稿 × 2 路径 | ≤ 6 calls | 对比去重前后帧数、Gemini JSON 稳定性、Token 实际消耗与人工质量保持 |
-| **E（自由艺术与无文字保护）** | 抽象/情绪/无文字自由创作任务（`NarrativeDirector=ON`） | 1 个自由创作任务 | ≤ 6 calls | 验证叙事导演不会强行模板化或破坏纯视觉艺术表达 |
+### 5.1 实验矩阵与控制变量
+- **模型与协议**：统一使用 `gemini-4-neon`、同一已配置的真实供应商与 `gemini.generate` 协议（评测前核验 `modelRouting.resolvedProviderModelId == "gemini-4-neon"`）。
+- **代码与运行时**：同一固定 HEAD SHA 与同一 `canvloom-runtime.js` SHA。
+- **模式与开关控制**：`Standard` 模式；**Q3 关闭、Q4 关闭、Q5 关闭、MotionSpecV2 关闭、LocalPatch 关闭、QualityLoopV2 关闭、QualityLoop 关闭（`--disable-quality-loop`）**，纯粹隔离 Narrative Director 对初稿的影响。
+- **4 条样本**：
+  1. `B02`（科普解释）× `Narrative Director OFF`
+  2. `B02`（科普解释）× `Narrative Director ON`
+  3. `F01`（无文字、非线性抽象自由创作，通过 `--custom-task-file` 注入，不修改冻结 `motion_q0.json`）× `Narrative Director OFF`
+  4. `F01`（同上）× `Narrative Director ON`
 
-- **预算申请口径**：建议首轮小规模授权 **≤ 36 次调用 / 供应商侧硬上限 ≤ \$10.00 USD**（费用本地保持 `unknown`，以供应商账单为准），待技术顾问与维护者审批后再行启动。
+### 5.2 评分与记录口径
+- 保留历史七维人工评分（绝不追溯修改历史评分）；
+- 新增独立六项内容诊断（核心主题明确性、普通观众可理解性、内容实际信息价值、叙事递进合理性、视觉与内容语义一致性、事实准确性及无依据断言风险）；
+- 对自由艺术任务 `F01`，不适用项目（如科普信息价值、线性递进）明确标记 `N/A`，不强行套用科普模板评分；
+- 每条样本完整记录实际模型调用次数、输入/输出 Token、耗时、费用或 `unknown`（绝不将 Token 直接等同于费用）。
+
+### 5.3 预算上限与停止条件
+- **预计总调用次数**：4 样本 × 2 calls/样本（1 Planning + 1 Implementing，QL 关闭）= **8 次模型调用**（硬上限 **≤ 12 次调用**，预留单次重试缓冲）。
+- **供应商侧费用硬上限**：**≤ \$2.50 USD**（本地账单字段未配置时保持 `unknown`，以供应商控制台为准）。
+- **硬停止条件**：
+  1. 连续 2 次系统性上游错误（`--max-consecutive-upstream-failures 2`）立即中止批次；
+  2. 实际调用次数触及 12 次或供应商侧余额消耗超过 \$2.50 USD 立即中止；
+  3. `modelRouting` 核验发现实际路由模型非 `gemini-4-neon` 立即中止。
+
+### 5.4 精确执行命令（授权后由维护者/执行者填入实际 `--provider` 与 `--channel` ID 运行）
+
+```bash
+# 0. 创建自由创作任务文件（不修改冻结的 data/benchmarks/motion_q0.json）
+cat <<'EOF' > /tmp/q6_freeform_f01.json
+{
+  "tasks": [
+    {
+      "id": "F01",
+      "name": "Textless Non-Linear Ink & Light Fluid Study",
+      "prompt": "创作一段8秒纯视觉无文字抽象动效：深蓝夜幕下，金色流体丝带与半透明几何折射光斑以非线性呼吸节奏交织扩散、聚合与消散。严禁出现任何文字、标语、标题或数字。",
+      "aspectRatio": "16:9",
+      "durationSec": 8,
+      "language": "zh",
+      "mode": "standard"
+    }
+  ]
+}
+EOF
+
+# 1. 对照组（Narrative Director OFF：B02 + F01，共 2 条样本）
+python scripts/motion_q0_benchmark.py \
+  --track live \
+  --origin http://127.0.0.1:5173 \
+  --api-base http://127.0.0.1:18080 \
+  --provider <PROVIDER_ID> \
+  --channel <CHANNEL_ID> \
+  --model gemini-4-neon \
+  --mode standard \
+  --custom-task-file /tmp/q6_freeform_f01.json \
+  --tasks B02,F01 \
+  --runs-per-task 1 \
+  --disable-quality-loop \
+  --disable-task-routing \
+  --disable-creative-design \
+  --disable-visual-references \
+  --disable-q5-primitives \
+  --disable-narrative-director \
+  --disable-motion-spec-v2 \
+  --disable-local-patch-edit \
+  --disable-quality-loop-v2 \
+  --approved-budget-usd 1.25 \
+  --max-consecutive-upstream-failures 2 \
+  --out data/motion-quality/q6-live-round1-narrative-off
+
+# 2. 实验组（仅 Narrative Director ON：B02 + F01，共 2 条样本）
+python scripts/motion_q0_benchmark.py \
+  --track live \
+  --origin http://127.0.0.1:5173 \
+  --api-base http://127.0.0.1:18080 \
+  --provider <PROVIDER_ID> \
+  --channel <CHANNEL_ID> \
+  --model gemini-4-neon \
+  --mode standard \
+  --custom-task-file /tmp/q6_freeform_f01.json \
+  --tasks B02,F01 \
+  --runs-per-task 1 \
+  --disable-quality-loop \
+  --disable-task-routing \
+  --disable-creative-design \
+  --disable-visual-references \
+  --disable-q5-primitives \
+  --enable-narrative-director \
+  --disable-motion-spec-v2 \
+  --disable-local-patch-edit \
+  --disable-quality-loop-v2 \
+  --approved-budget-usd 1.25 \
+  --max-consecutive-upstream-failures 2 \
+  --out data/motion-quality/q6-live-round1-narrative-on
+```
 
 ---
 
 ## 6. 已知限制与未完成事项
 
-1. **版本历史持久化边界**：`QualityRun` 完整多版本修订链保存在服务端内存（TTL 30 分钟）；前端已将最新作品 HTML/Spec 写入本地快照并支持通过“发送到画布”持久化至 SQLite 项目（服务重启或 `QualityRun` 过期后可恢复最新作品，不伪称内存修订链为永久数据库版本库）。
-2. **局部自然语言子树替换 UI**：后端 `replace_object_subtree` 与严格消毒器已就绪并经单测验证；前端默认对无法直调的对象提供明确的“改用整页对话微调（需用户确认）”入口，避免在未授权前隐式触发额外模型调用。
-3. **本机环境差异**：Windows 本地未安装 gcc/cgo（`go test -race` 由 GitHub Actions Linux `backend` 作业执行）且未启动 Docker Desktop（Linux Docker 构建与 FFmpeg/中文容器冒烟由 GitHub Actions `browser-e2e` 作业实测覆盖）。
-4. **真实付费质量收益尚未验证**：全部 Q6 实验开关保持默认关闭（`Static Compatibility`），等待独立技术审查与付费评测授权。
+1. **自然语言局部子树重生成尚未接入模型调用链**：后端 `replace_object_subtree` 仅接受经严格白名单消毒的静态替换片段；自然语言 → LLM 局部子树生成暂未接入，前端已如实标注并提供“改用整页对话微调”入口。
+2. **版本历史持久化边界**：`QualityRun` 完整多版本修订链保存在服务端内存（TTL 30 分钟）；最新作品通过本地快照及“发送到画布”持久化至 SQLite，服务重启后恢复最新已保存作品，不伪称内存历史为永久数据库版本库。
+3. **客户端探针可信边界**：iframe 探针输出始终视为不可信客户端遥测，仅用于辅助验证已采样时刻的表现，不用于绕过服务端安全校验。
+4. **真实付费质量收益尚未验证**：全部 Q6 实验开关保持默认关闭（`Static Compatibility`），等待最终工程审查与第一轮 4 样本付费评测授权。
