@@ -111,9 +111,10 @@ def render_motion_runtime_and_cjk_frames(base_url: str) -> tuple[list[str], dict
   CanvloomPrimitives.cameraPush(tl, '#stage', {{ fromScale: 0.94, toScale: 1.06, duration: 1.8 }}, 0.1);
   tl.fromTo('#bar', {{ scaleX: 0.05 }}, {{ scaleX: 1.0, duration: 1.6, ease: 'power2.out' }}, 0.2);
   CanvloomMotion.registerTimeline(tl, 2);
-  tl.pause(0);
   window.__smokeSeek = function(t) {{
-    tl.pause(t, false);
+    window.postMessage({{ type: 'canvloom-pause' }}, '*');
+    window.postMessage({{ type: 'canvloom-seek', time: t }}, '*');
+    tl.pause(t, true);
   }};
 </script></body></html>"""
 
@@ -158,7 +159,6 @@ def render_motion_runtime_and_cjk_frames(base_url: str) -> tuple[list[str], dict
         mid_dom_state = None
         for idx, ts in enumerate(timestamps):
             page.evaluate("(t) => window.__smokeSeek(t)", ts)
-            page.wait_for_timeout(30)
             jpg = page.screenshot(type="jpeg", quality=88)
             h = hashlib.sha256(jpg).hexdigest()
             frame_hashes.append(h)
@@ -176,7 +176,6 @@ def render_motion_runtime_and_cjk_frames(base_url: str) -> tuple[list[str], dict
             f"Motion timeline did not advance across seeks: {frame_hashes[0][:10]} / {frame_hashes[6][:10]} / {frame_hashes[11][:10]}"
         )
         page.evaluate("(t) => window.__smokeSeek(t)", timestamps[6])
-        page.wait_for_timeout(30)
         reseek_dom_state = page.evaluate("""() => ({
             t: tl.time(),
             barTransform: getComputedStyle(document.getElementById('bar')).transform,
