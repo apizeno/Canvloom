@@ -1802,4 +1802,27 @@ func TestQ6DefaultPathIntegrityAndAutoRepairMultiTimestampGate(t *testing.T) {
 	if resC.Verified || !resC.RolledBack {
 		t.Fatalf("expected no-observable-effect quality_loop_local verify to be REJECTED, got %s", recC.Body.String())
 	}
+
+	// 4. Verify strictMotionSpecV2=true via real HTTP POST /api/v1/motion/generate rejects v1.0 spec BEFORE Stage 2 Implementing!
+	v1OnlySpec := `{"schemaVersion":"1.0","title":"旧版","intent":{"type":"knowledge-explainer","objective":"科普"},"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨","palette":["#F6F2EA","#182A34"],"typography":"衬线","composition":"居中","motionLanguage":"克制"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"hook","visual":"大字标题","engine":"gsap-html"}]}`
+	strictImplCalled := false
+	strictEngine, strictProv, _, _, _ := setupQ3CapturingEnv(t, func(callIdx int, req capturedUpstreamReq) mockChatResp {
+		if !strings.Contains(req.SystemPrompt, "Stage 1: Planning") {
+			strictImplCalled = true
+		}
+		return mockChatResp{text: v1OnlySpec, finishReason: "STOP"}
+	})
+	strictReqBody, _ := json.Marshal(map[string]any{
+		"prompt": "极简纸墨科普", "durationSec": 8, "aspectRatio": "16:9", "mode": "standard", "language": "zh",
+		"routeMode": "manual", "providerId": strictProv, "model": "gemini-4-neon",
+		"enableNarrativeDirector": true, "enableMotionSpecV2": true, "strictMotionSpecV2": true,
+		"disableQualityLoop": true, "budget": map[string]any{"maxCalls": 2},
+	})
+	strictRec := httptest.NewRecorder()
+	strictReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(strictReqBody))
+	strictReq.Header.Set("Content-Type", "application/json")
+	strictEngine.ServeHTTP(strictRec, strictReq)
+	if strictRec.Code == http.StatusOK || strictImplCalled {
+		t.Fatalf("expected HTTP strictMotionSpecV2=true to reject v1 spec before Implementing, code=%d implCalled=%v body=%s", strictRec.Code, strictImplCalled, strictRec.Body.String())
+	}
 }

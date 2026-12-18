@@ -643,9 +643,46 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				continue
 			}
 
+			// P0: Validate RAW model-produced MotionSpec V2 contract BEFORE any server-side
+			// ApplyNarrativeProfileToSpec / NormalizeV2 mutation so v1 or empty-object pseudo-v2
+			// can NEVER masquerade as native V2 success!
+			nativeV2OK := true
+			var nativeV2Err error
+			if q6Flags.MotionSpecV2 {
+				if v2Err := validateNativeModelV2Spec(planRes.Text, parsed); v2Err != nil {
+					nativeV2OK = false
+					nativeV2Err = v2Err
+					if in.StrictMotionSpecV2 {
+						lastPlanErr = v2Err.Error()
+						lastPlanRaw = truncateSnippet(planRes.Text, 400)
+						stageRep.Status = "invalid_v2_spec"
+						stageRep.Note = lastPlanErr
+						report.StageReports = append(report.StageReports, stageRep)
+						out.Stages = append(out.Stages, StageTrace{
+							Stage: "planning", DurationMs: elapsed,
+							SkillRefs: planIDs, Status: "retry",
+						})
+						continue
+					}
+				}
+			}
+
 			parsed.SkillRefs = planIDs
-			if q6Flags.NarrativeDirector || q6Flags.MotionSpecV2 {
-				ApplyNarrativeProfileToSpec(parsed, narrativeProfile, q6Flags.NarrativeDirector, q6Flags.MotionSpecV2)
+			applyV2Flag := q6Flags.MotionSpecV2 && nativeV2OK
+			if q6Flags.NarrativeDirector || applyV2Flag {
+				ApplyNarrativeProfileToSpec(parsed, narrativeProfile, q6Flags.NarrativeDirector, applyV2Flag)
+			}
+			if q6Flags.MotionSpecV2 && !nativeV2OK && nativeV2Err != nil {
+				// Normal user graceful degradation: preserve spec, do NOT upgrade schemaVersion to 2.0,
+				// and honestly mark MotionSpecV2 inactive in this run.
+				q6Flags.MotionSpecV2 = false
+				if q6Flags.ActiveInRun != nil {
+					q6Flags.ActiveInRun["motionSpecV2"] = false
+					q6Flags.ActiveInRun["localPatchEdit"] = false
+				}
+				q6Flags.LocalPatchEdit = false
+				q6Flags.DegradedReasons = appendUnique(q6Flags.DegradedReasons, "native MotionSpecV2 validation failed ("+nativeV2Err.Error()+"); degraded to non-V2 path")
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "native MotionSpecV2 validation failed: "+nativeV2Err.Error())
 			}
 			if recipeRoute.Matched && recipeRoute.Recipe != nil {
 				parsed.PrimitiveRefs = appendUnique(parsed.PrimitiveRefs, recipeRoute.Recipe.RecommendedPrimitives...)
@@ -999,7 +1036,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	hardFailed := finalTruncated || !finalTech.Passed
-	if q6Flags.MotionSpecV2 || (motionSpec != nil && motionSpec.IsV2()) {
+	if q6Flags.MotionSpecV2 {
 		bindingRep := critic.AuditHTMLObjectBindings(out.HTML, motionSpec)
 		out.ObjectBindingReport = bindingRep
 		report.ObjectBindingReport = bindingRep
@@ -1160,6 +1197,68 @@ func truncateSnippet(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen] + "..."
+}
+
+// validateNativeModelV2Spec verifies the raw model planning JSON BEFORE any server-side
+// ParseSpecJSON/NormalizeV2/ApplyNarrativeProfileToSpec mutation. Rejects v1.0 specs,
+// empty-object pseudo-v2 specs, and incomplete object contracts.
+func validateNativeModelV2Spec(rawText string, parsed *spec.MotionSpec) error {
+	if parsed == nil {
+		return errors.New("native MotionSpecV2 missing parsed spec")
+	}
+	rawTrim := strings.TrimSpace(rawText)
+	if start := strings.Index(rawTrim, "{"); start >= 0 {
+		if end := strings.LastIndex(rawTrim, "}"); end > start {
+			rawTrim = rawTrim[start : end+1]
+		}
+	}
+	var rawSpec struct {
+		SchemaVersion string `json:"schemaVersion"`
+		Scenes        []struct {
+			ID      string `json:"id"`
+			Objects []struct {
+				ID         string    `json:"id"`
+				Role       string    `json:"role"`
+				RenderKind string    `json:"renderKind"`
+				Lifecycle  []float64 `json:"lifecycle"`
+			} `json:"objects"`
+		} `json:"scenes"`
+	}
+	if err := json.Unmarshal([]byte(rawTrim), &rawSpec); err != nil {
+		return fmt.Errorf("native MotionSpecV2 raw JSON parse failed: %w", err)
+	}
+	if strings.TrimSpace(rawSpec.SchemaVersion) != "2.0" {
+		return fmt.Errorf("model returned schemaVersion=%q instead of native \"2.0\"", rawSpec.SchemaVersion)
+	}
+	totalObjects := 0
+	seenIDs := make(map[string]bool)
+	for _, sc := range rawSpec.Scenes {
+		for _, obj := range sc.Objects {
+			id := strings.TrimSpace(obj.ID)
+			if id == "" {
+				return fmt.Errorf("scene %q contains object with empty id", sc.ID)
+			}
+			if seenIDs[id] {
+				return fmt.Errorf("duplicate object id %q in native MotionSpecV2", id)
+			}
+			seenIDs[id] = true
+			if strings.TrimSpace(obj.Role) == "" {
+				return fmt.Errorf("object %q missing required role in raw model output", id)
+			}
+			rk := strings.TrimSpace(obj.RenderKind)
+			if rk != "html" && rk != "svg" && rk != "canvas-custom" && rk != "hybrid" {
+				return fmt.Errorf("object %q has invalid/missing renderKind %q in raw model output", id, obj.RenderKind)
+			}
+			if len(obj.Lifecycle) != 2 || obj.Lifecycle[0] < 0 || obj.Lifecycle[1] <= obj.Lifecycle[0] {
+				return fmt.Errorf("object %q has invalid lifecycle %v in raw model output", id, obj.Lifecycle)
+			}
+			totalObjects++
+		}
+	}
+	if totalObjects == 0 {
+		return errors.New("native MotionSpecV2 declares 0 objects across all scenes (empty-object pseudo-v2 rejected)")
+	}
+	return nil
 }
 
 func appendUnique(dst []string, items ...string) []string {

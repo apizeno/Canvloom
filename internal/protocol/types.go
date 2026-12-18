@@ -77,6 +77,7 @@ type Usage struct {
 	ReasoningTokens         int  `json:"reasoningTokens,omitempty"`
 	ReasoningTokensObserved bool `json:"reasoningTokensObserved,omitempty"`
 	BillableOutputTokens    int  `json:"billableOutputTokens,omitempty"`
+	UnaccountedTokens       int  `json:"unaccountedTokens,omitempty"`
 }
 
 // EffectiveBillableOutputTokens returns the output token count to use for cost estimation.

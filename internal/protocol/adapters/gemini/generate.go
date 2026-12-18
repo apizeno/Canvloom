@@ -241,9 +241,16 @@ func (a *GenerateAdapter) StreamChat(
 			if chunk.UsageMetadata.ThoughtsTokenCount != nil {
 				u.ReasoningTokens = *chunk.UsageMetadata.ThoughtsTokenCount
 				u.ReasoningTokensObserved = true
+				// Gemini excludes thoughtsTokenCount from candidatesTokenCount and bills both at output rate.
+				u.BillableOutputTokens = u.CompletionTokens + u.ReasoningTokens
+			} else {
+				u.BillableOutputTokens = u.CompletionTokens
+				// Missing thoughtsTokenCount with a positive gap vs totalTokenCount: preserve unaccounted gap
+				// instead of forging zero thinking tokens or reporting an incomplete cost as complete.
+				if gap := u.TotalTokens - (u.PromptTokens + u.CompletionTokens); gap > 0 {
+					u.UnaccountedTokens = gap
+				}
 			}
-			// Gemini excludes thoughtsTokenCount from candidatesTokenCount and bills both at output rate.
-			u.BillableOutputTokens = u.CompletionTokens + u.ReasoningTokens
 			result.Usage = u
 		}
 		for _, cand := range chunk.Candidates {

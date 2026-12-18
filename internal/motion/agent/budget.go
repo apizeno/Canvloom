@@ -539,6 +539,11 @@ func EstimateCostForPricing(actual *protocol.Usage, inputPricePerM, outputPriceP
 	if actual == nil || inputPricePerM == nil || outputPricePerM == nil {
 		return nil
 	}
+	if actual.UnaccountedTokens > 0 {
+		// Missing thinking/reasoning tokens with a non-zero totalTokenCount gap:
+		// never report an incomplete estimate as a complete accurate cost.
+		return nil
+	}
 	if *inputPricePerM < 0 || *outputPricePerM < 0 {
 		return nil
 	}
@@ -590,6 +595,9 @@ func (t *BudgetTracker) ReconcileWithPricing(
 		}
 		t.usedTotalTokens += tot
 		t.usedReasoningTokens += actual.ReasoningTokens
+		if actual.UnaccountedTokens > 0 {
+			t.unknownUsageCalls++
+		}
 	}
 
 	if actualCostUSD == nil {

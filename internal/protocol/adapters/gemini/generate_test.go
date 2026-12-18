@@ -238,7 +238,46 @@ func TestGeminiStreamChatReasoningConfigMappingAndThoughtsTokenCount(t *testing.
 	if _, hasTC := gc3["thinkingConfig"]; hasTC {
 		t.Fatalf("expected thinkingConfig omitted for unsupported model, got %+v", gc3)
 	}
-	if r3.Usage == nil || r3.Usage.ReasoningTokensObserved || r3.Usage.ReasoningTokens != 0 || r3.Usage.BillableOutputTokens != 120 {
-		t.Fatalf("unexpected usage when thoughtsTokenCount absent: %+v", r3.Usage)
+	if r3.Usage == nil || r3.Usage.ReasoningTokensObserved || r3.Usage.ReasoningTokens != 0 || r3.Usage.BillableOutputTokens != 120 || r3.Usage.UnaccountedTokens != 0 {
+		t.Fatalf("unexpected usage when thoughtsTokenCount absent and totals match: %+v", r3.Usage)
+	}
+}
+
+func TestGeminiMissingThoughtsTokenCountWithTotalGapVsExplicitZero(t *testing.T) {
+	callIdx := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callIdx++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if callIdx == 1 {
+			// Provider omits thoughtsTokenCount, yet totalTokenCount (7000) > prompt (2000) + candidates (1000) -> gap=4000!
+			_, _ = w.Write([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":2000,\"candidatesTokenCount\":1000,\"totalTokenCount\":7000}}\n\n"))
+		} else {
+			// Provider explicitly reports thoughtsTokenCount: 0 -> observed zero thinking, gap=0!
+			_, _ = w.Write([]byte("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":2000,\"candidatesTokenCount\":1000,\"thoughtsTokenCount\":0,\"totalTokenCount\":3000}}\n\n"))
+		}
+	}))
+	defer srv.Close()
+
+	adapter := NewGenerateAdapter(srv.Client())
+	cfg := protocol.ChannelConfig{BaseURL: srv.URL, BaseURLMode: protocol.ModeRoot, APIKey: "AIza-test"}
+
+	rGap, err := adapter.StreamChat(context.Background(), cfg, protocol.ChatRequest{
+		Model: "gemini-4-neon", Messages: []protocol.ChatMessage{{Role: "user", Content: "a"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("gap call error: %v", err)
+	}
+	if rGap.Usage == nil || rGap.Usage.ReasoningTokensObserved || rGap.Usage.UnaccountedTokens != 4000 {
+		t.Fatalf("expected ReasoningTokensObserved=false and UnaccountedTokens=4000, got %+v", rGap.Usage)
+	}
+
+	rZero, err := adapter.StreamChat(context.Background(), cfg, protocol.ChatRequest{
+		Model: "gemini-4-neon", Messages: []protocol.ChatMessage{{Role: "user", Content: "b"}},
+	}, nil)
+	if err != nil {
+		t.Fatalf("zero call error: %v", err)
+	}
+	if rZero.Usage == nil || !rZero.Usage.ReasoningTokensObserved || rZero.Usage.ReasoningTokens != 0 || rZero.Usage.UnaccountedTokens != 0 {
+		t.Fatalf("expected explicit zero thinking ReasoningTokensObserved=true UnaccountedTokens=0, got %+v", rZero.Usage)
 	}
 }

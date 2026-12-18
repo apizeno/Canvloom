@@ -260,3 +260,106 @@ func TestQ6TruncationStopGuardAndStrictV2EvalStop(t *testing.T) {
 		t.Fatalf("expected TotalReasoningTokens=3500 TotalBillableOutputTokens=9200, got %+v", out3.RunReport)
 	}
 }
+
+func TestQ6StrictNativeV2ValidationOrderAndUnaccountedThinkingCost(t *testing.T) {
+	orch := NewOrchestrator(nil)
+
+	v1Spec := `{"schemaVersion":"1.0","title":"旧版规划","intent":{"type":"knowledge-explainer","objective":"科普"},"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨","palette":["#F6F2EA","#182A34"],"typography":"衬线","composition":"居中","motionLanguage":"克制"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"hook","visual":"大字标题","engine":"gsap-html"}]}`
+	emptyObjV2 := `{"schemaVersion":"2.0","title":"伪V2","intent":{"type":"knowledge-explainer","objective":"科普"},"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨","palette":["#F6F2EA","#182A34"],"typography":"衬线","composition":"居中","motionLanguage":"克制"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"hook","visual":"大字标题","engine":"gsap-html","objects":[]}]}`
+	incompleteObjV2 := `{"schemaVersion":"2.0","title":"不完整对象","intent":{"type":"knowledge-explainer","objective":"科普"},"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨","palette":["#F6F2EA","#182A34"],"typography":"衬线","composition":"居中","motionLanguage":"克制"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"hook","visual":"大字标题","engine":"gsap-html","objects":[{"id":"obj-1","label":"缺role与renderKind","lifecycle":[0,8]}]}]}`
+
+	for _, tc := range []struct {
+		name string
+		json string
+	}{
+		{"valid_v1_rejected_in_strict_v2", v1Spec},
+		{"empty_objects_v2_rejected_in_strict_v2", emptyObjV2},
+		{"incomplete_object_contract_rejected_in_strict_v2", incompleteObjV2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			implCalled := false
+			out, err := orch.Generate(context.Background(), GenerateInput{
+				Prompt:             "极简纸墨科普",
+				Mode:               "standard",
+				DurationSec:        8,
+				AspectRatio:        "16:9",
+				Language:           "zh",
+				ModelID:            "gemini-4-neon",
+				ProtocolType:       "gemini.generate",
+				Q6Flags:            Q6RequestedFlags{EnableNarrativeDirector: true, EnableMotionSpecV2: true},
+				StrictMotionSpecV2: true,
+				DisableQualityLoop: true,
+				Budget:             &BudgetRequest{MaxCalls: 2},
+			}, func(ctx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
+				if !strings.Contains(req.Messages[0].Content, "Stage 1: Planning") {
+					implCalled = true
+				}
+				return &protocol.ChatResult{Text: tc.json, FinishReason: "STOP"}, nil
+			})
+			if err == nil {
+				t.Fatalf("expected strict V2 error for %s", tc.name)
+			}
+			if implCalled {
+				t.Fatalf("strict V2 MUST stop before Stage 2 Implementing for %s", tc.name)
+			}
+			if out.PlanningStatus != "planning_v2_failed" {
+				t.Fatalf("expected planning_v2_failed for %s, got %q", tc.name, out.PlanningStatus)
+			}
+		})
+	}
+
+	// Normal user (!StrictMotionSpecV2) receiving v1 spec MUST degrade gracefully WITHOUT mutating schemaVersion to 2.0!
+	validHTML := `<!doctype html><html><body><div>OK</div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>`
+	outDeg, errDeg := orch.Generate(context.Background(), GenerateInput{
+		Prompt:             "极简纸墨科普",
+		Mode:               "standard",
+		DurationSec:        8,
+		AspectRatio:        "16:9",
+		Language:           "zh",
+		ModelID:            "gemini-4-neon",
+		ProtocolType:       "gemini.generate",
+		Q6Flags:            Q6RequestedFlags{EnableNarrativeDirector: true, EnableMotionSpecV2: true},
+		StrictMotionSpecV2: false,
+		DisableQualityLoop: true,
+	}, func(ctx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
+		if strings.Contains(req.Messages[0].Content, "Stage 1: Planning") {
+			return &protocol.ChatResult{Text: v1Spec, FinishReason: "STOP"}, nil
+		}
+		return &protocol.ChatResult{Text: validHTML, FinishReason: "STOP"}, nil
+	})
+	if errDeg != nil {
+		t.Fatalf("expected normal user graceful fallback, got err: %v", errDeg)
+	}
+	if outDeg.Spec == nil || outDeg.Spec.SchemaVersion == "2.0" {
+		t.Fatalf("server MUST NOT mutate v1 schemaVersion to 2.0 to fake native V2 success, got %+v", outDeg.Spec)
+	}
+	if outDeg.Q6Flags == nil || outDeg.Q6Flags.ActiveInRun["motionSpecV2"] {
+		t.Fatalf("degraded v1 fallback must mark ActiveInRun[motionSpecV2]=false, got %+v", outDeg.Q6Flags)
+	}
+
+	// P1: Unaccounted thinking tokens (missing thoughtsTokenCount with totalTokenCount gap) -> cost MUST be nil & unknownUsageCalls incremented!
+	inP, outP := 2.0, 12.0
+	gapUsage := &protocol.Usage{
+		PromptTokens:            2000,
+		CompletionTokens:        1000,
+		ReasoningTokensObserved: false,
+		BillableOutputTokens:    1000,
+		TotalTokens:             7000,
+		UnaccountedTokens:       4000,
+	}
+	if c := EstimateCostForPricing(gapUsage, &inP, &outP); c != nil {
+		t.Fatalf("expected nil cost when unaccounted thinking tokens exist, got %v", *c)
+	}
+	plan := (BudgetPlanner{}).Resolve(BudgetRequest{
+		Mode:                     "standard",
+		InputPricePerMillionUSD:  &inP,
+		OutputPricePerMillionUSD: &outP,
+	}, ResolveModelCapabilities("gemini-4-neon", "gemini.generate", nil))
+	tr := NewBudgetTracker(plan)
+	resv, _ := tr.Reserve("planning", 4096)
+	tr.Reconcile(resv, gapUsage, nil)
+	snap := tr.Snapshot()
+	if snap.KnownCostUSD != nil || snap.UnknownUsageCalls != 1 {
+		t.Fatalf("expected KnownCostUSD=nil and UnknownUsageCalls=1 for unaccounted token gap, got %+v", snap)
+	}
+}
