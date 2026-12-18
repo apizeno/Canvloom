@@ -151,6 +151,7 @@ type motionGenerateReq struct {
 	DisableNarrativeDirector bool                           `json:"disableNarrativeDirector,omitempty"`
 	EnableMotionSpecV2       bool                           `json:"enableMotionSpecV2,omitempty"`
 	DisableMotionSpecV2      bool                           `json:"disableMotionSpecV2,omitempty"`
+	StrictMotionSpecV2       bool                           `json:"strictMotionSpecV2,omitempty"`
 	EnableLocalPatchEdit     bool                           `json:"enableLocalPatchEdit,omitempty"`
 	DisableLocalPatchEdit    bool                           `json:"disableLocalPatchEdit,omitempty"`
 	EnableQualityLoopV2      bool                           `json:"enableQualityLoopV2,omitempty"`
@@ -301,6 +302,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				EnableQualityLoopV2:      body.EnableQualityLoopV2,
 				DisableQualityLoopV2:     body.DisableQualityLoopV2,
 			},
+			StrictMotionSpecV2: body.StrictMotionSpecV2,
 			NarrativeOverride: body.NarrativeOverride,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {

@@ -19,6 +19,8 @@ type ModelCapabilities struct {
 	SupportsImageGen         bool   `json:"supportsImageGen"`
 	SupportsAudioGen         bool   `json:"supportsAudioGen"`
 	SupportsReasoning        bool   `json:"supportsReasoning"`
+	ReasoningControlMode     string `json:"reasoningControlMode,omitempty"` // "level" | "budget" | "" (unsupported)
+	SharedReasoningOutputCap bool   `json:"sharedReasoningOutputCap,omitempty"`
 	BillingObservable        bool   `json:"billingObservable"`
 	Source                   string `json:"source"` // explicit | inferred | conservative_default
 }
@@ -70,12 +72,23 @@ func ResolveModelCapabilities(modelID, protocolType string, override *ModelCapab
 		caps.MaxOutputTokens = 8192
 		caps.SupportsVision = true
 		caps.Source = "inferred"
-	case strings.Contains(m, "gemini-2.5") || strings.Contains(m, "gemini-3") || strings.Contains(m, "gemini-4"):
+	case strings.Contains(m, "gemini-3") || strings.Contains(m, "gemini-4"):
 		caps.ContextWindow = 1000000
 		caps.MaxOutputTokens = 32768
 		caps.SupportsVision = true
 		caps.SupportsVideoInput = true
 		caps.SupportsReasoning = true
+		caps.ReasoningControlMode = "level"
+		caps.SharedReasoningOutputCap = true
+		caps.Source = "inferred"
+	case strings.Contains(m, "gemini-2.5"):
+		caps.ContextWindow = 1000000
+		caps.MaxOutputTokens = 32768
+		caps.SupportsVision = true
+		caps.SupportsVideoInput = true
+		caps.SupportsReasoning = true
+		caps.ReasoningControlMode = "budget"
+		caps.SharedReasoningOutputCap = true
 		caps.Source = "inferred"
 	case strings.Contains(m, "gemini-2.0") || strings.Contains(m, "gemini-1.5"):
 		caps.ContextWindow = 1000000
@@ -115,6 +128,12 @@ func ResolveModelCapabilities(modelID, protocolType string, override *ModelCapab
 		}
 		caps.SupportsVideoInput = override.SupportsVideoInput || caps.SupportsVideoInput
 		caps.SupportsReasoning = override.SupportsReasoning || caps.SupportsReasoning
+		if strings.TrimSpace(override.ReasoningControlMode) != "" {
+			caps.ReasoningControlMode = strings.ToLower(strings.TrimSpace(override.ReasoningControlMode))
+		}
+		if override.SharedReasoningOutputCap {
+			caps.SharedReasoningOutputCap = true
+		}
 		caps.BillingObservable = override.BillingObservable || caps.BillingObservable
 		caps.Source = "explicit"
 	}

@@ -259,11 +259,10 @@ func BuildNarrativePlanningBlock(profile NarrativeProfile, enableNarrative, enab
 
 	if enableSpecV2 {
 		sb.WriteString("\n\nMotionSpec 2.0 Object Contract (Q6-B — Hybrid Object-Annotated Canvas):\n")
-		sb.WriteString("- Set \"schemaVersion\": \"2.0\". Keep full HTML/SVG/Canvas/GSAP creative freedom; this is NOT a rigid scene compiler.\n")
-		sb.WriteString("- Declare ONLY key semantic/editable objects in scenes[].objects (max 12/scene, 48 total; decorative particles/extra paths do NOT need registration).\n")
-		sb.WriteString("- Each declared object requires globally unique id (e.g. \"obj-s01-title\"), label, role, renderKind (\"html\"|\"svg\"|\"canvas-custom\"|\"hybrid\"), lifecycle [start,end], semanticMeaning, and candidate editableProps (never claim DOM text/style editability on canvas-custom layers).\n")
-		sb.WriteString("- Use persistsAcrossScenes=true for continuous cross-scene hero objects; use dependsOn[] so internal parts never appear before their parent shell.\n")
-		sb.WriteString("- Populate semanticBindings[] linking key concepts to visualEntityId, visualForm, and motionBehavior.\n")
+		sb.WriteString("- Set \"schemaVersion\": \"2.0\". Keep full HTML/SVG/Canvas/GSAP creative freedom; NOT a rigid compiler.\n")
+		sb.WriteString("- Register ONLY 3-6 key editable objects per scene (max 16 total; omit decorative particles/extra paths to keep JSON compact).\n")
+		sb.WriteString("- Each object needs unique id (e.g. \"obj-s01-title\"), label, role, renderKind (\"html\"|\"svg\"|\"canvas-custom\"|\"hybrid\"), lifecycle [start,end], and candidate editableProps (never claim DOM text/style editability on canvas-custom).\n")
+		sb.WriteString("- Use persistsAcrossScenes=true for continuous hero objects and dependsOn[] for structural order.\n")
 	}
 
 	// Compact schema reminder for v2 fields (no redundant prose).

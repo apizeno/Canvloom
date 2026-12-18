@@ -45,6 +45,7 @@ type GenerateInput struct {
 	DisableQ5Primitives     bool
 	ReferenceIDs            []string
 	Q6Flags                 Q6RequestedFlags
+	StrictMotionSpecV2      bool
 	NarrativeOverride       *NarrativeOverride
 }
 
@@ -62,10 +63,11 @@ type StageExecutionReport struct {
 	Attempt             int    `json:"attempt"`
 	Status              string `json:"status"`
 	PlannedOutputTokens int    `json:"plannedOutputTokens"`
-	InputTokens         *int   `json:"inputTokens,omitempty"`
-	OutputTokens        *int   `json:"outputTokens,omitempty"`
-	TotalTokens         *int   `json:"totalTokens,omitempty"`
-	ReasoningTokens     *int   `json:"reasoningTokens,omitempty"`
+	InputTokens          *int   `json:"inputTokens,omitempty"`
+	OutputTokens         *int   `json:"outputTokens,omitempty"`
+	BillableOutputTokens *int   `json:"billableOutputTokens,omitempty"`
+	TotalTokens          *int   `json:"totalTokens,omitempty"`
+	ReasoningTokens      *int   `json:"reasoningTokens,omitempty"`
 	DurationMs          int64  `json:"durationMs"`
 	FinishReason        string `json:"finishReason,omitempty"`
 	Truncated           bool   `json:"truncated"`
@@ -95,6 +97,7 @@ type RunReport struct {
 	UnknownPricingCalls       int                          `json:"unknownPricingCalls,omitempty"`
 	TotalInputTokens          *int                         `json:"totalInputTokens,omitempty"`
 	TotalOutputTokens         *int                         `json:"totalOutputTokens,omitempty"`
+	TotalBillableOutputTokens *int                         `json:"totalBillableOutputTokens,omitempty"`
 	TotalTokens               *int                         `json:"totalTokens,omitempty"`
 	TotalReasoningTokens      *int                         `json:"totalReasoningTokens,omitempty"`
 	EstimatedCostUSD          *float64                     `json:"estimatedCostUsd,omitempty"`
@@ -216,16 +219,22 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	// Q1-02: Resolve model/provider capabilities conservatively with optional explicit override.
 	caps := ResolveModelCapabilities(in.ModelID, in.ProtocolType, in.Capabilities)
 
-	// Q1-04 / Q1-05 / Q1-07: Resolve dynamic BudgetPlan intersected with provider capabilities & job caps.
+	// Resolve Q6 flags BEFORE BudgetPlanner so Q6-aware budgets activate ONLY when Q6 is enabled.
+	q6Flags := ResolveQ6Flags(in.Q6Flags, 0)
+
+	// Q1-04 / Q1-05 / Q1-07 / Q6: Resolve dynamic BudgetPlan intersected with provider capabilities & job caps.
 	legacyMode := in.DisableDynamicBudget || isLegacyBudgetEnvEnabled()
 	disableQL := in.DisableQualityLoop || IsQualityLoopDisabledEnv()
 	budgetReq := BudgetRequest{
-		Mode:                 mode,
-		Complexity:           analysis.Complexity,
-		DurationSeconds:      dur,
-		SceneCount:           analysis.EstimatedScenes,
-		DisableDynamicBudget: legacyMode,
-		DisableQualityLoop:   disableQL,
+		Mode:                     mode,
+		Complexity:               analysis.Complexity,
+		DurationSeconds:          dur,
+		SceneCount:               analysis.EstimatedScenes,
+		DisableDynamicBudget:     legacyMode,
+		DisableQualityLoop:       disableQL,
+		NarrativeDirectorEnabled: q6Flags.NarrativeDirector,
+		MotionSpecV2Enabled:      q6Flags.MotionSpecV2,
+		StrictMotionSpecV2:       in.StrictMotionSpecV2,
 	}
 	if in.Budget != nil {
 		budgetReq.MaxTotalTokens = in.Budget.MaxTotalTokens
@@ -260,7 +269,6 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	disableTaskRouting := !taskRoutingEnabled
 	visualRefsEnabled := ResolveVisualReferencesEnabled(in.EnableVisualReferences, in.DisableVisualReferences)
 	q5PrimitivesEnabled := ResolveQ5PrimitivesEnabled(in.EnableQ5Primitives, in.DisableQ5Primitives)
-	q6Flags := ResolveQ6Flags(in.Q6Flags, 0)
 	narrativeProfile := BuildNarrativeProfile(in, analysis)
 
 	// Q5 deterministic visual reference selection (zero extra LLM calls, strict 6-gate admission)
@@ -446,6 +454,12 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 		var lastPlanErr string
 		var lastPlanRaw string
+		currentPlanOut := plan.Planning.MaxOutputTokens
+		var currentPlanReason *protocol.ReasoningConfig
+		if plan.Planning.Reasoning != nil {
+			rc := *plan.Planning.Reasoning
+			currentPlanReason = &rc
+		}
 
 		for attempt := 1; attempt <= maxPlanAttempts; attempt++ {
 			if jobCtx.Err() != nil {
@@ -458,7 +472,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				return out, fmt.Errorf("motion planning canceled: %w", jobCtx.Err())
 			}
 
-			resv, budErr := tracker.Reserve("planning", plan.Planning.MaxOutputTokens)
+			resv, budErr := tracker.Reserve("planning", currentPlanOut)
 			if budErr != nil {
 				report.DegradedReasons = appendUnique(report.DegradedReasons, budErr.Error())
 				if attempt == 1 {
@@ -474,9 +488,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 			planUser := basePlanUser
 			if attempt > 1 && lastPlanErr != "" {
+				specVerLabel := "MotionSpec v1.0"
+				if q6Flags.MotionSpecV2 {
+					specVerLabel = "MotionSpec v2.0"
+				}
 				planUser = fmt.Sprintf(
-					"%s\n\nPLANNING RETRY (attempt %d/%d):\nYour previous MotionSpec JSON failed validation or was truncated (%s).\nReturn ONLY a complete, valid MotionSpec v1.0 JSON object that fixes every issue above. Ensure every scene has a unique id, valid [start, end] covering the full %ds duration, non-empty visual description, supported engine (gsap-svg|gsap-html|gsap-canvas), and valid primitive names.",
-					basePlanUser, attempt, maxPlanAttempts, lastPlanErr, dur,
+					"%s\n\nPLANNING RETRY (attempt %d/%d):\nYour previous MotionSpec JSON failed validation or was truncated (%s).\nReturn ONLY a complete, valid %s JSON object that fixes every issue above. Ensure every scene has a unique id, valid [start, end] covering the full %ds duration, non-empty visual description, supported engine (gsap-svg|gsap-html|gsap-canvas), and valid primitive names.",
+					basePlanUser, attempt, maxPlanAttempts, lastPlanErr, specVerLabel, dur,
 				)
 				if lastPlanRaw != "" && len(lastPlanRaw) <= 600 {
 					planUser += fmt.Sprintf("\nPrevious snippet:\n%s", lastPlanRaw)
@@ -503,6 +521,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			planRes, err := invoke(jobCtx, protocol.ChatRequest{
 				Model:     in.ModelID,
 				MaxTokens: intPtr(resv.GrantedOutputTokens),
+				Reasoning: currentPlanReason,
 				Messages: []protocol.ChatMessage{
 					{Role: "system", Content: planSys},
 					{Role: "user", Content: planUser, Images: planVisRef.ProtocolImages},
@@ -542,16 +561,72 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			stageRep := makeStageReport("planning", attempt, resv.GrantedOutputTokens, planRes.Usage, elapsed, planRes.FinishReason, truncated)
 
 			if truncated {
-				lastPlanErr = fmt.Sprintf("output truncated (finish_reason=%s)", planRes.FinishReason)
+				zeroVisible := strings.TrimSpace(planRes.Text) == "" || (planRes.Usage != nil && planRes.Usage.CompletionTokens == 0)
+				if zeroVisible {
+					stageRep.Status = "truncated_zero_visible_output"
+					lastPlanErr = fmt.Sprintf("zero visible output truncated (finish_reason=%s; output budget consumed by reasoning/thinking)", planRes.FinishReason)
+				} else {
+					stageRep.Status = "truncated_planning_json"
+					lastPlanErr = fmt.Sprintf("planning JSON truncated (finish_reason=%s)", planRes.FinishReason)
+				}
 				lastPlanRaw = truncateSnippet(planRes.Text, 400)
-				stageRep.Status = "truncated"
 				stageRep.Note = lastPlanErr
 				report.StageReports = append(report.StageReports, stageRep)
+
+				// P1 Truncation-Aware Stop Guard: NEVER repeat an identical MAX_TOKENS request without
+				// increasing output budget or tightening reasoning control!
+				nextOut := currentPlanOut
+				var nextReason *protocol.ReasoningConfig
+				if currentPlanReason != nil {
+					rc := *currentPlanReason
+					nextReason = &rc
+				}
+				changedStrategy := false
+				modelCap := caps.MaxOutputTokens
+				if modelCap <= 0 {
+					modelCap = 16384
+				}
+				if nextOut < modelCap {
+					raised := minInt(modelCap, nextOut+4096)
+					if plan.TotalTokenCap > 0 {
+						snapNow := tracker.Snapshot()
+						rem := plan.TotalTokenCap - snapNow.UsedTotalTokens
+						if raised > rem {
+							raised = rem
+						}
+					}
+					if raised > nextOut {
+						nextOut = raised
+						changedStrategy = true
+					}
+				}
+				if !changedStrategy && nextReason != nil {
+					if nextReason.Mode == "level" && strings.EqualFold(nextReason.Level, "HIGH") {
+						nextReason.Level = "MEDIUM"
+						changedStrategy = true
+					} else if nextReason.Mode == "level" && strings.EqualFold(nextReason.Level, "MEDIUM") {
+						nextReason.Level = "LOW"
+						changedStrategy = true
+					} else if nextReason.Mode == "budget" && nextReason.Budget > 2048 {
+						nextReason.Budget = maxInt(1024, nextReason.Budget/2)
+						changedStrategy = true
+					}
+				}
+				if attempt < maxPlanAttempts && changedStrategy {
+					currentPlanOut = nextOut
+					currentPlanReason = nextReason
+					out.Stages = append(out.Stages, StageTrace{
+						Stage: "planning", DurationMs: elapsed,
+						SkillRefs: planIDs, Status: "retry",
+					})
+					continue
+				}
 				out.Stages = append(out.Stages, StageTrace{
 					Stage: "planning", DurationMs: elapsed,
-					SkillRefs: planIDs, Status: "retry",
+					SkillRefs: planIDs, Status: "truncated_stopped",
 				})
-				continue
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "planning stopped after MAX_TOKENS: no remaining budget or reasoning headroom to retry safely")
+				break
 			}
 
 			parsed, parseErr := spec.ParseSpecJSON(planRes.Text, dur, ratio)
@@ -598,20 +673,48 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			break
 		}
 
-		if motionSpec == nil {
-			// Q1-10: Standard/Pro planning exhaustion is explicitly marked planning_degraded,
-			// never silently reported as a normal planning success.
-			report.PlanningStatus = "planning_degraded"
-			out.PlanningStatus = "planning_degraded"
+		if motionSpec == nil || (q6Flags.MotionSpecV2 && !motionSpec.IsV2()) {
 			reason := "planning exhausted retries without a valid MotionSpec"
 			if lastPlanErr != "" {
 				reason = fmt.Sprintf("planning degraded after %d attempt(s): %s", maxPlanAttempts, lastPlanErr)
+			} else if motionSpec != nil && q6Flags.MotionSpecV2 && !motionSpec.IsV2() {
+				reason = "planning returned non-v2 MotionSpec while MotionSpecV2 was requested"
 			}
-			report.DegradedReasons = append(report.DegradedReasons, reason)
-			out.Stages = append(out.Stages, StageTrace{
-				Stage: "planning", DurationMs: 0,
-				SkillRefs: planIDs, Status: "fallback",
-			})
+			// P1 Strict V2 eval gate: do NOT waste Implementing calls generating unbound HTML when V2 planning failed.
+			if in.StrictMotionSpecV2 && q6Flags.MotionSpecV2 {
+				q6Flags.MotionSpecV2 = false
+				if q6Flags.ActiveInRun != nil {
+					q6Flags.ActiveInRun["motionSpecV2"] = false
+					q6Flags.ActiveInRun["localPatchEdit"] = false
+				}
+				q6Flags.LocalPatchEdit = false
+				report.PlanningStatus = "planning_v2_failed"
+				out.PlanningStatus = "planning_v2_failed"
+				report.DegradedReasons = appendUnique(report.DegradedReasons, reason)
+				finalizeRunReport(report, tracker, true, false, true)
+				out.Status = report.Status
+				out.RunReport = report
+				return out, fmt.Errorf("motion v2 planning failed; strict mode stopped before implementing: %s", reason)
+			}
+			// Normal user graceful degradation preserved, but honestly mark MotionSpecV2 inactive so it never counts as V2 pass.
+			if q6Flags.MotionSpecV2 {
+				q6Flags.MotionSpecV2 = false
+				if q6Flags.ActiveInRun != nil {
+					q6Flags.ActiveInRun["motionSpecV2"] = false
+					q6Flags.ActiveInRun["localPatchEdit"] = false
+				}
+				q6Flags.LocalPatchEdit = false
+				q6Flags.DegradedReasons = appendUnique(q6Flags.DegradedReasons, "MotionSpecV2 planning degraded; fallback run is not a valid V2 piece")
+			}
+			if motionSpec == nil {
+				report.PlanningStatus = "planning_degraded"
+				out.PlanningStatus = "planning_degraded"
+				report.DegradedReasons = append(report.DegradedReasons, reason)
+				out.Stages = append(out.Stages, StageTrace{
+					Stage: "planning", DurationMs: 0,
+					SkillRefs: planIDs, Status: "fallback",
+				})
+			}
 		}
 	}
 
@@ -734,6 +837,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	implRes, err := invoke(jobCtx, protocol.ChatRequest{
 		Model:     in.ModelID,
 		MaxTokens: intPtr(implResv.GrantedOutputTokens),
+		Reasoning: plan.Implementing.Reasoning,
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: implSys},
 			{Role: "user", Content: implUser, Images: implVisRef.ProtocolImages},
@@ -780,8 +884,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 	tech := critic.RunTechnicalCheck(out.HTML, motionSpec)
 	if implTruncated {
-		implStageRep.Status = "truncated"
-		implStageRep.Note = fmt.Sprintf("output truncated (finish_reason=%s)", implRes.FinishReason)
+		if strings.TrimSpace(implRes.Text) == "" || (implRes.Usage != nil && implRes.Usage.CompletionTokens == 0) {
+			implStageRep.Status = "truncated_zero_visible_output"
+			implStageRep.Note = fmt.Sprintf("zero visible HTML output truncated (finish_reason=%s)", implRes.FinishReason)
+		} else {
+			implStageRep.Status = "truncated_html"
+			implStageRep.Note = fmt.Sprintf("HTML output truncated (finish_reason=%s)", implRes.FinishReason)
+		}
 		out.Stages = append(out.Stages, StageTrace{
 			Stage: "implementing", DurationMs: implElapsed,
 			SkillRefs: implIDs, Status: "truncated",
@@ -824,6 +933,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		repRes, repErr := invoke(jobCtx, protocol.ChatRequest{
 			Model:     in.ModelID,
 			MaxTokens: intPtr(repResv.GrantedOutputTokens),
+			Reasoning: plan.Repair.Reasoning,
 			Messages: []protocol.ChatMessage{
 				{Role: "system", Content: implSys},
 				{Role: "user", Content: repairPrompt},
@@ -976,8 +1086,12 @@ func makeStageReport(stage string, attempt, planned int, u *protocol.Usage, elap
 		}
 		rep.InputTokens = &in
 		rep.OutputTokens = &out
+		billable := u.EffectiveBillableOutputTokens()
+		if billable > 0 {
+			rep.BillableOutputTokens = &billable
+		}
 		rep.TotalTokens = &tot
-		if u.ReasoningTokens > 0 {
+		if u.ReasoningTokens > 0 || u.ReasoningTokensObserved {
 			r := u.ReasoningTokens
 			rep.ReasoningTokens = &r
 		}
@@ -989,12 +1103,16 @@ func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, tec
 	snap := tracker.Snapshot()
 	report.TotalCalls = snap.CallsStarted
 	report.UnknownUsageCalls = snap.UnknownUsageCalls
-	if snap.UsedTotalTokens > 0 || snap.UsedInputTokens > 0 || snap.UsedOutputTokens > 0 {
+	if snap.UsedTotalTokens > 0 || snap.UsedInputTokens > 0 || snap.UsedOutputTokens > 0 || snap.UsedBillableOutputTokens > 0 {
 		in := snap.UsedInputTokens
 		out := snap.UsedOutputTokens
 		tot := snap.UsedTotalTokens
 		report.TotalInputTokens = &in
 		report.TotalOutputTokens = &out
+		if snap.UsedBillableOutputTokens > 0 {
+			bill := snap.UsedBillableOutputTokens
+			report.TotalBillableOutputTokens = &bill
+		}
 		report.TotalTokens = &tot
 	}
 	if snap.UsedReasoningTokens > 0 {

@@ -46,10 +46,16 @@ type geminiContent struct {
 	Parts []geminiPart `json:"parts"`
 }
 
+type geminiThinkingConfig struct {
+	ThinkingLevel  string `json:"thinkingLevel,omitempty"`
+	ThinkingBudget *int   `json:"thinkingBudget,omitempty"`
+}
+
 type geminiGenConfig struct {
-	Temperature      *float64 `json:"temperature,omitempty"`
-	MaxOutputTokens  *int     `json:"maxOutputTokens,omitempty"`
-	ResponseMimeType string   `json:"responseMimeType,omitempty"`
+	Temperature      *float64              `json:"temperature,omitempty"`
+	MaxOutputTokens  *int                  `json:"maxOutputTokens,omitempty"`
+	ResponseMimeType string                `json:"responseMimeType,omitempty"`
+	ThinkingConfig   *geminiThinkingConfig `json:"thinkingConfig,omitempty"`
 }
 
 type geminiRequest struct {
@@ -67,9 +73,10 @@ type geminiChunk struct {
 		FinishReason string `json:"finishReason"`
 	} `json:"candidates"`
 	UsageMetadata *struct {
-		PromptTokenCount     int `json:"promptTokenCount"`
-		CandidatesTokenCount int `json:"candidatesTokenCount"`
-		TotalTokenCount      int `json:"totalTokenCount"`
+		PromptTokenCount     int  `json:"promptTokenCount"`
+		CandidatesTokenCount int  `json:"candidatesTokenCount"`
+		ThoughtsTokenCount   *int `json:"thoughtsTokenCount,omitempty"`
+		TotalTokenCount      int  `json:"totalTokenCount"`
 	} `json:"usageMetadata"`
 }
 
@@ -141,11 +148,26 @@ func (a *GenerateAdapter) StreamChat(
 	if req.ResponseFormat != nil && (req.ResponseFormat.Type == "json_object" || req.ResponseFormat.Type == "json_schema") {
 		respMime = "application/json"
 	}
-	if req.Temperature != nil || req.MaxTokens != nil || respMime != "" {
+	var thinkCfg *geminiThinkingConfig
+	if req.Reasoning != nil {
+		switch strings.ToLower(strings.TrimSpace(req.Reasoning.Mode)) {
+		case "level":
+			if lvl := strings.ToUpper(strings.TrimSpace(req.Reasoning.Level)); lvl != "" {
+				thinkCfg = &geminiThinkingConfig{ThinkingLevel: lvl}
+			}
+		case "budget":
+			if req.Reasoning.Budget > 0 {
+				b := req.Reasoning.Budget
+				thinkCfg = &geminiThinkingConfig{ThinkingBudget: &b}
+			}
+		}
+	}
+	if req.Temperature != nil || req.MaxTokens != nil || respMime != "" || thinkCfg != nil {
 		payload.GenerationConfig = &geminiGenConfig{
 			Temperature:      req.Temperature,
 			MaxOutputTokens:  req.MaxTokens,
 			ResponseMimeType: respMime,
+			ThinkingConfig:   thinkCfg,
 		}
 	}
 
@@ -211,11 +233,18 @@ func (a *GenerateAdapter) StreamChat(
 			result.Model = chunk.ModelVersion
 		}
 		if chunk.UsageMetadata != nil {
-			result.Usage = &protocol.Usage{
+			u := &protocol.Usage{
 				PromptTokens:     chunk.UsageMetadata.PromptTokenCount,
 				CompletionTokens: chunk.UsageMetadata.CandidatesTokenCount,
 				TotalTokens:      chunk.UsageMetadata.TotalTokenCount,
 			}
+			if chunk.UsageMetadata.ThoughtsTokenCount != nil {
+				u.ReasoningTokens = *chunk.UsageMetadata.ThoughtsTokenCount
+				u.ReasoningTokensObserved = true
+			}
+			// Gemini excludes thoughtsTokenCount from candidatesTokenCount and bills both at output rate.
+			u.BillableOutputTokens = u.CompletionTokens + u.ReasoningTokens
+			result.Usage = u
 		}
 		for _, cand := range chunk.Candidates {
 			for _, part := range cand.Content.Parts {
