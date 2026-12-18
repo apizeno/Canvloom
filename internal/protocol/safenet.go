@@ -13,6 +13,8 @@ import (
 
 var ErrBlockedOutboundTarget = errors.New("outbound target address is blocked by SSRF policy")
 
+const maxSafeRedirects = 5
+
 // ValidateOutboundURL checks scheme and host against SSRF rules.
 // Cloud metadata IPs (169.254.169.254, etc.) and non-HTTP(S) schemes are always blocked.
 // Private/loopback IPs are blocked when allowPrivate is false.
@@ -28,28 +30,68 @@ func ValidateOutboundURL(rawURL string, allowPrivate bool) error {
 	if host == "" {
 		return fmt.Errorf("%w: empty host", ErrBlockedOutboundTarget)
 	}
+	if !allowPrivate && strings.EqualFold(host, "localhost") {
+		return fmt.Errorf("%w: loopback host %q is blocked", ErrBlockedOutboundTarget, host)
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		return checkIP(ip, allowPrivate)
 	}
 	return nil
 }
 
-// NewSafeHTTPClient returns an http.Client whose dialer validates resolved IPs to prevent DNS-rebinding SSRF.
+// SameOrigin reports whether two HTTP(S) URLs share the exact same scheme and host:port.
+func SameOrigin(a, b string) bool {
+	ua, errA := url.Parse(strings.TrimSpace(a))
+	ub, errB := url.Parse(strings.TrimSpace(b))
+	if errA != nil || errB != nil {
+		return false
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
+// NewSafeHTTPClient returns an http.Client whose dialer validates resolved IPs to prevent DNS-rebinding SSRF,
+// validates every redirect hop, and strips sensitive auth headers across origins.
 func NewSafeHTTPClient(allowPrivate bool) *http.Client {
+	return newSafeClient(allowPrivate, true, 0)
+}
+
+// NewSafeAssetHTTPClient returns a hardened http.Client for untrusted asset downloads:
+//   - disables HTTP_PROXY/HTTPS_PROXY bypasses
+//   - validates DNS-resolved IPs on actual dial (blocks link-local/metadata always, private/loopback unless allowPrivate)
+//   - caps redirects and validates every redirect target
+//   - strips Authorization/Cookie/API-key headers on cross-origin redirects
+func NewSafeAssetHTTPClient(allowPrivate bool, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 45 * time.Second
+	}
+	return newSafeClient(allowPrivate, false, timeout)
+}
+
+func newSafeClient(allowPrivate bool, allowEnvProxy bool, timeout time.Duration) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   15 * time.Second,
 		KeepAlive: 30 * time.Second,
 	}
+	var proxyFunc func(*http.Request) (*url.URL, error)
+	if allowEnvProxy {
+		proxyFunc = http.ProxyFromEnvironment
+	}
 	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+		Proxy: proxyFunc,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, err
 			}
+			if !allowPrivate && strings.EqualFold(host, "localhost") {
+				return nil, fmt.Errorf("%w: loopback host %q is blocked", ErrBlockedOutboundTarget, host)
+			}
 			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 			if err != nil {
 				return nil, err
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("%w: host %q resolved to no IP", ErrBlockedOutboundTarget, host)
 			}
 			for _, ipAddr := range ips {
 				if err := checkIP(ipAddr.IP, allowPrivate); err != nil {
@@ -63,7 +105,33 @@ func NewSafeHTTPClient(allowPrivate bool) *http.Client {
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
-	return &http.Client{Transport: transport}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   timeout,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= maxSafeRedirects {
+				return fmt.Errorf("%w: exceeded maximum redirect hops (%d)", ErrBlockedOutboundTarget, maxSafeRedirects)
+			}
+			if err := ValidateOutboundURL(req.URL.String(), allowPrivate); err != nil {
+				return err
+			}
+			if len(via) > 0 {
+				orig := via[0].URL
+				if !strings.EqualFold(orig.Scheme, req.URL.Scheme) || !strings.EqualFold(orig.Host, req.URL.Host) {
+					stripSensitiveHeaders(req.Header)
+				}
+			}
+			return nil
+		},
+	}
+}
+
+func stripSensitiveHeaders(h http.Header) {
+	h.Del("Authorization")
+	h.Del("Proxy-Authorization")
+	h.Del("Cookie")
+	h.Del("X-Api-Key")
+	h.Del("X-Goog-Api-Key")
 }
 
 func checkIP(ip net.IP, allowPrivate bool) error {

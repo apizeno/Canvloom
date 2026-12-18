@@ -388,7 +388,7 @@ func (s *Scheduler) processPolling(ctx context.Context, task Task) {
 		if cfg.APIKey != "" && strings.HasPrefix(strings.ToLower(statusRes.OutputURL), strings.ToLower(strings.TrimRight(cfg.BaseURL, "/"))) {
 			dlHeaders["Authorization"] = "Bearer " + cfg.APIKey
 		}
-		savedAsset, err := s.assets.SaveFromURLWithHeaders(ctx, statusRes.OutputURL, ".mp4", "generated", dlHeaders)
+		savedAsset, err := s.assets.SaveFromURLForProvider(ctx, statusRes.OutputURL, cfg.BaseURL, ".mp4", "generated", dlHeaders)
 		if err != nil {
 			s.failTask(ctx, task.ID, "asset_persist_error", "failed to download video asset: "+err.Error())
 			return

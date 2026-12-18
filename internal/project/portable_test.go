@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"strings"
 	"testing"
 
@@ -26,7 +29,13 @@ func TestExportImportRoundTripAndPathTraversalGuard(t *testing.T) {
 	assetSvc := asset.NewService(db, t.TempDir())
 	projSvc := NewService(db)
 
-	savedAsset, err := assetSvc.SaveFromBytes(ctx, []byte("\x89PNG\r\n\x1a\npng-data"), "hero.png", "image/png", "upload")
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 4))
+	img.Set(0, 0, color.NRGBA{R: 255, G: 120, B: 40, A: 255})
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatalf("encode test png: %v", err)
+	}
+	savedAsset, err := assetSvc.SaveFromBytes(ctx, pngBuf.Bytes(), "hero.png", "image/png", "upload")
 	if err != nil {
 		t.Fatalf("save asset: %v", err)
 	}
