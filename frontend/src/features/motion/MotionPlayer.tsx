@@ -20,6 +20,10 @@ import type { AssetItem } from '../../api/client'
 import { useT } from '../../i18n'
 import type { MotionExportProfile } from './motionExporter'
 import {
+  materializeSandboxedMotionHtml,
+  type AuthoritativeAssetManifestEntry,
+} from './sandboxMaterializer'
+import {
   highlightObjectInIframe,
   inspectBoundObjectsInIframe,
   type RuntimeProbeResult,
@@ -63,6 +67,8 @@ interface MotionPlayerProps {
   onCancelCritique?: () => void
   onAcceptDraft?: () => void
   sourceKind?: 'preset' | 'ai'
+  assetManifest?: AuthoritativeAssetManifestEntry[] | null
+  legacyLogoUrl?: string | null
   leadingSlot?: ReactNode
   externalSeekSec?: number | null
   highlightObjectId?: string | null
@@ -103,6 +109,8 @@ export function MotionPlayer({
   onCancelCritique,
   onAcceptDraft,
   sourceKind = 'preset',
+  assetManifest = null,
+  legacyLogoUrl = null,
   leadingSlot,
   externalSeekSec = null,
   highlightObjectId = null,
@@ -125,6 +133,47 @@ export function MotionPlayer({
   const [showAudioMenu, setShowAudioMenu] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [materializedHtml, setMaterializedHtml] = useState(html)
+
+  useEffect(() => {
+    let active = true
+    const needsMaterialize =
+      html.includes('/api/v1/assets/') ||
+      html.includes('data-cv-asset-id') ||
+      (assetManifest !== null && assetManifest !== undefined && assetManifest.length > 0)
+    if (!needsMaterialize) {
+      setMaterializedHtml(html)
+      return
+    }
+    const ctrl = new AbortController()
+    void materializeSandboxedMotionHtml(html, {
+      assetManifest,
+      legacyLogoUrl,
+      signal: ctrl.signal,
+    })
+      .then((res) => {
+        if (!active) return
+        setMaterializedHtml(res.html)
+        if (res.errors.length > 0) {
+          setIntegrityAlert({
+            status: 'PIECE_INTEGRITY_FAILED',
+            detail: `素材安全校验失败：${res.errors.map((e) => `[${e.code}] ${e.detail}`).join('；')}`,
+          })
+        }
+      })
+      .catch((err) => {
+        if (!active || ctrl.signal.aborted) return
+        setMaterializedHtml(html)
+        setIntegrityAlert({
+          status: 'INVALID_RENDER',
+          detail: `可信宿主素材准备失败：${err instanceof Error ? err.message : String(err)}`,
+        })
+      })
+    return () => {
+      active = false
+      ctrl.abort()
+    }
+  }, [assetManifest, html, legacyLogoUrl])
 
   useEffect(() => {
     const el = toolbarRef.current
@@ -264,11 +313,22 @@ export function MotionPlayer({
             durationSec?: number
             error?: string
             message?: string
+            assetStatus?: {
+              total?: number
+              loaded?: number
+              failed?: Array<{ objectId?: string; assetId?: string; reason?: string }>
+            }
           }
         | undefined
       if (d?.type === 'canvloom-ready') {
         runtimeReadyRef.current = true
-        if (d.hasBridge === false) {
+        const failedAssets = d.assetStatus?.failed ?? []
+        if (failedAssets.length > 0) {
+          setIntegrityAlert({
+            status: 'PIECE_INTEGRITY_FAILED',
+            detail: `沙盒素材加载失败（${failedAssets.length} 项）：${failedAssets.map((f) => `${f.objectId || f.assetId || 'img'}:${f.reason || 'failed'}`).join(', ')}`,
+          })
+        } else if (d.hasBridge === false) {
           setIntegrityAlert({
             status: 'INVALID_RENDER',
             detail: '沙盒缺少 CanvloomMotion 时间轴桥接（hasBridge=false）。',
@@ -880,7 +940,7 @@ export function MotionPlayer({
           <iframe
             ref={iframeRef}
             title={title}
-            srcDoc={html}
+            srcDoc={materializedHtml}
             sandbox="allow-scripts"
             className="h-full w-full border-0"
           />

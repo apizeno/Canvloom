@@ -121,6 +121,8 @@ jobs:
         run: python scripts/test_q6_m4_m6_e2e.py
       - name: Run Q6 10-scenario piece integrity & multi-timestamp patch regression matrix
         run: python scripts/test_q6_integrity_and_patch_matrix.py
+      - name: Run Q7 M1-M2 production asset slice, SSRF/409/CSP & MP4 export E2E
+        run: python scripts/test_q7_m1_m2_e2e.py
       - name: Run simulated 0.6.0 single-source version propagation test
         run: python scripts/test_version_simulation.py
       - name: Build Docker image and run container-level smoke test (CJK, Motion Runtime, FFmpeg, Q5 refs, healthy, restart persistence)

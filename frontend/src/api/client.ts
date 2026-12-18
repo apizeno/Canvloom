@@ -1268,6 +1268,21 @@ export interface MotionRollbackResponse {
   objectBindingReport?: MotionObjectBindingReport | null
 }
 
+export interface MotionAssetManifestEntry {
+  assetId: string
+  url: string
+  mimeType: string
+  width?: number
+  height?: number
+  sha256?: string
+  hasAlpha?: boolean
+  usageClass: 'production_asset' | 'reference_only' | 'subject_anchor' | string
+  originKind?: string
+  authorizedForProduction: boolean
+  objectId?: string
+  label?: string
+}
+
 export interface MotionResult {
   status?: 'succeeded' | 'degraded' | 'failed'
   runId?: string
@@ -1296,6 +1311,7 @@ export interface MotionResult {
   qualityLoop?: MotionQualityLoopInfo
   q6Flags?: MotionQ6EffectiveFlags | null
   objectBindingReport?: MotionObjectBindingReport | null
+  assetManifest?: MotionAssetManifestEntry[] | null
 }
 
 export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
@@ -1379,6 +1395,16 @@ export async function generateMotionApi(
     disableQualityLoopV2?: boolean
     narrativeOverride?: MotionNarrativeOverride
     referenceIds?: string[]
+    enableNativeStyleframe?: boolean
+    disableNativeStyleframe?: boolean
+    enableMultimodalAssets?: boolean
+    disableMultimodalAssets?: boolean
+    imageRouteMode?: RouteMode
+    imageProviderId?: string
+    imageChannelId?: string
+    imageModel?: string
+    imagePrompt?: string
+    authorizedAssetIds?: string[]
   },
   signal?: AbortSignal,
 ): Promise<MotionResult> {

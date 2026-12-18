@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apizeno/Canvloom/internal/asset"
+	"github.com/apizeno/Canvloom/internal/imagegen"
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	"github.com/apizeno/Canvloom/internal/motion/knowledge"
@@ -18,6 +20,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/router"
 	"github.com/apizeno/Canvloom/internal/usage"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 )
 
 var defaultMotionOrchestrator = motionagent.NewOrchestrator(nil)
@@ -158,6 +161,16 @@ type motionGenerateReq struct {
 	DisableQualityLoopV2     bool                           `json:"disableQualityLoopV2,omitempty"`
 	NarrativeOverride        *motionagent.NarrativeOverride `json:"narrativeOverride,omitempty"`
 	ReferenceIDs             []string                       `json:"referenceIds,omitempty"`
+	EnableNativeStyleframe   bool                           `json:"enableNativeStyleframe,omitempty"`
+	DisableNativeStyleframe  bool                           `json:"disableNativeStyleframe,omitempty"`
+	EnableMultimodalAssets   bool                           `json:"enableMultimodalAssets,omitempty"`
+	DisableMultimodalAssets  bool                           `json:"disableMultimodalAssets,omitempty"`
+	ImageRouteMode           string                         `json:"imageRouteMode,omitempty"`
+	ImageProviderID          string                         `json:"imageProviderId,omitempty"`
+	ImageChannelID           string                         `json:"imageChannelId,omitempty"`
+	ImageModel               string                         `json:"imageModel,omitempty"`
+	ImagePrompt              string                         `json:"imagePrompt,omitempty"`
+	AuthorizedAssetIDs       []string                       `json:"authorizedAssetIds,omitempty"`
 	Budget                   *motionBudgetReq               `json:"budget,omitempty"`
 }
 
@@ -269,6 +282,110 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	taskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTRParam, disableTRParam)
 	disableTaskRouting := !taskRoutingEnabled
 
+	// Q7 M2: Server-authoritative AssetManifest construction (default OFF under Static Compatibility).
+	q7ReqFlags := motionagent.Q7RequestedFlags{
+		EnableNativeStyleframe:  body.EnableNativeStyleframe,
+		DisableNativeStyleframe: body.DisableNativeStyleframe,
+		EnableMultimodalAssets:  body.EnableMultimodalAssets,
+		DisableMultimodalAssets: body.DisableMultimodalAssets,
+	}
+	imageSvcAvail := h.imageGen != nil && (strings.TrimSpace(body.ImageProviderID) != "" || strings.EqualFold(strings.TrimSpace(body.ImageRouteMode), "auto"))
+	q7EffFlags := motionagent.ResolveQ7Flags(q7ReqFlags, imageSvcAvail)
+	pendingRunOwnerID := "mrun_" + uuid.NewString()
+	var authorizedManifest []spec.MotionAssetManifestEntry
+	var imageLedger []gin.H
+
+	if q7EffFlags.MultimodalAssets && h.imageGen != nil {
+		imgPrompt := strings.TrimSpace(body.ImagePrompt)
+		if imgPrompt == "" {
+			imgPrompt = "Clean studio hero visual asset with no embedded text for motion graphic: " + prompt
+		}
+		imgOut, imgErr := h.imageGen.Generate(c.Request.Context(), imagegen.GenerateInput{
+			OwnerType:  "motion_run",
+			OwnerID:    pendingRunOwnerID,
+			UsageClass: asset.UsageProductionAsset,
+			Source:     "motion_q7_generated",
+			RouteMode:  body.ImageRouteMode,
+			ProviderID: body.ImageProviderID,
+			ChannelID:  body.ImageChannelID,
+			Model:      body.ImageModel,
+			Prompt:     imgPrompt,
+			Size:       "1024x1024",
+			Count:      1,
+		})
+		if imgErr != nil {
+			ledgerStatus := "failed"
+			if imgOut != nil && imgOut.LedgerStatus != "" {
+				ledgerStatus = imgOut.LedgerStatus
+			}
+			imageLedger = append(imageLedger, gin.H{
+				"status":         ledgerStatus,
+				"modelRequested": body.ImageModel,
+				"error":          imgErr.Error(),
+			})
+			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodal production asset generation failed ("+ledgerStatus+"): "+imgErr.Error())
+		} else if imgOut != nil && imgOut.Asset != nil {
+			a := imgOut.Asset
+			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+				AssetID:                 a.ID,
+				URL:                     a.URL,
+				MimeType:                a.MimeType,
+				Width:                   a.Width,
+				Height:                  a.Height,
+				SHA256:                  a.SHA256,
+				HasAlpha:                a.HasAlpha,
+				UsageClass:              asset.UsageProductionAsset,
+				OriginKind:              asset.OriginAIGenerated,
+				AuthorizedForProduction: true,
+				ObjectID:                "obj-hero-asset-1",
+				Label:                   "Generated Production Asset",
+			})
+			imageLedger = append(imageLedger, gin.H{
+				"status":         imgOut.LedgerStatus,
+				"assetId":        a.ID,
+				"modelRequested": imgOut.ModelRequested,
+				"modelReturned":  imgOut.ModelReturned,
+				"usage":          imgOut.Usage,
+				"durationMs":     imgOut.DurationMs,
+			})
+		}
+	}
+
+	// Include explicitly authorized pre-existing local assets (verified server-side; reference_only NEVER auto-promoted).
+	if len(body.AuthorizedAssetIDs) > 0 && h.assets != nil {
+		for idx, rawID := range body.AuthorizedAssetIDs {
+			aid := strings.TrimSpace(rawID)
+			if aid == "" {
+				continue
+			}
+			a, aErr := h.assets.Get(c.Request.Context(), aid)
+			if aErr != nil || !asset.IsSupportedMotionRasterMime(a.MimeType) {
+				continue
+			}
+			usageClass := asset.UsageProductionAsset
+			originKind := asset.OriginUserUpload
+			if gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID); gErr == nil && gov != nil {
+				usageClass = gov.UsageClass
+				originKind = gov.OriginKind
+			}
+			authorized := usageClass == asset.UsageProductionAsset
+			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+				AssetID:                 a.ID,
+				URL:                     a.URL,
+				MimeType:                a.MimeType,
+				Width:                   a.Width,
+				Height:                  a.Height,
+				SHA256:                  a.SHA256,
+				HasAlpha:                a.HasAlpha,
+				UsageClass:              usageClass,
+				OriginKind:              originKind,
+				AuthorizedForProduction: authorized,
+				ObjectID:                fmt.Sprintf("obj-user-asset-%d", idx+1),
+				Label:                   a.FileName,
+			})
+		}
+	}
+
 	start := time.Now()
 	orchOut, err := defaultMotionOrchestrator.Generate(
 		c.Request.Context(),
@@ -303,7 +420,10 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				DisableQualityLoopV2:     body.DisableQualityLoopV2,
 			},
 			StrictMotionSpecV2: body.StrictMotionSpecV2,
-			NarrativeOverride: body.NarrativeOverride,
+			NarrativeOverride:  body.NarrativeOverride,
+			Q7Flags:            q7ReqFlags,
+			Q7EffectiveFlags:   &q7EffFlags,
+			AuthorizedAssets:   authorizedManifest,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
@@ -490,6 +610,10 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"budgetPlan":            orchOut.BudgetPlan,
 		"runReport":             orchOut.RunReport,
 		"q6Flags":               orchOut.Q6Flags,
+		"q7Flags":               orchOut.Q7Flags,
+		"assetManifest":         orchOut.AssetManifest,
+		"assetManifestAudit":    orchOut.AssetManifestAudit,
+		"imageLedger":           imageLedger,
 		"objectBindingReport":   orchOut.ObjectBindingReport,
 		"samplingPlan":          samplingPlan,
 		"qualityLoop": gin.H{

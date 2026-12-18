@@ -20,24 +20,68 @@
     };
   }
 
+  let lastAssetStatus = { total: 0, loaded: 0, failed: [] };
+
+  function inspectImageAssetsStatus() {
+    const imgs = Array.from(document.querySelectorAll('img'));
+    const failed = [];
+    let loaded = 0;
+    for (let i = 0; i < imgs.length; i++) {
+      const img = imgs[i];
+      const objId = String(img.getAttribute('data-cv-obj') || img.id || ('img-' + i));
+      const assetId = String(img.getAttribute('data-cv-asset-id') || '');
+      const src = String(img.getAttribute('src') || '');
+      if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        loaded++;
+      } else {
+        failed.push({
+          objectId: objId,
+          assetId: assetId,
+          reason: !src ? 'empty_src' : (!img.complete ? 'load_timeout' : 'decode_or_broken_image'),
+        });
+      }
+    }
+    lastAssetStatus = { total: imgs.length, loaded: loaded, failed: failed };
+    return lastAssetStatus;
+  }
+
   function waitReady() {
     const fontsReady =
       document.fonts && document.fonts.ready
         ? document.fonts.ready.catch(function () {})
         : Promise.resolve();
-    const imgs = Array.from(document.images || []);
+    const imgs = Array.from(document.querySelectorAll('img'));
     const imgPromises = imgs.map(function (img) {
-      if (img.complete) return Promise.resolve();
+      if (img.complete && img.naturalWidth > 0) {
+        if (typeof img.decode === 'function') {
+          return img.decode().catch(function () {});
+        }
+        return Promise.resolve();
+      }
+      if (img.complete && img.naturalWidth === 0) {
+        return Promise.resolve();
+      }
       return new Promise(function (resolve) {
+        let settled = false;
         const done = function () {
+          if (settled) return;
+          settled = true;
           resolve();
         };
-        img.addEventListener('load', done, { once: true });
+        img.addEventListener('load', function () {
+          if (typeof img.decode === 'function') {
+            img.decode().catch(function () {}).then(done);
+          } else {
+            done();
+          }
+        }, { once: true });
         img.addEventListener('error', done, { once: true });
-        setTimeout(done, 3000);
+        setTimeout(done, 4000);
       });
     });
-    return Promise.all([fontsReady].concat(imgPromises)).then(function () {});
+    return Promise.all([fontsReady].concat(imgPromises)).then(function () {
+      return inspectImageAssetsStatus();
+    });
   }
 
   function twoFrames() {
@@ -694,7 +738,7 @@
       return;
     }
     if (d.type === 'canvloom-ping') {
-      waitReady().then(function () {
+      waitReady().then(function (assetStatus) {
         var ev = getPrimitivesEvidence();
         window.parent.postMessage(
           {
@@ -705,6 +749,7 @@
             primitivesVersion: (window.CanvloomPrimitives && window.CanvloomPrimitives.version) || '',
             primitivesExecuted: ev.executed,
             runtimeWarnings: ev.warnings,
+            assetStatus: assetStatus || lastAssetStatus,
           },
           '*',
         );
