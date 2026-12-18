@@ -51,25 +51,26 @@ type StageBudget struct {
 
 // BudgetPlan is the resolved per-stage allocation produced by BudgetPlanner.Resolve.
 type BudgetPlan struct {
-	DynamicEnabled            bool        `json:"dynamicEnabled"`
-	Mode                      string      `json:"mode"`
-	Complexity                string      `json:"complexity"`
-	Planning                  StageBudget `json:"planning"`
-	Implementing              StageBudget `json:"implementing"`
-	Repair                    StageBudget `json:"repair"`
-	Critique                  StageBudget `json:"critique"`
-	TotalTokenCap             int         `json:"totalTokenCap,omitempty"`
-	MaxCalls                  int         `json:"maxCalls"`
-	ImageCallsCap             int         `json:"imageCallsCap"`
-	ImageGenerationAuthorized bool        `json:"imageGenerationAuthorized"`
-	MaxWallTimeSeconds        int         `json:"maxWallTimeSeconds,omitempty"`
-	MaxCostUSD                *float64    `json:"maxCostUsd,omitempty"`
-	InputPricePerMillionUSD   *float64    `json:"inputPricePerMillionUsd,omitempty"`
-	OutputPricePerMillionUSD  *float64    `json:"outputPricePerMillionUsd,omitempty"`
-	CostEnforcementStatus     string      `json:"costEnforcementStatus"` // post_call_enforced | post_call_partial_unknown_usage | post_call_partial_unknown_pricing | unenforced_unknown_pricing | not_configured
-	TokenCapEnforcementMode   string      `json:"tokenCapEnforcementMode"`
-	CapabilityConstrained     bool        `json:"capabilityConstrained"`
-	ConstraintNotes           []string    `json:"constraintNotes,omitempty"`
+	DynamicEnabled             bool        `json:"dynamicEnabled"`
+	Mode                       string      `json:"mode"`
+	Complexity                 string      `json:"complexity"`
+	Planning                   StageBudget `json:"planning"`
+	Implementing               StageBudget `json:"implementing"`
+	Repair                     StageBudget `json:"repair"`
+	Critique                   StageBudget `json:"critique"`
+	TotalTokenCap              int         `json:"totalTokenCap,omitempty"`
+	MaxCalls                   int         `json:"maxCalls"`
+	ImageCallsCap              int         `json:"imageCallsCap"`
+	ImageGenerationAuthorized  bool        `json:"imageGenerationAuthorized"`
+	ImageCostEnforcementStatus string      `json:"imageCostEnforcementStatus,omitempty"` // not_applicable | blocked_unknown_pricing | unenforced_unknown_pricing
+	MaxWallTimeSeconds         int         `json:"maxWallTimeSeconds,omitempty"`
+	MaxCostUSD                 *float64    `json:"maxCostUsd,omitempty"`
+	InputPricePerMillionUSD    *float64    `json:"inputPricePerMillionUsd,omitempty"`
+	OutputPricePerMillionUSD   *float64    `json:"outputPricePerMillionUsd,omitempty"`
+	CostEnforcementStatus      string      `json:"costEnforcementStatus"` // post_call_enforced | post_call_partial_unknown_usage | post_call_partial_unknown_pricing | unenforced_unknown_pricing | not_configured
+	TokenCapEnforcementMode    string      `json:"tokenCapEnforcementMode"`
+	CapabilityConstrained      bool        `json:"capabilityConstrained"`
+	ConstraintNotes            []string    `json:"constraintNotes,omitempty"`
 }
 
 // BudgetPlanner computes task- and capability-aware stage budgets (Q1-04, Q1-07).
@@ -332,22 +333,31 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 		}
 	}
 
-	// Resolve explicit image generation budget cap (P0-03):
+	// Resolve explicit image generation budget cap (P0-03 & P0-06):
 	// - Fast mode ALWAYS enforces 0 image calls (preserving historical Fast budget=1).
 	// - Un-authorized requests ALWAYS enforce 0 image calls (env flags NEVER imply billing auth).
-	// - Explicitly authorized Standard/Pro requests receive bounded defaults (1 / 2), clamped by req.MaxImageCalls.
+	// - When user configured a hard MaxCostUSD cap without known image pricing, safely BLOCK image generation
+	//   rather than falsely claiming the cost cap is enforceable.
 	imageCallsCap := 0
+	imageCostStatus := "not_applicable"
 	if mode != "fast" && req.AuthorizeImageGeneration {
-		if mode == "pro" {
-			imageCallsCap = 2
+		if req.MaxCostUSD != nil && *req.MaxCostUSD > 0 {
+			imageCallsCap = 0
+			imageCostStatus = "blocked_unknown_pricing"
+			notes = append(notes, "image generation blocked: maxCostUsd hard cap is configured but image pricing is unknown (cannot enforce cost cap)")
 		} else {
-			imageCallsCap = 1
-		}
-		if req.MaxImageCalls != nil {
-			if *req.MaxImageCalls <= 0 {
-				imageCallsCap = 0
-			} else if *req.MaxImageCalls < imageCallsCap {
-				imageCallsCap = *req.MaxImageCalls
+			imageCostStatus = "unenforced_unknown_pricing"
+			if mode == "pro" {
+				imageCallsCap = 2
+			} else {
+				imageCallsCap = 1
+			}
+			if req.MaxImageCalls != nil {
+				if *req.MaxImageCalls <= 0 {
+					imageCallsCap = 0
+				} else if *req.MaxImageCalls < imageCallsCap {
+					imageCallsCap = *req.MaxImageCalls
+				}
 			}
 		}
 	}
@@ -386,18 +396,19 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 			MaxCandidates:   1,
 			ReservedTokens:  critiqueOut,
 		},
-		TotalTokenCap:             req.MaxTotalTokens,
-		MaxCalls:                  maxCalls,
-		ImageCallsCap:             imageCallsCap,
-		ImageGenerationAuthorized: mode != "fast" && req.AuthorizeImageGeneration && imageCallsCap > 0,
-		MaxWallTimeSeconds:        req.MaxWallTimeSeconds,
-		MaxCostUSD:                req.MaxCostUSD,
-		InputPricePerMillionUSD:   req.InputPricePerMillionUSD,
-		OutputPricePerMillionUSD:  req.OutputPricePerMillionUSD,
-		CostEnforcementStatus:     costStatus,
-		TokenCapEnforcementMode:   tokenMode,
-		CapabilityConstrained:     constrained,
-		ConstraintNotes:           notes,
+		TotalTokenCap:              req.MaxTotalTokens,
+		MaxCalls:                   maxCalls,
+		ImageCallsCap:              imageCallsCap,
+		ImageGenerationAuthorized:  mode != "fast" && req.AuthorizeImageGeneration && imageCallsCap > 0,
+		ImageCostEnforcementStatus: imageCostStatus,
+		MaxWallTimeSeconds:         req.MaxWallTimeSeconds,
+		MaxCostUSD:                 req.MaxCostUSD,
+		InputPricePerMillionUSD:    req.InputPricePerMillionUSD,
+		OutputPricePerMillionUSD:   req.OutputPricePerMillionUSD,
+		CostEnforcementStatus:      costStatus,
+		TokenCapEnforcementMode:    tokenMode,
+		CapabilityConstrained:      constrained,
+		ConstraintNotes:            notes,
 	}
 }
 
@@ -419,15 +430,35 @@ type BudgetReservation struct {
 	ReservedTokens      int
 }
 
+// ImageCallLedgerEntry records one audited image generation/editing call in the unified multimodal budget tracker (P0-06).
+type ImageCallLedgerEntry struct {
+	Status           string   `json:"status"` // succeeded | failed | rejected_by_gate | canceled | unknown | submission_uncertain
+	AssetID          string   `json:"assetId,omitempty"`
+	ModelRequested   string   `json:"modelRequested,omitempty"`
+	ModelReturned    string   `json:"modelReturned,omitempty"`
+	ImagesRequested  int      `json:"imagesRequested,omitempty"`
+	ImagesReturned   int      `json:"imagesReturned,omitempty"`
+	InputTokens      *int     `json:"inputTokens,omitempty"`
+	OutputTokens     *int     `json:"outputTokens,omitempty"`
+	TotalTokens      *int     `json:"totalTokens,omitempty"`
+	UsageReported    bool     `json:"usageReported"`
+	BillingStatus    string   `json:"billingStatus"` // actual | estimated | unknown | submission_uncertain
+	EstimatedCostUSD *float64 `json:"estimatedCostUsd,omitempty"`
+	DurationMs       int64    `json:"durationMs"`
+	Error            string   `json:"error,omitempty"`
+}
+
 // BudgetTracker enforces atomic reservation and reconciliation across sequential
-// or concurrent LLM calls (Q1-05).
+// or concurrent text and image calls (Q1-05 & P0-06).
 type BudgetTracker struct {
 	mu                       sync.Mutex
 	plan                     BudgetPlan
 	startedAt                time.Time
 	callsStarted             int
 	imageCallsStarted        int
-	imageCallStatuses        []string
+	imageUnknownUsageCalls   int
+	imageUnknownPricingCalls int
+	imageLedger              []ImageCallLedgerEntry
 	reservedTokens           int
 	usedInputTokens          int
 	usedOutputTokens         int
@@ -472,15 +503,35 @@ func (t *BudgetTracker) ReserveImageCall() error {
 	return nil
 }
 
-// ReconcileImageCall records the terminal status (succeeded | failed | rejected_by_gate | canceled | unknown | submission_uncertain)
-// without refunding the reserved image call quota.
-func (t *BudgetTracker) ReconcileImageCall(status string) {
+// ReconcileImageCall records a full multimodal image ledger entry without refunding the reserved quota.
+// Unknown usage and unknown cost remain nil / "unknown" (never forged as 0).
+func (t *BudgetTracker) ReconcileImageCall(entry ImageCallLedgerEntry) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if status == "" {
-		status = "unknown"
+	if entry.Status == "" {
+		entry.Status = "unknown"
 	}
-	t.imageCallStatuses = append(t.imageCallStatuses, status)
+	if entry.BillingStatus == "" {
+		if entry.Status == "submission_uncertain" {
+			entry.BillingStatus = "submission_uncertain"
+		} else {
+			entry.BillingStatus = "unknown"
+		}
+	}
+	if !entry.UsageReported {
+		t.imageUnknownUsageCalls++
+	}
+	if entry.EstimatedCostUSD == nil {
+		t.imageUnknownPricingCalls++
+	} else {
+		if t.knownCostUSD == nil {
+			v := *entry.EstimatedCostUSD
+			t.knownCostUSD = &v
+		} else {
+			*t.knownCostUSD += *entry.EstimatedCostUSD
+		}
+	}
+	t.imageLedger = append(t.imageLedger, entry)
 }
 
 // ImageCallsUsed returns the number of image calls started/reserved in this run.
@@ -488,6 +539,15 @@ func (t *BudgetTracker) ImageCallsUsed() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.imageCallsStarted
+}
+
+// ImageLedger returns a snapshot copy of all recorded image calls in this run.
+func (t *BudgetTracker) ImageLedger() []ImageCallLedgerEntry {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]ImageCallLedgerEntry, len(t.imageLedger))
+	copy(out, t.imageLedger)
+	return out
 }
 
 // StartedAt returns the wall-clock start time of the tracked run.
@@ -688,9 +748,14 @@ func (t *BudgetTracker) ReconcileWithPricing(
 	}
 }
 
-// BudgetSnapshot is a thread-safe readout of reconciled usage and budget state.
+// BudgetSnapshot is a thread-safe readout of reconciled text + image usage and budget state (P0-06).
 type BudgetSnapshot struct {
 	CallsStarted             int
+	ImageCallsStarted        int
+	ImageCallsCap            int
+	ImageUnknownUsageCalls   int
+	ImageUnknownPricingCalls int
+	ImageLedger              []ImageCallLedgerEntry
 	UsedInputTokens          int
 	UsedOutputTokens         int
 	UsedBillableOutputTokens int
@@ -718,8 +783,15 @@ func (t *BudgetTracker) Snapshot() BudgetSnapshot {
 		v := *t.costOvershootUSD
 		overshootCopy = &v
 	}
+	ledgerCopy := make([]ImageCallLedgerEntry, len(t.imageLedger))
+	copy(ledgerCopy, t.imageLedger)
 	return BudgetSnapshot{
 		CallsStarted:             t.callsStarted,
+		ImageCallsStarted:        t.imageCallsStarted,
+		ImageCallsCap:            t.plan.ImageCallsCap,
+		ImageUnknownUsageCalls:   t.imageUnknownUsageCalls,
+		ImageUnknownPricingCalls: t.imageUnknownPricingCalls,
+		ImageLedger:              ledgerCopy,
 		UsedInputTokens:          t.usedInputTokens,
 		UsedOutputTokens:         t.usedOutputTokens,
 		UsedBillableOutputTokens: t.usedBillableOutputTokens,

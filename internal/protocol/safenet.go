@@ -15,6 +15,13 @@ var ErrBlockedOutboundTarget = errors.New("outbound target address is blocked by
 
 const maxSafeRedirects = 5
 
+type safeDialAuthKey struct{}
+
+type safeDialAuth struct {
+	allowPrivate     bool
+	expectedHostPort string
+}
+
 // ValidateOutboundURL checks scheme and host against SSRF rules.
 // Cloud metadata IPs (169.254.169.254, etc.) and non-HTTP(S) schemes are always blocked.
 // Private/loopback IPs are blocked when allowPrivate is false.
@@ -85,8 +92,9 @@ func NewSafeAssetHTTPClient(allowPrivate bool, timeout time.Duration) *http.Clie
 
 // NewSafeOriginScopedAssetClient returns a hardened http.Client that permits private/loopback
 // connections ONLY when a request (initial or any redirect hop) matches allowedPrivateOrigin
-// (exact scheme + host:port). Any redirect to a different origin IMMEDIATELY drops private/loopback
-// permission and strips sensitive credential headers. Cloud metadata IPs are ALWAYS blocked.
+// (exact scheme + host:port) at BOTH URL validation and actual TCP dial time.
+// Any scheme or host:port mismatch IMMEDIATELY revokes private/loopback permission and strips
+// sensitive credential headers. Cloud metadata IPs are ALWAYS blocked.
 func NewSafeOriginScopedAssetClient(allowedPrivateOrigin string, timeout time.Duration) *http.Client {
 	if timeout <= 0 {
 		timeout = 45 * time.Second
@@ -94,14 +102,29 @@ func NewSafeOriginScopedAssetClient(allowedPrivateOrigin string, timeout time.Du
 	return newSafeClient(false, strings.TrimSpace(allowedPrivateOrigin), false, timeout)
 }
 
-func newSafeClient(allowPrivateGlobal bool, allowedPrivateOrigin string, allowEnvProxy bool, timeout time.Duration) *http.Client {
-	var allowedAddr string
-	if allowedPrivateOrigin != "" {
-		if u, err := url.Parse(allowedPrivateOrigin); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" {
-			allowedAddr = canonicalHostPort(u)
-		}
-	}
+type originScopedTransport struct {
+	base                 http.RoundTripper
+	allowPrivateGlobal   bool
+	allowedPrivateOrigin string
+}
 
+func (t *originScopedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	allowPrivateReq := t.allowPrivateGlobal
+	if !allowPrivateReq && t.allowedPrivateOrigin != "" && SameOrigin(req.URL.String(), t.allowedPrivateOrigin) {
+		allowPrivateReq = true
+	}
+	if err := ValidateOutboundURL(req.URL.String(), allowPrivateReq); err != nil {
+		return nil, err
+	}
+	auth := safeDialAuth{
+		allowPrivate:     allowPrivateReq,
+		expectedHostPort: canonicalHostPort(req.URL),
+	}
+	cloned := req.Clone(context.WithValue(req.Context(), safeDialAuthKey{}, auth))
+	return t.base.RoundTrip(cloned)
+}
+
+func newSafeClient(allowPrivateGlobal bool, allowedPrivateOrigin string, allowEnvProxy bool, timeout time.Duration) *http.Client {
 	dialer := &net.Dialer{
 		Timeout:   15 * time.Second,
 		KeepAlive: 30 * time.Second,
@@ -110,17 +133,24 @@ func newSafeClient(allowPrivateGlobal bool, allowedPrivateOrigin string, allowEn
 	if allowEnvProxy {
 		proxyFunc = http.ProxyFromEnvironment
 	}
-	transport := &http.Transport{
+	baseTransport := &http.Transport{
 		Proxy: proxyFunc,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, port, err := net.SplitHostPort(addr)
 			if err != nil {
 				return nil, err
 			}
-			allowPrivateHere := allowPrivateGlobal
-			if !allowPrivateHere && allowedAddr != "" && strings.EqualFold(net.JoinHostPort(strings.ToLower(host), port), allowedAddr) {
+			// Derive private-IP permission STRICTLY from the per-request URL-verified context
+			// (which already verified exact scheme + host + port).
+			allowPrivateHere := false
+			if auth, ok := ctx.Value(safeDialAuthKey{}).(safeDialAuth); ok {
+				if auth.allowPrivate && strings.EqualFold(net.JoinHostPort(strings.ToLower(host), port), auth.expectedHostPort) {
+					allowPrivateHere = true
+				}
+			} else if allowPrivateGlobal {
 				allowPrivateHere = true
 			}
+
 			if !allowPrivateHere && strings.EqualFold(host, "localhost") {
 				return nil, fmt.Errorf("%w: loopback host %q is blocked", ErrBlockedOutboundTarget, host)
 			}
@@ -143,8 +173,13 @@ func newSafeClient(allowPrivateGlobal bool, allowedPrivateOrigin string, allowEn
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}
+	wrapped := &originScopedTransport{
+		base:                 baseTransport,
+		allowPrivateGlobal:   allowPrivateGlobal,
+		allowedPrivateOrigin: allowedPrivateOrigin,
+	}
 	return &http.Client{
-		Transport: transport,
+		Transport: wrapped,
 		Timeout:   timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= maxSafeRedirects {

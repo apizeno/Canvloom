@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -284,7 +285,22 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	taskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTRParam, disableTRParam)
 	disableTaskRouting := !taskRoutingEnabled
 
-	// Q7 M2: Server-authoritative AssetManifest & budget-gated ImageService invocation (P0-03 & P0-05).
+	// Q7 M2: Unified multimodal budget context & server-authoritative AssetManifest (P0-06, P0-07, P1-09).
+	// Unified wall-clock timer covers BOTH image generation AND subsequent text orchestration.
+	start := time.Now()
+
+	q6ReqFlags := motionagent.Q6RequestedFlags{
+		EnableNarrativeDirector:  body.EnableNarrativeDirector,
+		DisableNarrativeDirector: body.DisableNarrativeDirector,
+		EnableMotionSpecV2:       body.EnableMotionSpecV2,
+		DisableMotionSpecV2:      body.DisableMotionSpecV2,
+		EnableLocalPatchEdit:     body.EnableLocalPatchEdit,
+		DisableLocalPatchEdit:    body.DisableLocalPatchEdit,
+		EnableQualityLoopV2:      body.EnableQualityLoopV2,
+		DisableQualityLoopV2:     body.DisableQualityLoopV2,
+	}
+	q6InitFlags := motionagent.ResolveQ6Flags(q6ReqFlags, 0)
+
 	q7ReqFlags := motionagent.Q7RequestedFlags{
 		EnableNativeStyleframe:  body.EnableNativeStyleframe,
 		DisableNativeStyleframe: body.DisableNativeStyleframe,
@@ -294,35 +310,45 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	imageSvcAvail := h.imageGen != nil && (strings.TrimSpace(body.ImageProviderID) != "" || strings.EqualFold(strings.TrimSpace(body.ImageRouteMode), "auto"))
 	q7EffFlags := motionagent.ResolveQ7Flags(q7ReqFlags, imageSvcAvail)
 
-	// Authoritative pre-call image budget resolution via BudgetPlanner (NEVER bypass Fast=0 or billing auth).
-	imgBudgetReq := motionagent.BudgetRequest{
+	// Single unified BudgetPlan & BudgetTracker shared across image generation AND Orchestrator text stages.
+	unifiedBudgetReq := motionagent.BudgetRequest{
 		Mode:                     body.Mode,
 		Complexity:               analysis.Complexity,
 		DurationSeconds:          dur,
+		SceneCount:               analysis.EstimatedScenes,
 		DisableQualityLoop:       disableQL,
+		NarrativeDirectorEnabled: q6InitFlags.NarrativeDirector,
+		MotionSpecV2Enabled:      q6InitFlags.MotionSpecV2,
+		StrictMotionSpecV2:       body.StrictMotionSpecV2,
 		AuthorizeImageGeneration: body.AuthorizeImageGeneration,
 		MaxImageCalls:            body.MaxImageCalls,
 	}
 	if budgetReq != nil {
-		imgBudgetReq.DisableDynamicBudget = budgetReq.DisableDynamicBudget
-		imgBudgetReq.MaxCalls = budgetReq.MaxCalls
-		imgBudgetReq.MaxCostUSD = budgetReq.MaxCostUSD
+		unifiedBudgetReq.MaxTotalTokens = budgetReq.MaxTotalTokens
+		unifiedBudgetReq.MaxCalls = budgetReq.MaxCalls
+		unifiedBudgetReq.MaxWallTimeSeconds = budgetReq.MaxWallTimeSeconds
+		unifiedBudgetReq.MaxCostUSD = budgetReq.MaxCostUSD
+		unifiedBudgetReq.InputPricePerMillionUSD = budgetReq.InputPricePerMillionUSD
+		unifiedBudgetReq.OutputPricePerMillionUSD = budgetReq.OutputPricePerMillionUSD
+		unifiedBudgetReq.DisableDynamicBudget = budgetReq.DisableDynamicBudget
+		if budgetReq.DisableQualityLoop {
+			unifiedBudgetReq.DisableQualityLoop = true
+		}
 	}
 	genCapsForBudget := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, capOverride)
-	imgBudgetPlan := (motionagent.BudgetPlanner{}).Resolve(imgBudgetReq, genCapsForBudget)
-	imgTracker := motionagent.NewBudgetTracker(imgBudgetPlan)
+	unifiedPlan := (motionagent.BudgetPlanner{}).Resolve(unifiedBudgetReq, genCapsForBudget)
+	unifiedTracker := motionagent.NewBudgetTracker(unifiedPlan)
 
 	pendingRunOwnerID := "mrun_pending_" + uuid.NewString()
 	runFinalized := false
 	defer func() {
-		// P0-05: Clean up provisional asset_refs automatically if generation fails, cancels, or exits before finalization.
+		// P0-05/P0-07: Clean up provisional asset_refs automatically if generation fails, cancels, or exits before finalization.
 		if !runFinalized && h.assets != nil {
 			_ = h.assets.RemoveRefsByOwner(context.Background(), "motion_run", pendingRunOwnerID)
 		}
 	}()
 
 	var authorizedManifest []spec.MotionAssetManifestEntry
-	var imageLedger []gin.H
 
 	if q7EffFlags.MultimodalAssets {
 		if strings.EqualFold(strings.TrimSpace(body.Mode), "fast") {
@@ -333,7 +359,11 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked: explicit authorizeImageGeneration=true is required (env flag alone is not billing authorization)")
 			q7EffFlags.Available["multimodalAssets"] = false
 			q7EffFlags.MultimodalAssets = false
-		} else if resErr := imgTracker.ReserveImageCall(); resErr != nil {
+		} else if unifiedPlan.ImageCostEnforcementStatus == "blocked_unknown_pricing" {
+			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked: maxCostUsd hard cap configured with unknown image pricing")
+			q7EffFlags.Available["multimodalAssets"] = false
+			q7EffFlags.MultimodalAssets = false
+		} else if resErr := unifiedTracker.ReserveImageCall(); resErr != nil {
 			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked by budget: "+resErr.Error())
 			q7EffFlags.Available["multimodalAssets"] = false
 			q7EffFlags.MultimodalAssets = false
@@ -357,19 +387,56 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			})
 			if imgErr != nil {
 				ledgerStatus := "failed"
-				if imgOut != nil && imgOut.LedgerStatus != "" {
-					ledgerStatus = imgOut.LedgerStatus
+				billingStatus := "unknown"
+				var durMs int64
+				if imgOut != nil {
+					if imgOut.LedgerStatus != "" {
+						ledgerStatus = imgOut.LedgerStatus
+					}
+					if imgOut.Usage != nil && imgOut.Usage.BillingStatus != "" {
+						billingStatus = imgOut.Usage.BillingStatus
+					}
+					durMs = imgOut.DurationMs
 				}
 				// Never refund budget or auto-retry on failed / unknown / submission_uncertain.
-				imgTracker.ReconcileImageCall(ledgerStatus)
-				imageLedger = append(imageLedger, gin.H{
-					"status":         ledgerStatus,
-					"modelRequested": body.ImageModel,
-					"error":          imgErr.Error(),
+				unifiedTracker.ReconcileImageCall(motionagent.ImageCallLedgerEntry{
+					Status:          ledgerStatus,
+					ModelRequested:  body.ImageModel,
+					ImagesRequested: 1,
+					ImagesReturned:  0,
+					UsageReported:   false,
+					BillingStatus:   billingStatus,
+					DurationMs:      durMs,
+					Error:           imgErr.Error(),
 				})
 				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodal production asset generation failed ("+ledgerStatus+"): "+imgErr.Error())
 			} else if imgOut != nil && imgOut.Asset != nil {
-				imgTracker.ReconcileImageCall(imgOut.LedgerStatus)
+				entry := motionagent.ImageCallLedgerEntry{
+					Status:          imgOut.LedgerStatus,
+					AssetID:         imgOut.Asset.ID,
+					ModelRequested:  imgOut.ModelRequested,
+					ModelReturned:   imgOut.ModelReturned,
+					ImagesRequested: 1,
+					ImagesReturned:  1,
+					BillingStatus:   "unknown",
+					DurationMs:      imgOut.DurationMs,
+				}
+				if imgOut.Usage != nil {
+					entry.ImagesReturned = imgOut.Usage.ImagesReturned
+					entry.UsageReported = imgOut.Usage.UsageReported
+					if imgOut.Usage.BillingStatus != "" {
+						entry.BillingStatus = imgOut.Usage.BillingStatus
+					}
+					if imgOut.Usage.UsageReported {
+						inT := imgOut.Usage.InputTokens
+						outT := imgOut.Usage.OutputTokens
+						totT := imgOut.Usage.TotalTokens
+						entry.InputTokens = &inT
+						entry.OutputTokens = &outT
+						entry.TotalTokens = &totT
+					}
+				}
+				unifiedTracker.ReconcileImageCall(entry)
 				a := imgOut.Asset
 				authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
 					AssetID:                 a.ID,
@@ -385,20 +452,14 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					ObjectID:                "obj-hero-asset-1",
 					Label:                   "Generated Production Asset",
 				})
-				imageLedger = append(imageLedger, gin.H{
-					"status":         imgOut.LedgerStatus,
-					"assetId":        a.ID,
-					"modelRequested": imgOut.ModelRequested,
-					"modelReturned":  imgOut.ModelReturned,
-					"usage":          imgOut.Usage,
-					"durationMs":     imgOut.DurationMs,
-				})
 			}
 		}
 	}
 
-	// Include explicitly authorized pre-existing local assets (verified server-side; reference_only NEVER auto-promoted).
-	// P0-05: Pin authorized user assets transactionally to pendingRunOwnerID so they are protected once bound.
+	// Include explicitly authorized pre-existing local assets (P1-09 fail-closed governance query):
+	// - asset.ErrNotFound => legacy pre-Q7 user asset (explicit compatibility if valid PNG/JPEG)
+	// - any other DB query error => fail-closed (NEVER treat as production_asset)
+	// - reference_only & subject_anchor without explicit production_asset usage => NEVER authorized
 	if len(body.AuthorizedAssetIDs) > 0 && h.assets != nil {
 		for idx, rawID := range body.AuthorizedAssetIDs {
 			aid := strings.TrimSpace(rawID)
@@ -410,8 +471,15 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				continue
 			}
 			usageClass := asset.UsageProductionAsset
-			originKind := asset.OriginUserUpload
-			if gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID); gErr == nil && gov != nil {
+			originKind := "legacy_unclassified"
+			gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID)
+			if gErr != nil {
+				if !errors.Is(gErr, asset.ErrNotFound) {
+					// P1-09 fail-closed: DB query error must NEVER silently default to production_asset.
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "asset governance lookup failed for "+a.ID+": "+gErr.Error())
+					continue
+				}
+			} else if gov != nil {
 				usageClass = gov.UsageClass
 				originKind = gov.OriginKind
 			}
@@ -423,7 +491,6 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					OwnerID:    pendingRunOwnerID,
 					UsageClass: usageClass,
 				}); refErr != nil {
-					// Fail-closed: cannot issue authorizedForProduction=true if reference pin failed.
 					continue
 				}
 			}
@@ -444,7 +511,6 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		}
 	}
 
-	start := time.Now()
 	orchOut, err := defaultMotionOrchestrator.Generate(
 		c.Request.Context(),
 		motionagent.GenerateInput{
@@ -467,21 +533,13 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			EnableQ5Primitives:      body.EnableQ5Primitives,
 			DisableQ5Primitives:     body.DisableQ5Primitives,
 			ReferenceIDs:            body.ReferenceIDs,
-			Q6Flags: motionagent.Q6RequestedFlags{
-				EnableNarrativeDirector:  body.EnableNarrativeDirector,
-				DisableNarrativeDirector: body.DisableNarrativeDirector,
-				EnableMotionSpecV2:       body.EnableMotionSpecV2,
-				DisableMotionSpecV2:      body.DisableMotionSpecV2,
-				EnableLocalPatchEdit:     body.EnableLocalPatchEdit,
-				DisableLocalPatchEdit:    body.DisableLocalPatchEdit,
-				EnableQualityLoopV2:      body.EnableQualityLoopV2,
-				DisableQualityLoopV2:     body.DisableQualityLoopV2,
-			},
-			StrictMotionSpecV2: body.StrictMotionSpecV2,
-			NarrativeOverride:  body.NarrativeOverride,
-			Q7Flags:            q7ReqFlags,
-			Q7EffectiveFlags:   &q7EffFlags,
-			AuthorizedAssets:   authorizedManifest,
+			Q6Flags:                 q6ReqFlags,
+			StrictMotionSpecV2:      body.StrictMotionSpecV2,
+			NarrativeOverride:       body.NarrativeOverride,
+			Q7Flags:                 q7ReqFlags,
+			Q7EffectiveFlags:        &q7EffFlags,
+			AuthorizedAssets:        authorizedManifest,
+			SharedTracker:           unifiedTracker,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
@@ -495,8 +553,10 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
 		}
 		errBody := gin.H{
-			"status": motionagent.RunStatusFailed,
-			"error":  err.Error(),
+			"status":      motionagent.RunStatusFailed,
+			"error":       err.Error(),
+			"durationMs":  durationMs,
+			"imageLedger": unifiedTracker.ImageLedger(),
 		}
 		if orchOut != nil {
 			usageIn.PromptTokens = orchOut.PromptTokens
@@ -637,12 +697,24 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		ObjectBindingReport: orchOut.ObjectBindingReport,
 	}
 	runID := h.qualityRuns.Create(qRun)
-	// P0-05: Transactionally bind provisional asset_refs to finalized runID, or clean up unused refs.
+	// P0-07: Fail-closed finalization of business asset references.
+	// Only bound assets stay pinned to finalized runID; unused provisional refs are released.
+	// If ReassignRefsOwner fails, abort and return HTTP 500 (NEVER return HTTP 200 with unprotected assets).
 	if h.assets != nil && len(authorizedManifest) > 0 {
 		if orchOut.AssetManifestAudit != nil && orchOut.AssetManifestAudit.Passed && len(orchOut.AssetManifestAudit.BoundProductionAssetIDs) > 0 {
-			if err := h.assets.ReassignRefsOwner(c.Request.Context(), "motion_run", pendingRunOwnerID, runID); err == nil {
-				runFinalized = true
+			_ = h.assets.RemoveRefsByOwnerExceptAssets(c.Request.Context(), "motion_run", pendingRunOwnerID, orchOut.AssetManifestAudit.BoundProductionAssetIDs)
+			if err := h.assets.ReassignRefsOwner(c.Request.Context(), "motion_run", pendingRunOwnerID, runID); err != nil {
+				// Leave runFinalized=false so defer cleans up provisional refs; return fail-closed error.
+				c.JSON(http.StatusInternalServerError, gin.H{
+					"status":      motionagent.RunStatusFailed,
+					"error":       "failed to commit production asset references: " + err.Error(),
+					"durationMs":  durationMs,
+					"imageLedger": unifiedTracker.ImageLedger(),
+					"runReport":   orchOut.RunReport,
+				})
+				return
 			}
+			runFinalized = true
 		} else {
 			_ = h.assets.RemoveRefsByOwner(c.Request.Context(), "motion_run", pendingRunOwnerID)
 			runFinalized = true
@@ -685,7 +757,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"q7Flags":               orchOut.Q7Flags,
 		"assetManifest":         orchOut.AssetManifest,
 		"assetManifestAudit":    orchOut.AssetManifestAudit,
-		"imageLedger":           imageLedger,
+		"imageLedger":           unifiedTracker.ImageLedger(),
 		"objectBindingReport":   orchOut.ObjectBindingReport,
 		"samplingPlan":          samplingPlan,
 		"qualityLoop": gin.H{

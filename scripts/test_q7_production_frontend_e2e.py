@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """
-Q7 P0-04 Official Production-Frontend-Path E2E Verification:
-Exercises the REAL compiled frontend production modules via /?__q7_harness=1 (ZERO re-implementation):
-  1. Real generateMotionApi -> /api/v1/motion/generate (mode=standard, authorizeImageGeneration=true)
-  2. Mock Text + Image HTTP provider -> real shared ImageService -> asset.Service -> authoritative AssetManifest
-  3. Real sandboxMaterializer.ts + real MotionPlayer.tsx (StrictCSP + sandbox="allow-scripts")
-  4. Real motionExporter.ts (exportMotionVideo) -> /api/v1/motion/export-mp4 -> FFmpeg + FFprobe
-  5. Negative verification via REAL production modules:
-     - unauthorized forged asset ID rejected by MotionPlayer (refuses unsafe load) & exportMotionVideo
-     - reference_only asset rejected by MotionPlayer & exportMotionVideo
-     - broken/corrupted image hard-blocked by runtime capture & exportMotionVideo (no false-success export)
+Q7 P0-04 / P1-07 / P1-08 / P1-09 Official Production-Frontend-Path E2E Verification:
+  Part A (P1-07 Release Build Isolation):
+    - Verifies normal production build (`frontend/dist`) does NOT contain `__Q7_PROD_HARNESS__`
+      and cannot activate the harness via `/?__q7_harness=1`.
+  Part B (Isolated Compile-Time Harness Build exercising REAL production modules):
+    - Builds an isolated temporary bundle with `VITE_ENABLE_Q7_HARNESS=true` (never mutates `frontend/dist`).
+    - Executes REAL `generateMotionApi`, `sandboxMaterializer.ts`, `MotionPlayer.tsx`, `motionExporter.ts`,
+      and FFmpeg MP4 export across:
+      1. Positive Standard-mode Q7-B run + StrictCSP + sandbox="allow-scripts" + deterministic seek + motion + FFprobe 24fps MP4.
+      2. P1-08 Dual-version distinct AssetManifest regression (version A -> version B -> rollback to version A preview & export).
+      3. Negative guards via REAL production modules (forged asset ID, reference_only, broken image, P1-09 unavailable crypto.subtle fail-closed).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
+FRONTEND_DIR = ROOT / "frontend"
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -43,13 +45,16 @@ def find_free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def make_distinct_png(width: int = 160, height: int = 120) -> bytes:
+def make_distinct_png(width: int = 160, height: int = 120, variant: int = 1) -> bytes:
     raw = bytearray()
     for y in range(height):
         raw.append(0)
         for x in range(width):
             if 16 <= x < width - 16 and 16 <= y < height - 16:
-                raw.extend((int((x / width) * 230) + 20, int((y / height) * 200) + 40, 235, 255))
+                if variant == 1:
+                    raw.extend((int((x / width) * 230) + 20, int((y / height) * 200) + 40, 235, 255))
+                else:
+                    raw.extend((235, int((x / width) * 180) + 50, int((y / height) * 120) + 20, 255))
             else:
                 raw.extend((10, 15, 30, 0))
 
@@ -79,12 +84,46 @@ def http_json(url: str, method: str = "GET", payload: dict | None = None, timeou
         return exc.code, parsed
 
 
+def start_server(bin_path: Path, tmp_dir: Path, static_dir: Path, db_name: str):
+    port = find_free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CANVLOOM_")}
+    env.update({
+        "CANVLOOM_ENV": "test",
+        "CANVLOOM_ADDR": f"127.0.0.1:{port}",
+        "CANVLOOM_DATA_DIR": str(tmp_dir / f"data-{db_name}"),
+        "CANVLOOM_DB_PATH": str(tmp_dir / f"data-{db_name}" / f"{db_name}.db"),
+        "CANVLOOM_ASSETS_DIR": str(tmp_dir / f"data-{db_name}" / "assets"),
+        "CANVLOOM_STATIC_DIR": str(static_dir),
+        "CANVLOOM_MASTER_KEY": "q7-prod-e2e-master-key",
+    })
+    log_file = open(tmp_dir / f"server-{db_name}.log", "w", encoding="utf-8")
+    proc = subprocess.Popen([str(bin_path)], cwd=tmp_dir, env=env, stdout=log_file, stderr=subprocess.STDOUT, text=True)
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(40):
+        try:
+            st, _ = http_json(f"{base_url}/api/v1/health", timeout=2)
+            if st == 200:
+                return proc, log_file, base_url
+        except Exception:
+            pass
+        time.sleep(0.25)
+    proc.terminate()
+    log_file.close()
+    raise RuntimeError(f"Canvloom server ({db_name}) failed to become healthy")
+
+
 def main() -> int:
-    if not (ROOT / "frontend" / "dist" / "index.html").is_file():
+    dist_dir = FRONTEND_DIR / "dist"
+    if not (dist_dir / "index.html").is_file():
         raise RuntimeError("frontend/dist/index.html missing; run `cd frontend && pnpm build` first")
 
-    png_bytes = make_distinct_png(160, 120)
-    png_b64 = base64.b64encode(png_bytes).decode("ascii")
+    # P1-07 Static Check: normal release bundle MUST NOT contain __Q7_PROD_HARNESS__.
+    for js_file in (dist_dir / "assets").glob("*.js"):
+        content = js_file.read_text(encoding="utf-8", errors="ignore")
+        assert "__Q7_PROD_HARNESS__" not in content, f"P1-07 violation: harness leaked into release bundle {js_file.name}"
+
+    png_v1 = base64.b64encode(make_distinct_png(160, 120, variant=1)).decode("ascii")
+    png_v2 = base64.b64encode(make_distinct_png(160, 120, variant=2)).decode("ascii")
     mock_log: dict[str, int] = {"image_calls": 0, "text_calls": 0}
 
     class MockHandler(http.server.BaseHTTPRequestHandler):
@@ -96,11 +135,12 @@ def main() -> int:
             body = json.loads(self.rfile.read(length).decode("utf-8", errors="replace") or "{}")
             if "/images/generations" in self.path:
                 mock_log["image_calls"] += 1
+                chosen = png_v1 if mock_log["image_calls"] == 1 else png_v2
                 encoded = json.dumps({
-                    "model": "mock-prod-img-v1",
+                    "model": f"mock-prod-img-v{mock_log['image_calls']}",
                     "output_format": "png",
                     "usage": {"input_tokens": 24, "output_tokens": 400, "total_tokens": 424},
-                    "data": [{"b64_json": png_b64}],
+                    "data": [{"b64_json": chosen}],
                 }).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -132,6 +172,7 @@ def main() -> int:
                         if end > 0:
                             asset_id = rest[:end]
                     asset_url = f"/api/v1/assets/{asset_id}/content"
+                    label = "Version A Asset" if mock_log["image_calls"] == 1 else "Version B Asset"
                     content = f"""<!doctype html>
 <html>
 <head>
@@ -145,7 +186,7 @@ def main() -> int:
 <body>
   <div data-cv-scene="s01">
     <img id="hero-img" data-cv-obj="obj-hero-asset-1" data-cv-asset-id="{asset_id}" src="{asset_url}" alt="hero" />
-    <div id="title" data-cv-obj="obj-title">Real MotionPlayer + Exporter</div>
+    <div id="title" data-cv-obj="obj-title">{label}</div>
   </div>
   <script>
     const tl = gsap.timeline({{ paused: true }});
@@ -177,36 +218,35 @@ def main() -> int:
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="canvloom-q7-prod-e2e-"))
     bin_path = tmp_dir / ("canvloom-server.exe" if os.name == "nt" else "canvloom-server")
-    srv_proc = None
-    srv_log = open(tmp_dir / "server.log", "w", encoding="utf-8")
+    procs = []
+    logs = []
     try:
         subprocess.run(["go", "build", "-o", str(bin_path), "./cmd/server"], cwd=ROOT, check=True)
-        srv_port = find_free_port()
-        env = {k: v for k, v in os.environ.items() if not k.startswith("CANVLOOM_")}
-        env.update({
-            "CANVLOOM_ENV": "test",
-            "CANVLOOM_ADDR": f"127.0.0.1:{srv_port}",
-            "CANVLOOM_DATA_DIR": str(tmp_dir / "data"),
-            "CANVLOOM_DB_PATH": str(tmp_dir / "data" / "q7_prod_e2e.db"),
-            "CANVLOOM_ASSETS_DIR": str(tmp_dir / "data" / "assets"),
-            "CANVLOOM_STATIC_DIR": str(ROOT / "frontend" / "dist"),
-            "CANVLOOM_MASTER_KEY": "q7-prod-e2e-master-key",
-        })
-        srv_proc = subprocess.Popen([str(bin_path)], cwd=tmp_dir, env=env, stdout=srv_log, stderr=subprocess.STDOUT, text=True)
 
-        base_url = f"http://127.0.0.1:{srv_port}"
-        healthy = False
-        for _ in range(40):
-            try:
-                st, _ = http_json(f"{base_url}/api/v1/health", timeout=2)
-                if st == 200:
-                    healthy = True
-                    break
-            except Exception:
-                pass
-            time.sleep(0.25)
-        if not healthy:
-            raise RuntimeError("Canvloom server failed to become healthy")
+        # Part A: Verify normal release build CANNOT activate harness even with ?__q7_harness=1.
+        rel_proc, rel_log, rel_url = start_server(bin_path, tmp_dir, dist_dir, "release")
+        procs.append(rel_proc)
+        logs.append(rel_log)
+
+        # Build isolated compile-time harness bundle into tmp_dir/harness-dist (never touches frontend/dist).
+        harness_dist = tmp_dir / "harness-dist"
+        build_env = os.environ.copy()
+        build_env["VITE_ENABLE_Q7_HARNESS"] = "true"
+        pnpm_bin = shutil.which("pnpm.cmd") or shutil.which("pnpm")
+        assert pnpm_bin, "pnpm is required"
+        subprocess.run(
+            [pnpm_bin, "exec", "vite", "build", "--outDir", str(harness_dist), "--emptyOutDir"],
+            cwd=FRONTEND_DIR,
+            env=build_env,
+            check=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+
+        # Part B: Start server with isolated harness-dist.
+        h_proc, h_log, base_url = start_server(bin_path, tmp_dir, harness_dist, "harness")
+        procs.append(h_proc)
+        logs.append(h_log)
 
         st, prov = http_json(
             f"{base_url}/api/v1/providers",
@@ -226,16 +266,43 @@ def main() -> int:
 
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            page = browser.new_page(viewport={"width": 1280, "height": 800})
-            page.goto(f"{base_url}/?__q7_harness=1", wait_until="networkidle")
-            page.wait_for_function("() => Boolean(window.__Q7_PROD_HARNESS__)", timeout=10000)
 
-            # 1. Invoke REAL generateMotionApi + mount into REAL MotionPlayer.tsx + verify sandbox/CSP/seek/motion.
+            # P1-07 Runtime Check on normal release build:
+            rel_page = browser.new_page(viewport={"width": 1280, "height": 800})
+            rel_page.goto(f"{rel_url}/?__q7_harness=1", wait_until="domcontentloaded")
+            rel_page.wait_for_selector("#root > *", timeout=10000)
+            rel_page.wait_for_timeout(500)
+            rel_harness_exposed = rel_page.evaluate("() => typeof window.__Q7_PROD_HARNESS__ !== 'undefined'")
+            rel_harness_node = rel_page.locator("#q7-production-harness").count()
+            rel_page.close()
+            assert rel_harness_exposed is False and rel_harness_node == 0, "P1-07 violation: normal release build activated __Q7_PROD_HARNESS__"
+
+            # Official Production Frontend Modules E2E on isolated compile-time harness build:
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.goto(f"{base_url}/?__q7_harness=1", wait_until="domcontentloaded")
+            page.wait_for_function("() => Boolean(window.__Q7_PROD_HARNESS__)", timeout=15000)
+
             pos = page.evaluate(
                 r"""async (provId) => {
                     const h = window.__Q7_PROD_HARNESS__;
-                    const res = await h.generate({
-                        prompt: '生产前端路径测试：展示带运动效果的官方生产素材',
+                    // Generate Version A (Asset A) and Version B (Asset B) via real generateMotionApi.
+                    const resA = await h.generate({
+                        prompt: '版本 A 生产素材',
+                        mode: 'standard',
+                        durationSec: 2,
+                        aspectRatio: '16:9',
+                        routeMode: 'manual',
+                        providerId: provId,
+                        model: 'mock-prod-text',
+                        disableQualityLoop: true,
+                        enableMultimodalAssets: true,
+                        authorizeImageGeneration: true,
+                        imageRouteMode: 'manual',
+                        imageProviderId: provId,
+                        imageModel: 'mock-prod-img',
+                    });
+                    const resB = await h.generate({
+                        prompt: '版本 B 生产素材',
                         mode: 'standard',
                         durationSec: 2,
                         aspectRatio: '16:9',
@@ -250,22 +317,27 @@ def main() -> int:
                         imageModel: 'mock-prod-img',
                     });
 
-                    h.setPlayerPayload({
-                        html: res.html,
-                        assetManifest: res.assetManifest || [],
-                        durationSec: res.durationSec || 2,
-                    });
+                    // P1-08: Mount dual versions with distinct AssetManifests, switch to B, then rollback to A.
+                    h.setVersions([
+                        { id: 'ver-A', html: resA.html, assetManifest: resA.assetManifest || [], durationSec: 2 },
+                        { id: 'ver-B', html: resB.html, assetManifest: resB.assetManifest || [], durationSec: 2 },
+                    ], 'ver-B');
+                    await new Promise((r) => setTimeout(r, 350));
+                    const manifestB = h.getActiveVersionManifest();
 
-                    // Wait for real MotionPlayer iframe to materialize and mount srcDoc.
+                    // Rollback to Version A and wait for real MotionPlayer to materialize Version A's asset.
+                    h.selectVersion('ver-A');
                     let iframe = null;
                     for (let i = 0; i < 60; i++) {
                         iframe = document.querySelector('iframe[title="Q7 Production Harness"]');
-                        if (iframe && (iframe.getAttribute('srcdoc') || '').includes('data:image/png;base64,')) break;
+                        const sd = iframe ? (iframe.getAttribute('srcdoc') || '') : '';
+                        if (sd.includes('Version A Asset') && sd.includes('data:image/png;base64,')) break;
                         await new Promise((r) => setTimeout(r, 100));
                     }
                     if (!iframe) throw new Error('real MotionPlayer iframe not found');
                     const sandboxAttr = iframe.getAttribute('sandbox') || '';
                     const srcDoc = iframe.getAttribute('srcdoc') || '';
+                    const manifestA = h.getActiveVersionManifest();
 
                     const callIframe = (payload, expectType) => new Promise((resolve, reject) => {
                         const reqId = 'prod-' + Math.random().toString(36).slice(2);
@@ -294,40 +366,55 @@ def main() -> int:
                     const f1b = await callIframe({ type: 'canvloom-capture-frame', timeSec: 1.0, width: 960, height: 540, quality: 0.9 }, 'canvloom-frame-data');
                     const f2 = await callIframe({ type: 'canvloom-capture-frame', timeSec: 1.9, width: 960, height: 540, quality: 0.9 }, 'canvloom-frame-data');
 
-                    // 2. Invoke REAL motionExporter.ts -> exportMotionVideo -> /api/v1/motion/export-mp4.
-                    const exported = await h.exportVideo({
-                        html: res.html,
-                        assetManifest: res.assetManifest || [],
-                        durationSec: 2,
-                        title: 'q7_prod_frontend_slice',
-                    });
+                    // Export rolled-back Version A via real exportActiveVersion -> motionExporter.ts.
+                    const exported = await h.exportActiveVersion('q7_prod_ver_a');
 
-                    // 3. Negative checks through REAL production sandboxMaterializer + MotionPlayer + motionExporter.
-                    const forgedHtml = res.html.replace(/ast_[a-zA-Z0-9_-]+/g, 'ast_forged_unauth_999');
-                    h.setPlayerPayload({ html: forgedHtml, assetManifest: res.assetManifest || [], durationSec: 2 });
+                    // Verify Version A manifest rejects Version B's HTML (cross-version isolation).
+                    let crossVerErr = '';
+                    try {
+                        await h.exportVideo({ html: resB.html, assetManifest: manifestA, durationSec: 2, title: 'crossver' });
+                    } catch (err) {
+                        crossVerErr = String(err && err.message || err);
+                    }
+
+                    // Negative checks via real modules: forged ID, reference_only, broken image.
+                    const forgedHtml = resA.html.replace(/ast_[a-zA-Z0-9_-]+/g, 'ast_forged_unauth_999');
+                    h.setPlayerPayload({ html: forgedHtml, assetManifest: manifestA, durationSec: 2 });
                     await new Promise((r) => setTimeout(r, 350));
                     const forgedIframeSrcDoc = (document.querySelector('iframe[title="Q7 Production Harness"]')?.getAttribute('srcdoc')) || '';
                     let forgedExportErr = '';
                     try {
-                        await h.exportVideo({ html: forgedHtml, assetManifest: res.assetManifest || [], durationSec: 2, title: 'forged' });
+                        await h.exportVideo({ html: forgedHtml, assetManifest: manifestA, durationSec: 2, title: 'forged' });
                     } catch (err) {
                         forgedExportErr = String(err && err.message || err);
                     }
 
-                    const refOnlyManifest = (res.assetManifest || []).map((e) => ({ ...e, usageClass: 'reference_only', authorizedForProduction: false }));
+                    const refOnlyManifest = manifestA.map((e) => ({ ...e, usageClass: 'reference_only', authorizedForProduction: false }));
                     let refOnlyExportErr = '';
                     try {
-                        await h.exportVideo({ html: res.html, assetManifest: refOnlyManifest, durationSec: 2, title: 'refonly' });
+                        await h.exportVideo({ html: resA.html, assetManifest: refOnlyManifest, durationSec: 2, title: 'refonly' });
                     } catch (err) {
                         refOnlyExportErr = String(err && err.message || err);
                     }
 
-                    const brokenImgHtml = res.html.replace(/<img\b[^>]*>/, '<img id="hero-img" src="data:image/png;base64,CORRUPTED_BYTES" />');
+                    const brokenImgHtml = resA.html.replace(/<img\b[^>]*>/, '<img id="hero-img" src="data:image/png;base64,CORRUPTED_BYTES" />');
                     let brokenExportErr = '';
                     try {
                         await h.exportVideo({ html: brokenImgHtml, assetManifest: [], durationSec: 2, title: 'broken' });
                     } catch (err) {
                         brokenExportErr = String(err && err.message || err);
+                    }
+
+                    // P1-09: Verify fail-closed when crypto.subtle is unavailable for a hashed asset (uncached sha256).
+                    const uncachedManifest = manifestA.map((e) => ({ ...e, sha256: 'deadbeef'.repeat(8) }));
+                    const origCrypto = Object.getOwnPropertyDescriptor(window, 'crypto');
+                    let noSubtleCode = '';
+                    try {
+                        Object.defineProperty(window, 'crypto', { value: {}, configurable: true });
+                        const matRes = await h.materialize(resA.html, { assetManifest: uncachedManifest });
+                        noSubtleCode = (matRes.errors && matRes.errors[0] && matRes.errors[0].code) || '';
+                    } finally {
+                        if (origCrypto) Object.defineProperty(window, 'crypto', origCrypto);
                     }
 
                     return {
@@ -336,34 +423,39 @@ def main() -> int:
                         assetStatus: ready.assetStatus,
                         deterministicEqual: f1a.dataUrl === f1b.dataUrl,
                         motionObserved: f0.dataUrl !== f2.dataUrl,
-                        frame0Len: f0.dataUrl.length,
-                        frame2Len: f2.dataUrl.length,
                         exported,
+                        distinctManifests: manifestA[0]?.assetId !== manifestB[0]?.assetId,
+                        crossVerRejected: crossVerErr.includes('unauthorized_asset_reference'),
                         forgedBlockedInPlayer: forgedIframeSrcDoc.includes('Blocked unsafe motion asset candidate') && !forgedIframeSrcDoc.includes('ast_forged_unauth_999'),
                         forgedExportErr,
                         refOnlyExportErr,
                         brokenExportErr,
-                        assetId: (res.assetManifest && res.assetManifest[0] && res.assetManifest[0].assetId) || '',
+                        noSubtleCode,
+                        assetIdA: manifestA[0]?.assetId || '',
+                        assetIdB: manifestB[0]?.assetId || '',
                     };
                 }""",
                 prov_id,
             )
             browser.close()
 
-        assert mock_log["image_calls"] == 1, f"expected 1 image call, got {mock_log}"
+        assert mock_log["image_calls"] == 2, f"expected 2 image calls (ver A + ver B), got {mock_log}"
+        assert pos["distinctManifests"] is True, "expected distinct AssetManifests for version A and version B"
+        assert pos["crossVerRejected"] is True, "P1-08: version A manifest must reject version B asset"
         assert pos["sandboxAttr"] == "allow-scripts", f"sandbox widened: {pos['sandboxAttr']}"
         assert pos["hasStrictCsp"] is True, "StrictCSP missing or relaxed"
         assert pos["assetStatus"]["total"] == 1 and pos["assetStatus"]["loaded"] == 1 and len(pos["assetStatus"]["failed"]) == 0
         assert pos["deterministicEqual"] is True, "repeated seek non-deterministic"
-        assert pos["motionObserved"] is True, "expected visible motion between t=0.1s and t=1.9s"
+        assert pos["motionObserved"] is True, "expected visible motion"
         assert pos["forgedBlockedInPlayer"] is True, "MotionPlayer failed to refuse unsafe forged candidate"
-        assert "unauthorized_asset_reference" in pos["forgedExportErr"], f"forged export not blocked: {pos['forgedExportErr']}"
-        assert "reference_only_production_violation" in pos["refOnlyExportErr"], f"reference_only export not blocked: {pos['refOnlyExportErr']}"
-        assert pos["brokenExportErr"] != "", "broken image export MUST be hard-blocked"
-        assert pos["exported"]["format"] == "mp4", f"expected mp4 export, got {pos['exported']}"
+        assert "unauthorized_asset_reference" in pos["forgedExportErr"]
+        assert "reference_only_production_violation" in pos["refOnlyExportErr"]
+        assert pos["brokenExportErr"] != ""
+        assert pos["noSubtleCode"] == "asset_hash_verification_unavailable", f"P1-09: expected fail-closed hash error without crypto.subtle, got {pos['noSubtleCode']}"
+        assert pos["exported"]["format"] == "mp4"
 
         mp4_bytes = _NO_PROXY_OPENER.open(base_url + pos["exported"]["downloadUrl"], timeout=30).read()
-        mp4_path = tmp_dir / "q7_prod_frontend.mp4"
+        mp4_path = tmp_dir / "q7_prod_ver_a.mp4"
         mp4_path.write_bytes(mp4_bytes)
         ffprobe = shutil.which("ffprobe")
         if ffprobe:
@@ -379,31 +471,34 @@ def main() -> int:
 
         print(json.dumps({
             "status": "PASS",
-            "scope": "official_production_frontend_modules",
-            "assetId": pos["assetId"],
+            "releaseBuildHarnessIsolated": True,
+            "dualVersionDistinctManifests": pos["distinctManifests"],
+            "crossVersionAssetRejected": pos["crossVerRejected"],
+            "noSubtleFailClosed": pos["noSubtleCode"],
+            "assetIdA": pos["assetIdA"],
+            "assetIdB": pos["assetIdB"],
             "sandboxAttr": pos["sandboxAttr"],
             "hasStrictCsp": pos["hasStrictCsp"],
             "deterministicSeek": pos["deterministicEqual"],
             "motionObserved": pos["motionObserved"],
             "forgedBlockedInPlayer": pos["forgedBlockedInPlayer"],
-            "forgedExportBlocked": "unauthorized_asset_reference" in pos["forgedExportErr"],
-            "refOnlyExportBlocked": "reference_only_production_violation" in pos["refOnlyExportErr"],
             "brokenImageExportBlocked": bool(pos["brokenExportErr"]),
             "mp4Bytes": len(mp4_bytes),
             "mp4Sha256": hashlib.sha256(mp4_bytes).hexdigest()[:16],
         }, ensure_ascii=False))
         return 0
     finally:
-        if srv_proc is not None:
-            srv_proc.terminate()
+        for proc in procs:
+            proc.terminate()
             try:
-                srv_proc.wait(timeout=5)
+                proc.wait(timeout=5)
             except Exception:
-                srv_proc.kill()
-        try:
-            srv_log.close()
-        except Exception:
-            pass
+                proc.kill()
+        for lg in logs:
+            try:
+                lg.close()
+            except Exception:
+                pass
         mock_srv.shutdown()
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

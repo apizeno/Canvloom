@@ -37,6 +37,7 @@ export interface MaterializeError {
     | 'asset_too_large'
     | 'asset_fetch_failed'
     | 'asset_sha256_mismatch'
+    | 'asset_hash_verification_unavailable'
     | 'unsupported_css_asset_reference'
     | 'external_image_url_forbidden'
   assetId?: string
@@ -262,10 +263,19 @@ export async function materializeSandboxedMotionHtml(
           })
           continue
         }
-        // Verify SHA-256 content digest against server-authoritative manifest when present (P1-5).
+        // Verify SHA-256 content digest against server-authoritative manifest when present (P1-5 & P1-09).
+        // Fail-closed: if crypto.subtle is unavailable, NEVER silently claim hash verification succeeded.
         if (entry.sha256) {
           const actualHash = await sha256Hex(buf)
-          if (actualHash && actualHash.toLowerCase() !== entry.sha256.toLowerCase()) {
+          if (!actualHash) {
+            errors.push({
+              code: 'asset_hash_verification_unavailable',
+              assetId,
+              detail: `Asset "${assetId}" requires SHA-256 verification but WebCrypto crypto.subtle is unavailable in this context`,
+            })
+            continue
+          }
+          if (actualHash.toLowerCase() !== entry.sha256.toLowerCase()) {
             errors.push({
               code: 'asset_sha256_mismatch',
               assetId,

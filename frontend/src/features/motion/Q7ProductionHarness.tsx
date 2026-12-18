@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   generateMotionApi,
   type MotionAssetManifestEntry,
@@ -7,6 +7,13 @@ import {
 import { MotionPlayer } from './MotionPlayer'
 import { exportMotionVideo, type MotionExportOutcome } from './motionExporter'
 import { materializeSandboxedMotionHtml } from './sandboxMaterializer'
+
+export interface HarnessVersionEntry {
+  id: string
+  html: string
+  assetManifest: MotionAssetManifestEntry[]
+  durationSec: number
+}
 
 declare global {
   interface Window {
@@ -17,6 +24,10 @@ declare global {
         assetManifest: MotionAssetManifestEntry[]
         durationSec?: number
       }) => void
+      setVersions: (versions: HarnessVersionEntry[], activeId: string) => void
+      selectVersion: (id: string) => void
+      getActiveVersionManifest: () => MotionAssetManifestEntry[]
+      exportActiveVersion: (title: string) => Promise<MotionExportOutcome>
       exportVideo: (opts: {
         html: string
         assetManifest: MotionAssetManifestEntry[]
@@ -29,24 +40,64 @@ declare global {
 }
 
 /**
- * Minimal zero-duplication test host page (?__q7_harness=1) that mounts the real
- * production MotionPlayer.tsx and directly invokes the real generateMotionApi,
- * sandboxMaterializer.ts, and motionExporter.ts without re-implementing any logic.
+ * Compile-time-gated test host page (VITE_ENABLE_Q7_HARNESS=true + ?__q7_harness=1)
+ * that mounts the real production MotionPlayer.tsx and invokes the real generateMotionApi,
+ * sandboxMaterializer.ts, and motionExporter.ts with explicit version-bound AssetManifests.
+ * Completely tree-shaken from normal release builds (P1-07).
  */
 export function Q7ProductionHarness() {
-  const [html, setHtml] = useState('')
-  const [manifest, setManifest] = useState<MotionAssetManifestEntry[]>([])
-  const [durationSec, setDurationSec] = useState(3)
+  const [versions, setVersionsState] = useState<HarnessVersionEntry[]>([])
+  const [activeVersionId, setActiveVersionId] = useState<string>('')
+  const versionsRef = useRef<HarnessVersionEntry[]>([])
+  const activeVersionIdRef = useRef<string>('')
+
+  const activeEntry = versions.find((v) => v.id === activeVersionId) ?? null
+  const html = activeEntry?.html ?? ''
+  const manifest = activeEntry?.assetManifest ?? []
+  const durationSec = activeEntry?.durationSec ?? 3
+
+  const getCurrentEntry = () =>
+    versionsRef.current.find((v) => v.id === activeVersionIdRef.current) ?? null
 
   window.__Q7_PROD_HARNESS__ = {
     generate: (params, signal): Promise<MotionResult> =>
       generateMotionApi(params, signal),
     setPlayerPayload: (payload) => {
-      setHtml(payload.html)
-      setManifest(payload.assetManifest)
-      if (typeof payload.durationSec === 'number' && payload.durationSec > 0) {
-        setDurationSec(payload.durationSec)
+      const entry: HarnessVersionEntry = {
+        id: 'single',
+        html: payload.html,
+        assetManifest: payload.assetManifest,
+        durationSec: payload.durationSec ?? 3,
       }
+      versionsRef.current = [entry]
+      activeVersionIdRef.current = 'single'
+      setVersionsState([entry])
+      setActiveVersionId('single')
+    },
+    setVersions: (list, activeId) => {
+      versionsRef.current = list
+      activeVersionIdRef.current = activeId
+      setVersionsState(list)
+      setActiveVersionId(activeId)
+    },
+    selectVersion: (id) => {
+      activeVersionIdRef.current = id
+      setActiveVersionId(id)
+    },
+    getActiveVersionManifest: () => getCurrentEntry()?.assetManifest ?? [],
+    exportActiveVersion: (title) => {
+      const cur = getCurrentEntry()
+      if (!cur) {
+        return Promise.reject(new Error('No active version selected'))
+      }
+      return exportMotionVideo({
+        html: cur.html,
+        assetManifest: cur.assetManifest,
+        durationSec: cur.durationSec,
+        aspectRatio: '16:9',
+        title,
+        profile: '540p24',
+      })
     },
     exportVideo: (opts) =>
       exportMotionVideo({

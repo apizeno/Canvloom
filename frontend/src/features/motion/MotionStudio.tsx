@@ -1200,17 +1200,20 @@ export function MotionStudio({
       setAiHtml(res.html)
       setAiVersion(nextVer)
       setAiModelUsed(res.model || null)
-      setVersionHistory((prev) => [
-        ...prev,
-        {
-          version: nextVer,
-          label: targetScene ? `v${nextVer} · ${targetScene.id}` : `v${nextVer} · refine`,
-          html: res.html,
-          spec: aiSpec,
-          model: res.model || aiModelUsed,
-          assetManifest: prev.length > 0 ? prev[prev.length - 1].assetManifest : [],
-        },
-      ])
+      setVersionHistory((prev) => {
+        const editedEntry = prev.find((v) => v.version === aiVersion)
+        return [
+          ...prev,
+          {
+            version: nextVer,
+            label: targetScene ? `v${nextVer} · ${targetScene.id}` : `v${nextVer} · refine`,
+            html: res.html,
+            spec: aiSpec,
+            model: res.model || aiModelUsed,
+            assetManifest: editedEntry ? (editedEntry.assetManifest ?? []) : [],
+          },
+        ]
+      })
       setRefineInput('')
     } catch (err) {
       setMotionErr((err as Error).message)
@@ -2627,17 +2630,20 @@ export function MotionStudio({
                           }
                           const nextVer = aiVersion + 1
                           setAiVersion(nextVer)
-                          setVersionHistory((prev) => [
-                            ...prev,
-                            {
-                              version: nextVer,
-                              label: `v${nextVer} · patch:${targetObjectId}`,
-                              html: pRes.html!,
-                              spec: pRes.spec ?? aiSpec,
-                              model: aiModelUsed,
-                              assetManifest: prev.length > 0 ? prev[prev.length - 1].assetManifest : [],
-                            },
-                          ])
+                          setVersionHistory((prev) => {
+                            const editedEntry = prev.find((v) => v.version === aiVersion)
+                            return [
+                              ...prev,
+                              {
+                                version: nextVer,
+                                label: `v${nextVer} · patch:${targetObjectId}`,
+                                html: pRes.html!,
+                                spec: pRes.spec ?? aiSpec,
+                                model: aiModelUsed,
+                                assetManifest: editedEntry ? (editedEntry.assetManifest ?? []) : [],
+                              },
+                            ]
+                          })
                         } catch (err) {
                           setQ6PatchError(
                             err instanceof Error ? err.message : 'Local patch failed',
@@ -3235,9 +3241,7 @@ export function MotionStudio({
             ? []
             : q6ComparingBefore && versionHistory.length > 1
               ? (versionHistory[versionHistory.length - 2].assetManifest ?? [])
-              : (versionHistory.find((v) => v.html === aiHtml)?.assetManifest ??
-                  versionHistory[versionHistory.length - 1]?.assetManifest ??
-                  [])
+              : (versionHistory.find((v) => v.version === aiVersion)?.assetManifest ?? [])
         }
         legacyLogoUrl={logoAsset?.url ?? null}
         durationSec={scene.durationSec}
@@ -3353,9 +3357,7 @@ export function MotionStudio({
             profile: exportProfile,
             assetManifest: !aiHtml
               ? []
-              : (versionHistory.find((v) => v.html === aiHtml)?.assetManifest ??
-                  versionHistory[versionHistory.length - 1]?.assetManifest ??
-                  []),
+              : (versionHistory.find((v) => v.version === aiVersion)?.assetManifest ?? []),
             legacyLogoUrl: logoAsset?.url ?? null,
             onProgress: (pct) => setExportProgress(pct),
           })

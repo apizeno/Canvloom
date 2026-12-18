@@ -525,6 +525,24 @@ func (s *Service) RemoveRefsByOwner(ctx context.Context, refType, ownerID string
 	return err
 }
 
+// RemoveRefsByOwnerExceptAssets removes provisional references for unused assets under (refType, ownerID)
+// while preserving active references for assets actually bound into the finalized piece (P0-07).
+func (s *Service) RemoveRefsByOwnerExceptAssets(ctx context.Context, refType, ownerID string, keepAssetIDs []string) error {
+	if len(keepAssetIDs) == 0 {
+		return s.RemoveRefsByOwner(ctx, refType, ownerID)
+	}
+	placeholders := make([]string, len(keepAssetIDs))
+	args := make([]any, 0, len(keepAssetIDs)+2)
+	args = append(args, refType, ownerID)
+	for i, id := range keepAssetIDs {
+		placeholders[i] = "?"
+		args = append(args, id)
+	}
+	q := fmt.Sprintf(`DELETE FROM asset_refs WHERE ref_type = ? AND owner_id = ? AND asset_id NOT IN (%s)`, strings.Join(placeholders, ","))
+	_, err := s.db.ExecContext(ctx, q, args...)
+	return err
+}
+
 // ListRefs returns all active business references for an asset.
 func (s *Service) ListRefs(ctx context.Context, assetID string) ([]AssetRef, error) {
 	rows, err := s.db.QueryContext(ctx, `

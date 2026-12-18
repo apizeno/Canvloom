@@ -50,6 +50,7 @@ type GenerateInput struct {
 	Q7Flags                 Q7RequestedFlags
 	Q7EffectiveFlags        *Q7EffectiveFlags
 	AuthorizedAssets        []spec.MotionAssetManifestEntry
+	SharedTracker           *BudgetTracker
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -96,6 +97,11 @@ type RunReport struct {
 	PlanningStatus            string                           `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
 	StageReports              []StageExecutionReport           `json:"stageReports"`
 	TotalCalls                int                              `json:"totalCalls"`
+	TextCalls                 int                              `json:"textCalls,omitempty"`
+	ImageCalls                int                              `json:"imageCalls,omitempty"`
+	ImageCallsCap             int                              `json:"imageCallsCap,omitempty"`
+	ImageUnknownUsageCalls    int                              `json:"imageUnknownUsageCalls,omitempty"`
+	ImageLedger               []ImageCallLedgerEntry           `json:"imageLedger,omitempty"`
 	UnknownUsageCalls         int                              `json:"unknownUsageCalls"`
 	UnknownPricingCalls       int                              `json:"unknownPricingCalls,omitempty"`
 	TotalInputTokens          *int                             `json:"totalInputTokens,omitempty"`
@@ -260,8 +266,15 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			budgetReq.DisableQualityLoop = true
 		}
 	}
-	plan := o.planner.Resolve(budgetReq, caps)
-	tracker := NewBudgetTracker(plan)
+	var plan BudgetPlan
+	var tracker *BudgetTracker
+	if in.SharedTracker != nil {
+		tracker = in.SharedTracker
+		plan = tracker.Plan()
+	} else {
+		plan = o.planner.Resolve(budgetReq, caps)
+		tracker = NewBudgetTracker(plan)
+	}
 
 	// Q1-05: Wire job-level MaxWallTimeSeconds directly into the invocation Context deadline
 	// so even an in-flight streaming LLM call is canceled promptly on wall-time expiration.
@@ -1202,8 +1215,14 @@ func makeStageReport(stage string, attempt, planned int, u *protocol.Usage, elap
 
 func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, techPassed, hardFailed bool) {
 	snap := tracker.Snapshot()
-	report.TotalCalls = snap.CallsStarted
-	report.UnknownUsageCalls = snap.UnknownUsageCalls
+	report.TextCalls = snap.CallsStarted
+	report.ImageCalls = snap.ImageCallsStarted
+	report.ImageCallsCap = snap.ImageCallsCap
+	report.ImageUnknownUsageCalls = snap.ImageUnknownUsageCalls
+	report.ImageLedger = snap.ImageLedger
+	report.TotalCalls = snap.CallsStarted + snap.ImageCallsStarted
+	report.UnknownUsageCalls = snap.UnknownUsageCalls + snap.ImageUnknownUsageCalls
+	report.UnknownPricingCalls = snap.UnknownPricingCalls + snap.ImageUnknownPricingCalls
 	if snap.UsedTotalTokens > 0 || snap.UsedInputTokens > 0 || snap.UsedOutputTokens > 0 || snap.UsedBillableOutputTokens > 0 {
 		in := snap.UsedInputTokens
 		out := snap.UsedOutputTokens
@@ -1222,6 +1241,11 @@ func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, tec
 	}
 	report.EstimatedCostUSD = snap.KnownCostUSD
 	report.CostEnforcementStatus = report.BudgetPlan.CostEnforcementStatus
+	if snap.ImageCallsStarted > 0 && snap.ImageUnknownPricingCalls > 0 {
+		if report.CostEnforcementStatus == "post_call_enforced" {
+			report.CostEnforcementStatus = "post_call_partial_unknown_pricing"
+		}
+	}
 	if report.CostEnforcementStatus == "post_call_enforced" && snap.UnknownUsageCalls > 0 {
 		report.CostEnforcementStatus = "post_call_partial_unknown_usage"
 	}

@@ -60,6 +60,7 @@ func TestQ7M1M2EndToEndProductionSliceBudgetAndSecurityGuards(t *testing.T) {
 	b64PNG := base64.StdEncoding.EncodeToString(pngBytes)
 
 	imageCalls := 0
+	failTextRequests := false
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/images/generations") {
 			imageCalls++
@@ -74,6 +75,12 @@ func TestQ7M1M2EndToEndProductionSliceBudgetAndSecurityGuards(t *testing.T) {
 				},
 				"data": []map[string]any{{"b64_json": b64PNG}},
 			})
+			return
+		}
+		if failTextRequests {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":{"message":"mock upstream text 502"}}`))
 			return
 		}
 
@@ -99,6 +106,7 @@ func TestQ7M1M2EndToEndProductionSliceBudgetAndSecurityGuards(t *testing.T) {
 		} else {
 			assetID := ""
 			assetURL := ""
+			objID := "obj-hero-asset-1"
 			if idx := strings.Index(joined, `assetId="ast_`); idx >= 0 {
 				rest := joined[idx+len(`assetId="`):]
 				if end := strings.Index(rest, `"`); end > 0 {
@@ -106,9 +114,15 @@ func TestQ7M1M2EndToEndProductionSliceBudgetAndSecurityGuards(t *testing.T) {
 					assetURL = "/api/v1/assets/" + assetID + "/content"
 				}
 			}
+			if idx := strings.Index(joined, `objectId="`); idx >= 0 {
+				rest := joined[idx+len(`objectId="`):]
+				if end := strings.Index(rest, `"`); end > 0 {
+					objID = rest[:end]
+				}
+			}
 			imgTag := ""
 			if assetID != "" {
-				imgTag = fmt.Sprintf(`<img id="hero-img" data-cv-obj="obj-hero-asset-1" data-cv-asset-id="%s" src="%s" style="position:absolute;left:120px;top:90px;width:320px;height:180px;" />`, assetID, assetURL)
+				imgTag = fmt.Sprintf(`<img id="hero-img" data-cv-obj="%s" data-cv-asset-id="%s" src="%s" style="position:absolute;left:120px;top:90px;width:320px;height:180px;" />`, objID, assetID, assetURL)
 			}
 			content = fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%%;height:100%%;background:#0f172a;overflow:hidden;}</style></head><body><div data-cv-scene="s01">%s<div id="title" style="position:absolute;left:500px;top:160px;color:#fff;font-size:36px;">Q7 Production Slice</div></div><script>const tl=gsap.timeline({paused:true});tl.fromTo('#hero-img',{x:-40,opacity:0.2},{x:80,opacity:1,duration:4});CanvloomMotion.registerTimeline(tl,4);</script></body></html>`, imgTag)
 		}
@@ -231,12 +245,25 @@ func TestQ7M1M2EndToEndProductionSliceBudgetAndSecurityGuards(t *testing.T) {
 		HTML               string                           `json:"html"`
 		AssetManifest      []spec.MotionAssetManifestEntry  `json:"assetManifest"`
 		AssetManifestAudit *critic.AssetManifestAuditReport `json:"assetManifestAudit"`
-		Q7Flags            struct {
+		RunReport          struct {
+			TotalCalls int `json:"totalCalls"`
+			TextCalls  int `json:"textCalls"`
+			ImageCalls int `json:"imageCalls"`
+		} `json:"runReport"`
+		ImageLedger []map[string]any `json:"imageLedger"`
+		Q7Flags     struct {
 			ActiveInRun map[string]bool `json:"activeInRun"`
 		} `json:"q7Flags"`
 	}
 	if err := json.Unmarshal(wQ7.Body.Bytes(), &respQ7); err != nil {
 		t.Fatalf("unmarshal Q7 response: %v", err)
+	}
+	// P0-06: Verify unified multimodal budget ledger in RunReport.
+	if respQ7.RunReport.ImageCalls != 1 || respQ7.RunReport.TextCalls < 1 || respQ7.RunReport.TotalCalls != respQ7.RunReport.TextCalls+respQ7.RunReport.ImageCalls {
+		t.Fatalf("P0-06: expected unified text+image call accounting in RunReport, got %+v", respQ7.RunReport)
+	}
+	if len(respQ7.ImageLedger) != 1 {
+		t.Fatalf("P0-06: expected 1 entry in imageLedger, got %+v", respQ7.ImageLedger)
 	}
 	if len(respQ7.AssetManifest) != 1 || !respQ7.AssetManifest[0].AuthorizedForProduction {
 		t.Fatalf("expected 1 authorized asset in manifest, got: %+v", respQ7.AssetManifest)
@@ -245,9 +272,149 @@ func TestQ7M1M2EndToEndProductionSliceBudgetAndSecurityGuards(t *testing.T) {
 		t.Fatalf("expected passed static_bound_pending_runtime audit, got: %+v", respQ7.AssetManifestAudit)
 	}
 
+	// P0-06: Hard MaxCostUSD cap with unknown image pricing MUST safely block image generation.
+	wCostCap := postGenerate(map[string]any{
+		"prompt": "费用硬上限阻断未知图像单价", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text", "disableQualityLoop": true,
+		"enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img",
+		"budget": map[string]any{"maxCostUsd": 1.0},
+	})
+	if wCostCap.Code != http.StatusOK || imageCalls != 1 {
+		t.Fatalf("P0-06: maxCostUsd with unknown image pricing must block image call: code=%d imageCalls=%d", wCostCap.Code, imageCalls)
+	}
+
+	// P0-07: Fault-injection test — force ReassignRefsOwner failure via SQLite BEFORE UPDATE trigger.
+	// GenerateMotion MUST fail-closed (HTTP 500, NEVER HTTP 200), preserve imageLedger, clean up provisional refs,
+	// and allow the unreferenced asset to be deleted (not permanently locked).
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER test_fail_reassign BEFORE UPDATE ON asset_refs BEGIN SELECT RAISE(ABORT, 'injected_reassign_failure'); END;`); err != nil {
+		t.Fatalf("create fault trigger: %v", err)
+	}
+	wFault := postGenerate(map[string]any{
+		"prompt": "P0-07 故障注入测试", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text", "disableQualityLoop": true,
+		"enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img",
+	})
+	_, _ = db.ExecContext(ctx, `DROP TRIGGER IF EXISTS test_fail_reassign;`)
+	if wFault.Code != http.StatusInternalServerError {
+		t.Fatalf("P0-07: expected HTTP 500 fail-closed when ReassignRefsOwner fails, got %d (%s)", wFault.Code, wFault.Body.String())
+	}
+	var faultBody struct {
+		Status      string           `json:"status"`
+		ImageLedger []map[string]any `json:"imageLedger"`
+	}
+	_ = json.Unmarshal(wFault.Body.Bytes(), &faultBody)
+	if faultBody.Status != "failed" || len(faultBody.ImageLedger) != 1 {
+		t.Fatalf("P0-07: expected failed status + preserved imageLedger, got %+v", faultBody)
+	}
+	if faultAssetID, ok := faultBody.ImageLedger[0]["assetId"].(string); ok && faultAssetID != "" {
+		wDelFault := httptest.NewRecorder()
+		routerEng.ServeHTTP(wDelFault, httptest.NewRequest(http.MethodDelete, "/api/v1/assets/"+faultAssetID, nil))
+		if wDelFault.Code != http.StatusNoContent {
+			t.Fatalf("P0-07: expected unused failed-run asset %s to be deletable (204), got %d", faultAssetID, wDelFault.Code)
+		}
+	}
+
+	// P1-09: Legacy asset (missing asset_governance row) vs subject_anchor authorization boundary.
+	assetSvc := asset.NewService(db, dataDir+"/assets")
+	legacyAsset, err := assetSvc.SaveFromBytes(ctx, pngBytes, "legacy.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save legacy asset: %v", err)
+	}
+	_, _ = db.ExecContext(ctx, `DELETE FROM asset_governance WHERE asset_id = ?`, legacyAsset.ID)
+
+	subjectAsset, err := assetSvc.SaveFromBytes(ctx, pngBytes, "subj.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save subject asset: %v", err)
+	}
+	_ = assetSvc.SetGovernance(ctx, asset.AssetGovernance{
+		AssetID:    subjectAsset.ID,
+		OriginKind: asset.OriginSubjectLibrary,
+		UsageClass: asset.UsageSubjectAnchor,
+		Verified:   true,
+	})
+
+	wLegacy := postGenerate(map[string]any{
+		"prompt": "P1-09 旧资产兼容与 subject_anchor 隔离", "mode": "fast", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text", "disableQualityLoop": true,
+		"authorizedAssetIds": []string{legacyAsset.ID, subjectAsset.ID},
+	})
+	if wLegacy.Code != http.StatusOK {
+		t.Fatalf("P1-09 legacy+subject generate failed (%d): %s", wLegacy.Code, wLegacy.Body.String())
+	}
+	var legacyResp struct {
+		AssetManifest []spec.MotionAssetManifestEntry `json:"assetManifest"`
+	}
+	_ = json.Unmarshal(wLegacy.Body.Bytes(), &legacyResp)
+	if len(legacyResp.AssetManifest) != 2 || !legacyResp.AssetManifest[0].AuthorizedForProduction || legacyResp.AssetManifest[0].OriginKind != "legacy_unclassified" {
+		t.Fatalf("P1-09: expected legacy asset authorized with originKind=legacy_unclassified, got %+v", legacyResp.AssetManifest)
+	}
+	if legacyResp.AssetManifest[1].AuthorizedForProduction || legacyResp.AssetManifest[1].UsageClass != asset.UsageSubjectAnchor {
+		t.Fatalf("P1-09: subject_anchor must NOT be auto-authorized for production, got %+v", legacyResp.AssetManifest[1])
+	}
+
+	// P0-06: Image call succeeds, then text generation fails -> MUST return preserved imageLedger,
+	// MUST NOT retry image call, and MUST clean up provisional asset ref so asset is deletable.
+	prevImageCalls := imageCalls
+	failTextRequests = true
+	wTextFail := postGenerate(map[string]any{
+		"prompt": "P0-06 生图成功后文本失败账本保留测试", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text", "disableQualityLoop": true,
+		"enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img",
+	})
+	failTextRequests = false
+	if wTextFail.Code == http.StatusOK {
+		t.Fatalf("P0-06: expected non-200 when text generation fails, got 200")
+	}
+	if imageCalls != prevImageCalls+1 {
+		t.Fatalf("P0-06: expected exactly 1 image call without retry, got delta=%d", imageCalls-prevImageCalls)
+	}
+	var textFailBody struct {
+		ImageLedger []map[string]any `json:"imageLedger"`
+	}
+	_ = json.Unmarshal(wTextFail.Body.Bytes(), &textFailBody)
+	if len(textFailBody.ImageLedger) != 1 {
+		t.Fatalf("P0-06: expected preserved imageLedger on text failure, got %s", wTextFail.Body.String())
+	}
+	if failedRunAssetID, ok := textFailBody.ImageLedger[0]["assetId"].(string); ok && failedRunAssetID != "" {
+		wDelTextFail := httptest.NewRecorder()
+		routerEng.ServeHTTP(wDelTextFail, httptest.NewRequest(http.MethodDelete, "/api/v1/assets/"+failedRunAssetID, nil))
+		if wDelTextFail.Code != http.StatusNoContent {
+			t.Fatalf("P0-06: expected provisional ref cleaned up on text failure (204), got %d", wDelTextFail.Code)
+		}
+	}
+
+	// P1-09: Governance DB query/scan failure (non-ErrNotFound) MUST fail-closed (never auto-authorized as production_asset).
+	// Insert a corrupt non-integer pixel_count so assets.Get() succeeds (reads has_alpha only) while GetGovernance() returns a DB scan error.
+	if _, err := db.ExecContext(ctx, `INSERT OR REPLACE INTO asset_governance (asset_id, origin_kind, usage_class, license, has_alpha, pixel_count, verified, provenance_json, updated_at) VALUES (?, 'user_upload', 'production_asset', '', 0, 'corrupt_int', 1, '{}', '2026-12-18T00:00:00Z')`, legacyAsset.ID); err != nil {
+		t.Fatalf("insert corrupt asset_governance row for fault test: %v", err)
+	}
+	wGovErr := postGenerate(map[string]any{
+		"prompt": "P1-09 治理库读取异常 fail-closed 测试", "mode": "fast", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text", "disableQualityLoop": true,
+		"authorizedAssetIds": []string{legacyAsset.ID},
+	})
+	_, _ = db.ExecContext(ctx, `DELETE FROM asset_governance WHERE asset_id = ?`, legacyAsset.ID)
+	if wGovErr.Code != http.StatusOK {
+		t.Fatalf("P1-09 governance db error generate failed (%d): %s", wGovErr.Code, wGovErr.Body.String())
+	}
+	var govErrResp struct {
+		AssetManifest []spec.MotionAssetManifestEntry `json:"assetManifest"`
+		RunReport     struct {
+			Q7Flags struct {
+				DegradedReasons []string `json:"degradedReasons"`
+			} `json:"q7Flags"`
+		} `json:"runReport"`
+	}
+	_ = json.Unmarshal(wGovErr.Body.Bytes(), &govErrResp)
+	if len(govErrResp.AssetManifest) != 0 || !strings.Contains(strings.Join(govErrResp.RunReport.Q7Flags.DegradedReasons, ","), "asset governance lookup failed") {
+		t.Fatalf("P1-09: governance DB query error MUST fail-closed (excluded from manifest + degradedReason), got manifest=%+v degraded=%+v", govErrResp.AssetManifest, govErrResp.RunReport.Q7Flags.DegradedReasons)
+	}
+
 	// P0-05: Verify asset_refs was rebound to finalized runID and DELETE returns 409 Conflict.
 	assetID := respQ7.AssetManifest[0].AssetID
-	assetSvc := asset.NewService(db, dataDir+"/assets")
 	refs, err := assetSvc.ListRefs(ctx, assetID)
 	if err != nil || len(refs) != 1 || refs[0].OwnerID != respQ7.RunID {
 		t.Fatalf("P0-05: expected asset_refs owner rebound to finalized runID %q, got %+v err=%v", respQ7.RunID, refs, err)

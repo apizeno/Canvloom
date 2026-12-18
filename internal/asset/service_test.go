@@ -209,6 +209,17 @@ func TestQ7M1SSRFProtectionAndProviderSameOriginAllowance(t *testing.T) {
 	if err != nil || aSame.Width != 4 {
 		t.Fatalf("expected same-origin redirect on local provider A to succeed, got a=%+v err=%v", aSame, err)
 	}
+
+	// 6. P1-06: Same host & port with DIFFERENT scheme (http allowed -> https requested) MUST be blocked at URL & dial layers.
+	httpsSameHostPort := "https://" + providerA.Listener.Addr().String() + "/final.png"
+	if _, err := svc.SaveFromURLForProvider(ctx, httpsSameHostPort, providerA.URL, ".png", "generated", nil); !errors.Is(err, protocol.ErrBlockedOutboundTarget) {
+		t.Fatalf("P1-06: expected scheme mismatch (http allowed vs https requested on same host:port) to be blocked, got: %v", err)
+	}
+
+	// 7. P1-06: Domain 'localhost' resolving to loopback MUST be blocked when untrusted.
+	if _, err := svc.SaveFromURL(ctx, "http://localhost:8080/secret.png", ".png", "import"); !errors.Is(err, protocol.ErrBlockedOutboundTarget) {
+		t.Fatalf("P1-06: expected untrusted localhost domain to be blocked, got: %v", err)
+	}
 }
 
 func TestQ7P02FailClosedGovernanceAndConcurrentSaveDelete(t *testing.T) {
