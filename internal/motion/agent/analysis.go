@@ -17,6 +17,10 @@ var DefaultAvailableMotionTools = []string{"gsap-svg", "gsap-html", "gsap-canvas
 type TaskAnalysis struct {
 	Purpose                 string   `json:"purpose"`
 	WorkType                string   `json:"workType"`
+	ContentCategory         string   `json:"contentCategory,omitempty"`
+	NarrativeMode           string   `json:"narrativeMode,omitempty"`
+	AllowMultiTheme         bool     `json:"allowMultiTheme,omitempty"`
+	AllowTextless           bool     `json:"allowTextless,omitempty"`
 	SecondaryWorkTypes      []string `json:"secondaryWorkTypes,omitempty"`
 	NegatedConcepts         []string `json:"negatedConcepts,omitempty"`
 	AvailableTools          []string `json:"availableTools,omitempty"`
@@ -260,10 +264,15 @@ func AnalyzeTask(in GenerateInput) TaskAnalysis {
 	}
 
 	availTools := append([]string(nil), DefaultAvailableMotionTools...)
+	contentCat, narrativeMode, allowMulti, allowTextless := classifyNarrativeSignals(purpose, promptLower, lower)
 
 	return TaskAnalysis{
 		Purpose:                 purpose,
 		WorkType:                purpose,
+		ContentCategory:         contentCat,
+		NarrativeMode:           narrativeMode,
+		AllowMultiTheme:         allowMulti,
+		AllowTextless:           allowTextless,
 		SecondaryWorkTypes:      secondary,
 		NegatedConcepts:         qp.NegatedList(),
 		AvailableTools:          availTools,
@@ -330,4 +339,52 @@ func countHits(s string, subs ...string) int {
 		}
 	}
 	return n
+}
+
+func classifyNarrativeSignals(workType, promptLower, combinedLower string) (category, mode string, allowMulti, allowTextless bool) {
+	allowMulti = containsAny(promptLower, "多主题", "几个方面", "非线性", "合集", "片段集", "multi-theme", "multi theme", "nonlinear", "non-linear", "anthology")
+	allowTextless = containsAny(promptLower, "无文字", "不要文字", "纯视觉", "纯画面", "无字幕", "no text", "textless", "wordless", "pure visual", "visual only")
+
+	switch {
+	case workType == "3d-product-explainer":
+		category = "industrial_breakdown"
+	case workType == "festive-card":
+		category = "festive_ceremonial"
+	case workType == "music-visualizer" || containsAny(promptLower, "抽象", "视觉艺术", "流体艺术", "几何律动", "生成艺术", "abstract art", "abstract visual", "generative art"):
+		category = "abstract_visual"
+	case containsAny(promptLower, "情绪", "治愈", "孤独", "诗意", "梦境", "氛围感", "意境", "emotional", "poetic", "mood piece", "ambient"):
+		category = "emotional_mood"
+	case containsAny(promptLower, "数据故事", "数据变化", "增长曲线", "统计图表", "data story", "data visualization", "growth chart", "metrics"):
+		category = "data_story"
+	case workType == "knowledge-explainer" || workType == "pixel-explainer":
+		category = "explainer_science"
+	case workType == "card-product-show" || workType == "app-feature-demo":
+		category = "product_showcase"
+	case workType == "brand-narrative" || workType == "logo-intro" || workType == "web-portfolio-recap":
+		category = "brand_narrative"
+	default:
+		if containsAny(combinedLower, "科普", "原理", "机制", "explainer", "how it works") {
+			category = "explainer_science"
+		} else {
+			category = "general"
+		}
+	}
+
+	switch {
+	case allowTextless:
+		mode = "pure_visual"
+	case category == "abstract_visual" || allowMulti:
+		mode = "non_linear_visual"
+	case category == "emotional_mood" || category == "festive_ceremonial":
+		mode = "emotional_montage"
+	case category == "industrial_breakdown":
+		mode = "structural_reveal"
+	case category == "data_story":
+		mode = "data_progression"
+	case category == "brand_narrative":
+		mode = "emotional_montage"
+	default:
+		mode = "progressive_explanation"
+	}
+	return category, mode, allowMulti, allowTextless
 }

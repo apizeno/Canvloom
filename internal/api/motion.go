@@ -10,6 +10,7 @@ import (
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	"github.com/apizeno/Canvloom/internal/motion/knowledge"
+	motionpatch "github.com/apizeno/Canvloom/internal/motion/patch"
 	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
@@ -127,27 +128,37 @@ type motionBudgetReq struct {
 }
 
 type motionGenerateReq struct {
-	Prompt                  string           `json:"prompt"`
-	StylePreset             string           `json:"stylePreset"`
-	AspectRatio             string           `json:"aspectRatio"`
-	DurationSec             int              `json:"durationSec"`
-	LogoURL                 string           `json:"logoUrl"`
-	Language                string           `json:"language"`
-	Mode                    string           `json:"mode"` // fast | standard | pro
-	RouteMode               string           `json:"routeMode"`
-	ProviderID              string           `json:"providerId"`
-	ChannelID               string           `json:"channelId"`
-	Model                   string           `json:"model"`
-	VisionEnabled           *bool            `json:"visionEnabled,omitempty"`
-	DisableQualityLoop      bool             `json:"disableQualityLoop,omitempty"`
-	EnableTaskRouting       bool             `json:"enableTaskRouting,omitempty"`
-	DisableTaskRouting      bool             `json:"disableTaskRouting,omitempty"`
-	EnableVisualReferences  bool             `json:"enableVisualReferences,omitempty"`
-	DisableVisualReferences bool             `json:"disableVisualReferences,omitempty"`
-	EnableQ5Primitives      bool             `json:"enableQ5Primitives,omitempty"`
-	DisableQ5Primitives     bool             `json:"disableQ5Primitives,omitempty"`
-	ReferenceIDs            []string         `json:"referenceIds,omitempty"`
-	Budget                  *motionBudgetReq `json:"budget,omitempty"`
+	Prompt                   string                         `json:"prompt"`
+	StylePreset              string                         `json:"stylePreset"`
+	AspectRatio              string                         `json:"aspectRatio"`
+	DurationSec              int                            `json:"durationSec"`
+	LogoURL                  string                         `json:"logoUrl"`
+	Language                 string                         `json:"language"`
+	Mode                     string                         `json:"mode"` // fast | standard | pro
+	RouteMode                string                         `json:"routeMode"`
+	ProviderID               string                         `json:"providerId"`
+	ChannelID                string                         `json:"channelId"`
+	Model                    string                         `json:"model"`
+	VisionEnabled            *bool                          `json:"visionEnabled,omitempty"`
+	DisableQualityLoop       bool                           `json:"disableQualityLoop,omitempty"`
+	EnableTaskRouting        bool                           `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting       bool                           `json:"disableTaskRouting,omitempty"`
+	EnableVisualReferences   bool                           `json:"enableVisualReferences,omitempty"`
+	DisableVisualReferences  bool                           `json:"disableVisualReferences,omitempty"`
+	EnableQ5Primitives       bool                           `json:"enableQ5Primitives,omitempty"`
+	DisableQ5Primitives      bool                           `json:"disableQ5Primitives,omitempty"`
+	EnableNarrativeDirector  bool                           `json:"enableNarrativeDirector,omitempty"`
+	DisableNarrativeDirector bool                           `json:"disableNarrativeDirector,omitempty"`
+	EnableMotionSpecV2       bool                           `json:"enableMotionSpecV2,omitempty"`
+	DisableMotionSpecV2      bool                           `json:"disableMotionSpecV2,omitempty"`
+	StrictMotionSpecV2       bool                           `json:"strictMotionSpecV2,omitempty"`
+	EnableLocalPatchEdit     bool                           `json:"enableLocalPatchEdit,omitempty"`
+	DisableLocalPatchEdit    bool                           `json:"disableLocalPatchEdit,omitempty"`
+	EnableQualityLoopV2      bool                           `json:"enableQualityLoopV2,omitempty"`
+	DisableQualityLoopV2     bool                           `json:"disableQualityLoopV2,omitempty"`
+	NarrativeOverride        *motionagent.NarrativeOverride `json:"narrativeOverride,omitempty"`
+	ReferenceIDs             []string                       `json:"referenceIds,omitempty"`
+	Budget                   *motionBudgetReq               `json:"budget,omitempty"`
 }
 
 type motionRefineReq struct {
@@ -281,6 +292,18 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			EnableQ5Primitives:      body.EnableQ5Primitives,
 			DisableQ5Primitives:     body.DisableQ5Primitives,
 			ReferenceIDs:            body.ReferenceIDs,
+			Q6Flags: motionagent.Q6RequestedFlags{
+				EnableNarrativeDirector:  body.EnableNarrativeDirector,
+				DisableNarrativeDirector: body.DisableNarrativeDirector,
+				EnableMotionSpecV2:       body.EnableMotionSpecV2,
+				DisableMotionSpecV2:      body.DisableMotionSpecV2,
+				EnableLocalPatchEdit:     body.EnableLocalPatchEdit,
+				DisableLocalPatchEdit:    body.DisableLocalPatchEdit,
+				EnableQualityLoopV2:      body.EnableQualityLoopV2,
+				DisableQualityLoopV2:     body.DisableQualityLoopV2,
+			},
+			StrictMotionSpecV2: body.StrictMotionSpecV2,
+			NarrativeOverride: body.NarrativeOverride,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
@@ -349,7 +372,13 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 
 	// Q2: Create server-authoritative QualityRun sharing the live BudgetTracker and deadline.
 	htmlSHA := motionagent.HashHTML(orchOut.HTML)
-	samplingPlan := critic.BuildSamplingPlan(orchOut.DurationSec, orchOut.Spec, orchOut.Mode)
+	specSHA := motionpatch.HashSpec(orchOut.Spec)
+	var samplingPlan critic.SamplingPlan
+	if orchOut.Q6Flags != nil && orchOut.Q6Flags.QualityLoopV2 && !motionagent.IsQualityLoopV2GloballyDisabled() {
+		samplingPlan = critic.BuildAdaptiveSamplingPlan(orchOut.DurationSec, orchOut.Spec, orchOut.Mode, decision.ProtocolType, nil, nil)
+	} else {
+		samplingPlan = critic.BuildSamplingPlan(orchOut.DurationSec, orchOut.Spec, orchOut.Mode)
+	}
 	maxRepairRounds := motionagent.MaxRepairRoundsForMode(orchOut.Mode, disableQL)
 	qlEnabled := maxRepairRounds > 0
 	genCaps := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, capOverride)
@@ -370,8 +399,12 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	initialRev := motionagent.CandidateRevision{
 		RevisionID:   "rev-000",
 		Round:        0,
+		Source:       "initial",
+		EditMode:     "full_gen",
 		HTML:         orchOut.HTML,
 		HTMLSHA256:   htmlSHA,
+		Spec:         orchOut.Spec,
+		SpecSHA256:   specSHA,
 		Truncated:    protocol.IsTruncatedFinishReason(orchOut.FinishReason),
 		Technical:    techReport,
 		RenderStatus: "not_rendered",
@@ -410,6 +443,19 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		SelectedRevisionID:   "rev-000",
 		SelectionReason:      "initial technically verified draft (pending visual critique)",
 		QualityLoopStatus:    qlStatus,
+		Q6RequestedFlags: motionagent.Q6RequestedFlags{
+			EnableNarrativeDirector:  body.EnableNarrativeDirector,
+			DisableNarrativeDirector: body.DisableNarrativeDirector,
+			EnableMotionSpecV2:       body.EnableMotionSpecV2,
+			DisableMotionSpecV2:      body.DisableMotionSpecV2,
+			EnableLocalPatchEdit:     body.EnableLocalPatchEdit,
+			DisableLocalPatchEdit:    body.DisableLocalPatchEdit,
+			EnableQualityLoopV2:      body.EnableQualityLoopV2,
+			DisableQualityLoopV2:     body.DisableQualityLoopV2,
+		},
+		Q6EffectiveFlags:    orchOut.Q6Flags,
+		NarrativeOverride:   body.NarrativeOverride,
+		ObjectBindingReport: orchOut.ObjectBindingReport,
 	}
 	runID := h.qualityRuns.Create(qRun)
 
@@ -418,6 +464,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"runId":                 runID,
 		"revisionId":            "rev-000",
 		"htmlSha256":            htmlSHA,
+		"specSha256":            specSHA,
 		"html":                  orchOut.HTML,
 		"spec":                  orchOut.Spec,
 		"skillRefs":             orchOut.SkillRefs,
@@ -442,6 +489,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"taskAnalysis":          orchOut.TaskAnalysis,
 		"budgetPlan":            orchOut.BudgetPlan,
 		"runReport":             orchOut.RunReport,
+		"q6Flags":               orchOut.Q6Flags,
+		"objectBindingReport":   orchOut.ObjectBindingReport,
 		"samplingPlan":          samplingPlan,
 		"qualityLoop": gin.H{
 			"runId":                runID,

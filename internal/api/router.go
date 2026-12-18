@@ -163,6 +163,7 @@ func NewRouter(
 		v1.POST("/motion/generate", h.GenerateMotion)
 		v1.POST("/motion/refine", h.RefineMotion)
 		v1.POST("/motion/critique", h.CritiqueMotion)
+		v1.POST("/motion/integrity-check", h.CheckMotionIntegrity)
 		v1.POST("/motion/runs/audit", h.CreateManualAuditRun)
 		v1.POST("/motion/runs/design", h.CreateMotionDesignRun)
 		v1.POST("/motion/runs/:runId/select-concept", h.SelectMotionConcept)
@@ -170,6 +171,9 @@ func NewRouter(
 		v1.POST("/motion/runs/:runId/implement", h.ImplementMotionRun)
 		v1.POST("/motion/runs/:runId/critique", h.CritiqueMotionRun)
 		v1.POST("/motion/runs/:runId/repair", h.RepairMotionRun)
+		v1.POST("/motion/runs/:runId/patch", h.PatchMotionRun)
+		v1.POST("/motion/runs/:runId/patch/verify", h.VerifyMotionPatchRun)
+		v1.POST("/motion/runs/:runId/rollback", h.RollbackMotionRun)
 		v1.POST("/motion/runs/:runId/finalize", h.FinalizeMotionRun)
 		v1.POST("/motion/export-mp4", h.ExportMotionMP4)
 	}

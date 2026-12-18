@@ -845,6 +845,102 @@ def run_quality_loop_for_sample(context, origin, root, directory, metadata, mode
 
         if not rep_ok or not rep_body.get("eligible") or not rep_body.get("shouldRecapture") or not rep_html:
             break
+
+        # P0 QL2 Guard: benchmark QualityLoop MUST collect real multi-timestamp, aspect-ratio-aware
+        # before/after sandbox probes AND real browser/runtime errors, and call POST /patch/verify.
+        if rep_body.get("repairMode") == "local_patch":
+            dur_sec = float(metadata.get("durationSec") or 8)
+            ratio = str(metadata.get("aspectRatio") or "16:9").strip()
+            dim_map = {"9:16": (540, 960), "1:1": (720, 720), "4:3": (800, 600), "21:9": (1050, 450)}
+            pw, ph = dim_map.get(ratio, (960, 540))
+            sampled_ts = [float(t) for t in (round_entry.get("sampledTimestamps") or []) if isinstance(t, (int, float))]
+            if len(sampled_ts) >= 3:
+                probe_times = sorted({sampled_ts[0], sampled_ts[len(sampled_ts) // 2], sampled_ts[-1]})[:4]
+            else:
+                probe_times = sorted({round(min(0.6, dur_sec * 0.1), 2), round(dur_sec * 0.45, 2), round(max(0.5, dur_sec - 0.5), 2)})
+            probe_page = context.new_page()
+            try:
+                def _probe_doc(doc_html: str) -> tuple[list[dict], list[str], int]:
+                    inlined = inline_runtime_scripts(doc_html)
+                    errs: list[str] = []
+                    probe_page.on("pageerror", lambda e: errs.append(f"pageerror: {str(e)[:180]}"))
+                    probe_page.on("console", lambda m: errs.append(f"console.error: {m.text[:180]}") if m.type == "error" else None)
+                    probe_page.set_content(
+                        f"<!doctype html><html><body style='margin:0;background:#000;'>"
+                        f"<iframe id='pstage' sandbox='allow-scripts' style='width:{pw}px;height:{ph}px;border:0;'></iframe>"
+                        f"<script>window.__cvIframeErrs=[];window.__cvReady=false;"
+                        f"window.addEventListener('message',function(e){{"
+                        f"var f=document.getElementById('pstage');if(!f||e.source!==f.contentWindow)return;"
+                        f"var d=e.data||{{}};if(d.type==='canvloom-ready')window.__cvReady=true;"
+                        f"if(d.type==='canvloom-error'||d.type==='canvloom-runtime-error')window.__cvIframeErrs.push(String(d.error||d.message||'iframe error').slice(0,180));"
+                        f"}});</script></body></html>",
+                        wait_until="load",
+                    )
+                    probe_page.evaluate("(h) => { document.getElementById('pstage').srcdoc = h; }", inlined)
+                    probe_page.wait_for_timeout(650)
+                    iframe_errs = probe_page.evaluate("() => window.__cvIframeErrs || []")
+                    for ie in iframe_errs:
+                        errs.append(f"iframe: {ie}")
+                    if not probe_page.evaluate("() => !!window.__cvReady"):
+                        errs.append("runtime_not_ready: canvloom-ready handshake not received")
+                    snaps: list[dict] = []
+                    blank_cnt = 0
+                    for ts in probe_times:
+                        snap = probe_page.evaluate(
+                            """([t, sid]) => new Promise((resolve, reject) => {
+                                const ifr = document.getElementById('pstage');
+                                const rid = 'bench-probe-' + Date.now() + '-' + Math.random().toString(36).slice(2,6);
+                                const timer = setTimeout(() => reject(new Error('probe timeout at t=' + t)), 5000);
+                                const onMsg = (e) => {
+                                    if (e.source !== ifr.contentWindow || !e.data || e.data.type !== 'canvloom-probe-data') return;
+                                    if (e.data.requestId !== rid || e.data.runSessionId !== sid) return;
+                                    const rawLen = JSON.stringify(e.data).length;
+                                    if (rawLen > 65536) { clearTimeout(timer); window.removeEventListener('message', onMsg); reject(new Error('probe payload > 65536 bytes')); return; }
+                                    if (!Array.isArray(e.data.objects)) { clearTimeout(timer); window.removeEventListener('message', onMsg); reject(new Error('probe objects missing')); return; }
+                                    clearTimeout(timer); window.removeEventListener('message', onMsg); resolve(e.data);
+                                };
+                                window.addEventListener('message', onMsg);
+                                ifr.contentWindow.postMessage({ type: 'canvloom-inspect-objects', requestId: rid, runSessionId: sid, timeSec: t }, '*');
+                            })""",
+                            [ts, run_id],
+                        )
+                        snaps.append(snap)
+                        has_vis = any(
+                            o.get("existsAtRuntime") and o.get("visible") and (o.get("effectiveOpacity") or 0) > 0.01
+                            for o in (snap.get("objects") or [])
+                        )
+                        if snap.get("objects") and not has_vis:
+                            blank_cnt += 1
+                    return snaps, errs, blank_cnt
+
+                before_probes, _, _ = _probe_doc(current_html)
+                after_probes, after_errs, blank_cnt = _probe_doc(rep_html)
+                v_resp = api.post(
+                    f"/api/v1/motion/runs/{run_id}/patch/verify",
+                    data={
+                        "revisionId": rep_body["revisionId"],
+                        "htmlSha256": rep_body.get("htmlSha256") or cand_sha,
+                        "specSha256": rep_body.get("specSha256") or "",
+                        "action": "verify",
+                        "runSessionId": run_id,
+                        "jsErrors": after_errs,
+                        "blankFrameCount": blank_cnt,
+                        "beforeProbes": before_probes,
+                        "afterProbes": after_probes,
+                    },
+                    timeout=30_000,
+                    max_redirects=0,
+                )
+                v_body = v_resp.json() if v_resp.ok else {"technicalRuntimeVerified": False, "rolledBack": True, "httpStatus": v_resp.status}
+                round_entry["localPatchVerify"] = sanitize_diagnostic_value(v_body)
+                if not v_body.get("technicalRuntimeVerified") or v_body.get("rolledBack"):
+                    break
+            except Exception as probe_err:
+                round_entry["localPatchVerifyError"] = sanitize_diagnostic_text(str(probe_err))[:200]
+                break
+            finally:
+                probe_page.close()
+
         current_rev = rep_body["revisionId"]
         current_html = rep_html
         current_sha = rep_body.get("htmlSha256") or hashlib.sha256(current_html.encode("utf-8")).hexdigest()
@@ -1104,6 +1200,11 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
         t_final = time.perf_counter()
         result["render"] = render(context, origin, root, directory, final_html, metadata)
         timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+        # P0: Zero-paid production piece-integrity check on QualityLoop=OFF default creation path.
+        int_body = run_default_path_integrity_check(
+            context, origin, api, root, final_html, metadata, request, result.get("render"),
+        )
+        apply_default_path_integrity_result(result, int_body)
     else:
         result["render"] = {
             "status": "not_run",
@@ -1111,6 +1212,153 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
         }
     timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
     return result
+
+
+def run_default_path_integrity_check(context, origin, api, root, final_html, metadata, request, render_info):
+    """Zero-paid production integrity check for QualityLoop=OFF default & Q4 paths.
+    Never conflates MP4 export failure with runtime/GSAP unload; collects real browser
+    runtimeLoaded, gsapLoaded, actualTimelineDuration, and JS errors, and records
+    non-200 / timeout / INSUFFICIENT_EVIDENCE explicitly without silent fallback.
+    """
+    runtime_loaded = None
+    gsap_loaded = None
+    actual_dur = None
+    js_errors = []
+    probe_page = None
+    try:
+        probe_page = context.new_page()
+        probe_page.on("pageerror", lambda exc: js_errors.append(str(exc)[:200]))
+        probe_page.on("console", lambda msg: js_errors.append(msg.text[:200]) if msg.type == "error" else None)
+        probe_page.goto(origin, wait_until="domcontentloaded", timeout=15_000)
+        probe_page.set_content(
+            "<!doctype html><html><body style='margin:0;background:#000;overflow:hidden;'>"
+            "<iframe id='cv-int-stage' sandbox='allow-scripts' style='width:640px;height:360px;border:0;display:block;'></iframe>"
+            "</body></html>",
+            wait_until="load",
+        )
+        probe_page.evaluate(
+            """(h) => {
+                window.__cvIntErrs = [];
+                window.addEventListener('message', (e) => {
+                    const f = document.getElementById('cv-int-stage');
+                    if (!f || e.source !== f.contentWindow || !e.data) return;
+                    if (e.data.type === 'canvloom-error' || e.data.type === 'canvloom-runtime-error') {
+                        window.__cvIntErrs.push(String(e.data.message || e.data.error || e.data.type).slice(0, 200));
+                    }
+                });
+                document.getElementById('cv-int-stage').srcdoc = h;
+            }""",
+            final_html,
+        )
+        probe_page.wait_for_timeout(500)
+        frame = probe_page.locator("#cv-int-stage").element_handle().content_frame()
+        if frame is not None:
+            rt_info = frame.evaluate(
+                """() => ({
+                    runtimeLoaded: !!window.__canvloomMotion,
+                    gsapLoaded: !!window.gsap,
+                    duration: (window.__canvloomMotion && typeof window.__canvloomMotion.getDuration === 'function')
+                        ? Number(window.__canvloomMotion.getDuration())
+                        : null
+                })"""
+            )
+            runtime_loaded = bool(rt_info.get("runtimeLoaded"))
+            gsap_loaded = bool(rt_info.get("gsapLoaded"))
+            if isinstance(rt_info.get("duration"), (int, float)) and rt_info["duration"] > 0:
+                actual_dur = float(rt_info["duration"])
+        iframe_errs = probe_page.evaluate("() => window.__cvIntErrs || []") or []
+        for ie in iframe_errs:
+            if ie and ie not in js_errors:
+                js_errors.append(str(ie)[:200])
+    except Exception as probe_exc:
+        js_errors.append(f"integrity_probe_exception: {str(probe_exc)[:180]}")
+    finally:
+        if probe_page is not None:
+            try:
+                probe_page.close()
+            except Exception:
+                pass
+
+    kf_list = (render_info or {}).get("keyframes") or []
+    frames_payload = []
+    for idx_f, kf in enumerate(kf_list, start=1):
+        rel_p = kf.get("path")
+        if not rel_p:
+            continue
+        fp = root / rel_p
+        if not fp.exists():
+            continue
+        frames_payload.append({
+            "index": idx_f,
+            "timeSec": float(kf.get("timeSec") or 0.0),
+            "mimeType": "image/jpeg",
+            "dataUrl": "data:image/jpeg;base64," + base64.b64encode(fp.read_bytes()).decode("ascii"),
+            "width": int(kf.get("width") or 960),
+            "height": int(kf.get("height") or 540),
+            "isBlank": bool(kf.get("isBlank", False)),
+        })
+
+    cap_status = "succeeded" if frames_payload else ("capture_failed" if (render_info or {}).get("status") not in ("succeeded", None) else "empty")
+    int_payload = {
+        "runId": metadata.get("runId") or "",
+        "revisionId": metadata.get("revisionId") or "rev-000",
+        "declaredDurationSec": int(metadata.get("durationSec") or request.get("durationSec") or 8),
+        "spec": metadata.get("spec"),
+        "jsErrors": js_errors,
+        "capture": {
+            "status": cap_status,
+            "frames": frames_payload,
+        },
+    }
+    if runtime_loaded is not None:
+        int_payload["runtimeLoaded"] = runtime_loaded
+    if gsap_loaded is not None:
+        int_payload["gsapLoaded"] = gsap_loaded
+    if actual_dur is not None:
+        int_payload["actualTimelineDuration"] = actual_dur
+
+    try:
+        int_resp = api.post("/api/v1/motion/integrity-check", data=int_payload, timeout=30_000)
+        if not int_resp.ok:
+            return {
+                "status": "INTEGRITY_CHECK_HTTP_ERROR",
+                "httpStatus": int_resp.status,
+                "passed": False,
+                "modelCalls": 0,
+                "runtimeLoaded": runtime_loaded,
+                "gsapLoaded": gsap_loaded,
+                "jsErrors": js_errors,
+                "error": (int_resp.text() or "")[:240],
+            }
+        body = int_resp.json()
+        body["observedRuntimeLoaded"] = runtime_loaded
+        body["observedGsapLoaded"] = gsap_loaded
+        body["observedJsErrors"] = js_errors
+        return body
+    except Exception as exc:
+        return {
+            "status": "INTEGRITY_CHECK_ERROR",
+            "passed": False,
+            "modelCalls": 0,
+            "runtimeLoaded": runtime_loaded,
+            "gsapLoaded": gsap_loaded,
+            "jsErrors": js_errors,
+            "error": str(exc)[:240],
+        }
+
+
+def apply_default_path_integrity_result(result, int_body):
+    result["productionIntegrity"] = int_body
+    st = (int_body or {}).get("status")
+    result["generation"]["integrityStatus"] = st or "INSUFFICIENT_EVIDENCE"
+    if st == "PIECE_INTEGRITY_FAILED":
+        result["generation"]["status"] = "piece_integrity_failed"
+        result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
+    elif st == "INVALID_RENDER":
+        result["generation"]["status"] = "invalid_render"
+        result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
+    elif st in ("INSUFFICIENT_EVIDENCE", "INTEGRITY_CHECK_HTTP_ERROR", "INTEGRITY_CHECK_ERROR"):
+        result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory") or "insufficient_evidence"
 
 
 def check_vite_capture_module(context, render_origin):
@@ -1548,6 +1796,11 @@ def live_sample_q4(context, origin, root, directory, request, enable_quality_loo
         t_final = time.perf_counter()
         result["render"] = render(context, origin, root, directory, final_html, metadata)
         timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
+        # P0: Zero-paid production piece-integrity check on QualityLoop=OFF default creation path.
+        int_body = run_default_path_integrity_check(
+            context, origin, api, root, final_html, metadata, request, result.get("render"),
+        )
+        apply_default_path_integrity_result(result, int_body)
 
     timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
     return result
@@ -1562,6 +1815,10 @@ def run(args, suite, root):
     effective_model = model_override.strip() if isinstance(model_override, str) and model_override.strip() else suite["model"]
     visual_refs_enabled = bool(getattr(args, "enable_visual_references", False) and not getattr(args, "disable_visual_references", False))
     q5_primitives_enabled = bool(getattr(args, "enable_q5_primitives", False) and not getattr(args, "disable_q5_primitives", False))
+    q6_narrative_enabled = bool(getattr(args, "enable_narrative_director", False) and not getattr(args, "disable_narrative_director", False))
+    q6_spec_v2_enabled = bool(getattr(args, "enable_motion_spec_v2", False) and not getattr(args, "disable_motion_spec_v2", False))
+    q6_local_patch_enabled = bool(getattr(args, "enable_local_patch_edit", False) and not getattr(args, "disable_local_patch_edit", False))
+    q6_ql2_enabled = bool(getattr(args, "enable_quality_loop_v2", False) and not getattr(args, "disable_quality_loop_v2", False))
     runtime_sha256 = compute_local_runtime_sha256()
     run_config = {
         "checkoutCommit": checkout_sha,
@@ -1573,6 +1830,10 @@ def run(args, suite, root):
         "creativeDesignEnabled": bool(getattr(args, "enable_creative_design", False) and not getattr(args, "disable_creative_design", False)),
         "visualReferencesEnabled": visual_refs_enabled,
         "q5PrimitivesEnabled": q5_primitives_enabled,
+        "q6NarrativeDirectorEnabled": q6_narrative_enabled,
+        "q6MotionSpecV2Enabled": q6_spec_v2_enabled,
+        "q6LocalPatchEditEnabled": q6_local_patch_enabled,
+        "q6QualityLoopV2Enabled": q6_ql2_enabled,
         "referenceDigests": compute_admitted_reference_digests() if visual_refs_enabled else {},
         "runtimeSha256": runtime_sha256,
         "visionDisabled": bool(getattr(args, "disable_vision", False)),
@@ -1757,11 +2018,108 @@ def run(args, suite, root):
                                "enableVisualReferences": bool(getattr(args, "enable_visual_references", False) and not getattr(args, "disable_visual_references", False)),
                                "disableVisualReferences": bool(getattr(args, "disable_visual_references", False)),
                                "enableQ5Primitives": bool(getattr(args, "enable_q5_primitives", False) and not getattr(args, "disable_q5_primitives", False)),
-                               "disableQ5Primitives": bool(getattr(args, "disable_q5_primitives", False))}
+                               "disableQ5Primitives": bool(getattr(args, "disable_q5_primitives", False)),
+                               "enableNarrativeDirector": q6_narrative_enabled,
+                               "disableNarrativeDirector": bool(getattr(args, "disable_narrative_director", False)),
+                               "enableMotionSpecV2": q6_spec_v2_enabled,
+                               "disableMotionSpecV2": bool(getattr(args, "disable_motion_spec_v2", False)),
+                               "enableLocalPatchEdit": q6_local_patch_enabled,
+                               "disableLocalPatchEdit": bool(getattr(args, "disable_local_patch_edit", False)),
+                               "enableQualityLoopV2": q6_ql2_enabled,
+                               "disableQualityLoopV2": bool(getattr(args, "disable_quality_loop_v2", False))}
                     if getattr(args, "disable_vision", False):
                         request["visionEnabled"] = False
                     try:
-                        if request["enableCreativeDesign"]:
+                        reuse_dir = getattr(args, "reuse_draft_dir", None)
+                        if reuse_dir is not None:
+                            cand_a = reuse_dir / "samples" / sample_id / "response.json"
+                            cand_b = reuse_dir / sample_id / "response.json"
+                            draft_path = cand_a if cand_a.exists() else cand_b
+                            if not draft_path.exists():
+                                raise ValueError(f"--reuse-draft-dir missing fixed draft for {sample_id}: {cand_a}")
+                            fixed_draft = read_json(draft_path)
+                            fixed_html = fixed_draft.get("html") or ""
+                            if not fixed_html:
+                                raise ValueError(f"fixed draft {draft_path} has empty html")
+                            fixed_sha = hashlib.sha256(fixed_html.encode("utf-8")).hexdigest()
+                            directory.mkdir(parents=True, exist_ok=True)
+                            (directory / "index.html").write_text(fixed_html, encoding="utf-8")
+                            audit_req = {
+                                "currentHtml": fixed_html,
+                                "prompt": request["prompt"],
+                                "spec": fixed_draft.get("spec"),
+                                "aspectRatio": request["aspectRatio"],
+                                "durationSec": request["durationSec"],
+                                "language": request["language"],
+                                "mode": request["mode"],
+                                "routeMode": request["routeMode"],
+                                "providerId": request["providerId"],
+                                "channelId": request["channelId"],
+                                "model": request["model"],
+                                "enableTaskRouting": request["enableTaskRouting"],
+                                "disableTaskRouting": request["disableTaskRouting"],
+                                "enableNarrativeDirector": request["enableNarrativeDirector"],
+                                "disableNarrativeDirector": request["disableNarrativeDirector"],
+                                "enableMotionSpecV2": request["enableMotionSpecV2"],
+                                "disableMotionSpecV2": request["disableMotionSpecV2"],
+                                "enableLocalPatchEdit": request["enableLocalPatchEdit"],
+                                "disableLocalPatchEdit": request["disableLocalPatchEdit"],
+                                "enableQualityLoopV2": request["enableQualityLoopV2"],
+                                "disableQualityLoopV2": request["disableQualityLoopV2"],
+                            }
+                            if "visionEnabled" in request:
+                                audit_req["visionEnabled"] = request["visionEnabled"]
+                            audit_status, audit_resp = api.json_request("POST", "/api/v1/motion/runs/audit", audit_req)
+                            if audit_status != 200 or not isinstance(audit_resp, dict):
+                                raise ValueError(f"audit run creation failed for fixed draft ({audit_status}): {audit_resp}")
+                            # Build THIS run's authoritative metadata from audit_resp (NEVER copy historical q6Flags/runReport!)
+                            current_run_meta = {
+                                "runId": audit_resp.get("runId"),
+                                "revisionId": audit_resp.get("revisionId", "rev-000"),
+                                "html": fixed_html,
+                                "htmlSha256": audit_resp.get("htmlSha256", fixed_sha),
+                                "spec": fixed_draft.get("spec"),
+                                "specSha256": audit_resp.get("specSha256"),
+                                "durationSec": request["durationSec"],
+                                "aspectRatio": request["aspectRatio"],
+                                "mode": request["mode"],
+                                "model": request["model"],
+                                "routeMode": request["routeMode"],
+                                "samplingPlan": audit_resp.get("samplingPlan"),
+                                "qualityLoop": audit_resp.get("qualityLoop"),
+                                "q6Flags": audit_resp.get("q6Flags"),
+                                "objectBindingReport": audit_resp.get("objectBindingReport"),
+                                "reusedDraftPath": str(draft_path),
+                                "reusedDraftSha256": fixed_sha,
+                            }
+                            write_json(directory / "response.json", current_run_meta)
+                            ql_enabled_now = bool(args.quality_loop and not args.disable_quality_loop)
+                            ql_summary = None
+                            final_html = fixed_html
+                            gen_rec = task_record({
+                                "status": "reused_fixed_draft",
+                                "reusedDraftPath": str(draft_path),
+                                "reusedDraftSha256": fixed_sha,
+                                "auditRunId": audit_resp.get("runId"),
+                            })
+                            if ql_enabled_now:
+                                ql_summary, ql_final_html = run_quality_loop_for_sample(
+                                    context, args.origin, root, directory, current_run_meta,
+                                    mode=request["mode"], api_request=api,
+                                )
+                                if ql_final_html:
+                                    final_html = ql_final_html
+                                    (directory / "index.html").write_text(final_html, encoding="utf-8")
+                                if isinstance(ql_summary, dict) and isinstance(ql_summary.get("runReport"), dict):
+                                    apply_run_report_usage(gen_rec, ql_summary["runReport"], report_complete=True)
+                            render_res = render_html(context, args.origin, root, directory, final_html, request["durationSec"], request["aspectRatio"])
+                            sample = {
+                                "generation": gen_rec,
+                                "http": {"generateRequests": 0, "auditRequests": 1},
+                                "render": render_res,
+                                "qualityLoop": ql_summary,
+                            }
+                        elif request["enableCreativeDesign"]:
                             sample = live_sample_q4(context, args.origin, root, directory, request,
                                                     enable_quality_loop=bool(args.quality_loop and not args.disable_quality_loop),
                                                     api_request=api)
@@ -1788,8 +2146,25 @@ def run(args, suite, root):
                             "render": {"status": "not_run", "failureReason": "sample execution raised exception"},
                         }
                     resp_disk_meta = read_json(directory / "response.json") if (directory / "response.json").exists() else {}
+                    ql_disk_meta = read_json(directory / "quality-loop.json") if (directory / "quality-loop.json").exists() else {}
                     sample["modelRouting"] = build_model_routing_audit(request, resp_disk_meta, selected_channel, resolved_model_row)
                     sample["primitiveAudit"] = build_sample_primitive_audit(resp_disk_meta, sample.get("render"), q5_primitives_enabled)
+                    sample["q6Audit"] = {
+                        "requestedFlags": {
+                            "narrativeDirector": q6_narrative_enabled,
+                            "motionSpecV2": q6_spec_v2_enabled,
+                            "localPatchEdit": q6_local_patch_enabled,
+                            "qualityLoopV2": q6_ql2_enabled,
+                        },
+                        "serverEffectiveFlags": resp_disk_meta.get("q6Flags"),
+                        "specSha256": resp_disk_meta.get("specSha256"),
+                        "specSchemaVersion": (resp_disk_meta.get("spec") or {}).get("schemaVersion") if isinstance(resp_disk_meta.get("spec"), dict) else None,
+                        "narrativePresent": isinstance((resp_disk_meta.get("spec") or {}).get("narrative"), dict) if isinstance(resp_disk_meta.get("spec"), dict) else False,
+                        "objectBindingReport": resp_disk_meta.get("objectBindingReport"),
+                        "ql2Status": ql_disk_meta.get("ql2Status"),
+                        "ql2Decision": ql_disk_meta.get("ql2Decision"),
+                        "reuseDraftDir": str(args.reuse_draft_dir) if getattr(args, "reuse_draft_dir", None) else None,
+                    }
                     report["samples"].append({"id": sample_id, "taskId": task["id"], **sample})
 
                     is_up_fail, up_reason = is_systematic_upstream_failure(sample)
@@ -2005,12 +2380,32 @@ def main():
                         help="explicitly opt-in to Q5 composable primitive contracts (G2/G3, default off)")
     parser.add_argument("--disable-q5-primitives", action="store_true",
                         help="explicitly force-disable Q5 primitive contracts")
+    parser.add_argument("--enable-narrative-director", action="store_true",
+                        help="explicitly opt-in to Q6-A Narrative Director (default off)")
+    parser.add_argument("--disable-narrative-director", action="store_true",
+                        help="explicitly force-disable Q6-A Narrative Director")
+    parser.add_argument("--enable-motion-spec-v2", action="store_true",
+                        help="explicitly opt-in to Q6-B MotionSpec 2.0 object bindings (default off)")
+    parser.add_argument("--disable-motion-spec-v2", action="store_true",
+                        help="explicitly force-disable Q6-B MotionSpec 2.0")
+    parser.add_argument("--enable-local-patch-edit", action="store_true",
+                        help="explicitly opt-in to Q6-C local patch edit (default off)")
+    parser.add_argument("--disable-local-patch-edit", action="store_true",
+                        help="explicitly force-disable Q6-C local patch edit")
+    parser.add_argument("--enable-quality-loop-v2", action="store_true",
+                        help="explicitly opt-in to Q6-D QualityLoop 2.0 (default off)")
+    parser.add_argument("--disable-quality-loop-v2", action="store_true",
+                        help="explicitly force-disable Q6-D QualityLoop 2.0")
     parser.add_argument("--mode", choices=["fast", "standard", "pro"], default=None,
                         help="override suite mode (fast|standard|pro) for controlled Q4 Pro/Standard pairs")
     parser.add_argument("--model", default=None,
                         help="explicitly override suite model ID in API requests without mutating motion_q0.json")
     parser.add_argument("--disable-vision", action="store_true",
                         help="explicitly pass visionEnabled=false to test non-vision branch")
+    parser.add_argument("--reuse-draft-dir", type=Path, default=None,
+                        help="Q6 paired-experiment option: directory of fixed draft samples (response.json) for paired local-patch / QL2 evaluation without regenerating initial drafts")
+    parser.add_argument("--custom-task-file", type=Path, default=None,
+                        help="optional JSON file of additional tasks (e.g. textless/non-linear freeform task) merged in memory without mutating frozen motion_q0.json")
     parser.add_argument("--max-consecutive-upstream-failures", type=int, default=2,
                         help="stop live batch after N consecutive systematic upstream EOF/5xx failures (default 2, 0 disables)")
     args = parser.parse_args()
@@ -2029,6 +2424,15 @@ def main():
                                     0 < (args.approved_budget_usd or 0) < float("inf")):
         parser.error("live requires --provider, --channel and a positive provider-side budget cap")
     suite = read_json(SUITE)
+    if getattr(args, "custom_task_file", None):
+        extra = read_json(args.custom_task_file)
+        extra_tasks = extra.get("tasks") if isinstance(extra, dict) else extra
+        if isinstance(extra_tasks, list):
+            existing_ids = {t["id"] for t in suite["tasks"]}
+            for et in extra_tasks:
+                if isinstance(et, dict) and et.get("id") and et["id"] not in existing_ids:
+                    suite["tasks"].append(et)
+                    existing_ids.add(et["id"])
     if args.task and (args.track != "archive" or args.task not in {
         task["id"] for task in suite["tasks"] if task.get("exampleId")
     }):

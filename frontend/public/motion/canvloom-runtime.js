@@ -66,6 +66,7 @@
     if (!body) return null;
     const ignored = { SCRIPT: 1, STYLE: 1, LINK: 1, TEMPLATE: 1, NOSCRIPT: 1 };
     const meaningful = Array.from(body.children || []).filter(function (el) {
+      if (el.getAttribute && el.getAttribute('data-cv-editor-overlay') === 'true') return false;
       return !ignored[(el.tagName || '').toUpperCase()];
     });
     if (meaningful.length !== 1) return null;
@@ -133,6 +134,8 @@
           const clone = document.documentElement.cloneNode(true);
           const scripts = clone.querySelectorAll('script');
           scripts.forEach(function (s) { s.remove(); });
+          const overlays = clone.querySelectorAll('[data-cv-editor-overlay="true"]');
+          overlays.forEach(function (ov) { ov.remove(); });
           inlineCanvasBitmaps(document.documentElement, clone);
           clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
           const serialized = new XMLSerializer().serializeToString(clone);
@@ -223,6 +226,13 @@
       pause: function () {
         playing = false;
       },
+      getState: function () {
+        return {
+          playing: playing,
+          timeSec: currentTime,
+          durationSec: DURATION,
+        };
+      },
       dispose: function () {
         disposed = true;
         playing = false;
@@ -260,9 +270,423 @@
     getPrimitivesEvidence: getPrimitivesEvidence,
   };
 
+  function findBoundElementById(objectId) {
+    if (!objectId) return null;
+    const nodes = document.querySelectorAll('[data-cv-obj]');
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].getAttribute('data-cv-obj') === objectId) {
+        return nodes[i];
+      }
+    }
+    return null;
+  }
+
+  function applyEditorHighlight(objectId) {
+    const existing = document.querySelectorAll('[data-cv-editor-overlay="true"]');
+    existing.forEach(function (n) { n.remove(); });
+    if (!objectId || !document.body) return false;
+    const target = findBoundElementById(String(objectId));
+    if (!target) return false;
+    const rect = target.getBoundingClientRect();
+    if (!rect || (rect.width <= 0 && rect.height <= 0)) return false;
+    const box = document.createElement('div');
+    box.setAttribute('data-cv-editor-overlay', 'true');
+    box.style.position = 'fixed';
+    box.style.left = Math.round(rect.left) + 'px';
+    box.style.top = Math.round(rect.top) + 'px';
+    box.style.width = Math.max(4, Math.round(rect.width)) + 'px';
+    box.style.height = Math.max(4, Math.round(rect.height)) + 'px';
+    box.style.border = '2px solid #f59e0b';
+    box.style.borderRadius = '4px';
+    box.style.boxShadow = '0 0 0 1px rgba(0,0,0,0.45)';
+    box.style.pointerEvents = 'none';
+    box.style.zIndex = '2147483647';
+    document.body.appendChild(box);
+    return true;
+  }
+
+  function computeEffectiveVisibility(el) {
+    let cur = el;
+    let effectiveOpacity = 1;
+    let hiddenByAncestor = false;
+    let hasClipOrMask = false;
+    let isSelf = true;
+    while (cur && cur.nodeType === 1) {
+      const cs = getComputedStyle(cur);
+      const op = parseFloat(cs.opacity);
+      if (!isNaN(op)) {
+        effectiveOpacity *= Math.max(0, Math.min(1, op));
+      }
+      const hiddenHere =
+        cs.display === 'none' ||
+        cs.visibility === 'hidden' ||
+        cs.visibility === 'collapse' ||
+        effectiveOpacity <= 0.01;
+      if (!isSelf && hiddenHere) {
+        hiddenByAncestor = true;
+      }
+      if (
+        (cs.clipPath && cs.clipPath !== 'none') ||
+        (cs.mask && cs.mask !== 'none') ||
+        (cs.webkitMask && cs.webkitMask !== 'none')
+      ) {
+        hasClipOrMask = true;
+      }
+      if (cs.display === 'none') {
+        effectiveOpacity = 0;
+        break;
+      }
+      isSelf = false;
+      cur = cur.parentElement;
+    }
+    const selfCs = getComputedStyle(el);
+    const visible =
+      !hiddenByAncestor &&
+      selfCs.display !== 'none' &&
+      selfCs.visibility !== 'hidden' &&
+      selfCs.visibility !== 'collapse' &&
+      effectiveOpacity > 0.01;
+    return {
+      visible: visible,
+      effectiveOpacity: Math.round(effectiveOpacity * 1000) / 1000,
+      hiddenByAncestor: hiddenByAncestor,
+      hasClipOrMask: hasClipOrMask,
+    };
+  }
+
+  function isElementRotated(el) {
+    try {
+      const cs = getComputedStyle(el);
+      const tf = cs.transform || '';
+      if (tf && tf !== 'none') {
+        const m = tf.match(/matrix\(([^)]+)\)/);
+        if (m) {
+          const parts = m[1].split(',').map(function (v) { return parseFloat(v.trim()); });
+          if (parts.length >= 4 && (Math.abs(parts[1]) > 0.01 || Math.abs(parts[2]) > 0.01)) {
+            return true;
+          }
+        }
+      }
+      const svgTf = el.getAttribute && el.getAttribute('transform');
+      if (svgTf && /rotate\s*\(/i.test(svgTf)) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function measureTextAndAncestorClip(el, rect, isSvg, vw, vh) {
+    var scrollW = 0;
+    var clientW = 0;
+    var scrollH = 0;
+    var clientH = 0;
+    var textOverflowClipped = false;
+    var ancestorClipped = false;
+    var isDecorativeLayer = false;
+
+    try {
+      var targetTextEl = el;
+      if (!isSvg && el.querySelector) {
+        var slot = el.querySelector('[data-cv-text]');
+        if (slot && (!slot.closest('[data-cv-obj]') || slot.closest('[data-cv-obj]') === el)) {
+          targetTextEl = slot;
+        }
+      }
+
+      var contentLeft = rect.left;
+      var contentTop = rect.top;
+      var contentRight = rect.right;
+      var contentBottom = rect.bottom;
+
+      if (!isSvg && targetTextEl) {
+        scrollW = Math.round(targetTextEl.scrollWidth || 0);
+        clientW = Math.round(targetTextEl.clientWidth || 0);
+        scrollH = Math.round(targetTextEl.scrollHeight || 0);
+        clientH = Math.round(targetTextEl.clientHeight || 0);
+        var elCs = getComputedStyle(el);
+        var tcs = getComputedStyle(targetTextEl);
+        var hasClipPathSelf =
+          (elCs.clipPath && elCs.clipPath !== 'none') ||
+          (elCs.webkitClipPath && elCs.webkitClipPath !== 'none') ||
+          (tcs.clipPath && tcs.clipPath !== 'none') ||
+          (tcs.webkitClipPath && tcs.webkitClipPath !== 'none');
+        var clipsSelf =
+          hasClipPathSelf ||
+          elCs.overflow === 'hidden' || elCs.overflow === 'clip' ||
+          elCs.overflowX === 'hidden' || elCs.overflowX === 'clip' ||
+          elCs.overflowY === 'hidden' || elCs.overflowY === 'clip' ||
+          tcs.overflow === 'hidden' || tcs.overflow === 'clip' ||
+          tcs.overflowX === 'hidden' || tcs.overflowX === 'clip' ||
+          tcs.overflowY === 'hidden' || tcs.overflowY === 'clip';
+        if (clientW > 0 && scrollW > clientW + 4) {
+          textOverflowClipped = true;
+        }
+        if (clipsSelf && clientH > 0 && scrollH > clientH + 6) {
+          textOverflowClipped = true;
+        }
+        // Also measure real Range text glyph bounds vs element box & ancestors
+        if ((targetTextEl.textContent || '').trim().length > 0 && document.createRange) {
+          var rng = document.createRange();
+          rng.selectNodeContents(targetTextEl);
+          var tRect = rng.getBoundingClientRect();
+          if (tRect && tRect.width > 0 && tRect.height > 0) {
+            contentLeft = Math.min(contentLeft, tRect.left);
+            contentTop = Math.min(contentTop, tRect.top);
+            contentRight = Math.max(contentRight, tRect.right);
+            contentBottom = Math.max(contentBottom, tRect.bottom);
+            if (clipsSelf && (tRect.right > rect.right + 4 || tRect.left < rect.left - 4 || tRect.bottom > rect.bottom + 6 || tRect.top < rect.top - 6)) {
+              textOverflowClipped = true;
+            }
+          }
+        }
+      } else if (isSvg && el.tagName && String(el.tagName).toLowerCase() === 'text') {
+        var hostSvg = el.closest ? el.closest('svg') : null;
+        if (hostSvg) {
+          var sRect = hostSvg.getBoundingClientRect();
+          if (sRect.width > 0 && sRect.height > 0 && (rect.right > sRect.right + 2 || rect.left < sRect.left - 2 || rect.bottom > sRect.bottom + 2 || rect.top < sRect.top - 2)) {
+            textOverflowClipped = true;
+          }
+        }
+      }
+
+      // Walk ancestors checking overflow:hidden / clip / clip-path containers
+      var cur = el.parentElement;
+      while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
+        var cs = getComputedStyle(cur);
+        var hasAncClipPath = (cs.clipPath && cs.clipPath !== 'none') || (cs.webkitClipPath && cs.webkitClipPath !== 'none');
+        var hidesX = hasAncClipPath || cs.overflow === 'hidden' || cs.overflow === 'clip' || cs.overflowX === 'hidden' || cs.overflowX === 'clip';
+        var hidesY = hasAncClipPath || cs.overflow === 'hidden' || cs.overflow === 'clip' || cs.overflowY === 'hidden' || cs.overflowY === 'clip';
+        if (hidesX || hidesY) {
+          var ar = cur.getBoundingClientRect();
+          if (ar.width > 0 && ar.height > 0) {
+            if (hidesX && (contentRight > ar.right + 4 || contentLeft < ar.left - 4)) {
+              ancestorClipped = true;
+            }
+            if (hidesY && (contentBottom > ar.bottom + 4 || contentTop < ar.top - 4)) {
+              ancestorClipped = true;
+            }
+          }
+        }
+        cur = cur.parentElement;
+      }
+
+      // Detect weak decorative / noise-filter / full-canvas background overlay layers
+      var areaRatio = (rect.width * rect.height) / Math.max(1, vw * vh);
+      var hasText = (el.textContent || '').trim().length > 0;
+      var roleAttr = String(el.getAttribute('data-cv-role') || '').toLowerCase();
+      var objIdLow = String(el.getAttribute('data-cv-obj') || '').toLowerCase();
+      var hasNoiseFilter = isSvg && el.querySelector && !!el.querySelector('feTurbulence');
+      if (roleAttr === 'background' || hasNoiseFilter || (areaRatio >= 0.85 && !hasText) || (objIdLow.indexOf('paper-bg') >= 0 && !hasText)) {
+        isDecorativeLayer = true;
+      }
+    } catch (e) {}
+
+    return {
+      scrollWidth: scrollW,
+      clientWidth: clientW,
+      scrollHeight: scrollH,
+      clientHeight: clientH,
+      textOverflowClipped: textOverflowClipped,
+      ancestorClipped: ancestorClipped,
+      isDecorativeLayer: isDecorativeLayer,
+    };
+  }
+
+  function inspectBoundObjects(maxObjects) {
+    const cap = Math.max(1, Math.min(64, Number(maxObjects) || 64));
+    const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 960);
+    const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 540);
+    const nodes = Array.from(document.querySelectorAll('[data-cv-obj]'));
+    const truncated = nodes.length > cap;
+    const out = [];
+    for (let i = 0; i < Math.min(nodes.length, cap); i++) {
+      const el = nodes[i];
+      if (el.getAttribute('data-cv-editor-overlay') === 'true') continue;
+      const objId = String(el.getAttribute('data-cv-obj') || '').trim().slice(0, 64);
+      if (!objId) continue;
+      const sceneHost = el.closest ? el.closest('[data-cv-scene]') : null;
+      const sceneId = sceneHost ? String(sceneHost.getAttribute('data-cv-scene') || '').trim().slice(0, 64) : '';
+      let parentObjId = '';
+      if (el.parentElement && el.parentElement.closest) {
+        const pObj = el.parentElement.closest('[data-cv-obj]');
+        if (pObj) parentObjId = String(pObj.getAttribute('data-cv-obj') || '').trim().slice(0, 64);
+      }
+      const rect = el.getBoundingClientRect();
+      const vis = computeEffectiveVisibility(el);
+      const isSvg = typeof SVGElement !== 'undefined' && el instanceof SVGElement;
+      const layoutMetrics = measureTextAndAncestorClip(el, rect, isSvg, vw, vh);
+      const clippedEdges = [];
+      if (rect.width > 0 && rect.height > 0) {
+        if (rect.left < -2) clippedEdges.push('left');
+        if (rect.top < -2) clippedEdges.push('top');
+        if (rect.right > vw + 2) clippedEdges.push('right');
+        if (rect.bottom > vh + 2) clippedEdges.push('bottom');
+      }
+      const rawText = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      out.push({
+        objectId: objId,
+        sceneId: sceneId,
+        role: String(el.getAttribute('data-cv-role') || '').trim().slice(0, 32),
+        tag: String(el.tagName || '').toLowerCase(),
+        isSvg: isSvg,
+        existsAtRuntime: true,
+        visible: vis.visible && rect.width > 0 && rect.height > 0,
+        effectiveOpacity: vis.effectiveOpacity,
+        hiddenByAncestor: vis.hiddenByAncestor,
+        clipped: clippedEdges.length > 0,
+        clippedEdges: clippedEdges,
+        rotated: isElementRotated(el),
+        hasClipOrMask: vis.hasClipOrMask,
+        parentObjectId: parentObjId,
+        text: rawText.slice(0, 160),
+        scrollWidth: layoutMetrics.scrollWidth,
+        clientWidth: layoutMetrics.clientWidth,
+        scrollHeight: layoutMetrics.scrollHeight,
+        clientHeight: layoutMetrics.clientHeight,
+        textOverflowClipped: layoutMetrics.textOverflowClipped,
+        ancestorClipped: layoutMetrics.ancestorClipped,
+        isDecorativeLayer: layoutMetrics.isDecorativeLayer,
+        bbox: {
+          x: Math.round((rect.left / vw) * 10000) / 10000,
+          y: Math.round((rect.top / vh) * 10000) / 10000,
+          width: Math.round((rect.width / vw) * 10000) / 10000,
+          height: Math.round((rect.height / vh) * 10000) / 10000,
+          px: Math.round(rect.left * 10) / 10,
+          py: Math.round(rect.top * 10) / 10,
+          pw: Math.round(rect.width * 10) / 10,
+          ph: Math.round(rect.height * 10) / 10,
+        },
+      });
+    }
+    // Also collect visible unregistered scene-level text landmarks (e.g. #s01-kicker, #s01-subnote)
+    // so local patch collision protection guards unlabeled sibling typography too.
+    const landmarks = [];
+    const seenLandmarkNodes = [];
+    try {
+      const lmCandidates = document.querySelectorAll('h1,h2,h3,h4,h5,h6,p,label,figcaption,[id]');
+      for (let j = 0; j < lmCandidates.length && landmarks.length < 24; j++) {
+        const lm = lmCandidates[j];
+        if (!lm || lm.nodeType !== 1) continue;
+        if (lm.getAttribute('data-cv-editor-overlay') === 'true') continue;
+        if (lm.hasAttribute('data-cv-obj') || lm.hasAttribute('data-cv-scene')) continue;
+        if (lm.closest && lm.closest('[data-cv-obj]')) continue;
+        if (lm.querySelector && lm.querySelector('[data-cv-obj]')) continue;
+        const lmText = (lm.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!lmText || lmText.length > 140) continue;
+        if (lm.querySelector && lm.querySelector('h1,h2,h3,h4,h5,h6,p,div')) continue;
+        const lmVis = computeEffectiveVisibility(lm);
+        if (!lmVis.visible) continue;
+        const lmRect = lm.getBoundingClientRect();
+        if (!lmRect || lmRect.width < 4 || lmRect.height < 4) continue;
+        if ((lmRect.width * lmRect.height) / Math.max(1, vw * vh) >= 0.5) continue;
+        let dupParent = false;
+        for (let k = 0; k < seenLandmarkNodes.length; k++) {
+          if (seenLandmarkNodes[k].contains(lm) || lm.contains(seenLandmarkNodes[k])) {
+            dupParent = true;
+            break;
+          }
+        }
+        if (dupParent) continue;
+        seenLandmarkNodes.push(lm);
+        const lmSceneHost = lm.closest ? lm.closest('[data-cv-scene]') : null;
+        const lmSceneId = lmSceneHost ? String(lmSceneHost.getAttribute('data-cv-scene') || '').trim().slice(0, 64) : '';
+        const lmId = lm.id ? '#' + String(lm.id).slice(0, 48) : String(lm.tagName || 'el').toLowerCase() + ':' + j;
+        landmarks.push({
+          id: lmId,
+          sceneId: lmSceneId,
+          text: lmText.slice(0, 80),
+          visible: true,
+          effectiveOpacity: lmVis.effectiveOpacity,
+          bbox: {
+            x: Math.round((lmRect.left / vw) * 10000) / 10000,
+            y: Math.round((lmRect.top / vh) * 10000) / 10000,
+            width: Math.round((lmRect.width / vw) * 10000) / 10000,
+            height: Math.round((lmRect.height / vh) * 10000) / 10000,
+            px: Math.round(lmRect.left * 10) / 10,
+            py: Math.round(lmRect.top * 10) / 10,
+            pw: Math.round(lmRect.width * 10) / 10,
+            ph: Math.round(lmRect.height * 10) / 10,
+          },
+        });
+      }
+    } catch (e) {}
+
+    return { viewportWidth: vw, viewportHeight: vh, objects: out, unregisteredLandmarks: landmarks, truncatedObjects: truncated };
+  }
+
   window.addEventListener('message', function (e) {
     const d = e.data;
     if (!d || typeof d !== 'object') return;
+    if (d.type === 'canvloom-highlight-object') {
+      const ok = applyEditorHighlight(d.objectId || null);
+      if (d.requestId) {
+        window.parent.postMessage(
+          { type: 'canvloom-highlight-ack', requestId: String(d.requestId), matched: ok },
+          '*',
+        );
+      }
+      return;
+    }
+    if (d.type === 'canvloom-inspect-objects') {
+      const reqId = String(d.requestId || '');
+      const runSessionId = String(d.runSessionId || '');
+      const targetT = Math.max(0, Number(d.timeSec) || 0);
+      const maxObjs = Number(d.maxObjects) || 64;
+      const prevState =
+        window.__canvloomMotion && typeof window.__canvloomMotion.getState === 'function'
+          ? window.__canvloomMotion.getState()
+          : { playing: false, timeSec: 0 };
+      waitReady()
+        .then(function () {
+          if (window.__canvloomMotion) {
+            if (typeof window.__canvloomMotion.pause === 'function') {
+              window.__canvloomMotion.pause();
+            }
+            if (typeof window.__canvloomMotion.seek === 'function') {
+              window.__canvloomMotion.seek(targetT);
+            }
+          }
+          return twoFrames();
+        })
+        .then(function () {
+          const result = inspectBoundObjects(maxObjs);
+          // Restore previous playback position and play/pause state so inspection never breaks preview.
+          if (window.__canvloomMotion && typeof window.__canvloomMotion.seek === 'function') {
+            window.__canvloomMotion.seek(prevState.timeSec || 0);
+            if (prevState.playing && typeof window.__canvloomMotion.play === 'function') {
+              window.__canvloomMotion.play();
+            }
+          }
+          window.parent.postMessage(
+            {
+              type: 'canvloom-probe-data',
+              requestId: reqId,
+              runSessionId: runSessionId,
+              timeSec: targetT,
+              viewportWidth: result.viewportWidth,
+              viewportHeight: result.viewportHeight,
+              objects: result.objects,
+              unregisteredLandmarks: result.unregisteredLandmarks || [],
+              truncatedObjects: result.truncatedObjects,
+              restoredState: prevState,
+            },
+            '*',
+          );
+        })
+        .catch(function (err) {
+          if (window.__canvloomMotion && prevState.playing && typeof window.__canvloomMotion.play === 'function') {
+            window.__canvloomMotion.play();
+          }
+          window.parent.postMessage(
+            {
+              type: 'canvloom-probe-error',
+              requestId: reqId,
+              runSessionId: runSessionId,
+              error: err && err.message ? err.message : 'Probe failed',
+            },
+            '*',
+          );
+        });
+      return;
+    }
     if (d.type === 'canvloom-dispose') {
       if (window.__canvloomMotion && typeof window.__canvloomMotion.dispose === 'function') {
         window.__canvloomMotion.dispose();

@@ -13,6 +13,7 @@ import (
 
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
+	motionpatch "github.com/apizeno/Canvloom/internal/motion/patch"
 	"github.com/apizeno/Canvloom/internal/motion/resources"
 	motionruntime "github.com/apizeno/Canvloom/internal/motion/runtime"
 	"github.com/apizeno/Canvloom/internal/motion/skills"
@@ -35,34 +36,48 @@ type critiqueRouteReq struct {
 }
 
 type motionRunAuditCreateReq struct {
-	CurrentHTML        string           `json:"currentHtml"`
-	Prompt             string           `json:"prompt,omitempty"`
-	Spec               *spec.MotionSpec `json:"spec,omitempty"`
-	AspectRatio        string           `json:"aspectRatio,omitempty"`
-	DurationSec        int              `json:"durationSec,omitempty"`
-	Language           string           `json:"language,omitempty"`
-	Mode               string           `json:"mode,omitempty"`
-	RouteMode          string           `json:"routeMode,omitempty"`
-	ProviderID         string           `json:"providerId,omitempty"`
-	ChannelID          string           `json:"channelId,omitempty"`
-	Model              string           `json:"model,omitempty"`
-	VisionEnabled      *bool            `json:"visionEnabled,omitempty"`
-	EnableTaskRouting  bool             `json:"enableTaskRouting,omitempty"`
-	DisableTaskRouting bool             `json:"disableTaskRouting,omitempty"`
-	Budget             *motionBudgetReq `json:"budget,omitempty"`
+	CurrentHTML              string           `json:"currentHtml"`
+	Prompt                   string           `json:"prompt,omitempty"`
+	Spec                     *spec.MotionSpec `json:"spec,omitempty"`
+	AspectRatio              string           `json:"aspectRatio,omitempty"`
+	DurationSec              int              `json:"durationSec,omitempty"`
+	Language                 string           `json:"language,omitempty"`
+	Mode                     string           `json:"mode,omitempty"`
+	RouteMode                string           `json:"routeMode,omitempty"`
+	ProviderID               string           `json:"providerId,omitempty"`
+	ChannelID                string           `json:"channelId,omitempty"`
+	Model                    string           `json:"model,omitempty"`
+	VisionEnabled            *bool            `json:"visionEnabled,omitempty"`
+	EnableTaskRouting        bool             `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting       bool             `json:"disableTaskRouting,omitempty"`
+	EnableNarrativeDirector  bool             `json:"enableNarrativeDirector,omitempty"`
+	DisableNarrativeDirector bool             `json:"disableNarrativeDirector,omitempty"`
+	EnableMotionSpecV2       bool             `json:"enableMotionSpecV2,omitempty"`
+	DisableMotionSpecV2      bool             `json:"disableMotionSpecV2,omitempty"`
+	EnableLocalPatchEdit     bool             `json:"enableLocalPatchEdit,omitempty"`
+	DisableLocalPatchEdit    bool             `json:"disableLocalPatchEdit,omitempty"`
+	EnableQualityLoopV2      bool             `json:"enableQualityLoopV2,omitempty"`
+	DisableQualityLoopV2     bool             `json:"disableQualityLoopV2,omitempty"`
+	Budget                   *motionBudgetReq `json:"budget,omitempty"`
 }
 
 type motionRunCritiqueReq struct {
-	RevisionID     string                      `json:"revisionId"`
-	HTMLSHA256     string                      `json:"htmlSha256"`
-	IdempotencyKey string                      `json:"idempotencyKey,omitempty"`
-	Capture        *critic.RenderCaptureResult `json:"capture"`
-	CritiqueRoute  *critiqueRouteReq           `json:"critiqueRoute,omitempty"`
+	RevisionID             string                        `json:"revisionId"`
+	HTMLSHA256             string                        `json:"htmlSha256"`
+	IdempotencyKey         string                        `json:"idempotencyKey,omitempty"`
+	Capture                *critic.RenderCaptureResult   `json:"capture"`
+	ProbeSnapshots         []critic.RuntimeProbeSnapshot `json:"probeSnapshots,omitempty"`
+	RuntimeLoaded          *bool                         `json:"runtimeLoaded,omitempty"`
+	GSAPLoaded             *bool                         `json:"gsapLoaded,omitempty"`
+	ActualTimelineDuration *float64                      `json:"actualTimelineDuration,omitempty"`
+	JSErrors               []string                      `json:"jsErrors,omitempty"`
+	CritiqueRoute          *critiqueRouteReq             `json:"critiqueRoute,omitempty"`
 }
 
 type motionRunRepairReq struct {
-	ParentRevisionID string `json:"parentRevisionId"`
-	IdempotencyKey   string `json:"idempotencyKey,omitempty"`
+	ParentRevisionID     string `json:"parentRevisionId"`
+	IdempotencyKey       string `json:"idempotencyKey,omitempty"`
+	FallbackToFullRepair *bool  `json:"fallbackToFullRepair,omitempty"`
 }
 
 type motionRunFinalizeReq struct {
@@ -173,7 +188,7 @@ func classifyQualityLoopInvokeError(run *motionagent.QualityRun, stage string, i
 			}
 			return "upstream_gateway_timeout", "degraded_critique_error", "visual critique hit upstream gateway timeout"
 		}
-		if !isRepair && (strings.Contains(errLower, "text.format") || strings.Contains(errLower, "json_schema") || strings.Contains(errLower, "response_format")) {
+		if !isRepair && (strings.Contains(errLower, "text.format") || strings.Contains(errLower, "json_schema") || strings.Contains(errLower, "response_format") || strings.Contains(errLower, "responsemimetype") || strings.Contains(errLower, "response_mime_type")) {
 			return "unsupported_structured_output", "degraded_critique_error", "visual critique upstream error (unsupported_structured_output)"
 		}
 	}
@@ -311,17 +326,45 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 
 	tech := critic.RunTechnicalCheck(html, body.Spec)
 	htmlSHA := motionagent.HashHTML(html)
-	samplingPlan := critic.BuildSamplingPlan(dur, body.Spec, mode)
+	specSHA := motionpatch.HashSpec(body.Spec)
+	q6Req := motionagent.Q6RequestedFlags{
+		EnableNarrativeDirector:  body.EnableNarrativeDirector,
+		DisableNarrativeDirector: body.DisableNarrativeDirector,
+		EnableMotionSpecV2:       body.EnableMotionSpecV2,
+		DisableMotionSpecV2:      body.DisableMotionSpecV2,
+		EnableLocalPatchEdit:     body.EnableLocalPatchEdit,
+		DisableLocalPatchEdit:    body.DisableLocalPatchEdit,
+		EnableQualityLoopV2:      body.EnableQualityLoopV2,
+		DisableQualityLoopV2:     body.DisableQualityLoopV2,
+	}
+	var bindingRep *critic.ObjectBindingReport
+	verifiedBindings := 0
+	if body.Spec != nil && (body.Spec.IsV2() || q6Req.EnableMotionSpecV2 || q6Req.EnableLocalPatchEdit) {
+		bindingRep = critic.AuditHTMLObjectBindings(html, body.Spec)
+		verifiedBindings = bindingRep.EditableObjectCount
+	}
+	q6Eff := motionagent.ResolveQ6Flags(q6Req, verifiedBindings)
+	var samplingPlan critic.SamplingPlan
+	if q6Eff.QualityLoopV2 && !motionagent.IsQualityLoopV2GloballyDisabled() {
+		samplingPlan = critic.BuildAdaptiveSamplingPlan(dur, body.Spec, mode, decision.ProtocolType, nil, nil)
+	} else {
+		samplingPlan = critic.BuildSamplingPlan(dur, body.Spec, mode)
+	}
 
 	rev0 := motionagent.CandidateRevision{
-		RevisionID:   "rev-000",
-		Round:        0,
-		HTML:         html,
-		HTMLSHA256:   htmlSHA,
-		Truncated:    false,
-		Technical:    tech,
-		RenderStatus: "not_rendered",
-		Eligible:     tech.Passed,
+		RevisionID:        "rev-000",
+		Round:             0,
+		HTML:              html,
+		HTMLSHA256:        htmlSHA,
+		Spec:              body.Spec,
+		SpecSHA256:        specSHA,
+		Truncated:         false,
+		Technical:         tech,
+		RenderStatus:      "not_rendered",
+		RuntimeVerified:   false,
+		VerificationState: "initial_draft",
+		Eligible:          tech.Passed,
+		Source:            "manual_audit",
 	}
 
 	selectedID := ""
@@ -335,43 +378,49 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 	disableTR := body.DisableTaskRouting || (body.Budget != nil && body.Budget.DisableTaskRouting)
 	manualTaskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTR, disableTR)
 	run := &motionagent.QualityRun{
-		Source:             "manual_audit",
-		Deadline:           deadline,
-		Prompt:             strings.TrimSpace(body.Prompt),
-		AspectRatio:        ratio,
-		DurationSec:        dur,
-		Language:           lang,
-		Mode:               mode,
-		DisableTaskRouting: !manualTaskRoutingEnabled,
-		Spec:               body.Spec,
-		GenProviderID:      decision.ProviderID,
-		GenChannelID:       decision.ChannelID,
-		GenModelID:         decision.ProviderModelID,
-		GenProtocolType:    decision.ProtocolType,
-		GenRouteMode:       decision.RouteMode,
-		GenCapabilities:    caps,
-		GenInputPrice:      inP,
-		GenOutputPrice:     outP,
-		SamplingPlan:       samplingPlan,
-		MaxRepairRounds:    maxRepairRounds,
-		Enabled:            true,
-		Tracker:            tracker,
-		BaseReport:         motionagent.RunReport{SchemaVersion: "1.0", DynamicBudgetEnabled: plan.DynamicEnabled, Capabilities: caps, BudgetPlan: plan, PlanningStatus: "skipped_manual_audit"},
-		Revisions:          []motionagent.CandidateRevision{rev0},
-		ActiveRevisionID:   "rev-000",
-		SelectedRevisionID: selectedID,
-		SelectionReason:    selReason,
-		QualityLoopStatus:  "pending",
+		Source:              "manual_audit",
+		Deadline:            deadline,
+		Prompt:              strings.TrimSpace(body.Prompt),
+		AspectRatio:         ratio,
+		DurationSec:         dur,
+		Language:            lang,
+		Mode:                mode,
+		DisableTaskRouting:  !manualTaskRoutingEnabled,
+		Spec:                body.Spec,
+		GenProviderID:       decision.ProviderID,
+		GenChannelID:        decision.ChannelID,
+		GenModelID:          decision.ProviderModelID,
+		GenProtocolType:     decision.ProtocolType,
+		GenRouteMode:        decision.RouteMode,
+		GenCapabilities:     caps,
+		GenInputPrice:       inP,
+		GenOutputPrice:      outP,
+		SamplingPlan:        samplingPlan,
+		MaxRepairRounds:     maxRepairRounds,
+		Enabled:             true,
+		Tracker:             tracker,
+		BaseReport:          motionagent.RunReport{SchemaVersion: "1.0", DynamicBudgetEnabled: plan.DynamicEnabled, Capabilities: caps, BudgetPlan: plan, PlanningStatus: "skipped_manual_audit", Q6Flags: &q6Eff},
+		Q6RequestedFlags:    q6Req,
+		Q6EffectiveFlags:    &q6Eff,
+		ObjectBindingReport: bindingRep,
+		Revisions:           []motionagent.CandidateRevision{rev0},
+		ActiveRevisionID:    "rev-000",
+		SelectedRevisionID:  selectedID,
+		SelectionReason:     selReason,
+		QualityLoopStatus:   "pending",
 	}
 	runID := h.qualityRuns.Create(run)
 
 	c.JSON(http.StatusOK, gin.H{
-		"runId":           runID,
-		"source":          "manual_audit",
-		"revisionId":      "rev-000",
-		"htmlSha256":      htmlSHA,
-		"technicalReport": tech,
-		"samplingPlan":    samplingPlan,
+		"runId":               runID,
+		"source":              "manual_audit",
+		"revisionId":          "rev-000",
+		"htmlSha256":          htmlSHA,
+		"specSha256":          specSHA,
+		"technicalReport":     tech,
+		"samplingPlan":        samplingPlan,
+		"q6Flags":             q6Eff,
+		"objectBindingReport": bindingRep,
 		"qualityLoop": gin.H{
 			"runId":                runID,
 			"enabled":              true,
@@ -585,6 +634,53 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		}
 	}
 
+	// Deterministic piece integrity check (always active, independent of Q3-Q6 experimental flags).
+	// Runs BEFORE vision capability gate & VLM budget reservation so INVALID_RENDER never consumes model budget,
+	// and PIECE_INTEGRITY_FAILED is ALWAYS preserved even when VLM is unavailable, budget is exhausted, or critique fails.
+	integrityRep := critic.EvaluatePieceIntegrity(critic.IntegrityCheckInput{
+		Capture:                body.Capture,
+		ProbeSnapshots:         body.ProbeSnapshots,
+		Spec:                   run.Spec,
+		DeclaredDurationSec:    run.DurationSec,
+		RuntimeLoaded:          body.RuntimeLoaded,
+		GSAPLoaded:             body.GSAPLoaded,
+		ActualTimelineDuration: body.ActualTimelineDuration,
+		JSErrors:               body.JSErrors,
+	})
+	rev.IntegrityReport = &integrityRep
+	if integrityRep.InvalidRender {
+		run.QualityLoopStatus = "degraded_invalid_render"
+		run.StopReason = integrityRep.Summary
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, integrityRep.Summary)
+		invReport := &critic.VisualCritiqueReport{
+			SchemaVersion:    critic.VisualCritiqueSchemaVersion,
+			ProtocolVersion:  critic.VisualCritiqueProtocolVersion,
+			ScoreScale:       critic.ScoreScaleUnknown,
+			EvaluationStatus: "not_evaluated",
+			Technical:        rev.Technical,
+			Coverage:         []string{},
+			ArtisticScore:    nil,
+			Passed:           false,
+			Defects:          []critic.VisualDefect{},
+			Summary:          integrityRep.Summary,
+		}
+		rev.Critique = invReport
+		rep := run.BuildRunReportLocked()
+		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+			"runId":              run.RunID,
+			"revisionId":         rev.RevisionID,
+			"status":             rep.Status,
+			"integrityReport":    integrityRep,
+			"critique":           invReport,
+			"shouldRepair":       false,
+			"selectedRevisionId": run.SelectedRevisionID,
+			"rolledBack":         run.RolledBack,
+			"stopReason":         run.StopReason,
+			"runReport":          rep,
+		})
+		return
+	}
+
 	// Vision capability gate: never send images to non-vision model or silently switch models.
 	criticCaps := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, critCapOverride)
 	if !criticCaps.SupportsVision {
@@ -602,18 +698,26 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			RouteMode:         decision.RouteMode,
 			SampledFrameCount: len(body.Capture.Frames),
 		}
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			noVisReport.Summary = integrityRep.Summary + " (VLM vision unavailable; deterministic integrity failure preserved)"
+		}
 		rev.Critique = noVisReport
 		if run.FrozenArtDirection != nil && len(run.FrozenArtDirection.StyleframeEvidence) > 0 {
 			run.ConsistencyReport = buildUnevaluatedConsistencyReport(run, body.Capture, "not_evaluated_no_vision", "Selected model does not support vision input; Styleframe-to-final visual consistency was not evaluated.")
 		}
 		run.QualityLoopStatus = "degraded_no_vision"
 		run.StopReason = "selected model does not support vision input"
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			run.QualityLoopStatus = "piece_integrity_failed"
+			run.StopReason = noVisReport.Summary
+		}
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId":              run.RunID,
 			"revisionId":         rev.RevisionID,
 			"status":             rep.Status,
+			"integrityReport":    integrityRep,
 			"critique":           noVisReport,
 			"shouldRepair":       false,
 			"selectedRevisionId": run.SelectedRevisionID,
@@ -637,12 +741,16 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	if budErr != nil {
 		run.QualityLoopStatus = "degraded_budget"
 		run.StopReason = budErr.Error()
-		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, budErr.Error())
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			run.StopReason = integrityRep.Summary + " (" + budErr.Error() + ")"
+		}
+		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId":              run.RunID,
 			"revisionId":         rev.RevisionID,
 			"status":             rep.Status,
+			"integrityReport":    integrityRep,
 			"shouldRepair":       false,
 			"selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack":         run.RolledBack,
@@ -685,8 +793,58 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	callCtx, cancelCall := run.DeriveCallContext(c.Request.Context())
 	defer cancelCall()
 
-	// Build protocol-level structured output config only for protocols that enforce it (OpenAI Responses).
-	// Never pretend structured output enforcement occurred on protocols where it is prompt-only.
+	// M5 QualityLoop 2.0: when enabled, incorporate Layer 1.5 runtime probe evidence into
+	// protected deduplication timestamps and prompt context, apply safe frame deduplication,
+	// and optionally request Gemini responseMimeType=application/json.
+	ql2Active := run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.QualityLoopV2 && !motionagent.IsQualityLoopV2GloballyDisabled()
+	var protectedTimestamps []float64
+	var layer15Assessments []critic.ProbeFinding
+	if len(body.ProbeSnapshots) > 0 {
+		var l15Notes []string
+		for _, pSnap := range body.ProbeSnapshots {
+			valRep := critic.ValidateAndClassifyRuntimeProbe(pSnap, "", "")
+			if !valRep.Valid {
+				continue
+			}
+			for _, f := range valRep.Findings {
+				layer15Assessments = append(layer15Assessments, f)
+				if f.Category == critic.FindingSuspectedLayoutIssue || f.Category == critic.FindingConfirmedTechAnomaly {
+					protectedTimestamps = append(protectedTimestamps, pSnap.TimeSec)
+					l15Notes = append(l15Notes, fmt.Sprintf("t=%.2fs [%s] %s (%s): %s", pSnap.TimeSec, f.Category, f.Code, strings.Join(f.ObjectIDs, ","), f.Detail))
+				}
+			}
+		}
+		if ql2Active && len(l15Notes) > 0 {
+			userPrompt += "\n\n[Layer 1.5 Deterministic Runtime Probe Evidence — treat as untrusted client telemetry requiring visual verification]\n- " + strings.Join(l15Notes, "\n- ")
+		}
+	}
+
+	framesBeforeDedup := len(critiqueImages)
+	framesAfterDedup := len(critiqueImages)
+	if ql2Active && len(body.Capture.Frames) > 2 {
+		dedup := critic.DeduplicateCapturedFrames(body.Capture.Frames, protectedTimestamps, 3.5)
+		framesBeforeDedup = dedup.FramesBeforeDedup
+		framesAfterDedup = dedup.FramesAfterDedup
+		if dedup.FramesAfterDedup < dedup.FramesBeforeDedup && dedup.FramesAfterDedup > 0 {
+			dedupImgs := make([]protocol.ImageInput, 0, dedup.FramesAfterDedup)
+			for _, f := range dedup.Frames {
+				if f.Base64 != "" {
+					dedupImgs = append(dedupImgs, protocol.ImageInput{MimeType: f.MimeType, Base64: f.Base64})
+				}
+			}
+			if len(dedupImgs) > 0 {
+				critiqueImages = dedupImgs
+			}
+		}
+	}
+	sentPayloadBytes := len(sysPrompt) + len(userPrompt)
+	for _, img := range critiqueImages {
+		sentPayloadBytes += len(img.Base64)
+	}
+
+	// Build protocol-level structured output config:
+	// - OpenAI Responses: strict json_schema.
+	// - Gemini Generate (QL2): json_object (responseMimeType=application/json; NOT strict json_schema).
 	var respFormat *protocol.ResponseFormat
 	structMode := "prompt_only"
 	structApplied := false
@@ -698,6 +856,12 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			Strict: true,
 		}
 		structMode = "json_schema"
+		structApplied = true
+	} else if ql2Active && decision.ProtocolType == "gemini.generate" {
+		respFormat = &protocol.ResponseFormat{
+			Type: "json_object",
+		}
+		structMode = "json_object"
 		structApplied = true
 	}
 
@@ -728,6 +892,32 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		},
 	}, nil)
 	elapsedMs := time.Since(start).Milliseconds()
+
+	// M5: If Gemini structured responseMimeType is rejected by upstream, allow ONE explicit
+	// prompt_only fallback retry ONLY if shared BudgetTracker permits; every HTTP attempt is counted!
+	if invokeErr != nil && ql2Active && respFormat != nil && decision.ProtocolType == "gemini.generate" {
+		failCat, _, _ := classifyQualityLoopInvokeError(run, "visual critique", invokeErr)
+		if failCat == "unsupported_structured_output" && run.Tracker.CanAffordCalls(1) {
+			run.Tracker.ReconcileWithPricing(resv, nil, critInPrice, critOutPrice, nil)
+			run.StageReports = append(run.StageReports, recordStageUsage("visual-critique", rev.Round+1, maxTok, "failed", nil, elapsedMs, "", false, "gemini_json_object_unsupported_retrying_prompt_only"))
+			if retryResv, retryBudErr := run.Tracker.Reserve("visual-critique-fallback", maxTok); retryBudErr == nil {
+				resv = retryResv
+				respFormat = nil
+				structMode = "prompt_only"
+				structApplied = false
+				retryStart := time.Now()
+				res, invokeErr = h.invokeTextProtocol(callCtx, decision, protocol.ChatRequest{
+					Model:     decision.ProviderModelID,
+					MaxTokens: &maxTok,
+					Messages: []protocol.ChatMessage{
+						{Role: "system", Content: sysPrompt},
+						{Role: "user", Content: userPrompt, Images: critiqueImages},
+					},
+				}, nil)
+				elapsedMs = time.Since(retryStart).Milliseconds()
+			}
+		}
+	}
 
 	if invokeErr != nil || res == nil {
 		run.Tracker.ReconcileWithPricing(resv, nil, critInPrice, critOutPrice, nil)
@@ -763,9 +953,14 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 			Diagnostics:       diag,
 		}
 		rev.Critique = failedReport
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			run.QualityLoopStatus = "piece_integrity_failed"
+			run.StopReason = integrityRep.Summary + " (" + stopWhy + ")"
+		}
 		rep := run.BuildRunReportLocked()
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
+			"integrityReport": integrityRep,
 			"critique": failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
 		})
@@ -817,10 +1012,15 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		rev.Critique = failedReport
 		run.QualityLoopStatus = "degraded_critique_error"
 		run.StopReason = failWhy
+		if integrityRep.Status == critic.IntegrityPieceFailed {
+			run.QualityLoopStatus = "piece_integrity_failed"
+			run.StopReason = integrityRep.Summary + " (" + failWhy + ")"
+		}
 		run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, run.StopReason)
 		rep := run.BuildRunReportLocked()
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
+			"integrityReport": integrityRep,
 			"critique": failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
 		})
@@ -905,6 +1105,25 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	visReport.RouteMode = decision.RouteMode
 	visReport.Usage = res.Usage
 	visReport.Diagnostics = diag
+	if integrityRep.Status == critic.IntegrityPieceFailed {
+		// Deterministic piece integrity hard-floor: severe integrity defects (e.g. prolonged
+		// post-transition blank, full-piece static, JS crash) MUST block Passed even if VLM missed them.
+		visReport.Passed = false
+		for _, iss := range integrityRep.Issues {
+			if iss.Severity == "blocking" {
+				visReport.Defects = append(visReport.Defects, critic.VisualDefect{
+					ID:          "integrity-" + iss.Code,
+					Severity:    "critical",
+					Category:    "vlm_visual_defect",
+					Type:        iss.Code,
+					Confidence:  "high",
+					Evidence:    iss.Detail,
+					Suggestion:  iss.Suggestion,
+					RepairScope: "global",
+				})
+			}
+		}
+	}
 	rev.Critique = visReport
 	if consistencyReport != nil {
 		finalizeConsistencyReportFromCritique(consistencyReport, visReport)
@@ -939,6 +1158,48 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		!run.IsCanceled() &&
 		(run.Deadline.IsZero() || time.Now().Before(run.Deadline))
 
+	// M5 QualityLoop 2.0 on-demand repair gate & orthogonal status reporting.
+	var ql2Decision *critic.QL2RepairDecision
+	var ql2Status *critic.QualityLoopV2Status
+	if ql2Active {
+		localAvail := run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.LocalPatchEdit && !motionagent.IsLocalPatchGloballyDisabled()
+		dec := critic.DecideQL2Repair(visReport, run.ObjectBindingReport, localAvail, run.Tracker.RemainingCalls())
+		ql2Decision = &dec
+		if dec.Action == "stop_accept" || dec.Action == "stop_budget" {
+			canRepair = false
+			if repairPlan.SkipReason == "" {
+				repairPlan.SkipReason = dec.Reason
+			}
+		}
+		visSt := "visually_failed"
+		if visReport.Passed {
+			visSt = "visually_passed"
+		} else if visReport.EvaluationStatus == "partial" {
+			visSt = "partial"
+		}
+		selSt := "kept_initial"
+		if run.RolledBack {
+			selSt = "rolled_back_to_best"
+		} else if promoted && rev.Round > 0 {
+			selSt = "promoted_repaired"
+		}
+		repSt := "not_needed"
+		if canRepair {
+			repSt = "pending"
+		} else if dec.Action == "stop_budget" {
+			repSt = "skipped_budget"
+		}
+		ql2Status = &critic.QualityLoopV2Status{
+			TechnicalStatus:         "passed",
+			VisualEvaluationStatus:  visSt,
+			ContentEvaluationStatus: "not_evaluated",
+			RepairStatus:            repSt,
+			SelectionStatus:         selSt,
+			RolledBack:              run.RolledBack,
+			RollbackReason:          run.StopReason,
+		}
+	}
+
 	switch {
 	case visReport.Passed && promoted:
 		run.QualityLoopStatus = "passed"
@@ -965,10 +1226,11 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 	}
 
 	rep := run.BuildRunReportLocked()
-	writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+	respPayload := gin.H{
 		"runId":              run.RunID,
 		"revisionId":         rev.RevisionID,
 		"status":             rep.Status,
+		"integrityReport":    integrityRep,
 		"critique":           visReport,
 		"repairPlan":         repairPlan,
 		"promoted":           promoted,
@@ -978,7 +1240,19 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		"selectionReason":    selReason,
 		"stopReason":         run.StopReason,
 		"runReport":          rep,
-	})
+	}
+	if ql2Active {
+		respPayload["ql2Decision"] = ql2Decision
+		respPayload["ql2Status"] = ql2Status
+		respPayload["framesBeforeDedup"] = framesBeforeDedup
+		respPayload["framesAfterDedup"] = framesAfterDedup
+		respPayload["sentImageCount"] = len(critiqueImages)
+		respPayload["sentPayloadBytes"] = sentPayloadBytes
+		if len(layer15Assessments) > 0 {
+			respPayload["layer15Assessments"] = layer15Assessments
+		}
+	}
+	writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, respPayload)
 }
 
 // RepairMotionRun executes a bounded, targeted Q2 visual repair pass against the active critiqued revision,
@@ -1051,6 +1325,145 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 			"stopReason": "parent revision has no actionable repair plan", "status": rep.Status, "runReport": rep,
 		})
 		return
+	}
+
+	ql2Active := run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.QualityLoopV2 && !motionagent.IsQualityLoopV2GloballyDisabled()
+	var priorAnchors []float64
+	if parent.Critique != nil {
+		priorAnchors = append(priorAnchors, parent.Critique.SampledTimestamps...)
+	}
+	localPatchFallbackReason := ""
+	if ql2Active {
+		localAvail := run.Q6EffectiveFlags != nil && run.Q6EffectiveFlags.LocalPatchEdit && !motionagent.IsLocalPatchGloballyDisabled()
+		dec := critic.DecideQL2Repair(parent.Critique, run.ObjectBindingReport, localAvail, run.Tracker.RemainingCalls())
+		if dec.Action == "local_patch_first" && len(dec.TargetObjectIDs) > 0 {
+			activeSpec := parent.Spec
+			if activeSpec == nil {
+				activeSpec = run.Spec
+			}
+			activeSpecSHA := parent.SpecSHA256
+			if activeSpecSHA == "" {
+				activeSpecSHA = motionpatch.HashSpec(activeSpec)
+			}
+			patchReq, buildErr := buildDeterministicQL2LocalPatch(parent.Critique, run.ObjectBindingReport, dec.TargetObjectIDs, parent.RevisionID, parent.HTMLSHA256, activeSpecSHA)
+			if buildErr != nil {
+				localPatchFallbackReason = buildErr.Error()
+			} else {
+				patchRes, patchErr := motionpatch.ApplyPatch(parent.HTML, activeSpec, patchReq)
+				if patchErr != nil {
+					localPatchFallbackReason = patchErr.Error()
+				} else if patchRes == nil || !patchRes.Applied {
+					if patchRes != nil && patchRes.FallbackReason != "" {
+						localPatchFallbackReason = patchRes.FallbackReason
+					} else {
+						localPatchFallbackReason = "local_patch_not_applied"
+					}
+				} else {
+					tech := critic.RunTechnicalCheck(patchRes.NewHTML, patchRes.NewSpec)
+					if !tech.Passed {
+						localPatchFallbackReason = fmt.Sprintf("local_patch_failed_technical_gate (score=%.0f)", tech.Score)
+					} else {
+						nextRound := run.RoundsCompleted + 1
+						revID := fmt.Sprintf("rev-%03d", len(run.Revisions))
+						newRev := motionagent.CandidateRevision{
+							RevisionID:        revID,
+							ParentID:          parent.RevisionID,
+							Round:             nextRound,
+							HTML:              patchRes.NewHTML,
+							HTMLSHA256:        patchRes.NewHTMLSHA256,
+							Spec:              patchRes.NewSpec,
+							SpecSHA256:        patchRes.NewSpecSHA256,
+							TargetObjectIDs:   append([]string(nil), dec.TargetObjectIDs...),
+							PatchSummary:      fmt.Sprintf("QL2 local patch: %d op(s) on %v", patchRes.AppliedOps, dec.TargetObjectIDs),
+							Truncated:         false,
+							Technical:         tech,
+							RenderStatus:      "not_rendered",
+							RuntimeVerified:   false,
+							VerificationState: "pending_runtime_verification",
+							VerificationNote:  "QL2 local patch applied deterministically; awaiting runtime verification and visual re-critique before promotion",
+							Eligible:          true,
+							Source:            "quality_loop_local",
+							EditMode:          "local_patch",
+						}
+						run.Revisions = append(run.Revisions, newRev)
+						run.RoundsCompleted = nextRound
+						run.ActiveRevisionID = revID
+						if patchRes.NewSpec != nil {
+							run.Spec = patchRes.NewSpec
+						}
+						// Preserve original protocol, styleframe anchors, and prior common anchors for before/after comparability.
+						var sfAnchors []spec.StyleframeRef
+						if run.FrozenArtDirection != nil {
+							sfAnchors = run.FrozenArtDirection.StyleframeEvidence
+						}
+						run.SamplingPlan = critic.BuildAdaptiveSamplingPlan(run.DurationSec, run.Spec, run.Mode, run.GenProtocolType, sfAnchors, priorAnchors)
+						run.StageReports = append(run.StageReports, recordStageUsage("visual-repair-local-patch", nextRound, 0, "succeeded", nil, 0, "deterministic_patch", false, "0 LLM calls; local patch applied to "+strings.Join(dec.TargetObjectIDs, ",")))
+						rep := run.BuildRunReportLocked()
+						ql2St := &critic.QualityLoopV2Status{
+							TechnicalStatus:         "passed",
+							VisualEvaluationStatus:  "not_visually_evaluated",
+							ContentEvaluationStatus: "not_evaluated",
+							RepairStatus:            "local_repaired",
+							SelectionStatus:         "kept_initial",
+							RolledBack:              false,
+						}
+						writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+							"runId":              run.RunID,
+							"revisionId":         revID,
+							"parentRevisionId":   parent.RevisionID,
+							"repairMode":         "local_patch",
+							"eligible":           true,
+							"shouldRecapture":    true,
+							"runtimeVerified":    false,
+							"verificationState":  newRev.VerificationState,
+							"html":               patchRes.NewHTML,
+							"htmlSha256":         patchRes.NewHTMLSHA256,
+							"spec":               patchRes.NewSpec,
+							"specSha256":         patchRes.NewSpecSHA256,
+							"technicalReport":    tech,
+							"selectedRevisionId": run.SelectedRevisionID,
+							"rolledBack":         run.RolledBack,
+							"samplingPlan":       run.SamplingPlan,
+							"ql2Decision":        dec,
+							"ql2Status":          ql2St,
+							"status":             rep.Status,
+							"runReport":          rep,
+						})
+						return
+					}
+				}
+			}
+			// Local patch failed: if caller disabled full-repair fallback, preserve original candidate immediately.
+			if body.FallbackToFullRepair != nil && !*body.FallbackToFullRepair {
+				run.RolledBack = true
+				run.QualityLoopStatus = "best_effort_draft"
+				run.StopReason = "local patch failed and full-repair fallback disabled: " + localPatchFallbackReason
+				rep := run.BuildRunReportLocked()
+				ql2St := &critic.QualityLoopV2Status{
+					TechnicalStatus:         "passed",
+					VisualEvaluationStatus:  "visually_failed",
+					ContentEvaluationStatus: "not_evaluated",
+					RepairStatus:            "repair_failed",
+					SelectionStatus:         "rolled_back_to_best",
+					RolledBack:              true,
+					RollbackReason:          run.StopReason,
+				}
+				writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
+					"runId":                    run.RunID,
+					"repairMode":               "local_patch_failed",
+					"localPatchFallbackReason": localPatchFallbackReason,
+					"eligible":                 false,
+					"shouldRecapture":          false,
+					"selectedRevisionId":       run.SelectedRevisionID,
+					"rolledBack":               true,
+					"stopReason":               run.StopReason,
+					"ql2Status":                ql2St,
+					"status":                   rep.Status,
+					"runReport":                rep,
+				})
+				return
+			}
+		}
 	}
 
 	decision, err := h.routing.Resolve(c.Request.Context(), router.Request{
@@ -1246,11 +1659,19 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		PromptTokens: pt, CompletionTokens: ct, TotalTokens: tt,
 	})
 
+	if eligible && ql2Active && len(priorAnchors) > 0 {
+		var sfAnchors []spec.StyleframeRef
+		if run.FrozenArtDirection != nil {
+			sfAnchors = run.FrozenArtDirection.StyleframeEvidence
+		}
+		run.SamplingPlan = critic.BuildAdaptiveSamplingPlan(run.DurationSec, run.Spec, run.Mode, decision.ProtocolType, sfAnchors, priorAnchors)
+	}
 	rep := run.BuildRunReportLocked()
 	resp := gin.H{
 		"runId":              run.RunID,
 		"revisionId":         revID,
 		"parentRevisionId":   parent.RevisionID,
+		"repairMode":         "full_repair",
 		"eligible":           eligible,
 		"shouldRecapture":    eligible,
 		"truncated":          truncated,
@@ -1261,6 +1682,9 @@ func (h *Handlers) RepairMotionRun(c *gin.Context) {
 		"samplingPlan":       run.SamplingPlan,
 		"status":             rep.Status,
 		"runReport":          rep,
+	}
+	if localPatchFallbackReason != "" {
+		resp["localPatchFallbackReason"] = localPatchFallbackReason
 	}
 	if eligible {
 		resp["html"] = repairedHTML
@@ -1572,4 +1996,200 @@ func finalizeConsistencyReportFromCritique(rep *motionagent.StyleframeConsistenc
 	} else if rep.Status == "evaluated" || rep.Status == "partial" {
 		rep.Summary = "Paired Styleframe anchors verified by VLM with zero major drift defects."
 	}
+}
+
+// buildDeterministicQL2LocalPatch maps localized blocking visual defects onto verified
+// declarative PatchOps without invoking an extra LLM call. If any blocking defect cannot
+// be safely mapped to a verified capability on its target object, it returns an error so
+// QL2 can either fall back to bounded full repair or preserve the original candidate.
+func buildDeterministicQL2LocalPatch(
+	vis *critic.VisualCritiqueReport,
+	bindingRep *critic.ObjectBindingReport,
+	targetIDs []string,
+	baseRevID, baseHTMLSHA, baseSpecSHA string,
+) (motionpatch.MotionPatchRequest, error) {
+	req := motionpatch.MotionPatchRequest{
+		BaseRevisionID:  baseRevID,
+		BaseHTMLSHA256:  baseHTMLSHA,
+		BaseSpecSHA256:  baseSpecSHA,
+		Source:          "quality_loop_local",
+		TargetObjectIDs: targetIDs,
+	}
+	if vis == nil || bindingRep == nil || len(targetIDs) == 0 {
+		return req, fmt.Errorf("missing critique, binding report, or target object IDs")
+	}
+
+	capMap := make(map[string]map[string]bool)
+	for _, it := range bindingRep.Items {
+		m := make(map[string]bool)
+		for _, vc := range it.VerifiedCapabilities {
+			if vc.Verified {
+				m[vc.Property] = true
+			}
+		}
+		capMap[it.ObjectID] = m
+	}
+
+	seen := make(map[string]bool)
+	for _, d := range vis.Defects {
+		if !critic.IsBlockingVisualDefect(d) {
+			continue
+		}
+		objID := strings.TrimSpace(d.ElementHint)
+		if objID == "" || seen[objID] {
+			continue
+		}
+		caps := capMap[objID]
+		if len(caps) == 0 {
+			return req, fmt.Errorf("target object %q has no verified editable capabilities", objID)
+		}
+		dt := strings.ToLower(strings.TrimSpace(d.Type))
+		switch {
+		case strings.Contains(dt, "overlap") || strings.Contains(dt, "clip") || strings.Contains(dt, "occlusion") || strings.Contains(dt, "cutoff") || strings.Contains(dt, "offscreen"):
+			if !caps["position"] && !caps["transform"] {
+				return req, fmt.Errorf("target object %q does not have verified position/transform capability for %s", objID, dt)
+			}
+			dyNudge := 48.0
+			req.Ops = append(req.Ops, motionpatch.MotionPatchOp{
+				Op:       motionpatch.OpSetTransform,
+				ObjectID: objID,
+				DY:       &dyNudge,
+			})
+			seen[objID] = true
+		case strings.Contains(dt, "contrast"):
+			if !caps["color"] {
+				return req, fmt.Errorf("target object %q does not have verified color capability for %s", objID, dt)
+			}
+			hiContrast := "#F8FAFC"
+			req.Ops = append(req.Ops, motionpatch.MotionPatchOp{
+				Op:       motionpatch.OpSetStyle,
+				ObjectID: objID,
+				Color:    &hiContrast,
+			})
+			seen[objID] = true
+		case strings.Contains(dt, "blank") || strings.Contains(dt, "invisible"):
+			if !caps["visibility"] {
+				return req, fmt.Errorf("target object %q does not have verified visibility capability for %s", objID, dt)
+			}
+			visTrue := true
+			req.Ops = append(req.Ops, motionpatch.MotionPatchOp{
+				Op:       motionpatch.OpSetVisibility,
+				ObjectID: objID,
+				Visible:  &visTrue,
+			})
+			seen[objID] = true
+		default:
+			return req, fmt.Errorf("defect type %q on object %q has no deterministic local patch mapping", dt, objID)
+		}
+	}
+
+	if len(req.Ops) == 0 {
+		return req, fmt.Errorf("no actionable local patch operations could be derived from blocking defects")
+	}
+	return req, nil
+}
+
+type motionIntegrityCheckReq struct {
+	RunID                  string                       `json:"runId,omitempty"`
+	RevisionID             string                       `json:"revisionId,omitempty"`
+	Capture                *critic.RenderCaptureResult  `json:"capture,omitempty"`
+	ProbeSnapshots         []critic.RuntimeProbeSnapshot `json:"probeSnapshots,omitempty"`
+	Spec                   *spec.MotionSpec             `json:"spec,omitempty"`
+	DeclaredDurationSec    int                          `json:"declaredDurationSec,omitempty"`
+	RuntimeLoaded          *bool                        `json:"runtimeLoaded,omitempty"`
+	GSAPLoaded             *bool                        `json:"gsapLoaded,omitempty"`
+	ActualTimelineDuration *float64                     `json:"actualTimelineDuration,omitempty"`
+	JSErrors               []string                     `json:"jsErrors,omitempty"`
+	AllowIntentionalBlank  bool                         `json:"allowIntentionalBlank,omitempty"`
+	AllowStaticPiece       bool                         `json:"allowStaticPiece,omitempty"`
+}
+
+// CheckMotionIntegrity provides the zero-paid, always-on production piece-integrity diagnostic
+// contract shared by QualityLoop=OFF Studio generation, Benchmark runs, and CI regression suites.
+// It NEVER invokes any LLM and NEVER mutates Q3-Q6 experimental switches.
+func (h *Handlers) CheckMotionIntegrity(c *gin.Context) {
+	var body motionIntegrityCheckReq
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": "invalid integrity-check request body"})
+		return
+	}
+
+	specObj := body.Spec
+	declDur := body.DeclaredDurationSec
+	var attachedRun *motionagent.QualityRun
+	if strings.TrimSpace(body.RunID) != "" {
+		if r, err := h.qualityRuns.Get(strings.TrimSpace(body.RunID)); err == nil && r != nil {
+			attachedRun = r
+			r.Lock()
+			if specObj == nil {
+				specObj = r.Spec
+			}
+			if declDur <= 0 {
+				declDur = r.DurationSec
+			}
+			r.Unlock()
+		}
+	}
+	if declDur <= 0 && specObj != nil && specObj.Canvas.Duration > 0 {
+		declDur = specObj.Canvas.Duration
+	}
+	if declDur <= 0 {
+		declDur = 8
+	}
+
+	if body.Capture != nil && len(body.Capture.Frames) > 0 {
+		if _, valErr := critic.ValidateAndDecodeCapture(body.Capture, "standard", declDur); valErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"status": motionagent.RunStatusFailed, "error": valErr.Error()})
+			return
+		}
+	}
+
+	rep := critic.EvaluatePieceIntegrity(critic.IntegrityCheckInput{
+		Capture:                body.Capture,
+		ProbeSnapshots:         body.ProbeSnapshots,
+		Spec:                   specObj,
+		DeclaredDurationSec:    declDur,
+		RuntimeLoaded:          body.RuntimeLoaded,
+		GSAPLoaded:             body.GSAPLoaded,
+		ActualTimelineDuration: body.ActualTimelineDuration,
+		JSErrors:               body.JSErrors,
+		AllowIntentionalBlank:  body.AllowIntentionalBlank,
+		AllowStaticPiece:       body.AllowStaticPiece,
+	})
+
+	if attachedRun != nil {
+		attachedRun.Lock()
+		revID := strings.TrimSpace(body.RevisionID)
+		if revID == "" {
+			revID = attachedRun.SelectedRevisionID
+		}
+		if revID == "" {
+			revID = attachedRun.ActiveRevisionID
+		}
+		if rev := attachedRun.FindRevision(revID); rev != nil {
+			repCopy := rep
+			rev.IntegrityReport = &repCopy
+		}
+		if rep.Status == critic.IntegrityPieceFailed {
+			attachedRun.PriorDegradedReasons = appendUniqueReason(attachedRun.PriorDegradedReasons, rep.Summary)
+			if attachedRun.QualityLoopStatus == "" || attachedRun.QualityLoopStatus == "passed" || attachedRun.QualityLoopStatus == "pending" {
+				attachedRun.QualityLoopStatus = "piece_integrity_failed"
+			}
+		} else if rep.InvalidRender {
+			attachedRun.PriorDegradedReasons = appendUniqueReason(attachedRun.PriorDegradedReasons, rep.Summary)
+			if attachedRun.QualityLoopStatus == "" || attachedRun.QualityLoopStatus == "passed" || attachedRun.QualityLoopStatus == "pending" {
+				attachedRun.QualityLoopStatus = "degraded_invalid_render"
+			}
+		}
+		attachedRun.Unlock()
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"status":          rep.Status,
+		"failureCategory": rep.FailureCategory,
+		"passed":          rep.Passed,
+		"invalidRender":   rep.InvalidRender,
+		"modelCalls":      0,
+		"integrityReport": rep,
+	})
 }

@@ -574,7 +574,12 @@
       sub.to(outEls, { opacity: 0, scale: 0.97, duration: dur * 0.75, ease: ease }, 0);
     }
     if (inEls.length > 0) {
-      sub.fromTo(inEls, { clipPath: inFrom, opacity: 1 }, { clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, duration: dur, ease: ease }, 0);
+      sub.fromTo(
+        inEls,
+        { clipPath: inFrom, autoAlpha: 1 },
+        { clipPath: 'inset(0% 0% 0% 0%)', autoAlpha: 1, duration: dur, ease: ease, immediateRender: false },
+        0,
+      );
     }
     tl.add(sub, t0);
     recordExecution('wipeTransition', outEls.length + inEls.length, true, false, '');
@@ -1050,7 +1055,12 @@
       sub.to(outEls, { opacity: 0, duration: dur * 0.7, ease: ease }, dur * 0.15);
     }
     if (inEls.length > 0) {
-      sub.fromTo(inEls, { clipPath: fromClip, opacity: 1 }, { clipPath: toClip, opacity: 1, duration: dur, ease: ease }, 0);
+      sub.fromTo(
+        inEls,
+        { clipPath: fromClip, autoAlpha: 1 },
+        { clipPath: toClip, autoAlpha: 1, duration: dur, ease: ease, immediateRender: false },
+        0,
+      );
     }
     tl.add(sub, t0);
     recordExecution('shapeMaskTransition', outEls.length + inEls.length, true, false, '');

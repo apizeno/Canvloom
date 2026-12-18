@@ -1,12 +1,12 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q5-references-primitives` (Q5 formally closed; ready for PR #47 Squash Merge into `main`)
-- Base main commit: `5f70e933d4bb7e7eec22e3a50e1565d7e78ddd1b` (PR #46 Q4 closeout squash-merged to `main`)
+- Current branch: `antigravity/motion-q6-narrative-object-control` (Q6 M1–M6 engineering implementation complete in Draft PR #49; awaiting final technical review and paid evaluation authorization)
+- Base main commit: `ec7869aa35b0c84805c341523bb06578a33ba2bd` (PR #48 post-Q5 maintenance & branch governance merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q5 Formally Closed** (`Q5 Engineering Acceptance: PASS` / `Visual Reference Quality: PRELIMINARY POSITIVE (G1-valid 4.857 vs G0 4.000, +0.857, n=1 exploratory pair, 2+1 C02 keyframes attached)` / `Professional Primitives Quality: UNPROVEN (0/4 adoption)` / `Overall Stable Quality Improvement: NOT SUFFICIENTLY PROVEN` / `Paid Evaluation: CLOSED (27 calls, 697,323 measured tokens, cost=unknown)` / `Default Strategy: Static Compatibility` / `Q5 Visual References & Primitives: Experimental Opt-in`; unified frozen index: `docs/motion-quality/Q5-live-baseline-index.json`; Q0–Q5 retrospective: `docs/motion-quality/Q0-Q5-quality-retrospective.md`; Q6 R&D basis: `docs/motion-quality/Q6-roadmap-revision-recommendations.md`; GSAP third-party license applicability remains open for maintainer confirmation)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED (Awaiting Q6 Takeover Instruction)
-- Status: Q5 Formally Closed (PR #47)
-- Last verified at: 2026-12-16 America/Los_Angeles
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q6 M1–M6 + Final Review Fixes Complete (Draft PR #49; Awaiting Final Review & Round-1 4-Sample Paid Eval Authorization)** (`MotionSpec 2.0` v1/v2 compatible contract & 5-tier object capabilities, 4-state Q6 flag governance defaulting to `Static Compatibility`, `Narrative Director` fused into both `GenerateMotion` and Q4 `Design` paths, M3 ownership-verified static binding audit + real Chromium `sandbox="allow-scripts"` runtime probe, M4 P0 switch-bypass fix + P1 mandatory triple version lock + P0 `/patch/verify` runtime verification loop + 7-op declarative Patch Engine + strict sanitizer, M5 full QL2 production chain verified across 7 Mock HTTP scenarios A–G on OpenAI & Gemini protocols, M6 progressive frontend `Q6DirectorPanel` with unverified-preview verification controls + benchmark `--reuse-draft-dir` & `--custom-task-file`; zero paid model API calls; acceptance report: `docs/motion-quality/Q6-engineering-acceptance-report.md`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / **Q6 ROUND-1 LIVE EVAL UNBLINDED (AWAITING ADVISOR REVIEW)**
+- Status: Q6 Round-1 4-Sample Narrative Director Live Eval Unblinded (`B02-ON: 5.000/5` & 6/6 explainer diag `5.000/5`, `B02-OFF: 1.000/5` due to CSS visibility bug, `F01-ON: 4.857/5` & 4/4 freeform protection `5.000/5`, `F01-OFF: 5.000/5`; 8/12 calls on `b3f03145`, Draft PR #49)
+- Last verified at: 2026-12-17 America/Los_Angeles
 
 ## Baselines and protected history
 

@@ -44,6 +44,9 @@ type GenerateInput struct {
 	EnableQ5Primitives      bool
 	DisableQ5Primitives     bool
 	ReferenceIDs            []string
+	Q6Flags                 Q6RequestedFlags
+	StrictMotionSpecV2      bool
+	NarrativeOverride       *NarrativeOverride
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -60,10 +63,11 @@ type StageExecutionReport struct {
 	Attempt             int    `json:"attempt"`
 	Status              string `json:"status"`
 	PlannedOutputTokens int    `json:"plannedOutputTokens"`
-	InputTokens         *int   `json:"inputTokens,omitempty"`
-	OutputTokens        *int   `json:"outputTokens,omitempty"`
-	TotalTokens         *int   `json:"totalTokens,omitempty"`
-	ReasoningTokens     *int   `json:"reasoningTokens,omitempty"`
+	InputTokens          *int   `json:"inputTokens,omitempty"`
+	OutputTokens         *int   `json:"outputTokens,omitempty"`
+	BillableOutputTokens *int   `json:"billableOutputTokens,omitempty"`
+	TotalTokens          *int   `json:"totalTokens,omitempty"`
+	ReasoningTokens      *int   `json:"reasoningTokens,omitempty"`
 	DurationMs          int64  `json:"durationMs"`
 	FinishReason        string `json:"finishReason,omitempty"`
 	Truncated           bool   `json:"truncated"`
@@ -93,6 +97,7 @@ type RunReport struct {
 	UnknownPricingCalls       int                          `json:"unknownPricingCalls,omitempty"`
 	TotalInputTokens          *int                         `json:"totalInputTokens,omitempty"`
 	TotalOutputTokens         *int                         `json:"totalOutputTokens,omitempty"`
+	TotalBillableOutputTokens *int                         `json:"totalBillableOutputTokens,omitempty"`
 	TotalTokens               *int                         `json:"totalTokens,omitempty"`
 	TotalReasoningTokens      *int                         `json:"totalReasoningTokens,omitempty"`
 	EstimatedCostUSD          *float64                     `json:"estimatedCostUsd,omitempty"`
@@ -116,36 +121,40 @@ type RunReport struct {
 	ConsistencyReport         *StyleframeConsistencyReport `json:"consistencyReport,omitempty"`
 	PromptFootprints          []PromptFootprint            `json:"promptFootprints,omitempty"`
 	DesignEvidenceAssetID     string                       `json:"designEvidenceAssetId,omitempty"`
+	Q6Flags                   *Q6EffectiveFlags            `json:"q6Flags,omitempty"`
+	ObjectBindingReport       *critic.ObjectBindingReport  `json:"objectBindingReport,omitempty"`
 }
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
 type GenerateOutput struct {
-	Status                string           `json:"status"` // succeeded | degraded | failed
-	HTML                  string           `json:"html"`
-	Spec                  *spec.MotionSpec `json:"spec,omitempty"`
-	SkillRefs             []string         `json:"skillRefs"`
-	StyleProfileID        string           `json:"styleProfileId,omitempty"`
-	RecipeID              string           `json:"recipeId,omitempty"`
-	KnowledgeRefs         []string         `json:"knowledgeRefs,omitempty"`
-	CaseRefs              []string         `json:"caseRefs,omitempty"`
-	PrimitiveRefs         []string         `json:"primitiveRefs,omitempty"`
-	RetrievalTrace        *RetrievalTrace  `json:"retrievalTrace,omitempty"`
-	Stages                []StageTrace     `json:"stages"`
-	Mode                  string           `json:"mode"`
-	DurationSec           int              `json:"durationSec"`
-	AspectRatio           string           `json:"aspectRatio"`
-	PlanningStatus        string           `json:"planningStatus,omitempty"`
-	TaskAnalysis          *TaskAnalysis    `json:"taskAnalysis,omitempty"`
-	BudgetPlan            *BudgetPlan      `json:"budgetPlan,omitempty"`
-	RunReport             *RunReport       `json:"runReport,omitempty"`
-	ProviderReturnedModel string           `json:"providerReturnedModel,omitempty"`
-	PromptTokens          int              `json:"-"`
-	CompTokens            int              `json:"-"`
-	TotalTokens           int              `json:"-"`
-	ReasoningTokens       int              `json:"-"`
-	FinishReason          string           `json:"finishReason,omitempty"`
-	Tracker               *BudgetTracker   `json:"-"`
-	Deadline              time.Time        `json:"-"`
+	Status                string                      `json:"status"` // succeeded | degraded | failed
+	HTML                  string                      `json:"html"`
+	Spec                  *spec.MotionSpec            `json:"spec,omitempty"`
+	SkillRefs             []string                    `json:"skillRefs"`
+	StyleProfileID        string                      `json:"styleProfileId,omitempty"`
+	RecipeID              string                      `json:"recipeId,omitempty"`
+	KnowledgeRefs         []string                    `json:"knowledgeRefs,omitempty"`
+	CaseRefs              []string                    `json:"caseRefs,omitempty"`
+	PrimitiveRefs         []string                    `json:"primitiveRefs,omitempty"`
+	RetrievalTrace        *RetrievalTrace             `json:"retrievalTrace,omitempty"`
+	Stages                []StageTrace                `json:"stages"`
+	Mode                  string                      `json:"mode"`
+	DurationSec           int                         `json:"durationSec"`
+	AspectRatio           string                      `json:"aspectRatio"`
+	PlanningStatus        string                      `json:"planningStatus,omitempty"`
+	TaskAnalysis          *TaskAnalysis               `json:"taskAnalysis,omitempty"`
+	BudgetPlan            *BudgetPlan                 `json:"budgetPlan,omitempty"`
+	RunReport             *RunReport                  `json:"runReport,omitempty"`
+	Q6Flags               *Q6EffectiveFlags           `json:"q6Flags,omitempty"`
+	ObjectBindingReport   *critic.ObjectBindingReport `json:"objectBindingReport,omitempty"`
+	ProviderReturnedModel string                      `json:"providerReturnedModel,omitempty"`
+	PromptTokens          int                         `json:"-"`
+	CompTokens            int                         `json:"-"`
+	TotalTokens           int                         `json:"-"`
+	ReasoningTokens       int                         `json:"-"`
+	FinishReason          string                      `json:"finishReason,omitempty"`
+	Tracker               *BudgetTracker              `json:"-"`
+	Deadline              time.Time                   `json:"-"`
 }
 
 // Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, M4 resource retrieval,
@@ -210,16 +219,22 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	// Q1-02: Resolve model/provider capabilities conservatively with optional explicit override.
 	caps := ResolveModelCapabilities(in.ModelID, in.ProtocolType, in.Capabilities)
 
-	// Q1-04 / Q1-05 / Q1-07: Resolve dynamic BudgetPlan intersected with provider capabilities & job caps.
+	// Resolve Q6 flags BEFORE BudgetPlanner so Q6-aware budgets activate ONLY when Q6 is enabled.
+	q6Flags := ResolveQ6Flags(in.Q6Flags, 0)
+
+	// Q1-04 / Q1-05 / Q1-07 / Q6: Resolve dynamic BudgetPlan intersected with provider capabilities & job caps.
 	legacyMode := in.DisableDynamicBudget || isLegacyBudgetEnvEnabled()
 	disableQL := in.DisableQualityLoop || IsQualityLoopDisabledEnv()
 	budgetReq := BudgetRequest{
-		Mode:                 mode,
-		Complexity:           analysis.Complexity,
-		DurationSeconds:      dur,
-		SceneCount:           analysis.EstimatedScenes,
-		DisableDynamicBudget: legacyMode,
-		DisableQualityLoop:   disableQL,
+		Mode:                     mode,
+		Complexity:               analysis.Complexity,
+		DurationSeconds:          dur,
+		SceneCount:               analysis.EstimatedScenes,
+		DisableDynamicBudget:     legacyMode,
+		DisableQualityLoop:       disableQL,
+		NarrativeDirectorEnabled: q6Flags.NarrativeDirector,
+		MotionSpecV2Enabled:      q6Flags.MotionSpecV2,
+		StrictMotionSpecV2:       in.StrictMotionSpecV2,
 	}
 	if in.Budget != nil {
 		budgetReq.MaxTotalTokens = in.Budget.MaxTotalTokens
@@ -254,6 +269,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	disableTaskRouting := !taskRoutingEnabled
 	visualRefsEnabled := ResolveVisualReferencesEnabled(in.EnableVisualReferences, in.DisableVisualReferences)
 	q5PrimitivesEnabled := ResolveQ5PrimitivesEnabled(in.EnableQ5Primitives, in.DisableQ5Primitives)
+	narrativeProfile := BuildNarrativeProfile(in, analysis)
 
 	// Q5 deterministic visual reference selection (zero extra LLM calls, strict 6-gate admission)
 	planVisRef := SelectVisualReferences(
@@ -346,6 +362,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		Stages:         make([]StageTrace, 0, 4),
 		TaskAnalysis:   &analysis,
 		BudgetPlan:     &plan,
+		Q6Flags:        &q6Flags,
 		Tracker:        tracker,
 		Deadline:       deadline,
 	}
@@ -360,6 +377,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		StageReports:          make([]StageExecutionReport, 0, 4),
 		DegradedReasons:       make([]string, 0),
 		RetrievalTrace:        retrievalTrace,
+		Q6Flags:               &q6Flags,
 	}
 	if plan.CapabilityConstrained || len(plan.ConstraintNotes) > 0 {
 		report.DegradedReasons = appendUnique(report.DegradedReasons, plan.ConstraintNotes...)
@@ -425,6 +443,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			planResCtx += planVisRef.PromptText
 		}
 		planSys := buildPlanningSystemPrompt(lang, dur, ratio, in.StylePreset, in.LogoURL, planSkillCtx, planResCtx, analysis)
+		if q6PlanBlock := BuildNarrativePlanningBlock(narrativeProfile, q6Flags.NarrativeDirector, q6Flags.MotionSpecV2, lang); q6PlanBlock != "" {
+			planSys += q6PlanBlock
+		}
 		basePlanUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
 
 		maxPlanAttempts := plan.Planning.MaxAttempts
@@ -433,6 +454,12 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 		var lastPlanErr string
 		var lastPlanRaw string
+		currentPlanOut := plan.Planning.MaxOutputTokens
+		var currentPlanReason *protocol.ReasoningConfig
+		if plan.Planning.Reasoning != nil {
+			rc := *plan.Planning.Reasoning
+			currentPlanReason = &rc
+		}
 
 		for attempt := 1; attempt <= maxPlanAttempts; attempt++ {
 			if jobCtx.Err() != nil {
@@ -445,7 +472,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				return out, fmt.Errorf("motion planning canceled: %w", jobCtx.Err())
 			}
 
-			resv, budErr := tracker.Reserve("planning", plan.Planning.MaxOutputTokens)
+			resv, budErr := tracker.Reserve("planning", currentPlanOut)
 			if budErr != nil {
 				report.DegradedReasons = appendUnique(report.DegradedReasons, budErr.Error())
 				if attempt == 1 {
@@ -461,9 +488,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 			planUser := basePlanUser
 			if attempt > 1 && lastPlanErr != "" {
+				specVerLabel := "MotionSpec v1.0"
+				if q6Flags.MotionSpecV2 {
+					specVerLabel = "MotionSpec v2.0"
+				}
 				planUser = fmt.Sprintf(
-					"%s\n\nPLANNING RETRY (attempt %d/%d):\nYour previous MotionSpec JSON failed validation or was truncated (%s).\nReturn ONLY a complete, valid MotionSpec v1.0 JSON object that fixes every issue above. Ensure every scene has a unique id, valid [start, end] covering the full %ds duration, non-empty visual description, supported engine (gsap-svg|gsap-html|gsap-canvas), and valid primitive names.",
-					basePlanUser, attempt, maxPlanAttempts, lastPlanErr, dur,
+					"%s\n\nPLANNING RETRY (attempt %d/%d):\nYour previous MotionSpec JSON failed validation or was truncated (%s).\nReturn ONLY a complete, valid %s JSON object that fixes every issue above. Ensure every scene has a unique id, valid [start, end] covering the full %ds duration, non-empty visual description, supported engine (gsap-svg|gsap-html|gsap-canvas), and valid primitive names.",
+					basePlanUser, attempt, maxPlanAttempts, lastPlanErr, specVerLabel, dur,
 				)
 				if lastPlanRaw != "" && len(lastPlanRaw) <= 600 {
 					planUser += fmt.Sprintf("\nPrevious snippet:\n%s", lastPlanRaw)
@@ -490,6 +521,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			planRes, err := invoke(jobCtx, protocol.ChatRequest{
 				Model:     in.ModelID,
 				MaxTokens: intPtr(resv.GrantedOutputTokens),
+				Reasoning: currentPlanReason,
 				Messages: []protocol.ChatMessage{
 					{Role: "system", Content: planSys},
 					{Role: "user", Content: planUser, Images: planVisRef.ProtocolImages},
@@ -529,16 +561,72 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			stageRep := makeStageReport("planning", attempt, resv.GrantedOutputTokens, planRes.Usage, elapsed, planRes.FinishReason, truncated)
 
 			if truncated {
-				lastPlanErr = fmt.Sprintf("output truncated (finish_reason=%s)", planRes.FinishReason)
+				zeroVisible := strings.TrimSpace(planRes.Text) == "" || (planRes.Usage != nil && planRes.Usage.CompletionTokens == 0)
+				if zeroVisible {
+					stageRep.Status = "truncated_zero_visible_output"
+					lastPlanErr = fmt.Sprintf("zero visible output truncated (finish_reason=%s; output budget consumed by reasoning/thinking)", planRes.FinishReason)
+				} else {
+					stageRep.Status = "truncated_planning_json"
+					lastPlanErr = fmt.Sprintf("planning JSON truncated (finish_reason=%s)", planRes.FinishReason)
+				}
 				lastPlanRaw = truncateSnippet(planRes.Text, 400)
-				stageRep.Status = "truncated"
 				stageRep.Note = lastPlanErr
 				report.StageReports = append(report.StageReports, stageRep)
+
+				// P1 Truncation-Aware Stop Guard: NEVER repeat an identical MAX_TOKENS request without
+				// increasing output budget or tightening reasoning control!
+				nextOut := currentPlanOut
+				var nextReason *protocol.ReasoningConfig
+				if currentPlanReason != nil {
+					rc := *currentPlanReason
+					nextReason = &rc
+				}
+				changedStrategy := false
+				modelCap := caps.MaxOutputTokens
+				if modelCap <= 0 {
+					modelCap = 16384
+				}
+				if nextOut < modelCap {
+					raised := minInt(modelCap, nextOut+4096)
+					if plan.TotalTokenCap > 0 {
+						snapNow := tracker.Snapshot()
+						rem := plan.TotalTokenCap - snapNow.UsedTotalTokens
+						if raised > rem {
+							raised = rem
+						}
+					}
+					if raised > nextOut {
+						nextOut = raised
+						changedStrategy = true
+					}
+				}
+				if !changedStrategy && nextReason != nil {
+					if nextReason.Mode == "level" && strings.EqualFold(nextReason.Level, "HIGH") {
+						nextReason.Level = "MEDIUM"
+						changedStrategy = true
+					} else if nextReason.Mode == "level" && strings.EqualFold(nextReason.Level, "MEDIUM") {
+						nextReason.Level = "LOW"
+						changedStrategy = true
+					} else if nextReason.Mode == "budget" && nextReason.Budget > 2048 {
+						nextReason.Budget = maxInt(1024, nextReason.Budget/2)
+						changedStrategy = true
+					}
+				}
+				if attempt < maxPlanAttempts && changedStrategy {
+					currentPlanOut = nextOut
+					currentPlanReason = nextReason
+					out.Stages = append(out.Stages, StageTrace{
+						Stage: "planning", DurationMs: elapsed,
+						SkillRefs: planIDs, Status: "retry",
+					})
+					continue
+				}
 				out.Stages = append(out.Stages, StageTrace{
 					Stage: "planning", DurationMs: elapsed,
-					SkillRefs: planIDs, Status: "retry",
+					SkillRefs: planIDs, Status: "truncated_stopped",
 				})
-				continue
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "planning stopped after MAX_TOKENS: no remaining budget or reasoning headroom to retry safely")
+				break
 			}
 
 			parsed, parseErr := spec.ParseSpecJSON(planRes.Text, dur, ratio)
@@ -555,7 +643,47 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				continue
 			}
 
+			// P0: Validate RAW model-produced MotionSpec V2 contract BEFORE any server-side
+			// ApplyNarrativeProfileToSpec / NormalizeV2 mutation so v1 or empty-object pseudo-v2
+			// can NEVER masquerade as native V2 success!
+			nativeV2OK := true
+			var nativeV2Err error
+			if q6Flags.MotionSpecV2 {
+				if v2Err := validateNativeModelV2Spec(planRes.Text, parsed); v2Err != nil {
+					nativeV2OK = false
+					nativeV2Err = v2Err
+					if in.StrictMotionSpecV2 {
+						lastPlanErr = v2Err.Error()
+						lastPlanRaw = truncateSnippet(planRes.Text, 400)
+						stageRep.Status = "invalid_v2_spec"
+						stageRep.Note = lastPlanErr
+						report.StageReports = append(report.StageReports, stageRep)
+						out.Stages = append(out.Stages, StageTrace{
+							Stage: "planning", DurationMs: elapsed,
+							SkillRefs: planIDs, Status: "retry",
+						})
+						continue
+					}
+				}
+			}
+
 			parsed.SkillRefs = planIDs
+			applyV2Flag := q6Flags.MotionSpecV2 && nativeV2OK
+			if q6Flags.NarrativeDirector || applyV2Flag {
+				ApplyNarrativeProfileToSpec(parsed, narrativeProfile, q6Flags.NarrativeDirector, applyV2Flag)
+			}
+			if q6Flags.MotionSpecV2 && !nativeV2OK && nativeV2Err != nil {
+				// Normal user graceful degradation: preserve spec, do NOT upgrade schemaVersion to 2.0,
+				// and honestly mark MotionSpecV2 inactive in this run.
+				q6Flags.MotionSpecV2 = false
+				if q6Flags.ActiveInRun != nil {
+					q6Flags.ActiveInRun["motionSpecV2"] = false
+					q6Flags.ActiveInRun["localPatchEdit"] = false
+				}
+				q6Flags.LocalPatchEdit = false
+				q6Flags.DegradedReasons = appendUnique(q6Flags.DegradedReasons, "native MotionSpecV2 validation failed ("+nativeV2Err.Error()+"); degraded to non-V2 path")
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "native MotionSpecV2 validation failed: "+nativeV2Err.Error())
+			}
 			if recipeRoute.Matched && recipeRoute.Recipe != nil {
 				parsed.PrimitiveRefs = appendUnique(parsed.PrimitiveRefs, recipeRoute.Recipe.RecommendedPrimitives...)
 			}
@@ -582,20 +710,48 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			break
 		}
 
-		if motionSpec == nil {
-			// Q1-10: Standard/Pro planning exhaustion is explicitly marked planning_degraded,
-			// never silently reported as a normal planning success.
-			report.PlanningStatus = "planning_degraded"
-			out.PlanningStatus = "planning_degraded"
+		if motionSpec == nil || (q6Flags.MotionSpecV2 && !motionSpec.IsV2()) {
 			reason := "planning exhausted retries without a valid MotionSpec"
 			if lastPlanErr != "" {
 				reason = fmt.Sprintf("planning degraded after %d attempt(s): %s", maxPlanAttempts, lastPlanErr)
+			} else if motionSpec != nil && q6Flags.MotionSpecV2 && !motionSpec.IsV2() {
+				reason = "planning returned non-v2 MotionSpec while MotionSpecV2 was requested"
 			}
-			report.DegradedReasons = append(report.DegradedReasons, reason)
-			out.Stages = append(out.Stages, StageTrace{
-				Stage: "planning", DurationMs: 0,
-				SkillRefs: planIDs, Status: "fallback",
-			})
+			// P1 Strict V2 eval gate: do NOT waste Implementing calls generating unbound HTML when V2 planning failed.
+			if in.StrictMotionSpecV2 && q6Flags.MotionSpecV2 {
+				q6Flags.MotionSpecV2 = false
+				if q6Flags.ActiveInRun != nil {
+					q6Flags.ActiveInRun["motionSpecV2"] = false
+					q6Flags.ActiveInRun["localPatchEdit"] = false
+				}
+				q6Flags.LocalPatchEdit = false
+				report.PlanningStatus = "planning_v2_failed"
+				out.PlanningStatus = "planning_v2_failed"
+				report.DegradedReasons = appendUnique(report.DegradedReasons, reason)
+				finalizeRunReport(report, tracker, true, false, true)
+				out.Status = report.Status
+				out.RunReport = report
+				return out, fmt.Errorf("motion v2 planning failed; strict mode stopped before implementing: %s", reason)
+			}
+			// Normal user graceful degradation preserved, but honestly mark MotionSpecV2 inactive so it never counts as V2 pass.
+			if q6Flags.MotionSpecV2 {
+				q6Flags.MotionSpecV2 = false
+				if q6Flags.ActiveInRun != nil {
+					q6Flags.ActiveInRun["motionSpecV2"] = false
+					q6Flags.ActiveInRun["localPatchEdit"] = false
+				}
+				q6Flags.LocalPatchEdit = false
+				q6Flags.DegradedReasons = appendUnique(q6Flags.DegradedReasons, "MotionSpecV2 planning degraded; fallback run is not a valid V2 piece")
+			}
+			if motionSpec == nil {
+				report.PlanningStatus = "planning_degraded"
+				out.PlanningStatus = "planning_degraded"
+				report.DegradedReasons = append(report.DegradedReasons, reason)
+				out.Stages = append(out.Stages, StageTrace{
+					Stage: "planning", DurationMs: 0,
+					SkillRefs: planIDs, Status: "fallback",
+				})
+			}
 		}
 	}
 
@@ -674,6 +830,12 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		implResCtx += implVisRef.PromptText
 	}
 	implSys := buildImplementingSystemPrompt(mode, lang, dur, ratio, in.StylePreset, in.LogoURL, implSkillCtx, implResCtx, analysis, !plan.DynamicEnabled)
+	if mode == "fast" && q6Flags.NarrativeDirector {
+		implSys += BuildFastNarrativeGuidance(narrativeProfile, true)
+	}
+	if q6ImplBlock := BuildImplementingNarrativeAndBindingBlock(motionSpec, q6Flags); q6ImplBlock != "" {
+		implSys += q6ImplBlock
+	}
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
 
 	if jobCtx.Err() != nil {
@@ -712,6 +874,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	implRes, err := invoke(jobCtx, protocol.ChatRequest{
 		Model:     in.ModelID,
 		MaxTokens: intPtr(implResv.GrantedOutputTokens),
+		Reasoning: plan.Implementing.Reasoning,
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: implSys},
 			{Role: "user", Content: implUser, Images: implVisRef.ProtocolImages},
@@ -758,8 +921,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 	tech := critic.RunTechnicalCheck(out.HTML, motionSpec)
 	if implTruncated {
-		implStageRep.Status = "truncated"
-		implStageRep.Note = fmt.Sprintf("output truncated (finish_reason=%s)", implRes.FinishReason)
+		if strings.TrimSpace(implRes.Text) == "" || (implRes.Usage != nil && implRes.Usage.CompletionTokens == 0) {
+			implStageRep.Status = "truncated_zero_visible_output"
+			implStageRep.Note = fmt.Sprintf("zero visible HTML output truncated (finish_reason=%s)", implRes.FinishReason)
+		} else {
+			implStageRep.Status = "truncated_html"
+			implStageRep.Note = fmt.Sprintf("HTML output truncated (finish_reason=%s)", implRes.FinishReason)
+		}
 		out.Stages = append(out.Stages, StageTrace{
 			Stage: "implementing", DurationMs: implElapsed,
 			SkillRefs: implIDs, Status: "truncated",
@@ -802,6 +970,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		repRes, repErr := invoke(jobCtx, protocol.ChatRequest{
 			Model:     in.ModelID,
 			MaxTokens: intPtr(repResv.GrantedOutputTokens),
+			Reasoning: plan.Repair.Reasoning,
 			Messages: []protocol.ChatMessage{
 				{Role: "system", Content: implSys},
 				{Role: "user", Content: repairPrompt},
@@ -867,6 +1036,16 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	hardFailed := finalTruncated || !finalTech.Passed
+	if q6Flags.MotionSpecV2 {
+		bindingRep := critic.AuditHTMLObjectBindings(out.HTML, motionSpec)
+		out.ObjectBindingReport = bindingRep
+		report.ObjectBindingReport = bindingRep
+		// Re-resolve Q6 effective flags with actual verified editable binding count.
+		updatedQ6 := ResolveQ6Flags(in.Q6Flags, bindingRep.EditableObjectCount)
+		q6Flags = updatedQ6
+		out.Q6Flags = &q6Flags
+		report.Q6Flags = &q6Flags
+	}
 	finalizeRunReport(report, tracker, finalTruncated, finalTech.Passed, hardFailed)
 	retrievalTrace.ReferencedInOutput = ExtractReferencedResources(out.HTML, out.Spec, out.PrimitiveRefs)
 	retrievalTrace.ReferencedPrimitivesCode = ScanReferencedPrimitivesInHTML(out.HTML, o.resources)
@@ -944,8 +1123,12 @@ func makeStageReport(stage string, attempt, planned int, u *protocol.Usage, elap
 		}
 		rep.InputTokens = &in
 		rep.OutputTokens = &out
+		billable := u.EffectiveBillableOutputTokens()
+		if billable > 0 {
+			rep.BillableOutputTokens = &billable
+		}
 		rep.TotalTokens = &tot
-		if u.ReasoningTokens > 0 {
+		if u.ReasoningTokens > 0 || u.ReasoningTokensObserved {
 			r := u.ReasoningTokens
 			rep.ReasoningTokens = &r
 		}
@@ -957,12 +1140,16 @@ func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, tec
 	snap := tracker.Snapshot()
 	report.TotalCalls = snap.CallsStarted
 	report.UnknownUsageCalls = snap.UnknownUsageCalls
-	if snap.UsedTotalTokens > 0 || snap.UsedInputTokens > 0 || snap.UsedOutputTokens > 0 {
+	if snap.UsedTotalTokens > 0 || snap.UsedInputTokens > 0 || snap.UsedOutputTokens > 0 || snap.UsedBillableOutputTokens > 0 {
 		in := snap.UsedInputTokens
 		out := snap.UsedOutputTokens
 		tot := snap.UsedTotalTokens
 		report.TotalInputTokens = &in
 		report.TotalOutputTokens = &out
+		if snap.UsedBillableOutputTokens > 0 {
+			bill := snap.UsedBillableOutputTokens
+			report.TotalBillableOutputTokens = &bill
+		}
 		report.TotalTokens = &tot
 	}
 	if snap.UsedReasoningTokens > 0 {
@@ -1010,6 +1197,68 @@ func truncateSnippet(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen] + "..."
+}
+
+// validateNativeModelV2Spec verifies the raw model planning JSON BEFORE any server-side
+// ParseSpecJSON/NormalizeV2/ApplyNarrativeProfileToSpec mutation. Rejects v1.0 specs,
+// empty-object pseudo-v2 specs, and incomplete object contracts.
+func validateNativeModelV2Spec(rawText string, parsed *spec.MotionSpec) error {
+	if parsed == nil {
+		return errors.New("native MotionSpecV2 missing parsed spec")
+	}
+	rawTrim := strings.TrimSpace(rawText)
+	if start := strings.Index(rawTrim, "{"); start >= 0 {
+		if end := strings.LastIndex(rawTrim, "}"); end > start {
+			rawTrim = rawTrim[start : end+1]
+		}
+	}
+	var rawSpec struct {
+		SchemaVersion string `json:"schemaVersion"`
+		Scenes        []struct {
+			ID      string `json:"id"`
+			Objects []struct {
+				ID         string    `json:"id"`
+				Role       string    `json:"role"`
+				RenderKind string    `json:"renderKind"`
+				Lifecycle  []float64 `json:"lifecycle"`
+			} `json:"objects"`
+		} `json:"scenes"`
+	}
+	if err := json.Unmarshal([]byte(rawTrim), &rawSpec); err != nil {
+		return fmt.Errorf("native MotionSpecV2 raw JSON parse failed: %w", err)
+	}
+	if strings.TrimSpace(rawSpec.SchemaVersion) != "2.0" {
+		return fmt.Errorf("model returned schemaVersion=%q instead of native \"2.0\"", rawSpec.SchemaVersion)
+	}
+	totalObjects := 0
+	seenIDs := make(map[string]bool)
+	for _, sc := range rawSpec.Scenes {
+		for _, obj := range sc.Objects {
+			id := strings.TrimSpace(obj.ID)
+			if id == "" {
+				return fmt.Errorf("scene %q contains object with empty id", sc.ID)
+			}
+			if seenIDs[id] {
+				return fmt.Errorf("duplicate object id %q in native MotionSpecV2", id)
+			}
+			seenIDs[id] = true
+			if strings.TrimSpace(obj.Role) == "" {
+				return fmt.Errorf("object %q missing required role in raw model output", id)
+			}
+			rk := strings.TrimSpace(obj.RenderKind)
+			if rk != "html" && rk != "svg" && rk != "canvas-custom" && rk != "hybrid" {
+				return fmt.Errorf("object %q has invalid/missing renderKind %q in raw model output", id, obj.RenderKind)
+			}
+			if len(obj.Lifecycle) != 2 || obj.Lifecycle[0] < 0 || obj.Lifecycle[1] <= obj.Lifecycle[0] {
+				return fmt.Errorf("object %q has invalid lifecycle %v in raw model output", id, obj.Lifecycle)
+			}
+			totalObjects++
+		}
+	}
+	if totalObjects == 0 {
+		return errors.New("native MotionSpecV2 declares 0 objects across all scenes (empty-object pseudo-v2 rejected)")
+	}
+	return nil
 }
 
 func appendUnique(dst []string, items ...string) []string {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Check,
@@ -34,10 +34,13 @@ import {
   importAsset,
   listAssets,
   listMotionResourcesApi,
+  patchMotionRunApi,
   refineMotionApi,
+  rollbackMotionRunApi,
   selectMotionConceptApi,
   submitStyleframeRenderApi,
   uploadAsset,
+  verifyMotionPatchRunApi,
   type AssetItem,
   type MotionCreativeBrief,
   type MotionCreativeExploration,
@@ -45,7 +48,11 @@ import {
   type MotionDesignRunResponse,
   type MotionFrozenArtDirection,
   type MotionMode,
+  type MotionNarrativeOverride,
+  type MotionObjectBindingReport,
+  type MotionPatchOp,
   type MotionSamplingPlan,
+  type MotionSceneObject,
   type MotionSpec,
   type MotionStageTrace,
   type MotionStyleframeArtifact,
@@ -62,8 +69,10 @@ import {
   type MotionExportOutcome,
   type MotionExportProfile,
 } from './motionExporter'
-import { runMotionQualityLoop } from './qualityLoop'
+import { runMotionQualityLoop, runZeroPaidIntegrityCheck } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
+import { Q6DirectorPanel } from './Q6DirectorPanel'
+import type { RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
   buildDemoMotionHtml,
@@ -261,6 +270,76 @@ export function MotionStudio({
   // Q5 Reference Library 2.0 & Composable Primitives dual independent switches (both default false)
   const [enableVisualReferences, setEnableVisualReferences] = useState(false)
   const [enableQ5Primitives, setEnableQ5Primitives] = useState(false)
+  // Q6 experimental opt-in flags (all default false -> Static Compatibility)
+  const [enableNarrativeDirector, setEnableNarrativeDirector] = useState(false)
+  const [enableMotionSpecV2, setEnableMotionSpecV2] = useState(false)
+  const [enableLocalPatchEdit, setEnableLocalPatchEdit] = useState(false)
+  const [enableQualityLoopV2, setEnableQualityLoopV2] = useState(false)
+  const [q6BindingReport, setQ6BindingReport] =
+    useState<MotionObjectBindingReport | null>(null)
+  const [q6ActiveRun, setQ6ActiveRun] = useState<{
+    runId: string
+    revisionId: string
+    htmlSha256: string
+    specSha256?: string
+  } | null>(null)
+  const [q6SelectedObjectId, setQ6SelectedObjectId] = useState<string | null>(null)
+  const [q6ExternalSeekSec, setQ6ExternalSeekSec] = useState<number | null>(null)
+  const [q6Patching, setQ6Patching] = useState(false)
+  const [q6Verifying, setQ6Verifying] = useState(false)
+  const [q6VerificationState, setQ6VerificationState] = useState<string | null>(null)
+  const [q6VerificationReport, setQ6VerificationReport] = useState<{
+    technicalExecutionPassed?: boolean
+    visualSafetyPassed?: boolean
+    visualEffectObserved?: string
+    visualEffectNote?: string
+    distinctTimestampsVerified?: number
+    elapsedMs?: number
+    conflictDetails?: Array<{
+      kind: string
+      objectId: string
+      conflictObjectId?: string
+      timeSec: number
+      detail: string
+    }>
+  } | null>(null)
+  const [q6PatchError, setQ6PatchError] = useState<string | null>(null)
+  const q6PlayerProbeRef = useRef<{
+    probeAt: (
+      timeSec: number,
+      runSessionId: string,
+    ) => Promise<{
+      probe: RuntimeProbeResult
+      jsErrors: string[]
+      blankFrameCount: number
+    }>
+  } | null>(null)
+  const q6BeforeProbeRef = useRef<{
+    targetObjectId: string
+    times: number[]
+    probes: RuntimeProbeResult[]
+    runSessionId: string
+  } | null>(null)
+  const registerQ6ProbeApi = useCallback(
+    (
+      api: {
+        probeAt: (
+          timeSec: number,
+          runSessionId: string,
+        ) => Promise<{
+          probe: RuntimeProbeResult
+          jsErrors: string[]
+          blankFrameCount: number
+        }>
+      } | null,
+    ) => {
+      q6PlayerProbeRef.current = api
+    },
+    [],
+  )
+  const [q6ComparingBefore, setQ6ComparingBefore] = useState(false)
+  const [q6PendingNarrativeOverride, setQ6PendingNarrativeOverride] =
+    useState<MotionNarrativeOverride | null>(null)
   const [q5VisualRefs, setQ5VisualRefs] = useState<MotionVisualReference[]>([])
   const [selectedReferenceIds, setSelectedReferenceIds] = useState<string[]>([])
   const [q5DrawerOpen, setQ5DrawerOpen] = useState(false)
@@ -688,12 +767,47 @@ export function MotionStudio({
           model: routeMode === 'manual' ? modelId.trim() : undefined,
           enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
           enableQ5Primitives,
+          enableNarrativeDirector,
+          enableMotionSpecV2,
+          enableLocalPatchEdit,
+          enableQualityLoopV2,
+          narrativeOverride: q6PendingNarrativeOverride ?? undefined,
           referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
         },
         controller.signal,
       )
+      setQ6PendingNarrativeOverride(null)
       setAiHtml(res.html)
       setAiSpec(res.spec ?? null)
+      setQ6BindingReport(res.objectBindingReport ?? null)
+      setQ6SelectedObjectId(null)
+      setQ6PatchError(null)
+      setQ6VerificationState(null)
+      setQ6ComparingBefore(false)
+      if (res.runId && res.revisionId && res.htmlSha256) {
+        setQ6ActiveRun({
+          runId: res.runId,
+          revisionId: res.revisionId,
+          htmlSha256: res.htmlSha256,
+          specSha256: res.specSha256,
+        })
+      } else {
+        setQ6ActiveRun(null)
+      }
+      try {
+        localStorage.setItem(
+          'canvloom.motion.lastSavedWork',
+          JSON.stringify({
+            html: res.html,
+            spec: res.spec ?? null,
+            durationSec: res.durationSec || scene.durationSec,
+            aspectRatio: res.aspectRatio || scene.aspectRatio,
+            savedAt: Date.now(),
+          }),
+        )
+      } catch {
+        // ignore storage quota errors
+      }
       setAiSkillRefs(res.skillRefs ?? [])
       const rt = (res as unknown as {
         retrievalTrace?: {
@@ -763,9 +877,65 @@ export function MotionStudio({
           status: 'needs_review',
           message:
             locale === 'zh'
-              ? '初稿已生成（快速模式或已关闭自动审片，尚未完成艺术审片）'
-              : 'Draft ready (fast mode or quality loop disabled; artistic critique not run)',
+              ? '初稿已生成 · 正在执行零付费成片完整性检查（未开启艺术审片）…'
+              : 'Draft ready · Running zero-paid piece integrity check (artistic critique off)…',
         })
+        const integrityToken = ++qualityRunTokenRef.current
+        void runZeroPaidIntegrityCheck({
+          html: res.html,
+          durationSec: res.durationSec || scene.durationSec,
+          aspectRatio: (res.aspectRatio as MotionAspectRatio) || scene.aspectRatio,
+          spec: res.spec ?? null,
+          runId: res.runId,
+          revisionId: res.revisionId || 'rev-000',
+          samplingPlan: res.samplingPlan ?? null,
+        })
+          .then((intRes) => {
+            if (qualityRunTokenRef.current !== integrityToken) return
+            if (intRes.status === 'PIECE_INTEGRITY_FAILED') {
+              setCritiqueBanner({
+                status: 'failed',
+                message:
+                  locale === 'zh'
+                    ? `成片完整性检测未通过 [${intRes.failureCategory}]：${intRes.integrityReport.summary}（保留预览/手动编辑与知情导出，未自动发起付费重生成）`
+                    : `Piece integrity failed [${intRes.failureCategory}]: ${intRes.integrityReport.summary} (preview, manual edit & informed export preserved; no paid regeneration triggered)`,
+              })
+            } else if (intRes.status === 'INVALID_RENDER') {
+              setCritiqueBanner({
+                status: 'failed',
+                message:
+                  locale === 'zh'
+                    ? `渲染环境异常 [INVALID_RENDER]：${intRes.integrityReport.summary}（非模型作品故障）`
+                    : `Render environment issue [INVALID_RENDER]: ${intRes.integrityReport.summary}`,
+              })
+            } else if (intRes.status === 'INSUFFICIENT_EVIDENCE') {
+              setCritiqueBanner({
+                status: 'needs_review',
+                message:
+                  locale === 'zh'
+                    ? '成片完整性证据不足（未完成视觉评估），建议预览确认后再导出。'
+                    : 'Insufficient integrity evidence (not evaluated); preview before exporting.',
+              })
+            } else {
+              setCritiqueBanner({
+                status: 'needs_review',
+                message:
+                  locale === 'zh'
+                    ? '初稿已通过零付费基础完整性技术检查（快速模式或已关闭自动审片，尚未完成艺术质量评估）'
+                    : 'Draft passed zero-paid technical integrity check (fast mode or quality loop off; artistic quality not evaluated)',
+              })
+            }
+          })
+          .catch(() => {
+            if (qualityRunTokenRef.current !== integrityToken) return
+            setCritiqueBanner({
+              status: 'needs_review',
+              message:
+                locale === 'zh'
+                  ? '初稿已生成（完整性检查未完成，尚未完成艺术审片）'
+                  : 'Draft ready (integrity check incomplete; artistic critique not run)',
+            })
+          })
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -2178,6 +2348,350 @@ export function MotionStudio({
                     </div>
                   )}
 
+                  {aiSpec && (
+                    <Q6DirectorPanel
+                      spec={aiSpec}
+                      bindingReport={q6BindingReport}
+                      canPatch={Boolean(q6ActiveRun && q6ActiveRun.specSha256)}
+                      patching={q6Patching}
+                      patchError={q6PatchError}
+                      verificationState={q6VerificationState}
+                      verificationReport={q6VerificationReport}
+                      verifying={q6Verifying}
+                      onVerifyPatch={async () => {
+                        if (!q6ActiveRun || !q6ActiveRun.specSha256) return
+                        setQ6Verifying(true)
+                        setQ6PatchError(null)
+                        const startedAt = performance.now()
+                        try {
+                          if (!q6PlayerProbeRef.current) {
+                            throw new Error(
+                              locale === 'zh'
+                                ? '沙盒预览尚未就绪，无法采集真实运行时探针证据'
+                                : 'Sandbox preview not ready; cannot collect real runtime probe evidence',
+                            )
+                          }
+                          const beforeCapture = q6BeforeProbeRef.current
+                          if (
+                            !beforeCapture ||
+                            beforeCapture.times.length < 3 ||
+                            beforeCapture.probes.length !== beforeCapture.times.length
+                          ) {
+                            throw new Error(
+                              locale === 'zh'
+                                ? '缺少完整的修改前多时间点探针证据（需至少 3 个生命周期锚点），拒绝虚假验证通过'
+                                : 'Missing complete pre-patch multi-timestamp probe evidence (at least 3 lifecycle anchors required)',
+                            )
+                          }
+                          const runSessionId = beforeCapture.runSessionId || q6ActiveRun.runId
+                          const afterProbes: RuntimeProbeResult[] = []
+                          const jsErrors: string[] = []
+                          let blankFrameCount = 0
+                          for (const sampleTimeSec of beforeCapture.times) {
+                            const ev = await q6PlayerProbeRef.current.probeAt(
+                              sampleTimeSec,
+                              runSessionId,
+                            )
+                            afterProbes.push(ev.probe)
+                            if (ev.jsErrors?.length) {
+                              jsErrors.push(...ev.jsErrors)
+                            }
+                            blankFrameCount += ev.blankFrameCount || 0
+                          }
+                          const vRes = await verifyMotionPatchRunApi(q6ActiveRun.runId, {
+                            revisionId: q6ActiveRun.revisionId,
+                            htmlSha256: q6ActiveRun.htmlSha256,
+                            specSha256: q6ActiveRun.specSha256,
+                            action: 'verify',
+                            runSessionId,
+                            jsErrors,
+                            blankFrameCount,
+                            beforeProbes: beforeCapture.probes as unknown as Record<string, unknown>[],
+                            afterProbes: afterProbes as unknown as Record<string, unknown>[],
+                          })
+                          const elapsedMs = Math.round(performance.now() - startedAt)
+                          setQ6VerificationState(vRes.verificationState)
+                          setQ6VerificationReport({
+                            technicalExecutionPassed: vRes.technicalExecutionPassed,
+                            visualSafetyPassed: vRes.visualSafetyPassed,
+                            visualEffectObserved: vRes.visualEffectObserved,
+                            visualEffectNote: vRes.visualEffectNote,
+                            distinctTimestampsVerified:
+                              vRes.distinctTimestampsVerified ?? afterProbes.length,
+                            elapsedMs,
+                            conflictDetails: vRes.conflictDetails,
+                          })
+                          if (vRes.objectBindingReport) {
+                            setQ6BindingReport(vRes.objectBindingReport)
+                          }
+                          if (vRes.rolledBack && vRes.html) {
+                            q6BeforeProbeRef.current = null
+                            setAiHtml(vRes.html)
+                            if (vRes.spec) setAiSpec(vRes.spec)
+                            setQ6ActiveRun({
+                              runId: q6ActiveRun.runId,
+                              revisionId: vRes.revisionId,
+                              htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
+                              specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
+                            })
+                            setVersionHistory((prev) =>
+                              prev.length > 1 ? prev.slice(0, -1) : prev,
+                            )
+                            setQ6PatchError(
+                              (vRes.reasons && vRes.reasons.join('; ')) ||
+                                'Runtime verification failed; rolled back',
+                            )
+                          } else if (vRes.verified && aiHtml) {
+                            q6BeforeProbeRef.current = null
+                            try {
+                              localStorage.setItem(
+                                'canvloom.motion.lastSavedWork',
+                                JSON.stringify({
+                                  html: aiHtml,
+                                  spec: aiSpec,
+                                  durationSec: scene.durationSec,
+                                  aspectRatio: scene.aspectRatio,
+                                  savedAt: Date.now(),
+                                }),
+                              )
+                            } catch {
+                              // ignore storage quota
+                            }
+                          }
+                        } catch (err) {
+                          setQ6PatchError(
+                            err instanceof Error ? err.message : 'Patch verification failed',
+                          )
+                        } finally {
+                          setQ6Verifying(false)
+                        }
+                      }}
+                      onRejectPatch={async () => {
+                        if (!q6ActiveRun || !q6ActiveRun.specSha256) return
+                        setQ6Verifying(true)
+                        setQ6PatchError(null)
+                        try {
+                          const vRes = await verifyMotionPatchRunApi(q6ActiveRun.runId, {
+                            revisionId: q6ActiveRun.revisionId,
+                            htmlSha256: q6ActiveRun.htmlSha256,
+                            specSha256: q6ActiveRun.specSha256,
+                            action: 'reject',
+                          })
+                          q6BeforeProbeRef.current = null
+                          setQ6VerificationState(null)
+                          if (vRes.html) setAiHtml(vRes.html)
+                          if (vRes.spec) setAiSpec(vRes.spec)
+                          if (vRes.objectBindingReport) {
+                            setQ6BindingReport(vRes.objectBindingReport)
+                          }
+                          setQ6ActiveRun({
+                            runId: q6ActiveRun.runId,
+                            revisionId: vRes.revisionId,
+                            htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
+                            specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
+                          })
+                          setVersionHistory((prev) =>
+                            prev.length > 1 ? prev.slice(0, -1) : prev,
+                          )
+                        } catch (err) {
+                          setQ6PatchError(
+                            err instanceof Error ? err.message : 'Reject rollback failed',
+                          )
+                        } finally {
+                          setQ6Verifying(false)
+                        }
+                      }}
+                      canUndo={versionHistory.length > 1}
+                      comparingBefore={q6ComparingBefore}
+                      onToggleCompareBefore={setQ6ComparingBefore}
+                      selectedObjectId={q6SelectedObjectId}
+                      onSelectObject={(obj: MotionSceneObject | null, seekSec?: number) => {
+                        setQ6SelectedObjectId(obj?.id ?? null)
+                        setQ6PatchError(null)
+                        if (typeof seekSec === 'number') {
+                          setQ6ExternalSeekSec(seekSec)
+                        }
+                      }}
+                      onApplyPatchOps={async (targetObjectId: string, ops: MotionPatchOp[]) => {
+                        if (!q6ActiveRun) return
+                        setQ6Patching(true)
+                        setQ6PatchError(null)
+                        try {
+                          // Capture real before-patch sandbox probes across >=3 anchors within target object's lifecycle
+                          const dur = Math.max(1.0, Number(scene.durationSec) || 8.0)
+                          let tStart = 0
+                          let tEnd = dur
+                          if (aiSpec?.scenes) {
+                            for (const sc of aiSpec.scenes) {
+                              const found = sc.objects?.find((o) => o.id === targetObjectId)
+                              if (found) {
+                                if (found.lifecycle && found.lifecycle.length === 2 && found.lifecycle[1] > found.lifecycle[0]) {
+                                  tStart = Math.max(0, Math.min(dur, found.lifecycle[0]))
+                                  tEnd = Math.max(tStart, Math.min(dur, found.lifecycle[1]))
+                                } else if (
+                                  typeof sc.start === 'number' &&
+                                  typeof sc.end === 'number' &&
+                                  sc.end > sc.start
+                                ) {
+                                  tStart = Math.max(0, Math.min(dur, sc.start))
+                                  tEnd = Math.max(tStart, Math.min(dur, sc.end))
+                                }
+                                break
+                              }
+                            }
+                          }
+                          const span = Math.max(0.4, tEnd - tStart)
+                          const rawTimes = [
+                            tStart + span * 0.25,
+                            tStart + span * 0.55,
+                            tStart + span * 0.85,
+                          ].map((t) => Number(Math.max(0, Math.min(dur - 0.05, t)).toFixed(2)))
+                          // Ensure 3 distinct anchors (>= 0.16s apart)
+                          const probeTimes: number[] = []
+                          for (const rt of rawTimes) {
+                            if (probeTimes.every((ex) => Math.abs(ex - rt) >= 0.16)) {
+                              probeTimes.push(rt)
+                            }
+                          }
+                          if (probeTimes.length < 3) {
+                            const fallback = [0.25, 0.5, 0.8].map((r) =>
+                              Number((dur * r).toFixed(2)),
+                            )
+                            for (const ft of fallback) {
+                              if (
+                                probeTimes.length < 3 &&
+                                probeTimes.every((ex) => Math.abs(ex - ft) >= 0.16)
+                              ) {
+                                probeTimes.push(ft)
+                              }
+                            }
+                          }
+                          probeTimes.sort((a, b) => a - b)
+
+                          q6BeforeProbeRef.current = null
+                          setQ6VerificationReport(null)
+                          if (q6PlayerProbeRef.current && probeTimes.length >= 3) {
+                            try {
+                              const beforeProbes: RuntimeProbeResult[] = []
+                              for (const pt of probeTimes) {
+                                const beforeEv = await q6PlayerProbeRef.current.probeAt(
+                                  pt,
+                                  q6ActiveRun.runId,
+                                )
+                                beforeProbes.push(beforeEv.probe)
+                              }
+                              q6BeforeProbeRef.current = {
+                                targetObjectId,
+                                times: probeTimes,
+                                probes: beforeProbes,
+                                runSessionId: q6ActiveRun.runId,
+                              }
+                            } catch {
+                              q6BeforeProbeRef.current = null
+                            }
+                          }
+                          const pRes = await patchMotionRunApi(q6ActiveRun.runId, {
+                            baseRevisionId: q6ActiveRun.revisionId,
+                            baseHtmlSha256: q6ActiveRun.htmlSha256,
+                            baseSpecSha256: q6ActiveRun.specSha256 || '',
+                            source: 'user_direct',
+                            targetObjectIds: [targetObjectId],
+                            ops,
+                            idempotencyKey: `ui-patch-${Date.now()}`,
+                          })
+                          if (!pRes.applied || !pRes.html) {
+                            setQ6PatchError(
+                              pRes.error || pRes.fallbackReason || 'Local patch rejected',
+                            )
+                            return
+                          }
+                          setAiHtml(pRes.html)
+                          if (pRes.spec) setAiSpec(pRes.spec)
+                          if (pRes.objectBindingReport) {
+                            setQ6BindingReport(pRes.objectBindingReport)
+                          }
+                          setQ6VerificationState(
+                            pRes.verificationState || 'pending_runtime_verification',
+                          )
+                          if (pRes.revisionId && pRes.htmlSha256) {
+                            setQ6ActiveRun({
+                              runId: q6ActiveRun.runId,
+                              revisionId: pRes.revisionId,
+                              htmlSha256: pRes.htmlSha256,
+                              specSha256: pRes.specSha256,
+                            })
+                          }
+                          const nextVer = aiVersion + 1
+                          setAiVersion(nextVer)
+                          setVersionHistory((prev) => [
+                            ...prev,
+                            {
+                              version: nextVer,
+                              label: `v${nextVer} · patch:${targetObjectId}`,
+                              html: pRes.html!,
+                              spec: pRes.spec ?? aiSpec,
+                              model: aiModelUsed,
+                            },
+                          ])
+                        } catch (err) {
+                          setQ6PatchError(
+                            err instanceof Error ? err.message : 'Local patch failed',
+                          )
+                        } finally {
+                          setQ6Patching(false)
+                        }
+                      }}
+                      onUndo={() => {
+                        if (q6ActiveRun) {
+                          void rollbackMotionRunApi(q6ActiveRun.runId, { action: 'undo' })
+                            .then((rb) => {
+                              setAiHtml(rb.html)
+                              if (rb.spec) setAiSpec(rb.spec)
+                              if (rb.objectBindingReport) {
+                                setQ6BindingReport(rb.objectBindingReport)
+                              }
+                              setQ6ActiveRun({
+                                runId: q6ActiveRun.runId,
+                                revisionId: rb.revisionId,
+                                htmlSha256: rb.htmlSha256,
+                                specSha256: rb.specSha256,
+                              })
+                              setQ6VerificationState(null)
+                              setVersionHistory((prev) =>
+                                prev.length > 1 ? prev.slice(0, -1) : prev,
+                              )
+                            })
+                            .catch(() => {
+                              // fallback to local in-memory history undo if server run expired
+                              if (versionHistory.length > 1) {
+                                const prevItem = versionHistory[versionHistory.length - 2]
+                                setAiHtml(prevItem.html)
+                                setAiSpec(prevItem.spec)
+                                setVersionHistory((prev) => prev.slice(0, -1))
+                              }
+                            })
+                        } else if (versionHistory.length > 1) {
+                          const prevItem = versionHistory[versionHistory.length - 2]
+                          setAiHtml(prevItem.html)
+                          setAiSpec(prevItem.spec)
+                          setVersionHistory((prev) => prev.slice(0, -1))
+                        }
+                      }}
+                      onReplanWithNarrativeOverride={(ov) => {
+                        setQ6PendingNarrativeOverride(ov)
+                        setEnableNarrativeDirector(true)
+                        void handleGenerate()
+                      }}
+                      onFallbackFullRefine={(label) => {
+                        setRefineInput(
+                          locale === 'zh'
+                            ? `请微调对象「${label}」：`
+                            : `Please refine object "${label}": `,
+                        )
+                      }}
+                    />
+                  )}
+
                   {aiSkillRefs.length > 0 && (
                     <div className="space-y-1">
                       <span className="text-[var(--cv-text-muted)]">
@@ -2614,6 +3128,60 @@ export function MotionStudio({
               </div>
             </div>
           )}
+
+          {/* Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches (placed below Style DNA to preserve 1080p zero-scroll layout) */}
+          <details
+            data-testid="q6-experimental-panel"
+            className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
+          >
+            <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
+              {locale === 'zh'
+                ? 'Q6 实验能力（默认关闭 · 叙事导演与对象控制）'
+                : 'Q6 Experimental (Off by default · Narrative & Objects)'}
+            </summary>
+            <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '智能叙事导演 (Q6-A)' : 'Narrative Director (Q6-A)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-narrative-toggle"
+                  checked={enableNarrativeDirector}
+                  onChange={(e) => setEnableNarrativeDirector(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? 'MotionSpec 2.0 对象绑定 (Q6-B)' : 'MotionSpec 2.0 Objects (Q6-B)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-specv2-toggle"
+                  checked={enableMotionSpecV2}
+                  onChange={(e) => setEnableMotionSpecV2(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '对象局部编辑 (Q6-C)' : 'Local Patch Edit (Q6-C)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-patch-toggle"
+                  checked={enableLocalPatchEdit}
+                  onChange={(e) => setEnableLocalPatchEdit(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? 'QualityLoop 2.0 按需审片 (Q6-D)' : 'QualityLoop 2.0 (Q6-D)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q6-ql2-toggle"
+                  checked={enableQualityLoopV2}
+                  onChange={(e) => setEnableQualityLoopV2(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+            </div>
+          </details>
         </div>
 
         {/* Sticky Bottom CTA + Cancel */}
@@ -2652,8 +3220,15 @@ export function MotionStudio({
 
       {/* Right: Live 60fps Dot-Grid Stage + Precision Timeline Dock */}
       <MotionPlayer
-        html={activeHtml}
+        html={
+          q6ComparingBefore && versionHistory.length > 1
+            ? versionHistory[versionHistory.length - 2].html
+            : activeHtml
+        }
         durationSec={scene.durationSec}
+        externalSeekSec={q6ExternalSeekSec}
+        highlightObjectId={q6ComparingBefore ? null : q6SelectedObjectId}
+        onRegisterProbeApi={registerQ6ProbeApi}
         leadingSlot={
           !showSidebarPanel ? (
             <button

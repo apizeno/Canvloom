@@ -824,16 +824,83 @@ export async function streamTextNode(params: StreamTextParams): Promise<void> {
 
 export type MotionMode = 'fast' | 'standard' | 'pro'
 
+export interface MotionEditableCapability {
+  property: string
+  candidate: boolean
+  verified: boolean
+  reason?: string
+}
+
+export interface MotionAnchor {
+  timeSec: number
+  action: string
+  targetProp?: string
+  note?: string
+}
+
+export interface MotionSceneObject {
+  id: string
+  label: string
+  role: string
+  renderKind: 'html' | 'svg' | 'canvas-custom' | 'hybrid' | string
+  capabilityTier?: 'html_dom' | 'svg_vector' | 'canvas_custom' | 'unbound' | 'partial_bound' | string
+  parentId?: string
+  zIndex?: number
+  lifecycle: [number, number]
+  persistsAcrossScenes?: boolean
+  crossSceneId?: string
+  copyText?: string
+  semanticMeaning?: string
+  dependsOn?: string[]
+  editableProps?: string[]
+  editableCapabilities?: MotionEditableCapability[]
+  motionAnchors?: MotionAnchor[]
+}
+
+export interface MotionObjectRelation {
+  from: string
+  to: string
+  kind: string
+  note?: string
+}
+
+export interface MotionNarrative {
+  contentCategory: string
+  narrativeMode: string
+  audience?: string
+  audienceKnowledgeLevel?: string
+  communicationPurpose?: string
+  coreThesis?: string
+  viewerTakeaway?: string
+  allowMultiTheme?: boolean
+  allowTextless?: boolean
+  terminologyGloss?: Array<{ term: string; plainAnalogy: string; visualEntityId?: string }>
+  factBoundaries?: Array<{ kind: string; statement: string; note?: string }>
+  factGuardrails?: string[]
+  externalFactChecked?: boolean
+}
+
+export interface MotionSemanticBinding {
+  concept: string
+  visualEntityId?: string
+  visualForm: string
+  motionBehavior: string
+  visualRationale?: string
+}
+
 export interface MotionSpecScene {
   id: string
   start: number
   end: number
   purpose: string
+  narrativeBeat?: string
   visual: string
   camera?: string
   engine?: string
   primitives?: string[]
   transition?: string
+  objects?: MotionSceneObject[]
+  relations?: MotionObjectRelation[]
 }
 
 export interface MotionSpec {
@@ -845,6 +912,8 @@ export interface MotionSpec {
     audience?: string
     constraints?: string[]
   }
+  narrative?: MotionNarrative
+  semanticBindings?: MotionSemanticBinding[]
   canvas?: {
     width: number
     height: number
@@ -1015,11 +1084,13 @@ export interface MotionRunRepairResponse {
   runId: string
   revisionId: string
   parentRevisionId?: string
+  repairMode?: 'local_patch' | 'full_repair' | 'local_patch_failed'
   eligible: boolean
   shouldRecapture: boolean
   truncated?: boolean
   html?: string
   htmlSha256?: string
+  specSha256?: string
   technicalReport?: MotionTechReport
   selectedRevisionId?: string
   rolledBack?: boolean
@@ -1042,11 +1113,167 @@ export interface MotionRunFinalizeResponse {
   stopReason?: string
 }
 
+export interface MotionObjectBindingAuditItem {
+  objectId: string
+  sceneId: string
+  renderKind: string
+  status: string
+  capabilityTier: string
+  domMatchCount: number
+  matchedTag?: string
+  hasTextSlot: boolean
+  textEditMode?: string
+  hasTimingAnchor: boolean
+  hasChildObjects?: boolean
+  verifiedCapabilities?: MotionEditableCapability[]
+  notes?: string[]
+}
+
+export interface MotionObjectBindingReport {
+  staticOnly: boolean
+  declaredObjects: number
+  uniqueMatchedObjects: number
+  editableObjectCount: number
+  missingBindings?: string[]
+  duplicateBindings?: string[]
+  unregisteredObjects?: string[]
+  unsupportedObjects?: string[]
+  sceneBindingsFound?: string[]
+  effectiveBindingCoverage: number
+  items?: MotionObjectBindingAuditItem[]
+}
+
+export interface MotionQ6EffectiveFlags {
+  requested: Record<string, boolean>
+  configured: Record<string, boolean>
+  available: Record<string, boolean>
+  activeInRun: Record<string, boolean>
+  narrativeDirector: boolean
+  motionSpecV2: boolean
+  localPatchEdit: boolean
+  qualityLoopV2: boolean
+  objectLevelCheckAvailable: boolean
+  degradedReasons?: string[]
+}
+
+export interface MotionNarrativeOverride {
+  contentCategory?: string
+  narrativeMode?: string
+  audience?: string
+  audienceKnowledgeLevel?: string
+  coreThesis?: string
+  viewerTakeaway?: string
+  allowMultiTheme?: boolean
+  allowTextless?: boolean
+  factConstraints?: string[]
+}
+
+export interface MotionPatchOp {
+  op:
+    | 'set_text'
+    | 'set_transform'
+    | 'set_style'
+    | 'set_z_index'
+    | 'set_visibility'
+    | 'set_timing'
+    | 'replace_object_subtree'
+  objectId: string
+  text?: string
+  dx?: number
+  dy?: number
+  scale?: number
+  color?: string
+  backgroundColor?: string
+  fill?: string
+  stroke?: string
+  opacity?: number
+  zIndex?: number
+  visible?: boolean
+  startSec?: number
+  endSec?: number
+  replacementHtml?: string
+}
+
+export interface MotionPatchResponse {
+  runId: string
+  status: string
+  applied: boolean
+  revisionId?: string
+  parentRevisionId?: string
+  selectedRevisionId?: string
+  activeRevisionId?: string
+  runtimeVerified?: boolean
+  verificationState?: string
+  source?: string
+  html?: string
+  htmlSha256?: string
+  spec?: MotionSpec | null
+  specSha256?: string
+  appliedOps?: number
+  affectedObjectIds?: string[]
+  nonTargetCheckPassed?: boolean
+  objectBindingReport?: MotionObjectBindingReport | null
+  warnings?: string[]
+  fallbackReason?: string
+  error?: string
+  fullRefineAvailable?: boolean
+  autoFullRegenBlocked?: boolean
+  llmCallsUsed?: number
+}
+
+export interface MotionPatchConflictDetail {
+  kind: string
+  objectId: string
+  conflictObjectId?: string
+  timeSec: number
+  detail: string
+}
+
+export interface MotionPatchVerifyResponse {
+  runId: string
+  status: string
+  verified: boolean
+  runtimeVerified: boolean
+  technicalRuntimeVerified?: boolean
+  visualQualityVerified?: boolean
+  technicalExecutionPassed?: boolean
+  visualSafetyPassed?: boolean
+  visualEffectObserved?: 'effective' | 'weak_or_imperceptible' | 'not_evaluated' | string
+  visualEffectNote?: string
+  distinctTimestampsVerified?: number
+  conflictDetails?: MotionPatchConflictDetail[]
+  verificationState: string
+  verificationNote?: string
+  revisionId: string
+  selectedRevisionId: string
+  activeRevisionId: string
+  rolledBack?: boolean
+  html?: string
+  htmlSha256?: string
+  spec?: MotionSpec | null
+  specSha256?: string
+  objectBindingReport?: MotionObjectBindingReport | null
+  reasons?: string[]
+}
+
+export interface MotionRollbackResponse {
+  runId: string
+  status: string
+  revisionId: string
+  selectedRevisionId: string
+  html: string
+  htmlSha256: string
+  spec?: MotionSpec | null
+  specSha256?: string
+  objectBindingReport?: MotionObjectBindingReport | null
+}
+
 export interface MotionResult {
   status?: 'succeeded' | 'degraded' | 'failed'
   runId?: string
   revisionId?: string
   htmlSha256?: string
+  specSha256?: string
   html: string
   spec?: MotionSpec | null
   skillRefs?: string[]
@@ -1067,6 +1294,8 @@ export interface MotionResult {
   routeMode?: string
   samplingPlan?: MotionSamplingPlan
   qualityLoop?: MotionQualityLoopInfo
+  q6Flags?: MotionQ6EffectiveFlags | null
+  objectBindingReport?: MotionObjectBindingReport | null
 }
 
 export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
@@ -1140,6 +1369,15 @@ export async function generateMotionApi(
     disableVisualReferences?: boolean
     enableQ5Primitives?: boolean
     disableQ5Primitives?: boolean
+    enableNarrativeDirector?: boolean
+    disableNarrativeDirector?: boolean
+    enableMotionSpecV2?: boolean
+    disableMotionSpecV2?: boolean
+    enableLocalPatchEdit?: boolean
+    disableLocalPatchEdit?: boolean
+    enableQualityLoopV2?: boolean
+    disableQualityLoopV2?: boolean
+    narrativeOverride?: MotionNarrativeOverride
     referenceIds?: string[]
   },
   signal?: AbortSignal,
@@ -1149,6 +1387,69 @@ export async function generateMotionApi(
     body: JSON.stringify(params),
     signal,
   })
+}
+
+export async function patchMotionRunApi(
+  runId: string,
+  params: {
+    baseRevisionId: string
+    baseHtmlSha256: string
+    baseSpecSha256: string
+    source?: 'user_direct' | 'user_nl_local' | 'quality_loop_local'
+    targetObjectIds?: string[]
+    ops: MotionPatchOp[]
+    idempotencyKey?: string
+  },
+): Promise<MotionPatchResponse> {
+  return apiJson<MotionPatchResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/patch`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  )
+}
+
+export async function verifyMotionPatchRunApi(
+  runId: string,
+  params: {
+    revisionId: string
+    htmlSha256: string
+    specSha256: string
+    action: 'verify' | 'accept_unverified' | 'reject'
+    runSessionId?: string
+    jsErrors?: string[]
+    blankFrameCount?: number
+    beforeProbe?: Record<string, unknown>
+    afterProbe?: Record<string, unknown>
+    beforeProbes?: Record<string, unknown>[]
+    afterProbes?: Record<string, unknown>[]
+    notes?: string
+  },
+): Promise<MotionPatchVerifyResponse> {
+  return apiJson<MotionPatchVerifyResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/patch/verify`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  )
+}
+
+export async function rollbackMotionRunApi(
+  runId: string,
+  params: {
+    action?: 'undo' | 'select_revision'
+    targetRevisionId?: string
+  },
+): Promise<MotionRollbackResponse> {
+  return apiJson<MotionRollbackResponse>(
+    `/api/v1/motion/runs/${encodeURIComponent(runId)}/rollback`,
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+  )
 }
 
 export async function refineMotionApi(
@@ -1461,6 +1762,7 @@ export interface MotionImplementResponse {
   runId: string
   revisionId: string
   htmlSha256: string
+  specSha256?: string
   html: string
   spec?: MotionSpec | null
   skillRefs?: string[]
@@ -1556,6 +1858,62 @@ export async function implementMotionRunApi(
       signal,
     },
   )
+}
+
+export interface MotionIntegrityIssue {
+  code: string
+  severity: 'invalid_render' | 'blocking' | 'warning'
+  timeRange?: number[]
+  detail: string
+  suggestion?: string
+}
+
+export interface MotionIntegrityReport {
+  status: 'PASSED' | 'WARNING' | 'PIECE_INTEGRITY_FAILED' | 'INVALID_RENDER' | 'INSUFFICIENT_EVIDENCE'
+  failureCategory: 'none' | 'render_environment' | 'runtime_defect' | 'piece_code_defect' | 'insufficient_evidence'
+  passed: boolean
+  invalidRender: boolean
+  insufficientEvidence?: boolean
+  issues?: MotionIntegrityIssue[]
+  blankFrameCount: number
+  maxConsecutiveBlankSec: number
+  distinctVisualFrames: number
+  totalSampledFrames: number
+  actualTimelineDuration?: number
+  declaredDurationSec: number
+  summary: string
+  technicalOnlyDisclaimer: string
+}
+
+export interface MotionIntegrityCheckResponse {
+  status: MotionIntegrityReport['status']
+  failureCategory: MotionIntegrityReport['failureCategory']
+  passed: boolean
+  invalidRender: boolean
+  modelCalls: number
+  integrityReport: MotionIntegrityReport
+}
+
+export function checkMotionIntegrityApi(
+  req: {
+    runId?: string
+    revisionId?: string
+    capture?: MotionRenderCapturePayload | null
+    probeSnapshots?: Array<Record<string, unknown>>
+    spec?: MotionSpec | null
+    declaredDurationSec?: number
+    runtimeLoaded?: boolean
+    gsapLoaded?: boolean
+    actualTimelineDuration?: number
+    jsErrors?: string[]
+  },
+  signal?: AbortSignal,
+) {
+  return apiJson<MotionIntegrityCheckResponse>('/api/v1/motion/integrity-check', {
+    method: 'POST',
+    body: JSON.stringify(req),
+    signal,
+  })
 }
 
 export function previewEndpointUrl(

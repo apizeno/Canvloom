@@ -32,14 +32,19 @@ type BudgetRequest struct {
 	AllowedModalities        []string `json:"allowedModalities,omitempty"`
 	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
 	DisableQualityLoop       bool     `json:"disableQualityLoop,omitempty"`
+	NarrativeDirectorEnabled bool     `json:"narrativeDirectorEnabled,omitempty"`
+	MotionSpecV2Enabled      bool     `json:"motionSpecV2Enabled,omitempty"`
+	StrictMotionSpecV2       bool     `json:"strictMotionSpecV2,omitempty"`
 }
 
-// StageBudget defines the resolved output limit and retry ceiling for a single stage.
+// StageBudget defines the resolved output limit, optional reasoning control, and retry ceiling for a single stage.
 type StageBudget struct {
-	MaxOutputTokens int `json:"maxOutputTokens"`
-	MaxAttempts     int `json:"maxAttempts"`
-	MaxCandidates   int `json:"maxCandidates"`
-	ReservedTokens  int `json:"reservedTokens,omitempty"`
+	MaxOutputTokens         int                       `json:"maxOutputTokens"`
+	MaxAttempts             int                       `json:"maxAttempts"`
+	MaxCandidates           int                       `json:"maxCandidates"`
+	ReservedTokens          int                       `json:"reservedTokens,omitempty"`
+	Reasoning               *protocol.ReasoningConfig `json:"reasoning,omitempty"`
+	ReasoningHeadroomTokens int                       `json:"reasoningHeadroomTokens,omitempty"`
 }
 
 // BudgetPlan is the resolved per-stage allocation produced by BudgetPlanner.Resolve.
@@ -179,8 +184,62 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 		}
 	}
 
-	notes := make([]string, 0, 3)
+	notes := make([]string, 0, 4)
 	constrained := false
+
+	// Q6-aware stage output sizing: ONLY activates when NarrativeDirector or MotionSpecV2 is enabled
+	// (Q3-Q6 ALL OFF keeps exact historical M8/Q1/Q2 default budgets with zero regression).
+	var planHeadroom, implHeadroom, repairHeadroom int
+	if mode != "fast" && (req.MotionSpecV2Enabled || req.NarrativeDirectorEnabled) {
+		if req.MotionSpecV2Enabled {
+			if caps.SupportsReasoning && caps.SharedReasoningOutputCap {
+				// Shared thinking+output ceiling (e.g. Gemini 2.5/3/4): reserve headroom for reasoning
+				// so thinking tokens never starve MotionSpec 2.0 JSON or object-annotated HTML.
+				planHeadroom = 4096
+				implHeadroom = 6144
+				repairHeadroom = 4096
+				if planTarget < 12288 {
+					planTarget = 12288
+				}
+				if complexity == "high" {
+					if implTarget < 32768 {
+						implTarget = 32768
+					}
+					if repairTarget > 0 && repairTarget < 24576 {
+						repairTarget = 24576
+					}
+				} else {
+					if implTarget < 24576 {
+						implTarget = 24576
+					}
+					if repairTarget > 0 && repairTarget < 20480 {
+						repairTarget = 20480
+					}
+				}
+			} else {
+				if complexity == "high" {
+					if planTarget < 8192 {
+						planTarget = 8192
+					}
+					if implTarget < 24576 {
+						implTarget = 24576
+					}
+				} else {
+					if planTarget < 6144 {
+						planTarget = 6144
+					}
+					if implTarget < 18432 {
+						implTarget = 18432
+					}
+				}
+			}
+		} else if req.NarrativeDirectorEnabled && caps.SupportsReasoning && caps.SharedReasoningOutputCap {
+			planHeadroom = 3072
+			if planTarget < 8192 {
+				planTarget = 8192
+			}
+		}
+	}
 
 	clampToModel := func(stage string, target int) int {
 		if target <= 0 {
@@ -241,27 +300,61 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 		tokenMode = "best_effort_cap"
 	}
 
+	// Map optional vendor-agnostic reasoning control ONLY when Q6 is active and the model supports it.
+	// Never sends both thinkingLevel and thinkingBudget; omits when unsupported.
+	var planReason, implReason, repairReason *protocol.ReasoningConfig
+	if mode != "fast" && (req.MotionSpecV2Enabled || req.NarrativeDirectorEnabled) && caps.SupportsReasoning {
+		switch caps.ReasoningControlMode {
+		case "level":
+			planReason = &protocol.ReasoningConfig{Mode: "level", Level: "MEDIUM"}
+			implReason = &protocol.ReasoningConfig{Mode: "level", Level: "MEDIUM"}
+			if repairOut > 0 {
+				repairReason = &protocol.ReasoningConfig{Mode: "level", Level: "MEDIUM"}
+			}
+		case "budget":
+			if planOut >= 4096 {
+				planReason = &protocol.ReasoningConfig{Mode: "budget", Budget: minInt(4096, planOut/3)}
+			}
+			if implOut >= 8192 {
+				implReason = &protocol.ReasoningConfig{Mode: "budget", Budget: minInt(6144, implOut/4)}
+			}
+			if repairOut >= 8192 {
+				repairReason = &protocol.ReasoningConfig{Mode: "budget", Budget: minInt(4096, repairOut/4)}
+			}
+		default:
+			if caps.SharedReasoningOutputCap {
+				notes = append(notes, "reasoning control parameter unsupported by model/protocol; relying on output token headroom only")
+			}
+		}
+	}
+
 	return BudgetPlan{
 		DynamicEnabled: true,
 		Mode:           mode,
 		Complexity:     complexity,
 		Planning: StageBudget{
-			MaxOutputTokens: planOut,
-			MaxAttempts:     planAttempts,
-			MaxCandidates:   1,
-			ReservedTokens:  planOut,
+			MaxOutputTokens:         planOut,
+			MaxAttempts:             planAttempts,
+			MaxCandidates:           1,
+			ReservedTokens:          planOut,
+			Reasoning:               planReason,
+			ReasoningHeadroomTokens: planHeadroom,
 		},
 		Implementing: StageBudget{
-			MaxOutputTokens: implOut,
-			MaxAttempts:     1,
-			MaxCandidates:   1,
-			ReservedTokens:  implOut,
+			MaxOutputTokens:         implOut,
+			MaxAttempts:             1,
+			MaxCandidates:           1,
+			ReservedTokens:          implOut,
+			Reasoning:               implReason,
+			ReasoningHeadroomTokens: implHeadroom,
 		},
 		Repair: StageBudget{
-			MaxOutputTokens: repairOut,
-			MaxAttempts:     repairAttempts,
-			MaxCandidates:   1,
-			ReservedTokens:  repairOut,
+			MaxOutputTokens:         repairOut,
+			MaxAttempts:             repairAttempts,
+			MaxCandidates:           1,
+			ReservedTokens:          repairOut,
+			Reasoning:               repairReason,
+			ReasoningHeadroomTokens: repairHeadroom,
 		},
 		Critique: StageBudget{
 			MaxOutputTokens: critiqueOut,
@@ -308,10 +401,11 @@ type BudgetTracker struct {
 	startedAt           time.Time
 	callsStarted        int
 	reservedTokens      int
-	usedInputTokens     int
-	usedOutputTokens    int
-	usedTotalTokens     int
-	usedReasoningTokens int
+	usedInputTokens          int
+	usedOutputTokens         int
+	usedBillableOutputTokens int
+	usedTotalTokens          int
+	usedReasoningTokens      int
 	unknownUsageCalls   int
 	unknownPricingCalls int
 	knownCostUSD        *float64
@@ -437,19 +531,28 @@ func (t *BudgetTracker) Reserve(stage string, requestedOutputTokens int) (Budget
 }
 
 // EstimateCostForPricing computes call cost using explicit per-call model token pricing.
+// Uses EffectiveBillableOutputTokens so Gemini thinking tokens (billed at output rate and excluded
+// from candidatesTokenCount) are counted while OpenAI completion_tokens (which already includes
+// reasoning_tokens) are never double-counted.
 // Returns nil when either pricing or usage is unavailable (unknown stays unknown).
 func EstimateCostForPricing(actual *protocol.Usage, inputPricePerM, outputPricePerM *float64) *float64 {
 	if actual == nil || inputPricePerM == nil || outputPricePerM == nil {
 		return nil
 	}
+	if actual.UnaccountedTokens > 0 {
+		// Missing thinking/reasoning tokens with a non-zero totalTokenCount gap:
+		// never report an incomplete estimate as a complete accurate cost.
+		return nil
+	}
 	if *inputPricePerM < 0 || *outputPricePerM < 0 {
 		return nil
 	}
-	if actual.PromptTokens == 0 && actual.CompletionTokens == 0 {
+	billableOut := actual.EffectiveBillableOutputTokens()
+	if actual.PromptTokens == 0 && billableOut == 0 {
 		return nil
 	}
 	cost := (float64(actual.PromptTokens)/1_000_000.0)*(*inputPricePerM) +
-		(float64(actual.CompletionTokens)/1_000_000.0)*(*outputPricePerM)
+		(float64(billableOut)/1_000_000.0)*(*outputPricePerM)
 	return &cost
 }
 
@@ -485,12 +588,16 @@ func (t *BudgetTracker) ReconcileWithPricing(
 	} else {
 		t.usedInputTokens += actual.PromptTokens
 		t.usedOutputTokens += actual.CompletionTokens
+		t.usedBillableOutputTokens += actual.EffectiveBillableOutputTokens()
 		tot := actual.TotalTokens
-		if tot == 0 && (actual.PromptTokens > 0 || actual.CompletionTokens > 0) {
-			tot = actual.PromptTokens + actual.CompletionTokens
+		if tot == 0 && (actual.PromptTokens > 0 || actual.EffectiveBillableOutputTokens() > 0) {
+			tot = actual.PromptTokens + actual.EffectiveBillableOutputTokens()
 		}
 		t.usedTotalTokens += tot
 		t.usedReasoningTokens += actual.ReasoningTokens
+		if actual.UnaccountedTokens > 0 {
+			t.unknownUsageCalls++
+		}
 	}
 
 	if actualCostUSD == nil {
@@ -522,18 +629,19 @@ func (t *BudgetTracker) ReconcileWithPricing(
 
 // BudgetSnapshot is a thread-safe readout of reconciled usage and budget state.
 type BudgetSnapshot struct {
-	CallsStarted        int
-	UsedInputTokens     int
-	UsedOutputTokens    int
-	UsedTotalTokens     int
-	UsedReasoningTokens int
-	UnknownUsageCalls   int
-	UnknownPricingCalls int
-	KnownCostUSD        *float64
-	CostLimitExceeded   bool
-	CostOvershootUSD    *float64
-	Exhausted           bool
-	ExhaustedReason     string
+	CallsStarted             int
+	UsedInputTokens          int
+	UsedOutputTokens         int
+	UsedBillableOutputTokens int
+	UsedTotalTokens          int
+	UsedReasoningTokens      int
+	UnknownUsageCalls        int
+	UnknownPricingCalls      int
+	KnownCostUSD             *float64
+	CostLimitExceeded        bool
+	CostOvershootUSD         *float64
+	Exhausted                bool
+	ExhaustedReason          string
 }
 
 func (t *BudgetTracker) Snapshot() BudgetSnapshot {
@@ -550,18 +658,19 @@ func (t *BudgetTracker) Snapshot() BudgetSnapshot {
 		overshootCopy = &v
 	}
 	return BudgetSnapshot{
-		CallsStarted:        t.callsStarted,
-		UsedInputTokens:     t.usedInputTokens,
-		UsedOutputTokens:    t.usedOutputTokens,
-		UsedTotalTokens:     t.usedTotalTokens,
-		UsedReasoningTokens: t.usedReasoningTokens,
-		UnknownUsageCalls:   t.unknownUsageCalls,
-		UnknownPricingCalls: t.unknownPricingCalls,
-		KnownCostUSD:        costCopy,
-		CostLimitExceeded:   t.costLimitExceeded,
-		CostOvershootUSD:    overshootCopy,
-		Exhausted:           t.exhausted,
-		ExhaustedReason:     t.exhaustedReason,
+		CallsStarted:             t.callsStarted,
+		UsedInputTokens:          t.usedInputTokens,
+		UsedOutputTokens:         t.usedOutputTokens,
+		UsedBillableOutputTokens: t.usedBillableOutputTokens,
+		UsedTotalTokens:          t.usedTotalTokens,
+		UsedReasoningTokens:      t.usedReasoningTokens,
+		UnknownUsageCalls:        t.unknownUsageCalls,
+		UnknownPricingCalls:      t.unknownPricingCalls,
+		KnownCostUSD:             costCopy,
+		CostLimitExceeded:        t.costLimitExceeded,
+		CostOvershootUSD:         overshootCopy,
+		Exhausted:                t.exhausted,
+		ExhaustedReason:          t.exhaustedReason,
 	}
 }
 

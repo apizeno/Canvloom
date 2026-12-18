@@ -46,21 +46,48 @@ type ResponseFormat struct {
 	Strict bool           `json:"strict,omitempty"`
 }
 
+// ReasoningConfig specifies optional vendor-agnostic reasoning/thinking control.
+// Adapters map ONLY the supported mode (never sending both level and budget simultaneously)
+// and omit the field completely when Mode is empty or unsupported.
+type ReasoningConfig struct {
+	Mode   string `json:"mode,omitempty"`   // "level" | "budget" | ""
+	Level  string `json:"level,omitempty"`  // e.g. "LOW" | "MEDIUM" | "HIGH"
+	Budget int    `json:"budget,omitempty"` // explicit thinking token budget (>0)
+}
+
 // ChatRequest is the normalized text generation request.
 type ChatRequest struct {
-	Model          string          `json:"model"`
-	Messages       []ChatMessage   `json:"messages"`
-	Temperature    *float64        `json:"temperature,omitempty"`
-	MaxTokens      *int            `json:"maxTokens,omitempty"`
-	ResponseFormat *ResponseFormat `json:"responseFormat,omitempty"`
+	Model          string           `json:"model"`
+	Messages       []ChatMessage    `json:"messages"`
+	Temperature    *float64         `json:"temperature,omitempty"`
+	MaxTokens      *int             `json:"maxTokens,omitempty"`
+	ResponseFormat *ResponseFormat  `json:"responseFormat,omitempty"`
+	Reasoning      *ReasoningConfig `json:"reasoning,omitempty"`
 }
 
 // Usage captures normalized token counts when provided by upstream.
+// Explicitly distinguishes visible output tokens (CompletionTokens), thinking tokens (ReasoningTokens),
+// provider total tokens (TotalTokens), and billable output tokens (BillableOutputTokens) so
+// protocols that bill thinking separately (e.g. Gemini) never under-count cost and protocols
+// whose completion_tokens already includes reasoning_tokens (e.g. OpenAI) never double-count.
 type Usage struct {
-	PromptTokens     int `json:"promptTokens,omitempty"`
-	CompletionTokens int `json:"completionTokens,omitempty"`
-	TotalTokens      int `json:"totalTokens,omitempty"`
-	ReasoningTokens  int `json:"reasoningTokens,omitempty"`
+	PromptTokens            int  `json:"promptTokens,omitempty"`
+	CompletionTokens        int  `json:"completionTokens,omitempty"`
+	TotalTokens             int  `json:"totalTokens,omitempty"`
+	ReasoningTokens         int  `json:"reasoningTokens,omitempty"`
+	ReasoningTokensObserved bool `json:"reasoningTokensObserved,omitempty"`
+	BillableOutputTokens    int  `json:"billableOutputTokens,omitempty"`
+	UnaccountedTokens       int  `json:"unaccountedTokens,omitempty"`
+}
+
+// EffectiveBillableOutputTokens returns the output token count to use for cost estimation.
+// When BillableOutputTokens is populated by the protocol adapter, it is used directly;
+// otherwise CompletionTokens is used (preventing double-counting on OpenAI-compatible APIs).
+func (u Usage) EffectiveBillableOutputTokens() int {
+	if u.BillableOutputTokens > 0 {
+		return u.BillableOutputTokens
+	}
+	return u.CompletionTokens
 }
 
 // IsTruncatedFinishReason reports whether a provider finish/stop reason indicates

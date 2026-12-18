@@ -1,0 +1,224 @@
+{
+  "schemaVersion": "1.0",
+  "evaluationId": "q6-round1-narrative-director-eval",
+  "status": "FROZEN",
+  "narrativeDirectorConclusion": "Positive Exploratory Signal",
+  "defaultPolicy": "Experimental Opt-in (default OFF; Static Compatibility preserved)",
+  "commitSha": "b3f03145282e7b7415eb8fafa138fd07c87a3120",
+  "runtimeSha256": "1ebc6860cacd85c2858faf6f94473e8bb29116806b6182af4fce0264503b871f",
+  "model": "gemini-4-neon",
+  "protocolType": "gemini.generate",
+  "mode": "standard",
+  "totalCalls": 8,
+  "hardCallCap": 12,
+  "providerBudgetCapUsd": 2.5,
+  "costUsd": "unknown",
+  "invalidRenderRecord": {
+    "status": "INVALID_RENDER",
+    "excludedFromFormalResults": true,
+    "rootCause": "Temporary scratch renderer used about:blank + external /motion/ URLs, triggering strict script-src 'self' CSP block so GSAP/canvloom-runtime never loaded (static frame 0).",
+    "rawInvalidScoresSha256": "b1c5cbf241b93dd8ac191fe081e1467911697f27299153e8a4e31d720a8487fe",
+    "exportedAt": "2026-12-17T09:59:14.348Z"
+  },
+  "formalBlindReview": {
+    "validScoresSha256": "0860a19848aac8c9476a7b1f756c9e6c3f7ec75ad1590e60804fa7b13ee1cc4a",
+    "unblindKeySha256": "5c09ff018a5d578255dedbe40e80e45f5856e53b30f66c906f2b8b1517b47ab5",
+    "exportedAt": "2026-12-17T10:18:36.912Z",
+    "allRerendersPreservedOriginalHtml": true,
+    "samples": [
+      {
+        "sampleId": "B02-OFF",
+        "blindId": "B02-Blind-2",
+        "taskId": "B02",
+        "narrativeDirector": false,
+        "model": "gemini-4-neon",
+        "protocolType": "gemini.generate",
+        "totalCalls": 2,
+        "elapsedMs": 162497,
+        "htmlSha256": "cf4e132996eb614bea223a0640e7c90f2fda190b41edfafa0f2edb96a12293fb",
+        "originalResponseHtmlSha256": "cf4e132996eb614bea223a0640e7c90f2fda190b41edfafa0f2edb96a12293fb",
+        "rerenderPreservedOriginalHtml": true,
+        "specSha256": "676752bda1a7479ce35e8b6ca488ee0bb0fba56ec7c471185320960200bea15d",
+        "specFileSha256": "0d2765043023f3d81618c41da0693a5fab5134b67921e2fe59ec1cc028e6c98e",
+        "mp4Sha256": "8853b564ebc95c8db9179f40dfe8e0c386949dc656f328836c448d692dee4b8e",
+        "mp4Bytes": 222208,
+        "mp4Fps": 24,
+        "distinctKeyframes": 3,
+        "staticDataCvObjCount": 0,
+        "staticDataCvSceneCount": 0,
+        "sevenDimMean": 1.0,
+        "sevenDims": {
+          "visualBeauty": 1,
+          "creativity": 1,
+          "motion": 1,
+          "visualDetail": 1,
+          "rhythm": 1,
+          "intent": 1,
+          "consistency": 1
+        },
+        "extraDiag": {
+          "coreThesisClarity": "N/A",
+          "audienceComprehensibility": "N/A",
+          "informationValue": "N/A",
+          "terminologyClarity": "N/A",
+          "narrativeProgression": "N/A",
+          "visualSemanticAlignment": "N/A"
+        },
+        "rawComment": "毫无内容 2s后 给看我米白色画布毫无内容是什么意思"
+      },
+      {
+        "sampleId": "B02-ON",
+        "blindId": "B02-Blind-1",
+        "taskId": "B02",
+        "narrativeDirector": true,
+        "model": "gemini-4-neon",
+        "protocolType": "gemini.generate",
+        "totalCalls": 2,
+        "elapsedMs": 192226,
+        "htmlSha256": "72c0e26e2a04d36b74fafc5f386dfacf7f82a40739e28189b21b091844040352",
+        "originalResponseHtmlSha256": "72c0e26e2a04d36b74fafc5f386dfacf7f82a40739e28189b21b091844040352",
+        "rerenderPreservedOriginalHtml": true,
+        "specSha256": "71c31673832aa2518a657001d939cc2a162d70aec21a985d5fb0760a4ec5cf9f",
+        "specFileSha256": "08a377a2668f2ff815e1e12fa46d421f10f95d6d95db0fefc6a6fcc49eb20fea",
+        "mp4Sha256": "6a9d282e94eb8cf5973bd68c1338d6aa064b0dc7ff1e281af3ebcafc55994b80",
+        "mp4Bytes": 482202,
+        "mp4Fps": 24,
+        "distinctKeyframes": 6,
+        "staticDataCvObjCount": 0,
+        "staticDataCvSceneCount": 0,
+        "sevenDimMean": 5.0,
+        "sevenDims": {
+          "visualBeauty": 5,
+          "creativity": 5,
+          "motion": 5,
+          "visualDetail": 5,
+          "rhythm": 5,
+          "intent": 5,
+          "consistency": 5
+        },
+        "extraDiag": {
+          "coreThesisClarity": 5,
+          "audienceComprehensibility": 5,
+          "informationValue": 5,
+          "terminologyClarity": 5,
+          "narrativeProgression": 5,
+          "visualSemanticAlignment": 5
+        },
+        "rawComment": "没毛病"
+      },
+      {
+        "sampleId": "F01-ON",
+        "blindId": "F01-Blind-1",
+        "taskId": "F01",
+        "narrativeDirector": true,
+        "model": "gemini-4-neon",
+        "protocolType": "gemini.generate",
+        "totalCalls": 2,
+        "elapsedMs": 108337,
+        "htmlSha256": "c621e8935ac4975e653c33f87c4541802854bc2b5a9e977656b2a8d9594a5628",
+        "originalResponseHtmlSha256": "c621e8935ac4975e653c33f87c4541802854bc2b5a9e977656b2a8d9594a5628",
+        "rerenderPreservedOriginalHtml": true,
+        "specSha256": "6e08fc804329419e504f9bd5b9b28689bffd8101b086bc21050db2f750ed7506",
+        "specFileSha256": "ea742e43cdd9c3abdadcc4f1cd2ef7634a7066d4d22aaaf932aa4ce8d83a06d2",
+        "mp4Sha256": "59305c94e604b4eaaa0086dbe083848b9dec791159ed3868e2c6bf1ca8db34f7",
+        "mp4Bytes": 880157,
+        "mp4Fps": 24,
+        "distinctKeyframes": 6,
+        "staticDataCvObjCount": 0,
+        "staticDataCvSceneCount": 0,
+        "sevenDimMean": 4.857,
+        "sevenDims": {
+          "visualBeauty": 5,
+          "creativity": 5,
+          "motion": 5,
+          "visualDetail": 5,
+          "rhythm": 5,
+          "intent": 5,
+          "consistency": 4
+        },
+        "extraDiag": {
+          "strictlyTextless": 5,
+          "freeformNonLinear": 5,
+          "noForcedTemplate": 5,
+          "noAestheticRegression": 5
+        },
+        "rawComment": "没聚合动画"
+      },
+      {
+        "sampleId": "F01-OFF",
+        "blindId": "F01-Blind-2",
+        "taskId": "F01",
+        "narrativeDirector": false,
+        "model": "gemini-4-neon",
+        "protocolType": "gemini.generate",
+        "totalCalls": 2,
+        "elapsedMs": 134983,
+        "htmlSha256": "cf9ca47ecc169221848934dcab91914548c7d8401c1c6be3cba3a74ac5233e00",
+        "originalResponseHtmlSha256": "cf9ca47ecc169221848934dcab91914548c7d8401c1c6be3cba3a74ac5233e00",
+        "rerenderPreservedOriginalHtml": true,
+        "specSha256": "eae4549d26dc3cdbacc68c15e49953d2592369564428ede9e8dbfd37af945692",
+        "specFileSha256": "0cbc2d7fc0601c495d1a7ac432195ed828fce66c4f060a943edb9e6951f0e9d4",
+        "mp4Sha256": "e136176e2902f56051b1e0e73002ac3629a9d1db3fe2870bdcf96bbe3e13345a",
+        "mp4Bytes": 923563,
+        "mp4Fps": 24,
+        "distinctKeyframes": 6,
+        "staticDataCvObjCount": 0,
+        "staticDataCvSceneCount": 0,
+        "sevenDimMean": 5.0,
+        "sevenDims": {
+          "visualBeauty": 5,
+          "creativity": 5,
+          "motion": 5,
+          "visualDetail": 5,
+          "rhythm": 5,
+          "intent": 5,
+          "consistency": 5
+        },
+        "extraDiag": {
+          "strictlyTextless": 5,
+          "freeformNonLinear": 5,
+          "noForcedTemplate": 5,
+          "noAestheticRegression": 5
+        },
+        "rawComment": "相对优秀 但扩散的动画效果没有上一个视频感觉优秀"
+      }
+    ]
+  },
+  "zeroPaidReuseBindingAudit": {
+    "note": "Honest static audit of Round-1 (MotionSpecV2=OFF) and local Q5 historical artifacts for data-cv-obj bindings; never forges binding coverage.",
+    "round1B02OnBindings": 0,
+    "round1F01OnBindings": 0,
+    "q5LocalSamples": [
+      {
+        "relPath": "data/motion-quality/q5-final-g1-blind-pack/index.html",
+        "htmlSha256": "6b052e774b8f5e36",
+        "staticDataCvObjCount": 0
+      },
+      {
+        "relPath": "data/motion-quality/q5-m3-c01-c06-revisions/c01-v1.1/index.html",
+        "htmlSha256": "a5c984d87e6d0f41",
+        "staticDataCvObjCount": 0
+      },
+      {
+        "relPath": "data/motion-quality/q5-m3-c01-c06-revisions/c06-v1.1/index.html",
+        "htmlSha256": "466a4c66f0fb58ae",
+        "staticDataCvObjCount": 0
+      },
+      {
+        "relPath": "data/motion-quality/q5-m3-c01-c06-revisions/index.html",
+        "htmlSha256": "47e40178b013faf8",
+        "staticDataCvObjCount": 0
+      },
+      {
+        "relPath": "data/motion-quality/q5-m3-review-workbench/index.html",
+        "htmlSha256": "ec4d6590ad63d7e3",
+        "staticDataCvObjCount": 0
+      },
+      {
+        "relPath": "data/motion-quality/q5-model-eval-blind-pack/index.html",
+        "htmlSha256": "731672959c8c2461",
+        "staticDataCvObjCount": 0
+      }
+    ]
+  }
+}

@@ -43,36 +43,53 @@ const (
 	defaultRunTTL        = 30 * time.Minute
 )
 
-// CandidateRevision is an immutable snapshot of an initial or repaired HTML candidate.
+// CandidateRevision is an immutable snapshot of an initial, user-patched, or repaired HTML candidate.
 type CandidateRevision struct {
-	RevisionID   string                       `json:"revisionId"`
-	ParentID     string                       `json:"parentId,omitempty"`
-	Round        int                          `json:"round"`
-	HTML         string                       `json:"-"`
-	HTMLSHA256   string                       `json:"htmlSha256"`
-	Truncated    bool                         `json:"truncated"`
-	Technical    critic.TechnicalReport       `json:"technical"`
-	RenderStatus string                       `json:"renderStatus"` // not_rendered | succeeded | partial | capture_failed | render_failed | timeout
-	Capture      *critic.RenderCaptureResult  `json:"capture,omitempty"`
-	Critique     *critic.VisualCritiqueReport `json:"critique,omitempty"`
-	RepairPlan   *RepairPlan                  `json:"repairPlan,omitempty"`
-	Eligible     bool                         `json:"eligible"`
+	RevisionID        string                       `json:"revisionId"`
+	ParentID          string                       `json:"parentId,omitempty"`
+	Round             int                          `json:"round"`
+	Source            string                       `json:"source,omitempty"`          // initial | user_edit | quality_loop_local | quality_loop_full | rollback
+	EditMode          string                       `json:"editMode,omitempty"`        // full_gen | local_patch | full_repair | rollback
+	TargetObjectIDs   []string                     `json:"targetObjectIds,omitempty"` // objects touched by local patch
+	PatchSummary      string                       `json:"patchSummary,omitempty"`
+	HTML              string                       `json:"-"`
+	HTMLSHA256        string                       `json:"htmlSha256"`
+	Spec              *spec.MotionSpec             `json:"-"`
+	SpecSHA256        string                       `json:"specSha256,omitempty"`
+	Truncated         bool                         `json:"truncated"`
+	Technical         critic.TechnicalReport       `json:"technical"`
+	RenderStatus      string                       `json:"renderStatus"`                // not_rendered | succeeded | partial | capture_failed | render_failed | timeout
+	RuntimeVerified   bool                         `json:"runtimeVerified,omitempty"`   // true ONLY after real browser runtime verification passes
+	VerificationState string                       `json:"verificationState,omitempty"` // pending_runtime_verification | runtime_verified | user_accepted_unverified | promoted_auto_repair | verification_failed_rolled_back
+	VerificationNote  string                       `json:"verificationNote,omitempty"`
+	Capture           *critic.RenderCaptureResult  `json:"capture,omitempty"`
+	IntegrityReport   *critic.IntegrityReport      `json:"integrityReport,omitempty"`
+	Critique          *critic.VisualCritiqueReport `json:"critique,omitempty"`
+	RepairPlan        *RepairPlan                  `json:"repairPlan,omitempty"`
+	Eligible          bool                         `json:"eligible"`
 }
 
 // QualityLoopRevisionSummary is the sanitized per-revision summary embedded in RunReport.
 type QualityLoopRevisionSummary struct {
-	RevisionID       string   `json:"revisionId"`
-	ParentID         string   `json:"parentId,omitempty"`
-	Round            int      `json:"round"`
-	HTMLSHA256       string   `json:"htmlSha256"`
-	Truncated        bool     `json:"truncated"`
-	TechnicalPassed  bool     `json:"technicalPassed"`
-	RenderStatus     string   `json:"renderStatus"`
-	EvaluationStatus string   `json:"evaluationStatus"`
-	ArtisticScore    *float64 `json:"artisticScore,omitempty"`
-	CriticalDefects  int      `json:"criticalDefects"`
-	MajorDefects     int      `json:"majorDefects"`
-	Eligible         bool     `json:"eligible"`
+	RevisionID        string   `json:"revisionId"`
+	ParentID          string   `json:"parentId,omitempty"`
+	Round             int      `json:"round"`
+	Source            string   `json:"source,omitempty"`
+	EditMode          string   `json:"editMode,omitempty"`
+	HTMLSHA256        string   `json:"htmlSha256"`
+	SpecSHA256        string   `json:"specSha256,omitempty"`
+	Truncated         bool     `json:"truncated"`
+	TechnicalPassed   bool     `json:"technicalPassed"`
+	RenderStatus             string   `json:"renderStatus"`
+	RuntimeVerified          bool     `json:"runtimeVerified,omitempty"`
+	VerificationState        string   `json:"verificationState,omitempty"`
+	IntegrityStatus          string   `json:"integrityStatus,omitempty"`
+	IntegrityFailureCategory string   `json:"integrityFailureCategory,omitempty"`
+	EvaluationStatus         string   `json:"evaluationStatus"`
+	ArtisticScore     *float64 `json:"artisticScore,omitempty"`
+	CriticalDefects   int      `json:"criticalDefects"`
+	MajorDefects      int      `json:"majorDefects"`
+	Eligible          bool     `json:"eligible"`
 }
 
 // QualityLoopReport records the Q2 closed-loop execution summary inside RunReport.
@@ -124,6 +141,9 @@ type CandidateSelector struct{}
 // IsEligible returns true only when a candidate is non-empty, non-truncated,
 // passes Layer 1 technical hard-gate, and has not suffered an actual browser render failure.
 func (CandidateSelector) IsEligible(rev CandidateRevision) bool {
+	if rev.VerificationState == "verification_failed_rolled_back" || rev.VerificationState == "user_rejected_rolled_back" {
+		return false
+	}
 	return strings.TrimSpace(rev.HTML) != "" &&
 		!rev.Truncated &&
 		rev.Technical.Passed &&
@@ -417,6 +437,12 @@ type QualityRun struct {
 	ReferenceIDs             []string
 	AttachedVisualReferences []AttachedVisualReference
 
+	// Q6 Narrative Director & MotionSpec 2.0 pinned run config
+	Q6RequestedFlags    Q6RequestedFlags
+	Q6EffectiveFlags    *Q6EffectiveFlags
+	NarrativeOverride   *NarrativeOverride
+	ObjectBindingReport *critic.ObjectBindingReport
+
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
 	IdempotencyCache map[string]CachedHTTPResponse
 }
@@ -620,14 +646,40 @@ func (r *QualityRun) RefreshSelectionLocked(candID string) (promoted bool, reaso
 		return true, r.SelectionReason
 	}
 
+	// P0 QL2 Guard: normal browser rendering (RenderStatus="succeeded") MUST NEVER
+	// substitute for object-level RuntimeVerified from POST /patch/verify.
+	// A quality_loop_local candidate must pass BOTH real probe verification
+	// (RuntimeVerified=true) AND visual re-critique before promotion.
+	if cand.Source == "quality_loop_local" && !cand.RuntimeVerified {
+		r.RolledBack = true
+		cand.VerificationState = "verification_failed_rolled_back"
+		cand.VerificationNote = "quality_loop_local candidate rejected: missing object-level runtime probe verification (/patch/verify)"
+		if best != nil {
+			r.ActiveRevisionID = best.RevisionID
+		}
+		r.SelectionReason = cand.VerificationNote
+		return false, r.SelectionReason
+	}
+
 	ok, why := sel.ShouldPromoteCandidate(best, *cand)
 	if ok {
 		r.SelectedRevisionID = cand.RevisionID
+		r.ActiveRevisionID = cand.RevisionID
+		if cand.Source == "quality_loop_local" {
+			cand.RuntimeVerified = true
+			cand.VerificationState = "promoted_auto_repair"
+			cand.VerificationNote = "visually and runtime verified via QualityLoop re-critique: " + why
+		}
 		r.SelectionReason = why
 		return true, why
 	}
 	if best != nil && cand.Round > best.Round {
 		r.RolledBack = true
+		if cand.Source == "quality_loop_local" {
+			cand.VerificationState = "verification_failed_rolled_back"
+			cand.VerificationNote = "re-critique did not confirm visual improvement; rolled back: " + why
+			r.ActiveRevisionID = best.RevisionID
+		}
 	}
 	r.SelectionReason = why
 	return false, why
@@ -699,19 +751,31 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 			c, _, _, m := countDefects(rev.Critique)
 			critCnt, majCnt = c, m
 		}
+		var intSt, intCat string
+		if rev.IntegrityReport != nil {
+			intSt = rev.IntegrityReport.Status
+			intCat = rev.IntegrityReport.FailureCategory
+		}
 		revs = append(revs, QualityLoopRevisionSummary{
-			RevisionID:       rev.RevisionID,
-			ParentID:         rev.ParentID,
-			Round:            rev.Round,
-			HTMLSHA256:       rev.HTMLSHA256,
-			Truncated:        rev.Truncated,
-			TechnicalPassed:  rev.Technical.Passed,
-			RenderStatus:     rev.RenderStatus,
-			EvaluationStatus: evalSt,
-			ArtisticScore:    artScore,
-			CriticalDefects:  critCnt,
-			MajorDefects:     majCnt,
-			Eligible:         rev.Eligible,
+			RevisionID:               rev.RevisionID,
+			ParentID:                 rev.ParentID,
+			Round:                    rev.Round,
+			Source:                   rev.Source,
+			EditMode:                 rev.EditMode,
+			HTMLSHA256:               rev.HTMLSHA256,
+			SpecSHA256:               rev.SpecSHA256,
+			Truncated:                rev.Truncated,
+			TechnicalPassed:          rev.Technical.Passed,
+			RenderStatus:             rev.RenderStatus,
+			RuntimeVerified:          rev.RuntimeVerified,
+			VerificationState:        rev.VerificationState,
+			IntegrityStatus:          intSt,
+			IntegrityFailureCategory: intCat,
+			EvaluationStatus:         evalSt,
+			ArtisticScore:     artScore,
+			CriticalDefects:   critCnt,
+			MajorDefects:      majCnt,
+			Eligible:          rev.Eligible,
 		})
 	}
 
@@ -745,6 +809,13 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 			rep.PromptFootprints = append([]PromptFootprint(nil), r.PromptFootprints...)
 		}
 		rep.DesignEvidenceAssetID = r.DesignEvidenceAssetID
+	}
+
+	if r.Q6EffectiveFlags != nil {
+		rep.Q6Flags = r.Q6EffectiveFlags
+	}
+	if r.ObjectBindingReport != nil {
+		rep.ObjectBindingReport = r.ObjectBindingReport
 	}
 
 	best := r.SelectedRevision()

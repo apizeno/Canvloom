@@ -20,6 +20,11 @@ import type { AssetItem } from '../../api/client'
 import { useT } from '../../i18n'
 import type { MotionExportProfile } from './motionExporter'
 import {
+  highlightObjectInIframe,
+  inspectBoundObjectsInIframe,
+  type RuntimeProbeResult,
+} from './runtimeProbe'
+import {
   MOTION_ASPECT_RATIOS,
   type MotionAspectRatio,
 } from './motionPresets'
@@ -59,6 +64,20 @@ interface MotionPlayerProps {
   onAcceptDraft?: () => void
   sourceKind?: 'preset' | 'ai'
   leadingSlot?: ReactNode
+  externalSeekSec?: number | null
+  highlightObjectId?: string | null
+  onRegisterProbeApi?: (
+    api: {
+      probeAt: (
+        timeSec: number,
+        runSessionId: string,
+      ) => Promise<{
+        probe: RuntimeProbeResult
+        jsErrors: string[]
+        blankFrameCount: number
+      }>
+    } | null,
+  ) => void
 }
 
 export function MotionPlayer({
@@ -85,9 +104,18 @@ export function MotionPlayer({
   onAcceptDraft,
   sourceKind = 'preset',
   leadingSlot,
+  externalSeekSec = null,
+  highlightObjectId = null,
+  onRegisterProbeApi,
 }: MotionPlayerProps) {
   const t = useT()
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const runtimeErrorsRef = useRef<string[]>([])
+  const runtimeReadyRef = useRef(false)
+  const [integrityAlert, setIntegrityAlert] = useState<{
+    status: 'INVALID_RENDER' | 'PIECE_INTEGRITY_FAILED'
+    detail: string
+  } | null>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
   const moreMenuRef = useRef<HTMLDivElement>(null)
   const [toolbarWidth, setToolbarWidth] = useState(1100)
@@ -166,21 +194,114 @@ export function MotionPlayer({
   }, [html])
 
   useEffect(() => {
+    if (externalSeekSec === null || externalSeekSec === undefined) return
+    setTimeSec(externalSeekSec)
+    setPlaying(false)
+    iframeRef.current?.contentWindow?.postMessage(
+      { type: 'canvloom-seek', timeSec: externalSeekSec },
+      '*',
+    )
+  }, [externalSeekSec])
+
+  useEffect(() => {
+    runtimeErrorsRef.current = []
+    runtimeReadyRef.current = false
+    setIntegrityAlert(null)
+    highlightObjectInIframe(iframeRef.current, highlightObjectId ?? null)
+    if (!html || sourceKind !== 'ai') return
+    const timer = window.setTimeout(() => {
+      if (!runtimeReadyRef.current) {
+        setIntegrityAlert({
+          status: 'INVALID_RENDER',
+          detail:
+            'Runtime/GSAP 未在沙盒内就绪（可能受 CSP 或脚本初始化阻塞）。预览仍保留，可使用手动微调或重新检查代码。',
+        })
+      }
+    }, 4500)
+    return () => window.clearTimeout(timer)
+  }, [highlightObjectId, html, sourceKind])
+
+  useEffect(() => {
+    if (!onRegisterProbeApi) return
+    onRegisterProbeApi({
+      probeAt: async (targetTimeSec: number, runSessionId: string) => {
+        if (!iframeRef.current) {
+          throw new Error('Motion preview iframe is not mounted')
+        }
+        const probe = await inspectBoundObjectsInIframe(iframeRef.current, {
+          timeSec: targetTimeSec,
+          runSessionId,
+        })
+        const hasVisibleObject = probe.objects.some(
+          (o) =>
+            o.existsAtRuntime &&
+            o.visible &&
+            o.effectiveOpacity > 0.01 &&
+            o.bbox.width > 0 &&
+            o.bbox.height > 0,
+        )
+        return {
+          probe,
+          jsErrors: [...runtimeErrorsRef.current],
+          blankFrameCount: probe.objects.length > 0 && !hasVisibleObject ? 1 : 0,
+        }
+      },
+    })
+    return () => onRegisterProbeApi(null)
+  }, [onRegisterProbeApi])
+
+  useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (iframeRef.current && e.source !== iframeRef.current.contentWindow) {
         return
       }
       const d = e.data as
-        | { type?: string; timeSec?: number; playing?: boolean }
+        | {
+            type?: string
+            timeSec?: number
+            playing?: boolean
+            hasBridge?: boolean
+            durationSec?: number
+            error?: string
+            message?: string
+          }
         | undefined
-      if (d?.type === 'canvloom-time' && typeof d.timeSec === 'number') {
+      if (d?.type === 'canvloom-ready') {
+        runtimeReadyRef.current = true
+        if (d.hasBridge === false) {
+          setIntegrityAlert({
+            status: 'INVALID_RENDER',
+            detail: '沙盒缺少 CanvloomMotion 时间轴桥接（hasBridge=false）。',
+          })
+        } else if (
+          typeof d.durationSec === 'number' &&
+          durationSec > 0 &&
+          Math.abs(d.durationSec - durationSec) > Math.max(1.5, durationSec * 0.2)
+        ) {
+          setIntegrityAlert({
+            status: 'PIECE_INTEGRITY_FAILED',
+            detail: `时间轴注册时长 (${d.durationSec.toFixed(1)}s) 与声明时长 (${durationSec}s) 不一致。`,
+          })
+        }
+      } else if (d?.type === 'canvloom-time' && typeof d.timeSec === 'number') {
+        runtimeReadyRef.current = true
         setTimeSec(d.timeSec)
         if (typeof d.playing === 'boolean') setPlaying(d.playing)
+      } else if (
+        d?.type === 'canvloom-error' ||
+        d?.type === 'canvloom-runtime-error'
+      ) {
+        const msg = String(d.error || d.message || 'unknown sandbox error').slice(0, 200)
+        runtimeErrorsRef.current = [...runtimeErrorsRef.current.slice(-9), msg]
+        setIntegrityAlert({
+          status: 'PIECE_INTEGRITY_FAILED',
+          detail: `运行时脚本异常：${msg}（未自动触发付费重生成，可手动微调或查看代码）`,
+        })
       }
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [])
+  }, [durationSec])
 
   const togglePlay = () => {
     const next = !playing
@@ -668,6 +789,25 @@ export function MotionPlayer({
           )}
         </div>
       </div>
+
+      {integrityAlert && (
+        <div
+          data-testid="motion-integrity-warning"
+          data-integrity-status={integrityAlert.status}
+          className="flex items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-400"
+        >
+          <span>
+            <strong>[{integrityAlert.status}]</strong> {integrityAlert.detail}
+          </span>
+          <button
+            type="button"
+            onClick={() => setIntegrityAlert(null)}
+            className="shrink-0 rounded border border-amber-500/30 px-1.5 py-0.5 text-[10px] hover:bg-amber-500/20"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {(exportError || exportedResult || critiqueBanner) && (
         <div
