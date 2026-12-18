@@ -656,16 +656,16 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 									beforeOv = patchBBoxOverlapRatio(bo.BBox, bnt.BBox)
 								}
 							}
-							if beforeOv <= 0.02 {
+							if harmful, kind := evaluatePatchCollisionChange(beforeOv, afterOv); harmful {
 								visualSafetyFail = true
-								d := fmt.Sprintf("new harmful collision between target %q and non-target %q at t=%.2fs (overlap %.0f%% -> %.0f%%)", tid, nt.ObjectID, ap.TimeSec, beforeOv*100, afterOv*100)
+								d := fmt.Sprintf("%s between target %q and non-target %q at t=%.2fs (overlap %.0f%% -> %.0f%%)", kind, tid, nt.ObjectID, ap.TimeSec, beforeOv*100, afterOv*100)
 								failReasons = append(failReasons, d)
 								conflictDetails = append(conflictDetails, patchConflictDetail{
-									Kind: "new_harmful_collision", ObjectID: tid, ConflictObjectID: nt.ObjectID, TimeSec: ap.TimeSec, Detail: d,
+									Kind: kind, ObjectID: tid, ConflictObjectID: nt.ObjectID, TimeSec: ap.TimeSec, Detail: d,
 								})
 							}
 						}
-						// Also check NEW harmful collision against unregistered visible sibling text landmarks (e.g. #s01-kicker, #s01-subnote).
+						// Also check NEW or WORSENED harmful collision against unregistered visible sibling text landmarks (e.g. #s01-kicker, #s01-subnote).
 						beforeLandmarks := make(map[string]critic.RuntimeProbeLandmark, len(bp.UnregisteredLandmarks))
 						for _, blm := range bp.UnregisteredLandmarks {
 							beforeLandmarks[blm.ID] = blm
@@ -687,16 +687,16 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 									beforeOv = patchBBoxOverlapRatio(bo.BBox, blm.BBox)
 								}
 							}
-							if beforeOv <= 0.02 && afterOv-beforeOv >= 0.04 {
+							if harmful, kind := evaluatePatchCollisionChange(beforeOv, afterOv); harmful {
 								visualSafetyFail = true
 								lmLabel := alm.ID
 								if alm.Text != "" {
 									lmLabel = fmt.Sprintf("%s (%s)", alm.ID, alm.Text)
 								}
-								d := fmt.Sprintf("new harmful collision between target %q and sibling landmark %q at t=%.2fs (overlap %.0f%% -> %.0f%%)", tid, lmLabel, ap.TimeSec, beforeOv*100, afterOv*100)
+								d := fmt.Sprintf("%s between target %q and sibling landmark %q at t=%.2fs (overlap %.0f%% -> %.0f%%)", kind, tid, lmLabel, ap.TimeSec, beforeOv*100, afterOv*100)
 								failReasons = append(failReasons, d)
 								conflictDetails = append(conflictDetails, patchConflictDetail{
-									Kind: "new_harmful_collision", ObjectID: tid, ConflictObjectID: lmLabel, TimeSec: ap.TimeSec, Detail: d,
+									Kind: kind, ObjectID: tid, ConflictObjectID: lmLabel, TimeSec: ap.TimeSec, Detail: d,
 								})
 							}
 						}
@@ -764,8 +764,8 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 				}
 			}
 		} else if allDecorative {
-			visualEffectObserved = "weak_or_imperceptible"
-			visualEffectNote = "target object classified as decorative/background overlay; attribute change may have imperceptible visual effect without altering the underlying stage background"
+			visualEffectObserved = "not_evaluated"
+			visualEffectNote = "no rendered before/after frame pair supplied (pixel visual effect not_evaluated; target is a decorative/background overlay whose visual impact may be weak)"
 		}
 
 		// Technical runtime verification succeeded at sampled timestamp(s)!
@@ -967,4 +967,18 @@ func isDecorativeOrBackgroundObj(o critic.RuntimeProbeObject) bool {
 		return true
 	}
 	return false
+}
+
+// evaluatePatchCollisionChange classifies whether an edit introduced a new harmful collision
+// or severely worsened a previously minor overlap, while tolerating pre-existing legitimate
+// layered overlaps and small incremental shifts.
+func evaluatePatchCollisionChange(beforeOv, afterOv float64) (bool, string) {
+	if beforeOv <= 0.02 && afterOv >= 0.05 {
+		return true, "new_harmful_collision"
+	}
+	// Pre-existing minor overlap (2%..20%) severely worsened to >=25% with >=15% jump
+	if beforeOv > 0.02 && beforeOv <= 0.20 && afterOv >= 0.25 && (afterOv-beforeOv) >= 0.15 {
+		return true, "worsened_collision"
+	}
+	return false, ""
 }

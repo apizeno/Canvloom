@@ -2034,4 +2034,106 @@ func TestQ6LocalPatchVisualSafetyOverflowCollisionAndVisualEffect(t *testing.T) 
 	if ulRes.Verified || !ulRes.RolledBack || len(ulRes.ConflictDetails) == 0 || ulRes.ConflictDetails[0].Kind != "new_harmful_collision" || !strings.Contains(ulRes.ConflictDetails[0].ConflictObjectID, "#s01-kicker") {
 		t.Fatalf("expected unregistered sibling landmark collision rollback, got %s", ulRec.Body.String())
 	}
+
+	// 6. Pre-existing minor overlap (~8%) SEVERELY WORSENED to ~50% -> MUST REJECT & ROLL BACK as worsened_collision!
+	rev6, sha6, spec6 := applyPatch("worsened-overlap-case", []map[string]any{{"op": "set_transform", "objectId": "obj-title", "dy": -20}})
+	woBody, _ := json.Marshal(map[string]any{
+		"revisionId": rev6, "htmlSha256": sha6, "specSha256": spec6, "action": "verify",
+		"beforeProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.25, "height": 0.10}},
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.242, "width": 0.35, "height": 0.12}}, // 0.008/0.10 = 8% minor overlap
+		}}},
+		"afterProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.25, "height": 0.10}},
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.20, "width": 0.35, "height": 0.12}}, // 0.05/0.10 = 50% severe overlap
+		}}},
+	})
+	woRec := httptest.NewRecorder()
+	woReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(woBody))
+	woReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(woRec, woReq)
+	var woRes struct {
+		Verified        bool `json:"verified"`
+		RolledBack      bool `json:"rolledBack"`
+		ConflictDetails []struct {
+			Kind string `json:"kind"`
+		} `json:"conflictDetails"`
+	}
+	_ = json.Unmarshal(woRec.Body.Bytes(), &woRes)
+	if woRes.Verified || !woRes.RolledBack || len(woRes.ConflictDetails) == 0 || woRes.ConflictDetails[0].Kind != "worsened_collision" {
+		t.Fatalf("expected worsened_collision rollback, got %s", woRec.Body.String())
+	}
+
+	// 7. Mid/late-lifecycle-only collision (clean at t=0.5s & t=1.0s, collides ONLY at t=1.6s) -> MUST CATCH & ROLL BACK!
+	rev7, sha7, spec7 := applyPatch("late-timestamp-collision", []map[string]any{{"op": "set_transform", "objectId": "obj-title", "dx": 15}})
+	ltBody, _ := json.Marshal(map[string]any{
+		"revisionId": rev7, "htmlSha256": sha7, "specSha256": spec7, "action": "verify",
+		"beforeProbes": []map[string]any{
+			{"timeSec": 0.5, "objects": []map[string]any{
+				{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.10, "width": 0.20, "height": 0.06}},
+				{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.30, "height": 0.10}},
+			}},
+			{"timeSec": 1.0, "objects": []map[string]any{
+				{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.10, "width": 0.20, "height": 0.06}},
+				{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.30, "height": 0.10}},
+			}},
+			{"timeSec": 1.6, "objects": []map[string]any{
+				{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.45, "y": 0.30, "width": 0.20, "height": 0.10}},
+				{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.30, "height": 0.10}},
+			}},
+		},
+		"afterProbes": []map[string]any{
+			{"timeSec": 0.5, "objects": []map[string]any{
+				{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.10, "width": 0.20, "height": 0.06}},
+				{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.15, "y": 0.30, "width": 0.30, "height": 0.10}},
+			}},
+			{"timeSec": 1.0, "objects": []map[string]any{
+				{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.10, "width": 0.20, "height": 0.06}},
+				{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.15, "y": 0.30, "width": 0.30, "height": 0.10}},
+			}},
+			{"timeSec": 1.6, "objects": []map[string]any{
+				{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.45, "y": 0.30, "width": 0.20, "height": 0.10}},
+				{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.25, "y": 0.30, "width": 0.30, "height": 0.10}}, // collides ONLY at t=1.6s!
+			}},
+		},
+	})
+	ltRec := httptest.NewRecorder()
+	ltReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(ltBody))
+	ltReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(ltRec, ltReq)
+	var ltRes struct {
+		Verified        bool `json:"verified"`
+		RolledBack      bool `json:"rolledBack"`
+		ConflictDetails []struct {
+			TimeSec float64 `json:"timeSec"`
+		} `json:"conflictDetails"`
+	}
+	_ = json.Unmarshal(ltRec.Body.Bytes(), &ltRes)
+	if ltRes.Verified || !ltRes.RolledBack || len(ltRes.ConflictDetails) == 0 || ltRes.ConflictDetails[0].TimeSec < 1.55 || ltRes.ConflictDetails[0].TimeSec > 1.65 {
+		t.Fatalf("expected late-timestamp t=1.6s collision rollback, got %s", ltRec.Body.String())
+	}
+
+	// 8. Without beforeFrames/afterFrames, visualEffectObserved MUST remain "not_evaluated" even when technical verification succeeds!
+	rev8, sha8, spec8 := applyPatch("no-frames-not-evaluated", []map[string]any{{"op": "set_style", "objectId": "obj-title", "color": "#111111"}})
+	nfBody, _ := json.Marshal(map[string]any{
+		"revisionId": rev8, "htmlSha256": sha8, "specSha256": spec8, "action": "verify",
+		"beforeProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.30, "height": 0.10}},
+		}}},
+		"afterProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.30, "height": 0.10}},
+		}}},
+	})
+	nfRec := httptest.NewRecorder()
+	nfReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(nfBody))
+	nfReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(nfRec, nfReq)
+	var nfRes struct {
+		Verified             bool   `json:"verified"`
+		VisualEffectObserved string `json:"visualEffectObserved"`
+	}
+	_ = json.Unmarshal(nfRec.Body.Bytes(), &nfRes)
+	if !nfRes.Verified || nfRes.VisualEffectObserved != "not_evaluated" {
+		t.Fatalf("expected visualEffectObserved=not_evaluated when no frame pairs supplied, got %s", nfRec.Body.String())
+	}
 }

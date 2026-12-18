@@ -288,6 +288,21 @@ export function MotionStudio({
   const [q6Patching, setQ6Patching] = useState(false)
   const [q6Verifying, setQ6Verifying] = useState(false)
   const [q6VerificationState, setQ6VerificationState] = useState<string | null>(null)
+  const [q6VerificationReport, setQ6VerificationReport] = useState<{
+    technicalExecutionPassed?: boolean
+    visualSafetyPassed?: boolean
+    visualEffectObserved?: string
+    visualEffectNote?: string
+    distinctTimestampsVerified?: number
+    elapsedMs?: number
+    conflictDetails?: Array<{
+      kind: string
+      objectId: string
+      conflictObjectId?: string
+      timeSec: number
+      detail: string
+    }>
+  } | null>(null)
   const [q6PatchError, setQ6PatchError] = useState<string | null>(null)
   const q6PlayerProbeRef = useRef<{
     probeAt: (
@@ -300,8 +315,9 @@ export function MotionStudio({
     }>
   } | null>(null)
   const q6BeforeProbeRef = useRef<{
-    probe: RuntimeProbeResult
-    timeSec: number
+    targetObjectId: string
+    times: number[]
+    probes: RuntimeProbeResult[]
     runSessionId: string
   } | null>(null)
   const registerQ6ProbeApi = useCallback(
@@ -2340,11 +2356,13 @@ export function MotionStudio({
                       patching={q6Patching}
                       patchError={q6PatchError}
                       verificationState={q6VerificationState}
+                      verificationReport={q6VerificationReport}
                       verifying={q6Verifying}
                       onVerifyPatch={async () => {
                         if (!q6ActiveRun || !q6ActiveRun.specSha256) return
                         setQ6Verifying(true)
                         setQ6PatchError(null)
+                        const startedAt = performance.now()
                         try {
                           if (!q6PlayerProbeRef.current) {
                             throw new Error(
@@ -2353,28 +2371,61 @@ export function MotionStudio({
                                 : 'Sandbox preview not ready; cannot collect real runtime probe evidence',
                             )
                           }
-                          const sampleTimeSec = q6BeforeProbeRef.current?.timeSec ?? Math.min(1.5, Math.max(0.5, scene.durationSec / 2))
-                          const runSessionId = q6BeforeProbeRef.current?.runSessionId ?? q6ActiveRun.runId
-                          const afterEvidence = await q6PlayerProbeRef.current.probeAt(
-                            sampleTimeSec,
-                            runSessionId,
-                          )
+                          const beforeCapture = q6BeforeProbeRef.current
+                          if (
+                            !beforeCapture ||
+                            beforeCapture.times.length < 3 ||
+                            beforeCapture.probes.length !== beforeCapture.times.length
+                          ) {
+                            throw new Error(
+                              locale === 'zh'
+                                ? '缺少完整的修改前多时间点探针证据（需至少 3 个生命周期锚点），拒绝虚假验证通过'
+                                : 'Missing complete pre-patch multi-timestamp probe evidence (at least 3 lifecycle anchors required)',
+                            )
+                          }
+                          const runSessionId = beforeCapture.runSessionId || q6ActiveRun.runId
+                          const afterProbes: RuntimeProbeResult[] = []
+                          const jsErrors: string[] = []
+                          let blankFrameCount = 0
+                          for (const sampleTimeSec of beforeCapture.times) {
+                            const ev = await q6PlayerProbeRef.current.probeAt(
+                              sampleTimeSec,
+                              runSessionId,
+                            )
+                            afterProbes.push(ev.probe)
+                            if (ev.jsErrors?.length) {
+                              jsErrors.push(...ev.jsErrors)
+                            }
+                            blankFrameCount += ev.blankFrameCount || 0
+                          }
                           const vRes = await verifyMotionPatchRunApi(q6ActiveRun.runId, {
                             revisionId: q6ActiveRun.revisionId,
                             htmlSha256: q6ActiveRun.htmlSha256,
                             specSha256: q6ActiveRun.specSha256,
                             action: 'verify',
                             runSessionId,
-                            jsErrors: afterEvidence.jsErrors,
-                            blankFrameCount: afterEvidence.blankFrameCount,
-                            beforeProbe: q6BeforeProbeRef.current?.probe as unknown as Record<string, unknown> | undefined,
-                            afterProbe: afterEvidence.probe as unknown as Record<string, unknown>,
+                            jsErrors,
+                            blankFrameCount,
+                            beforeProbes: beforeCapture.probes as unknown as Record<string, unknown>[],
+                            afterProbes: afterProbes as unknown as Record<string, unknown>[],
                           })
+                          const elapsedMs = Math.round(performance.now() - startedAt)
                           setQ6VerificationState(vRes.verificationState)
+                          setQ6VerificationReport({
+                            technicalExecutionPassed: vRes.technicalExecutionPassed,
+                            visualSafetyPassed: vRes.visualSafetyPassed,
+                            visualEffectObserved: vRes.visualEffectObserved,
+                            visualEffectNote: vRes.visualEffectNote,
+                            distinctTimestampsVerified:
+                              vRes.distinctTimestampsVerified ?? afterProbes.length,
+                            elapsedMs,
+                            conflictDetails: vRes.conflictDetails,
+                          })
                           if (vRes.objectBindingReport) {
                             setQ6BindingReport(vRes.objectBindingReport)
                           }
                           if (vRes.rolledBack && vRes.html) {
+                            q6BeforeProbeRef.current = null
                             setAiHtml(vRes.html)
                             if (vRes.spec) setAiSpec(vRes.spec)
                             setQ6ActiveRun({
@@ -2466,26 +2517,73 @@ export function MotionStudio({
                         setQ6Patching(true)
                         setQ6PatchError(null)
                         try {
-                          // Capture real before-patch sandbox probe at a shared target timestamp
-                          let sampleTimeSec = Math.min(1.5, Math.max(0.5, scene.durationSec / 2))
+                          // Capture real before-patch sandbox probes across >=3 anchors within target object's lifecycle
+                          const dur = Math.max(1.0, Number(scene.durationSec) || 8.0)
+                          let tStart = 0
+                          let tEnd = dur
                           if (aiSpec?.scenes) {
                             for (const sc of aiSpec.scenes) {
                               const found = sc.objects?.find((o) => o.id === targetObjectId)
-                              if (found?.lifecycle && found.lifecycle.length === 2) {
-                                sampleTimeSec = Number(((found.lifecycle[0] + found.lifecycle[1]) / 2).toFixed(2))
+                              if (found) {
+                                if (found.lifecycle && found.lifecycle.length === 2 && found.lifecycle[1] > found.lifecycle[0]) {
+                                  tStart = Math.max(0, Math.min(dur, found.lifecycle[0]))
+                                  tEnd = Math.max(tStart, Math.min(dur, found.lifecycle[1]))
+                                } else if (
+                                  typeof sc.start === 'number' &&
+                                  typeof sc.end === 'number' &&
+                                  sc.end > sc.start
+                                ) {
+                                  tStart = Math.max(0, Math.min(dur, sc.start))
+                                  tEnd = Math.max(tStart, Math.min(dur, sc.end))
+                                }
                                 break
                               }
                             }
                           }
-                          if (q6PlayerProbeRef.current) {
+                          const span = Math.max(0.4, tEnd - tStart)
+                          const rawTimes = [
+                            tStart + span * 0.25,
+                            tStart + span * 0.55,
+                            tStart + span * 0.85,
+                          ].map((t) => Number(Math.max(0, Math.min(dur - 0.05, t)).toFixed(2)))
+                          // Ensure 3 distinct anchors (>= 0.16s apart)
+                          const probeTimes: number[] = []
+                          for (const rt of rawTimes) {
+                            if (probeTimes.every((ex) => Math.abs(ex - rt) >= 0.16)) {
+                              probeTimes.push(rt)
+                            }
+                          }
+                          if (probeTimes.length < 3) {
+                            const fallback = [0.25, 0.5, 0.8].map((r) =>
+                              Number((dur * r).toFixed(2)),
+                            )
+                            for (const ft of fallback) {
+                              if (
+                                probeTimes.length < 3 &&
+                                probeTimes.every((ex) => Math.abs(ex - ft) >= 0.16)
+                              ) {
+                                probeTimes.push(ft)
+                              }
+                            }
+                          }
+                          probeTimes.sort((a, b) => a - b)
+
+                          q6BeforeProbeRef.current = null
+                          setQ6VerificationReport(null)
+                          if (q6PlayerProbeRef.current && probeTimes.length >= 3) {
                             try {
-                              const beforeEv = await q6PlayerProbeRef.current.probeAt(
-                                sampleTimeSec,
-                                q6ActiveRun.runId,
-                              )
+                              const beforeProbes: RuntimeProbeResult[] = []
+                              for (const pt of probeTimes) {
+                                const beforeEv = await q6PlayerProbeRef.current.probeAt(
+                                  pt,
+                                  q6ActiveRun.runId,
+                                )
+                                beforeProbes.push(beforeEv.probe)
+                              }
                               q6BeforeProbeRef.current = {
-                                probe: beforeEv.probe,
-                                timeSec: sampleTimeSec,
+                                targetObjectId,
+                                times: probeTimes,
+                                probes: beforeProbes,
                                 runSessionId: q6ActiveRun.runId,
                               }
                             } catch {

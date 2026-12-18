@@ -25,6 +25,21 @@ interface Q6DirectorPanelProps {
   patching: boolean
   patchError: string | null
   verificationState?: string | null
+  verificationReport?: {
+    technicalExecutionPassed?: boolean
+    visualSafetyPassed?: boolean
+    visualEffectObserved?: string
+    visualEffectNote?: string
+    distinctTimestampsVerified?: number
+    elapsedMs?: number
+    conflictDetails?: Array<{
+      kind: string
+      objectId: string
+      conflictObjectId?: string
+      timeSec: number
+      detail: string
+    }>
+  } | null
   verifying?: boolean
   onVerifyPatch?: () => Promise<void>
   onRejectPatch?: () => Promise<void>
@@ -46,6 +61,7 @@ export function Q6DirectorPanel({
   patching,
   patchError,
   verificationState,
+  verificationReport,
   verifying,
   onVerifyPatch,
   onRejectPatch,
@@ -569,16 +585,53 @@ export function Q6DirectorPanel({
                   {verificationState === 'runtime_verified' && (
                     <div
                       data-testid="q6-patch-verified-badge"
-                      className="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-[9px] text-emerald-400"
+                      className="space-y-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1.5 text-[9px] text-emerald-400"
                     >
-                      {zh
-                        ? '已通过沙盒运行时验证（局部修改已确认为当前版本）'
-                        : 'Sandbox runtime verified (local patch promoted)'}
+                      <div>
+                        {zh
+                          ? `已通过沙盒多时间点验证（${verificationReport?.distinctTimestampsVerified ?? 3} 个锚点${typeof verificationReport?.elapsedMs === 'number' ? ` · 实测 ${verificationReport.elapsedMs}ms` : ''}）`
+                          : `Sandbox multi-timestamp verified (${verificationReport?.distinctTimestampsVerified ?? 3} anchors${typeof verificationReport?.elapsedMs === 'number' ? ` · ${verificationReport.elapsedMs}ms` : ''})`}
+                      </div>
+                      {verificationReport?.visualEffectObserved === 'weak_or_imperceptible' && (
+                        <div data-testid="q6-patch-weak-effect-note" className="text-amber-300">
+                          {zh
+                            ? `视觉效果提示（弱感知）：${verificationReport.visualEffectNote || '目标为装饰层，画面视觉变化微弱'}`
+                            : `Visual effect note (weak/imperceptible): ${verificationReport.visualEffectNote || 'Decorative layer change has minimal visual impact'}`}
+                        </div>
+                      )}
+                      {verificationReport?.visualEffectObserved === 'not_evaluated' && (
+                        <div data-testid="q6-patch-not-evaluated-note" className="text-[var(--cv-text-muted)]">
+                          {zh
+                            ? '视觉像素差异：未评估（当前仅提交 DOM/几何探针，未提交前后渲染帧，不等同像素级效果确认）'
+                            : 'Pixel visual effect: not_evaluated (DOM/geometry probes only; no rendered frame pair submitted)'}
+                        </div>
+                      )}
                     </div>
                   )}
 
+                  {verificationReport?.conflictDetails &&
+                    verificationReport.conflictDetails.length > 0 && (
+                      <div
+                        data-testid="q6-patch-conflict-list"
+                        className="space-y-1 rounded border border-red-500/30 bg-red-500/10 p-1.5 text-[9px] text-red-300"
+                      >
+                        <div className="font-semibold">
+                          {zh ? '检测到视觉安全冲突（已自动回退）：' : 'Visual safety conflicts (auto-rolled back):'}
+                        </div>
+                        {verificationReport.conflictDetails.slice(0, 4).map((cd, i) => (
+                          <div key={`${cd.kind}-${cd.objectId}-${cd.timeSec}-${i}`} className="font-mono">
+                            [{cd.kind}] {cd.objectId}
+                            {cd.conflictObjectId ? ` ↔ ${cd.conflictObjectId}` : ''} @ t={cd.timeSec.toFixed(2)}s
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                   {patchError && (
-                    <div className="rounded border border-red-500/30 bg-red-500/10 p-1.5 text-[9px] text-red-400">
+                    <div
+                      data-testid="q6-patch-error-banner"
+                      className="rounded border border-red-500/30 bg-red-500/10 p-1.5 text-[9px] text-red-400"
+                    >
                       {patchError}
                     </div>
                   )}

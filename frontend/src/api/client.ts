@@ -1221,6 +1221,14 @@ export interface MotionPatchResponse {
   llmCallsUsed?: number
 }
 
+export interface MotionPatchConflictDetail {
+  kind: string
+  objectId: string
+  conflictObjectId?: string
+  timeSec: number
+  detail: string
+}
+
 export interface MotionPatchVerifyResponse {
   runId: string
   status: string
@@ -1228,6 +1236,12 @@ export interface MotionPatchVerifyResponse {
   runtimeVerified: boolean
   technicalRuntimeVerified?: boolean
   visualQualityVerified?: boolean
+  technicalExecutionPassed?: boolean
+  visualSafetyPassed?: boolean
+  visualEffectObserved?: 'effective' | 'weak_or_imperceptible' | 'not_evaluated' | string
+  visualEffectNote?: string
+  distinctTimestampsVerified?: number
+  conflictDetails?: MotionPatchConflictDetail[]
   verificationState: string
   verificationNote?: string
   revisionId: string

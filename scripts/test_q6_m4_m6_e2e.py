@@ -281,6 +281,7 @@ def main() -> int:
 
                 # 4a-real-ui: REAL Playwright UI click-through (Enable toggles -> Generate -> Select object -> Edit -> Apply -> Verify in Sandbox -> Reject -> Undo)
                 verify_requests: list[dict] = []
+                verify_responses: list[dict] = []
 
                 def on_req(req):
                     if "/patch/verify" in req.url and req.method == "POST":
@@ -289,7 +290,15 @@ def main() -> int:
                         except Exception:
                             pass
 
+                def on_res(res):
+                    if "/patch/verify" in res.url and res.request.method == "POST":
+                        try:
+                            verify_responses.append(res.json())
+                        except Exception:
+                            pass
+
                 page.on("request", on_req)
+                page.on("response", on_res)
                 page.locator('[data-testid="q6-narrative-toggle"]').check()
                 page.locator('[data-testid="q6-specv2-toggle"]').check()
                 page.locator('[data-testid="q6-patch-toggle"]').check()
@@ -310,19 +319,33 @@ def main() -> int:
                 txt_input.fill("UI点击修改并验证")
                 page.locator('[data-testid="q6-apply-patch-btn"]').click()
 
-                # Verify unverified-preview banner appears, then click real Sandbox Verify button
+                # Verify unverified-preview banner appears, then click real Sandbox Verify button & measure REAL elapsed time
                 page.locator('[data-testid="q6-patch-verify-banner"]').wait_for(state="visible", timeout=10000)
                 page.wait_for_timeout(600)  # let patched iframe render before probing
+                t_verify_start = time.perf_counter()
                 page.locator('[data-testid="q6-patch-verify-btn"]').click()
                 page.locator('[data-testid="q6-patch-verified-badge"]').wait_for(state="visible", timeout=10000)
+                verify_elapsed_ms = round((time.perf_counter() - t_verify_start) * 1000)
 
-                # Assert the real UI submitted REAL beforeProbe & afterProbe (NOT empty/hardcoded!)
+                # Assert the real UI submitted REAL multi-timestamp beforeProbes & afterProbes (>=3 shared anchors)!
                 assert len(verify_requests) >= 1, "expected UI verify button to POST /patch/verify"
                 vreq = verify_requests[-1]
                 assert vreq.get("action") == "verify"
-                assert isinstance(vreq.get("beforeProbe"), dict) and len(vreq["beforeProbe"].get("objects", [])) >= 1, f"missing real beforeProbe: {vreq}"
-                assert isinstance(vreq.get("afterProbe"), dict) and len(vreq["afterProbe"].get("objects", [])) >= 1, f"missing real afterProbe: {vreq}"
+                b_probes = vreq.get("beforeProbes")
+                a_probes = vreq.get("afterProbes")
+                assert isinstance(b_probes, list) and len(b_probes) >= 3, f"expected >=3 real beforeProbes, got: {vreq}"
+                assert isinstance(a_probes, list) and len(a_probes) == len(b_probes), f"expected matching afterProbes count, got: {vreq}"
+                b_times = [round(float(pr.get("timeSec", -1)), 2) for pr in b_probes]
+                a_times = [round(float(pr.get("timeSec", -1)), 2) for pr in a_probes]
+                assert b_times == a_times and len(set(b_times)) >= 3, f"mismatched or duplicate probe timestamps: before={b_times} after={a_times}"
+                assert all(len(pr.get("objects", [])) >= 1 for pr in b_probes), "missing objects in beforeProbes"
+                assert all(len(pr.get("objects", [])) >= 1 for pr in a_probes), "missing objects in afterProbes"
                 assert vreq.get("runSessionId"), "missing runSessionId binding in UI verify request"
+                assert len(verify_responses) >= 1, "expected /patch/verify HTTP response"
+                vres = verify_responses[-1]
+                assert vres.get("verified") is True and vres.get("technicalExecutionPassed") is True and vres.get("visualSafetyPassed") is True, f"unexpected verify response: {vres}"
+                assert vres.get("visualEffectObserved") == "not_evaluated", f"expected not_evaluated without frame pairs, got {vres.get('visualEffectObserved')}"
+                assert page.locator('[data-testid="q6-patch-not-evaluated-note"]').is_visible(), "expected honest not_evaluated note in Studio UI"
 
                 # Second UI edit -> Reject & Rollback button restores previous verified text
                 txt_input.fill("待拒绝测试文案")
@@ -340,8 +363,13 @@ def main() -> int:
 
                 evidence["checks"]["realUiClickVerification"] = {
                     "verifyRequestCount": len(verify_requests),
-                    "beforeProbeObjects": len(vreq["beforeProbe"]["objects"]),
-                    "afterProbeObjects": len(vreq["afterProbe"]["objects"]),
+                    "probeAnchorTimesSec": b_times,
+                    "beforeProbesCount": len(b_probes),
+                    "afterProbesCount": len(a_probes),
+                    "beforeProbeObjects": len(b_probes[0]["objects"]),
+                    "afterProbeObjects": len(a_probes[0]["objects"]),
+                    "measuredVerifyElapsedMs": verify_elapsed_ms,
+                    "visualEffectObserved": vres.get("visualEffectObserved"),
                     "runSessionIdBound": bool(vreq.get("runSessionId")),
                     "rejectRestoredText": "UI点击修改并验证",
                     "undoRestoredText": txt_input.input_value(),
