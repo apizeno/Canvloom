@@ -142,3 +142,71 @@ func TestSharedImageServiceGeneratePersistAndUsage(t *testing.T) {
 		t.Fatalf("unexpected asset governance: %+v err=%v", gov, err)
 	}
 }
+
+func TestSharedImageServiceRejectsNonImageAndKeepsUsageLedger(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+
+	// Upstream image API returns malicious SVG disguised as b64_json.
+	svgB64 := base64.StdEncoding.EncodeToString([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))
+	mockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "mock-img-bad",
+			"usage": map[string]any{"input_tokens": 10, "output_tokens": 100, "total_tokens": 110},
+			"data":  []map[string]any{{"b64_json": svgB64}},
+		})
+	}))
+	defer mockSrv.Close()
+
+	dataDir := t.TempDir()
+	creds, err := credential.NewStore(db, dataDir, "")
+	if err != nil {
+		t.Fatalf("cred store: %v", err)
+	}
+	provSvc := provider.NewService(db, creds)
+	prov, err := provSvc.Create(ctx, provider.ProviderInput{
+		Name:    "Mock Bad Image Provider",
+		BaseURL: mockSrv.URL,
+		APIKey:  "k",
+		Channels: []provider.ChannelInput{
+			{ProtocolType: openai.ProtocolImagesGenerate, BaseURLMode: "root", TimeoutMs: 10000},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	modelSvc := model.NewService(db)
+	routingEng := router.NewEngine(modelSvc, provSvc)
+	assetSvc := asset.NewService(db, dataDir)
+	usageSvc := usage.NewService(db, modelSvc)
+	svc := NewService(routingEng, openai.NewImageAdapter(nil), fal.NewQueueAdapter(nil), assetSvc, usageSvc)
+
+	out, err := svc.Generate(ctx, GenerateInput{
+		OwnerType:  "motion_run",
+		OwnerID:    "mrun_bad_001",
+		UsageClass: asset.UsageProductionAsset,
+		RouteMode:  "manual",
+		ProviderID: prov.ID,
+		Model:      "mock-img-bad",
+		Prompt:     "test bad payload",
+	})
+	if err == nil {
+		t.Fatalf("expected non-raster SVG image response to be rejected")
+	}
+	if out == nil || out.Asset != nil || out.LedgerStatus != "rejected_by_gate" {
+		t.Fatalf("expected nil asset and ledgerStatus=rejected_by_gate, got %+v", out)
+	}
+	// Verify usage ledger still recorded the upstream call (never disguised as unbilled).
+	sum, recs, err := usageSvc.ListAndSummarize(ctx, 10)
+	if err != nil || sum.TotalRequests != 1 || len(recs) != 1 || recs[0].Status != "rejected_by_gate" {
+		t.Fatalf("expected 1 usage record with status=rejected_by_gate, got sum=%+v recs=%+v err=%v", sum, recs, err)
+	}
+}

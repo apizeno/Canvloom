@@ -36,6 +36,8 @@ export interface MaterializeError {
     | 'unsupported_asset_mime'
     | 'asset_too_large'
     | 'asset_fetch_failed'
+    | 'asset_sha256_mismatch'
+    | 'unsupported_css_asset_reference'
     | 'external_image_url_forbidden'
   assetId?: string
   detail: string
@@ -54,9 +56,31 @@ export const TRUSTED_MOTION_SCRIPTS = [
   '/motion/canvloom-primitives.js',
 ] as const
 
-const SUPPORTED_RASTER_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp'])
+// Strictly aligned with backend full pixel-decoded raster admission (PNG/JPEG).
+// WebP, animated GIF, and inline SVG production layers are explicitly unsupported in M1-M2.
+const SUPPORTED_RASTER_MIMES = new Set(['image/png', 'image/jpeg'])
 const MAX_SINGLE_ASSET_BYTES = 8 * 1024 * 1024 // 8 MiB per image
 const MAX_TOTAL_INLINED_BYTES = 24 * 1024 * 1024 // 24 MiB total per sandbox
+
+async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', buffer)
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('')
+  }
+  return ''
+}
+
+function extractCssAssetUrls(html: string): string[] {
+  const found: string[] = []
+  const re = /url\(\s*["']?[^)"']*\/api\/v1\/assets\/([a-zA-Z0-9_-]+)\/content[^)"']*["']?\s*\)/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(html)) !== null) {
+    if (m[1]) found.push(m[1])
+  }
+  return found
+}
 
 // Bounded in-memory LRU cache keyed by assetId so repeated preview/export skips redundant fetches.
 const MAX_CACHE_ENTRIES = 32
@@ -160,6 +184,15 @@ export async function materializeSandboxedMotionHtml(
     })
   }
 
+  // Explicitly reject unsupported CSS url(/api/v1/assets/...) references (P1).
+  for (const cssAid of extractCssAssetUrls(html)) {
+    errors.push({
+      code: 'unsupported_css_asset_reference',
+      assetId: cssAid,
+      detail: `CSS url(/api/v1/assets/${cssAid}/content) is unsupported in M1-M2; bind assets via <img> or SVG <image>`,
+    })
+  }
+
   let out = html.replace(/(["'])\/showcase\//g, `$1${origin}/showcase/`)
 
   // Validate and inline all referenced local assets strictly against the authoritative manifest.
@@ -183,7 +216,8 @@ export async function materializeSandboxedMotionHtml(
       continue
     }
 
-    let cached = dataUrlCache.get(assetId)
+    const cacheKey = `${assetId}:${entry.sha256 || 'unhashed'}`
+    let cached = dataUrlCache.get(cacheKey)
     if (!cached) {
       const fetchUrl = `${origin}/api/v1/assets/${assetId}/content`
       try {
@@ -207,7 +241,7 @@ export async function materializeSandboxedMotionHtml(
           errors.push({
             code: 'unsupported_asset_mime',
             assetId,
-            detail: `Unsupported raster MIME "${rawMime}" for asset "${assetId}" (supported: PNG/JPEG/WebP)`,
+            detail: `Unsupported raster MIME "${rawMime}" for asset "${assetId}" (supported: PNG/JPEG)`,
           })
           continue
         }
@@ -228,9 +262,21 @@ export async function materializeSandboxedMotionHtml(
           })
           continue
         }
+        // Verify SHA-256 content digest against server-authoritative manifest when present (P1-5).
+        if (entry.sha256) {
+          const actualHash = await sha256Hex(buf)
+          if (actualHash && actualHash.toLowerCase() !== entry.sha256.toLowerCase()) {
+            errors.push({
+              code: 'asset_sha256_mismatch',
+              assetId,
+              detail: `Asset "${assetId}" SHA-256 mismatch (expected ${entry.sha256.slice(0, 12)}, got ${actualHash.slice(0, 12)})`,
+            })
+            continue
+          }
+        }
         const dataUrl = `data:${rawMime};base64,${arrayBufferToBase64(buf)}`
         cached = { dataUrl, bytes: buf.byteLength, mimeType: rawMime }
-        cacheSet(assetId, cached)
+        cacheSet(cacheKey, cached)
       } catch (err) {
         if (opts?.signal?.aborted) throw err
         errors.push({

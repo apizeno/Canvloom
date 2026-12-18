@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/apizeno/Canvloom/internal/protocol"
@@ -46,18 +47,17 @@ type Asset struct {
 
 // Service manages local content-addressed assets and metadata in SQLite.
 type Service struct {
-	db            *sql.DB
-	assetsDir     string
-	client        *http.Client
-	privateClient *http.Client
+	db        *sql.DB
+	assetsDir string
+	client    *http.Client
+	storageMu sync.Mutex // serializes shared content-addressed file placement and orphan cleanup
 }
 
 func NewService(db *sql.DB, assetsDir string) *Service {
 	return &Service{
-		db:            db,
-		assetsDir:     assetsDir,
-		client:        protocol.NewSafeAssetHTTPClient(false, 45*time.Second),
-		privateClient: protocol.NewSafeAssetHTTPClient(true, 45*time.Second),
+		db:        db,
+		assetsDir: assetsDir,
+		client:    protocol.NewSafeAssetHTTPClient(false, 45*time.Second),
 	}
 }
 
@@ -66,29 +66,49 @@ func (s *Service) SaveFromBytes(ctx context.Context, data []byte, fileName, mime
 	return s.SaveFromReader(ctx, bytes.NewReader(data), fileName, mimeType, source)
 }
 
+// SaveWithGovernanceAndRef atomically persists an asset, writes its governance metadata,
+// and optionally pins a transactional business reference. Any failure rolls back the DB
+// transaction and cleans up newly written orphan files (fail-closed).
+func (s *Service) SaveWithGovernanceAndRef(
+	ctx context.Context,
+	data []byte,
+	fileName, mimeType, source string,
+	gov *AssetGovernance,
+	ref *AssetRef,
+	requireMotionRaster bool,
+) (*Asset, error) {
+	return s.saveFromReaderAtomic(ctx, bytes.NewReader(data), fileName, mimeType, source, gov, ref, requireMotionRaster)
+}
+
 // SaveFromURL downloads an external media URL via SSRF-hardened client and persists it locally so it never expires.
 func (s *Service) SaveFromURL(ctx context.Context, rawURL, fallbackExt, source string) (*Asset, error) {
 	return s.SaveFromURLWithHeaders(ctx, rawURL, fallbackExt, source, nil)
 }
 
 // SaveFromURLForProvider downloads an upstream asset returned by a configured model provider.
-// Private/loopback hosts are ONLY allowed when rawURL shares the exact origin of the user-configured
-// providerBaseURL (preserving local BYOK / Ollama / mock deployments while blocking cross-origin SSRF).
+// Private/loopback connections are strictly scoped per-hop to the exact origin of providerBaseURL;
+// any redirect to a different origin immediately revokes private permission and strips credentials.
 func (s *Service) SaveFromURLForProvider(ctx context.Context, rawURL, providerBaseURL, fallbackExt, source string, headers map[string]string) (*Asset, error) {
-	allowPrivate := false
+	return s.SaveFromURLForProviderWithGovernanceAndRef(ctx, rawURL, providerBaseURL, fallbackExt, source, headers, nil, nil, false)
+}
+
+// SaveFromURLForProviderWithGovernanceAndRef downloads via origin-scoped SSRF client and atomically
+// persists asset + governance + business reference (fail-closed).
+func (s *Service) SaveFromURLForProviderWithGovernanceAndRef(
+	ctx context.Context,
+	rawURL, providerBaseURL, fallbackExt, source string,
+	headers map[string]string,
+	gov *AssetGovernance,
+	ref *AssetRef,
+	requireMotionRaster bool,
+) (*Asset, error) {
+	allowedOrigin := ""
+	allowInitialPrivate := false
 	if strings.TrimSpace(providerBaseURL) != "" && protocol.SameOrigin(rawURL, providerBaseURL) {
-		allowPrivate = true
+		allowedOrigin = strings.TrimSpace(providerBaseURL)
+		allowInitialPrivate = true
 	}
-	return s.saveFromURLInternal(ctx, rawURL, fallbackExt, source, headers, allowPrivate)
-}
-
-// SaveFromURLWithHeaders downloads an upstream asset with optional request headers (e.g., Bearer auth for /v1/videos/{id}/content).
-func (s *Service) SaveFromURLWithHeaders(ctx context.Context, rawURL, fallbackExt, source string, headers map[string]string) (*Asset, error) {
-	return s.saveFromURLInternal(ctx, rawURL, fallbackExt, source, headers, false)
-}
-
-func (s *Service) saveFromURLInternal(ctx context.Context, rawURL, fallbackExt, source string, headers map[string]string, allowPrivate bool) (*Asset, error) {
-	if err := protocol.ValidateOutboundURL(rawURL, allowPrivate); err != nil {
+	if err := protocol.ValidateOutboundURL(rawURL, allowInitialPrivate); err != nil {
 		return nil, fmt.Errorf("blocked upstream asset URL: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -99,8 +119,8 @@ func (s *Service) saveFromURLInternal(ctx context.Context, rawURL, fallbackExt, 
 		req.Header.Set(k, v)
 	}
 	client := s.client
-	if allowPrivate {
-		client = s.privateClient
+	if allowedOrigin != "" {
+		client = protocol.NewSafeOriginScopedAssetClient(allowedOrigin, 45*time.Second)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -115,12 +135,28 @@ func (s *Service) saveFromURLInternal(ctx context.Context, rawURL, fallbackExt, 
 	mimeType := strings.Split(resp.Header.Get("Content-Type"), ";")[0]
 	mimeType = strings.TrimSpace(mimeType)
 	fileName := "generated" + fallbackExt
-	return s.SaveFromReader(ctx, resp.Body, fileName, mimeType, source)
+	return s.saveFromReaderAtomic(ctx, resp.Body, fileName, mimeType, source, gov, ref, requireMotionRaster)
+}
+
+// SaveFromURLWithHeaders downloads an upstream asset with optional request headers (no private hosts allowed).
+func (s *Service) SaveFromURLWithHeaders(ctx context.Context, rawURL, fallbackExt, source string, headers map[string]string) (*Asset, error) {
+	return s.SaveFromURLForProviderWithGovernanceAndRef(ctx, rawURL, "", fallbackExt, source, headers, nil, nil, false)
 }
 
 // SaveFromReader streams content to disk, validates raster images for decode/size/pixel limits,
-// computes SHA-256, deduplicates physical storage, and stores metadata.
+// computes SHA-256, deduplicates physical storage, and stores metadata atomically (fail-closed).
 func (s *Service) SaveFromReader(ctx context.Context, r io.Reader, fileName, mimeType, source string) (*Asset, error) {
+	return s.saveFromReaderAtomic(ctx, r, fileName, mimeType, source, nil, nil, false)
+}
+
+func (s *Service) saveFromReaderAtomic(
+	ctx context.Context,
+	r io.Reader,
+	fileName, mimeType, source string,
+	govOverride *AssetGovernance,
+	refOverride *AssetRef,
+	requireMotionRaster bool,
+) (*Asset, error) {
 	if err := os.MkdirAll(s.assetsDir, 0o755); err != nil {
 		return nil, fmt.Errorf("ensure assets dir: %w", err)
 	}
@@ -173,7 +209,7 @@ func (s *Service) SaveFromReader(ctx context.Context, r io.Reader, fileName, mim
 	var pixelCount int64
 	var hasAlpha bool
 	var verified bool
-	if isRasterMime(strings.ToLower(mimeType)) || isRasterMime(strings.ToLower(sniffed)) {
+	if requireMotionRaster || isRasterMime(strings.ToLower(mimeType)) || isRasterMime(strings.ToLower(sniffed)) {
 		if _, seekErr := tmpFile.Seek(0, io.SeekStart); seekErr != nil {
 			return nil, fmt.Errorf("seek temp asset: %w", seekErr)
 		}
@@ -185,13 +221,16 @@ func (s *Service) SaveFromReader(ctx context.Context, r io.Reader, fileName, mim
 		if inspErr != nil {
 			return nil, inspErr
 		}
+		if requireMotionRaster && (!insp.IsStaticRaster || !IsSupportedMotionRasterMime(insp.MimeType)) {
+			return nil, fmt.Errorf("%w: unsupported production raster MIME %q (supported: image/png, image/jpeg)", ErrInvalidImage, sniffed)
+		}
 		if insp.IsStaticRaster {
 			mimeType = insp.MimeType
 			width = insp.Width
 			height = insp.Height
 			pixelCount = insp.PixelCount
 			hasAlpha = insp.HasAlpha
-			verified = true
+			verified = IsSupportedMotionRasterMime(insp.MimeType)
 		}
 	}
 
@@ -203,16 +242,6 @@ func (s *Service) SaveFromReader(ctx context.Context, r io.Reader, fileName, mim
 	ext := pickExtension(fileName, mimeType)
 	relPath := filepath.Join(sum[:2], sum+ext)
 	absPath := filepath.Join(s.assetsDir, relPath)
-
-	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
-		return nil, fmt.Errorf("create bucket dir: %w", err)
-	}
-	if _, err := os.Stat(absPath); errors.Is(err, os.ErrNotExist) {
-		if err := os.Rename(tmpPath, absPath); err != nil {
-			return nil, fmt.Errorf("move asset into store: %w", err)
-		}
-		cleanupTmp = false
-	}
 
 	if strings.TrimSpace(source) == "" {
 		source = "upload"
@@ -238,11 +267,51 @@ func (s *Service) SaveFromReader(ctx context.Context, r io.Reader, fileName, mim
 	}
 	a.URL = "/api/v1/assets/" + a.ID + "/content"
 
+	// Serialize shared physical file placement + DB commit so concurrent save/delete
+	// can never unlink a physical file that another transaction is actively referencing.
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		return nil, fmt.Errorf("create bucket dir: %w", err)
+	}
+	movedNewFile := false
+	if _, err := os.Stat(absPath); errors.Is(err, os.ErrNotExist) {
+		if err := os.Rename(tmpPath, absPath); err != nil {
+			return nil, fmt.Errorf("move asset into store: %w", err)
+		}
+		cleanupTmp = false
+		movedNewFile = true
+	}
+
+	cleanupMovedIfFailed := func() {
+		if !movedNewFile {
+			return
+		}
+		var refs int
+		if qErr := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM assets WHERE storage_path = ?`, a.StoragePath).Scan(&refs); qErr == nil && refs == 0 {
+			_ = os.Remove(absPath)
+		}
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
+		cleanupMovedIfFailed()
 		return nil, fmt.Errorf("begin asset insert tx: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	txActive := true
+	rollbackAndCleanup := func() {
+		if txActive {
+			_ = tx.Rollback()
+			txActive = false
+		}
+		cleanupMovedIfFailed()
+	}
+	defer func() {
+		if txActive {
+			_ = tx.Rollback()
+		}
+	}()
 
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO assets (
@@ -251,6 +320,7 @@ func (s *Service) SaveFromReader(ctx context.Context, r io.Reader, fileName, mim
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
 	`, a.ID, a.SHA256, a.MimeType, a.FileName, a.StoragePath, a.SizeBytes, a.Width, a.Height, a.Source, a.CreatedAt)
 	if err != nil {
+		rollbackAndCleanup()
 		return nil, fmt.Errorf("insert asset metadata: %w", err)
 	}
 
@@ -258,24 +328,80 @@ func (s *Service) SaveFromReader(ctx context.Context, r io.Reader, fileName, mim
 	if strings.EqualFold(source, "generated") || strings.HasPrefix(strings.ToLower(source), "ai_") || strings.HasPrefix(strings.ToLower(source), "motion_") {
 		originKind = OriginAIGenerated
 	}
+	usageClass := UsageProductionAsset
+	license := "unknown"
+	provenanceJSON := "{}"
+	govVerified := verified
+	if govOverride != nil {
+		if strings.TrimSpace(govOverride.OriginKind) != "" {
+			originKind = strings.TrimSpace(govOverride.OriginKind)
+		}
+		if strings.TrimSpace(govOverride.UsageClass) != "" {
+			usageClass = strings.TrimSpace(govOverride.UsageClass)
+		}
+		if strings.TrimSpace(govOverride.License) != "" {
+			license = strings.TrimSpace(govOverride.License)
+		}
+		if strings.TrimSpace(govOverride.ProvenanceJSON) != "" {
+			provenanceJSON = strings.TrimSpace(govOverride.ProvenanceJSON)
+		}
+		govVerified = govOverride.Verified && verified
+	}
+
 	hasAlphaInt := 0
 	if hasAlpha {
 		hasAlphaInt = 1
 	}
 	verifiedInt := 0
-	if verified {
+	if govVerified {
 		verifiedInt = 1
 	}
-	// Best-effort insert into asset_governance when migration 00009 is applied.
-	_, _ = tx.ExecContext(ctx, `
-		INSERT OR REPLACE INTO asset_governance (
+	// Fail-closed: governance write error MUST abort the transaction.
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO asset_governance (
 			asset_id, origin_kind, usage_class, license, has_alpha, pixel_count, verified, provenance_json, updated_at
-		) VALUES (?, ?, ?, 'unknown', ?, ?, ?, '{}', ?)
-	`, a.ID, originKind, UsageProductionAsset, hasAlphaInt, pixelCount, verifiedInt, now)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, a.ID, originKind, usageClass, license, hasAlphaInt, pixelCount, verifiedInt, provenanceJSON, now); err != nil {
+		rollbackAndCleanup()
+		return nil, fmt.Errorf("insert asset governance: %w", err)
+	}
+
+	if refOverride != nil {
+		refType := strings.TrimSpace(refOverride.RefType)
+		if refType == "" {
+			refType = "project_node"
+		}
+		refUsage := strings.TrimSpace(refOverride.UsageClass)
+		if refUsage == "" {
+			refUsage = usageClass
+		}
+		ownerID := strings.TrimSpace(refOverride.OwnerID)
+		if ownerID == "" {
+			ownerID = strings.TrimSpace(refOverride.ProjectID)
+		}
+		refID := refOverride.ID
+		if refID == "" {
+			refID = "aref_" + uuid.NewString()
+		}
+		var projParam any
+		if strings.TrimSpace(refOverride.ProjectID) != "" {
+			projParam = strings.TrimSpace(refOverride.ProjectID)
+		}
+		// Fail-closed: business reference write error MUST abort the transaction.
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO asset_refs (id, asset_id, project_id, node_id, ref_type, owner_id, usage_class, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, refID, a.ID, projParam, refOverride.NodeID, refType, ownerID, refUsage, now); err != nil {
+			rollbackAndCleanup()
+			return nil, fmt.Errorf("insert asset reference: %w", err)
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
+		rollbackAndCleanup()
 		return nil, fmt.Errorf("commit asset insert: %w", err)
 	}
+	txActive = false
 
 	return a, nil
 }
@@ -379,6 +505,18 @@ func (s *Service) AddRef(ctx context.Context, ref AssetRef) (*AssetRef, error) {
 		return nil, fmt.Errorf("insert asset ref: %w", err)
 	}
 	return &ref, nil
+}
+
+// ReassignRefsOwner transactionally rebinds provisional references (e.g. pendingRunOwnerID)
+// to the finalized run/revision owner ID.
+func (s *Service) ReassignRefsOwner(ctx context.Context, refType, oldOwnerID, newOwnerID string) error {
+	if strings.TrimSpace(oldOwnerID) == "" || strings.TrimSpace(newOwnerID) == "" {
+		return errors.New("oldOwnerID and newOwnerID are required")
+	}
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE asset_refs SET owner_id = ? WHERE ref_type = ? AND owner_id = ?
+	`, strings.TrimSpace(newOwnerID), strings.TrimSpace(refType), strings.TrimSpace(oldOwnerID))
+	return err
 }
 
 // RemoveRefsByOwner removes all business references belonging to a specific (refType, ownerID).
@@ -513,6 +651,9 @@ func (s *Service) ReadBytes(ctx context.Context, id string) ([]byte, *Asset, err
 // Delete removes an asset metadata row transactionally ONLY when zero active business references exist
 // (asset_refs and subjects.asset_id). Returns ErrAssetInUse (HTTP 409) when referenced; no force bypass.
 func (s *Service) Delete(ctx context.Context, id string) error {
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+
 	a, err := s.Get(ctx, id)
 	if err != nil {
 		return err

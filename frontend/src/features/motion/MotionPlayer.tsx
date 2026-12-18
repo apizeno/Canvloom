@@ -153,20 +153,27 @@ export function MotionPlayer({
     })
       .then((res) => {
         if (!active) return
-        setMaterializedHtml(res.html)
         if (res.errors.length > 0) {
+          // P1-6: Refuse to load unsafe / unauthorized candidate HTML into the preview iframe.
+          setMaterializedHtml(
+            '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'" /></head><body style="margin:0;background:#0f172a;color:#fca5a5;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;padding:24px;text-align:center;"><div>Blocked unsafe motion asset candidate</div></body></html>',
+          )
           setIntegrityAlert({
             status: 'PIECE_INTEGRITY_FAILED',
-            detail: `素材安全校验失败：${res.errors.map((e) => `[${e.code}] ${e.detail}`).join('；')}`,
+            detail: `素材安全校验失败（已拒绝加载不安全候选）：${res.errors.map((e) => `[${e.code}] ${e.detail}`).join('；')}`,
           })
+          return
         }
+        setMaterializedHtml(res.html)
       })
       .catch((err) => {
         if (!active || ctrl.signal.aborted) return
-        setMaterializedHtml(html)
+        setMaterializedHtml(
+          '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'" /></head><body style="margin:0;background:#0f172a;"></body></html>',
+        )
         setIntegrityAlert({
           status: 'INVALID_RENDER',
-          detail: `可信宿主素材准备失败：${err instanceof Error ? err.message : String(err)}`,
+          detail: `可信宿主素材准备失败（已阻止加载）：${err instanceof Error ? err.message : String(err)}`,
         })
       })
     return () => {

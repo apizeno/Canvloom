@@ -172,6 +172,112 @@ func TestQ7M1SSRFProtectionAndProviderSameOriginAllowance(t *testing.T) {
 	if _, err := svc.SaveFromURLForProvider(ctx, localSrv.URL+"/redirect-meta", localSrv.URL+"/v1", ".png", "generated", nil); !errors.Is(err, protocol.ErrBlockedOutboundTarget) {
 		t.Fatalf("expected redirect to metadata IP to be blocked, got: %v", err)
 	}
+
+	// 5. P0-01: Redirect from authorized local provider A to a DIFFERENT unauthorized local service B MUST be blocked.
+	unauthSrvHit := false
+	unauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		unauthSrvHit = true
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(validPNG)
+	}))
+	defer unauthSrv.Close()
+
+	providerA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect-to-b":
+			http.Redirect(w, r, unauthSrv.URL+"/secret.png", http.StatusFound)
+		case "/redirect-same-origin":
+			http.Redirect(w, r, "/final.png", http.StatusFound)
+		case "/final.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(validPNG)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer providerA.Close()
+
+	if _, err := svc.SaveFromURLForProvider(ctx, providerA.URL+"/redirect-to-b", providerA.URL, ".png", "generated", map[string]string{"Authorization": "Bearer secret"}); !errors.Is(err, protocol.ErrBlockedOutboundTarget) {
+		t.Fatalf("P0-01: expected redirect from local provider A to unauthorized local service B to be blocked, got: %v", err)
+	}
+	if unauthSrvHit {
+		t.Fatalf("P0-01: unauthorized local service B must NEVER be contacted via redirect")
+	}
+
+	// Same-origin redirect A -> A remains permitted.
+	aSame, err := svc.SaveFromURLForProvider(ctx, providerA.URL+"/redirect-same-origin", providerA.URL, ".png", "generated", nil)
+	if err != nil || aSame.Width != 4 {
+		t.Fatalf("expected same-origin redirect on local provider A to succeed, got a=%+v err=%v", aSame, err)
+	}
+}
+
+func TestQ7P02FailClosedGovernanceAndConcurrentSaveDelete(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+	dir := t.TempDir()
+	svc := NewService(db, dir)
+
+	pngBytes := makeTestPNG(t, 12, 12, color.NRGBA{R: 50, G: 150, B: 200, A: 255})
+
+	// 1. Fail-closed on bad project_id FK in refOverride: transaction rolls back and orphan file is cleaned up.
+	_, err = svc.SaveWithGovernanceAndRef(
+		ctx,
+		pngBytes,
+		"fail.png",
+		"image/png",
+		"motion_q7_generated",
+		&AssetGovernance{OriginKind: OriginAIGenerated, UsageClass: UsageProductionAsset, Verified: true},
+		&AssetRef{ProjectID: "nonexistent_project_fk", RefType: "project_node", OwnerID: "nonexistent_project_fk"},
+		true,
+	)
+	if err == nil {
+		t.Fatalf("expected fail-closed error when asset_refs insert fails")
+	}
+	items, _ := svc.List(ctx, 10)
+	if len(items) != 0 {
+		t.Fatalf("expected 0 persisted assets after fail-closed rollback, got %d", len(items))
+	}
+
+	// 2. Non-raster / SVG rejected when requireMotionRaster=true.
+	if _, err := svc.SaveWithGovernanceAndRef(ctx, []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`), "bad.svg", "image/svg+xml", "generated", nil, nil, true); err == nil {
+		t.Fatalf("expected SVG to be rejected when requireMotionRaster=true")
+	}
+
+	// 3. P1-8: Concurrent save & delete on shared physical content-addressed file must not corrupt active copy.
+	aKeep, err := svc.SaveFromBytes(ctx, pngBytes, "keep.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save keep: %v", err)
+	}
+	errCh := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		go func() {
+			dup, sErr := svc.SaveFromBytes(ctx, pngBytes, "dup.png", "image/png", "upload")
+			if sErr != nil {
+				errCh <- sErr
+				return
+			}
+			errCh <- svc.Delete(ctx, dup.ID)
+		}()
+	}
+	for i := 0; i < 8; i++ {
+		if cErr := <-errCh; cErr != nil {
+			t.Fatalf("concurrent save/delete error: %v", cErr)
+		}
+	}
+	keepPath, err := svc.FilePath(aKeep)
+	if err != nil {
+		t.Fatalf("keep path: %v", err)
+	}
+	if _, err := os.Stat(keepPath); err != nil {
+		t.Fatalf("expected shared physical file to remain intact for active asset aKeep: %v", err)
+	}
 }
 
 func TestQ7M1TransactionalReferenceProtection(t *testing.T) {

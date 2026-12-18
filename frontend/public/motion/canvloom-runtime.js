@@ -763,13 +763,27 @@
       const h = Number(d.height) || 540;
       const q = Number(d.quality) || 0.88;
       waitReady()
-        .then(function () {
+        .then(function (assetStatus) {
+          const st = assetStatus || inspectImageAssetsStatus();
+          if (st && st.failed && st.failed.length > 0) {
+            const detail = st.failed
+              .map(function (f) { return (f.objectId || f.assetId || 'img') + ':' + (f.reason || 'failed'); })
+              .join(', ');
+            throw new Error('asset_load_failed (' + st.failed.length + '): ' + detail);
+          }
           if (window.__canvloomMotion && typeof window.__canvloomMotion.seek === 'function') {
             window.__canvloomMotion.seek(t);
           }
           return twoFrames();
         })
         .then(function () {
+          const stAfter = inspectImageAssetsStatus();
+          if (stAfter && stAfter.failed && stAfter.failed.length > 0) {
+            const detail = stAfter.failed
+              .map(function (f) { return (f.objectId || f.assetId || 'img') + ':' + (f.reason || 'failed'); })
+              .join(', ');
+            throw new Error('asset_load_failed_at_capture (' + stAfter.failed.length + '): ' + detail);
+          }
           return captureSnapshot(w, h, q);
         })
         .then(function (dataUrl) {

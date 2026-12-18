@@ -1399,6 +1399,8 @@ export async function generateMotionApi(
     disableNativeStyleframe?: boolean
     enableMultimodalAssets?: boolean
     disableMultimodalAssets?: boolean
+    authorizeImageGeneration?: boolean
+    maxImageCalls?: number
     imageRouteMode?: RouteMode
     imageProviderId?: string
     imageChannelId?: string

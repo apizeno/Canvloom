@@ -120,17 +120,29 @@ def main() -> int:
             if "/chat/completions" in self.path:
                 mock_log["text_requests"].append(body)
                 joined = "\n".join(str(m.get("content", "")) for m in body.get("messages", []))
-                asset_id = ""
-                marker = 'assetId="ast_'
-                idx = joined.find(marker)
-                if idx >= 0:
-                    rest = joined[idx + len('assetId="'):]
-                    end = rest.find('"')
-                    if end > 0:
-                        asset_id = rest[:end]
+                resp_fmt = body.get("response_format") or {}
+                if resp_fmt.get("type") in ("json_object", "json_schema") or ("MotionSpec" in joined and "AUTHORIZED PRODUCTION ASSETS" not in joined and "HTML" not in joined):
+                    content = json.dumps({
+                        "schemaVersion": "1.0",
+                        "title": "Q7 Runtime Test",
+                        "intent": {"type": "showcase", "objective": "test"},
+                        "canvas": {"width": 960, "height": 540, "fps": 24, "duration": 3},
+                        "seed": 42,
+                        "artDirection": {"concept": "clean", "palette": ["#0b1220", "#f8fafc"], "typography": "sans", "composition": "balanced", "motionLanguage": "smooth"},
+                        "scenes": [{"id": "s01", "start": 0, "end": 3, "purpose": "hero", "visual": "hero asset"}],
+                    })
+                else:
+                    asset_id = ""
+                    marker = 'assetId="ast_'
+                    idx = joined.find(marker)
+                    if idx >= 0:
+                        rest = joined[idx + len('assetId="'):]
+                        end = rest.find('"')
+                        if end > 0:
+                            asset_id = rest[:end]
 
-                asset_url = f"/api/v1/assets/{asset_id}/content" if asset_id else ""
-                html_doc = f"""<!doctype html>
+                    asset_url = f"/api/v1/assets/{asset_id}/content" if asset_id else ""
+                    content = f"""<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
@@ -157,7 +169,7 @@ def main() -> int:
                 chunk = {
                     "id": "chatcmpl-q7-e2e",
                     "model": "mock-text-v1-actual",
-                    "choices": [{"delta": {"content": html_doc}, "finish_reason": "stop"}],
+                    "choices": [{"delta": {"content": content}, "finish_reason": "stop"}],
                     "usage": {"prompt_tokens": 180, "completion_tokens": 240, "total_tokens": 420},
                 }
                 sse = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode("utf-8")
@@ -248,7 +260,7 @@ def main() -> int:
             method="POST",
             payload={
                 "prompt": "生成一个使用真实生产素材并沿路径移动缩放的动效",
-                "mode": "fast",
+                "mode": "standard",
                 "durationSec": 3,
                 "aspectRatio": "16:9",
                 "routeMode": "manual",
@@ -256,6 +268,7 @@ def main() -> int:
                 "model": "mock-text-v1",
                 "disableQualityLoop": True,
                 "enableMultimodalAssets": True,
+                "authorizeImageGeneration": True,
                 "imageRouteMode": "manual",
                 "imageProviderId": prov_id,
                 "imageModel": "mock-image-v1",

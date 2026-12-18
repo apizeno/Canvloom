@@ -165,6 +165,8 @@ type motionGenerateReq struct {
 	DisableNativeStyleframe  bool                           `json:"disableNativeStyleframe,omitempty"`
 	EnableMultimodalAssets   bool                           `json:"enableMultimodalAssets,omitempty"`
 	DisableMultimodalAssets  bool                           `json:"disableMultimodalAssets,omitempty"`
+	AuthorizeImageGeneration bool                           `json:"authorizeImageGeneration,omitempty"`
+	MaxImageCalls            *int                           `json:"maxImageCalls,omitempty"`
 	ImageRouteMode           string                         `json:"imageRouteMode,omitempty"`
 	ImageProviderID          string                         `json:"imageProviderId,omitempty"`
 	ImageChannelID           string                         `json:"imageChannelId,omitempty"`
@@ -282,7 +284,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	taskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTRParam, disableTRParam)
 	disableTaskRouting := !taskRoutingEnabled
 
-	// Q7 M2: Server-authoritative AssetManifest construction (default OFF under Static Compatibility).
+	// Q7 M2: Server-authoritative AssetManifest & budget-gated ImageService invocation (P0-03 & P0-05).
 	q7ReqFlags := motionagent.Q7RequestedFlags{
 		EnableNativeStyleframe:  body.EnableNativeStyleframe,
 		DisableNativeStyleframe: body.DisableNativeStyleframe,
@@ -291,67 +293,112 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	}
 	imageSvcAvail := h.imageGen != nil && (strings.TrimSpace(body.ImageProviderID) != "" || strings.EqualFold(strings.TrimSpace(body.ImageRouteMode), "auto"))
 	q7EffFlags := motionagent.ResolveQ7Flags(q7ReqFlags, imageSvcAvail)
-	pendingRunOwnerID := "mrun_" + uuid.NewString()
+
+	// Authoritative pre-call image budget resolution via BudgetPlanner (NEVER bypass Fast=0 or billing auth).
+	imgBudgetReq := motionagent.BudgetRequest{
+		Mode:                     body.Mode,
+		Complexity:               analysis.Complexity,
+		DurationSeconds:          dur,
+		DisableQualityLoop:       disableQL,
+		AuthorizeImageGeneration: body.AuthorizeImageGeneration,
+		MaxImageCalls:            body.MaxImageCalls,
+	}
+	if budgetReq != nil {
+		imgBudgetReq.DisableDynamicBudget = budgetReq.DisableDynamicBudget
+		imgBudgetReq.MaxCalls = budgetReq.MaxCalls
+		imgBudgetReq.MaxCostUSD = budgetReq.MaxCostUSD
+	}
+	genCapsForBudget := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, capOverride)
+	imgBudgetPlan := (motionagent.BudgetPlanner{}).Resolve(imgBudgetReq, genCapsForBudget)
+	imgTracker := motionagent.NewBudgetTracker(imgBudgetPlan)
+
+	pendingRunOwnerID := "mrun_pending_" + uuid.NewString()
+	runFinalized := false
+	defer func() {
+		// P0-05: Clean up provisional asset_refs automatically if generation fails, cancels, or exits before finalization.
+		if !runFinalized && h.assets != nil {
+			_ = h.assets.RemoveRefsByOwner(context.Background(), "motion_run", pendingRunOwnerID)
+		}
+	}()
+
 	var authorizedManifest []spec.MotionAssetManifestEntry
 	var imageLedger []gin.H
 
-	if q7EffFlags.MultimodalAssets && h.imageGen != nil {
-		imgPrompt := strings.TrimSpace(body.ImagePrompt)
-		if imgPrompt == "" {
-			imgPrompt = "Clean studio hero visual asset with no embedded text for motion graphic: " + prompt
-		}
-		imgOut, imgErr := h.imageGen.Generate(c.Request.Context(), imagegen.GenerateInput{
-			OwnerType:  "motion_run",
-			OwnerID:    pendingRunOwnerID,
-			UsageClass: asset.UsageProductionAsset,
-			Source:     "motion_q7_generated",
-			RouteMode:  body.ImageRouteMode,
-			ProviderID: body.ImageProviderID,
-			ChannelID:  body.ImageChannelID,
-			Model:      body.ImageModel,
-			Prompt:     imgPrompt,
-			Size:       "1024x1024",
-			Count:      1,
-		})
-		if imgErr != nil {
-			ledgerStatus := "failed"
-			if imgOut != nil && imgOut.LedgerStatus != "" {
-				ledgerStatus = imgOut.LedgerStatus
+	if q7EffFlags.MultimodalAssets {
+		if strings.EqualFold(strings.TrimSpace(body.Mode), "fast") {
+			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked: fast mode enforces imageCallsCap=0")
+			q7EffFlags.Available["multimodalAssets"] = false
+			q7EffFlags.MultimodalAssets = false
+		} else if !body.AuthorizeImageGeneration {
+			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked: explicit authorizeImageGeneration=true is required (env flag alone is not billing authorization)")
+			q7EffFlags.Available["multimodalAssets"] = false
+			q7EffFlags.MultimodalAssets = false
+		} else if resErr := imgTracker.ReserveImageCall(); resErr != nil {
+			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked by budget: "+resErr.Error())
+			q7EffFlags.Available["multimodalAssets"] = false
+			q7EffFlags.MultimodalAssets = false
+		} else if h.imageGen != nil {
+			imgPrompt := strings.TrimSpace(body.ImagePrompt)
+			if imgPrompt == "" {
+				imgPrompt = "Clean studio hero visual asset with no embedded text for motion graphic: " + prompt
 			}
-			imageLedger = append(imageLedger, gin.H{
-				"status":         ledgerStatus,
-				"modelRequested": body.ImageModel,
-				"error":          imgErr.Error(),
+			imgOut, imgErr := h.imageGen.Generate(c.Request.Context(), imagegen.GenerateInput{
+				OwnerType:  "motion_run",
+				OwnerID:    pendingRunOwnerID,
+				UsageClass: asset.UsageProductionAsset,
+				Source:     "motion_q7_generated",
+				RouteMode:  body.ImageRouteMode,
+				ProviderID: body.ImageProviderID,
+				ChannelID:  body.ImageChannelID,
+				Model:      body.ImageModel,
+				Prompt:     imgPrompt,
+				Size:       "1024x1024",
+				Count:      1,
 			})
-			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodal production asset generation failed ("+ledgerStatus+"): "+imgErr.Error())
-		} else if imgOut != nil && imgOut.Asset != nil {
-			a := imgOut.Asset
-			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
-				AssetID:                 a.ID,
-				URL:                     a.URL,
-				MimeType:                a.MimeType,
-				Width:                   a.Width,
-				Height:                  a.Height,
-				SHA256:                  a.SHA256,
-				HasAlpha:                a.HasAlpha,
-				UsageClass:              asset.UsageProductionAsset,
-				OriginKind:              asset.OriginAIGenerated,
-				AuthorizedForProduction: true,
-				ObjectID:                "obj-hero-asset-1",
-				Label:                   "Generated Production Asset",
-			})
-			imageLedger = append(imageLedger, gin.H{
-				"status":         imgOut.LedgerStatus,
-				"assetId":        a.ID,
-				"modelRequested": imgOut.ModelRequested,
-				"modelReturned":  imgOut.ModelReturned,
-				"usage":          imgOut.Usage,
-				"durationMs":     imgOut.DurationMs,
-			})
+			if imgErr != nil {
+				ledgerStatus := "failed"
+				if imgOut != nil && imgOut.LedgerStatus != "" {
+					ledgerStatus = imgOut.LedgerStatus
+				}
+				// Never refund budget or auto-retry on failed / unknown / submission_uncertain.
+				imgTracker.ReconcileImageCall(ledgerStatus)
+				imageLedger = append(imageLedger, gin.H{
+					"status":         ledgerStatus,
+					"modelRequested": body.ImageModel,
+					"error":          imgErr.Error(),
+				})
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodal production asset generation failed ("+ledgerStatus+"): "+imgErr.Error())
+			} else if imgOut != nil && imgOut.Asset != nil {
+				imgTracker.ReconcileImageCall(imgOut.LedgerStatus)
+				a := imgOut.Asset
+				authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+					AssetID:                 a.ID,
+					URL:                     a.URL,
+					MimeType:                a.MimeType,
+					Width:                   a.Width,
+					Height:                  a.Height,
+					SHA256:                  a.SHA256,
+					HasAlpha:                a.HasAlpha,
+					UsageClass:              asset.UsageProductionAsset,
+					OriginKind:              asset.OriginAIGenerated,
+					AuthorizedForProduction: true,
+					ObjectID:                "obj-hero-asset-1",
+					Label:                   "Generated Production Asset",
+				})
+				imageLedger = append(imageLedger, gin.H{
+					"status":         imgOut.LedgerStatus,
+					"assetId":        a.ID,
+					"modelRequested": imgOut.ModelRequested,
+					"modelReturned":  imgOut.ModelReturned,
+					"usage":          imgOut.Usage,
+					"durationMs":     imgOut.DurationMs,
+				})
+			}
 		}
 	}
 
 	// Include explicitly authorized pre-existing local assets (verified server-side; reference_only NEVER auto-promoted).
+	// P0-05: Pin authorized user assets transactionally to pendingRunOwnerID so they are protected once bound.
 	if len(body.AuthorizedAssetIDs) > 0 && h.assets != nil {
 		for idx, rawID := range body.AuthorizedAssetIDs {
 			aid := strings.TrimSpace(rawID)
@@ -369,6 +416,17 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				originKind = gov.OriginKind
 			}
 			authorized := usageClass == asset.UsageProductionAsset
+			if authorized {
+				if _, refErr := h.assets.AddRef(c.Request.Context(), asset.AssetRef{
+					AssetID:    a.ID,
+					RefType:    "motion_run",
+					OwnerID:    pendingRunOwnerID,
+					UsageClass: usageClass,
+				}); refErr != nil {
+					// Fail-closed: cannot issue authorizedForProduction=true if reference pin failed.
+					continue
+				}
+			}
 			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
 				AssetID:                 a.ID,
 				URL:                     a.URL,
@@ -517,18 +575,19 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	}
 
 	initialRev := motionagent.CandidateRevision{
-		RevisionID:   "rev-000",
-		Round:        0,
-		Source:       "initial",
-		EditMode:     "full_gen",
-		HTML:         orchOut.HTML,
-		HTMLSHA256:   htmlSHA,
-		Spec:         orchOut.Spec,
-		SpecSHA256:   specSHA,
-		Truncated:    protocol.IsTruncatedFinishReason(orchOut.FinishReason),
-		Technical:    techReport,
-		RenderStatus: "not_rendered",
-		Eligible:     techReport.Passed && !protocol.IsTruncatedFinishReason(orchOut.FinishReason),
+		RevisionID:    "rev-000",
+		Round:         0,
+		Source:        "initial",
+		EditMode:      "full_gen",
+		HTML:          orchOut.HTML,
+		HTMLSHA256:    htmlSHA,
+		Spec:          orchOut.Spec,
+		SpecSHA256:    specSHA,
+		AssetManifest: append([]spec.MotionAssetManifestEntry(nil), orchOut.AssetManifest...),
+		Truncated:     protocol.IsTruncatedFinishReason(orchOut.FinishReason),
+		Technical:     techReport,
+		RenderStatus:  "not_rendered",
+		Eligible:      techReport.Passed && !protocol.IsTruncatedFinishReason(orchOut.FinishReason),
 	}
 
 	qRun := &motionagent.QualityRun{
@@ -578,6 +637,19 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		ObjectBindingReport: orchOut.ObjectBindingReport,
 	}
 	runID := h.qualityRuns.Create(qRun)
+	// P0-05: Transactionally bind provisional asset_refs to finalized runID, or clean up unused refs.
+	if h.assets != nil && len(authorizedManifest) > 0 {
+		if orchOut.AssetManifestAudit != nil && orchOut.AssetManifestAudit.Passed && len(orchOut.AssetManifestAudit.BoundProductionAssetIDs) > 0 {
+			if err := h.assets.ReassignRefsOwner(c.Request.Context(), "motion_run", pendingRunOwnerID, runID); err == nil {
+				runFinalized = true
+			}
+		} else {
+			_ = h.assets.RemoveRefsByOwner(c.Request.Context(), "motion_run", pendingRunOwnerID)
+			runFinalized = true
+		}
+	} else {
+		runFinalized = true
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"status":                runStatus,

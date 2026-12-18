@@ -71,10 +71,13 @@ type ImageInspection struct {
 	HasAlpha       bool
 }
 
-// IsSupportedMotionRasterMime reports whether a MIME type is a supported static raster format for Q7 M1-M2.
+// IsSupportedMotionRasterMime reports whether a MIME type is a fully pixel-decoded static raster
+// format admitted for Q7 M1-M2 Motion production assets.
+// Note: WebP currently only has zero-dependency header inspection (not full pixel decode),
+// so it is intentionally excluded from Motion production admission until full decoding is added.
 func IsSupportedMotionRasterMime(mimeType string) bool {
 	switch strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0])) {
-	case "image/png", "image/jpeg", "image/webp":
+	case "image/png", "image/jpeg":
 		return true
 	default:
 		return false

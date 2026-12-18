@@ -39,20 +39,36 @@ func ValidateOutboundURL(rawURL string, allowPrivate bool) error {
 	return nil
 }
 
-// SameOrigin reports whether two HTTP(S) URLs share the exact same scheme and host:port.
+// SameOrigin reports whether two HTTP(S) URLs share the exact same scheme and normalized host:port.
 func SameOrigin(a, b string) bool {
 	ua, errA := url.Parse(strings.TrimSpace(a))
 	ub, errB := url.Parse(strings.TrimSpace(b))
 	if errA != nil || errB != nil {
 		return false
 	}
-	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+	if !strings.EqualFold(ua.Scheme, ub.Scheme) {
+		return false
+	}
+	return strings.EqualFold(canonicalHostPort(ua), canonicalHostPort(ub))
+}
+
+func canonicalHostPort(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port == "" {
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(host, port)
 }
 
 // NewSafeHTTPClient returns an http.Client whose dialer validates resolved IPs to prevent DNS-rebinding SSRF,
 // validates every redirect hop, and strips sensitive auth headers across origins.
 func NewSafeHTTPClient(allowPrivate bool) *http.Client {
-	return newSafeClient(allowPrivate, true, 0)
+	return newSafeClient(allowPrivate, "", true, 0)
 }
 
 // NewSafeAssetHTTPClient returns a hardened http.Client for untrusted asset downloads:
@@ -64,10 +80,28 @@ func NewSafeAssetHTTPClient(allowPrivate bool, timeout time.Duration) *http.Clie
 	if timeout <= 0 {
 		timeout = 45 * time.Second
 	}
-	return newSafeClient(allowPrivate, false, timeout)
+	return newSafeClient(allowPrivate, "", false, timeout)
 }
 
-func newSafeClient(allowPrivate bool, allowEnvProxy bool, timeout time.Duration) *http.Client {
+// NewSafeOriginScopedAssetClient returns a hardened http.Client that permits private/loopback
+// connections ONLY when a request (initial or any redirect hop) matches allowedPrivateOrigin
+// (exact scheme + host:port). Any redirect to a different origin IMMEDIATELY drops private/loopback
+// permission and strips sensitive credential headers. Cloud metadata IPs are ALWAYS blocked.
+func NewSafeOriginScopedAssetClient(allowedPrivateOrigin string, timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 45 * time.Second
+	}
+	return newSafeClient(false, strings.TrimSpace(allowedPrivateOrigin), false, timeout)
+}
+
+func newSafeClient(allowPrivateGlobal bool, allowedPrivateOrigin string, allowEnvProxy bool, timeout time.Duration) *http.Client {
+	var allowedAddr string
+	if allowedPrivateOrigin != "" {
+		if u, err := url.Parse(allowedPrivateOrigin); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" {
+			allowedAddr = canonicalHostPort(u)
+		}
+	}
+
 	dialer := &net.Dialer{
 		Timeout:   15 * time.Second,
 		KeepAlive: 30 * time.Second,
@@ -83,7 +117,11 @@ func newSafeClient(allowPrivate bool, allowEnvProxy bool, timeout time.Duration)
 			if err != nil {
 				return nil, err
 			}
-			if !allowPrivate && strings.EqualFold(host, "localhost") {
+			allowPrivateHere := allowPrivateGlobal
+			if !allowPrivateHere && allowedAddr != "" && strings.EqualFold(net.JoinHostPort(strings.ToLower(host), port), allowedAddr) {
+				allowPrivateHere = true
+			}
+			if !allowPrivateHere && strings.EqualFold(host, "localhost") {
 				return nil, fmt.Errorf("%w: loopback host %q is blocked", ErrBlockedOutboundTarget, host)
 			}
 			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
@@ -94,7 +132,7 @@ func newSafeClient(allowPrivate bool, allowEnvProxy bool, timeout time.Duration)
 				return nil, fmt.Errorf("%w: host %q resolved to no IP", ErrBlockedOutboundTarget, host)
 			}
 			for _, ipAddr := range ips {
-				if err := checkIP(ipAddr.IP, allowPrivate); err != nil {
+				if err := checkIP(ipAddr.IP, allowPrivateHere); err != nil {
 					return nil, err
 				}
 			}
@@ -112,14 +150,15 @@ func newSafeClient(allowPrivate bool, allowEnvProxy bool, timeout time.Duration)
 			if len(via) >= maxSafeRedirects {
 				return fmt.Errorf("%w: exceeded maximum redirect hops (%d)", ErrBlockedOutboundTarget, maxSafeRedirects)
 			}
-			if err := ValidateOutboundURL(req.URL.String(), allowPrivate); err != nil {
+			allowPrivateHop := allowPrivateGlobal
+			if !allowPrivateHop && allowedPrivateOrigin != "" && SameOrigin(req.URL.String(), allowedPrivateOrigin) {
+				allowPrivateHop = true
+			}
+			if err := ValidateOutboundURL(req.URL.String(), allowPrivateHop); err != nil {
 				return err
 			}
-			if len(via) > 0 {
-				orig := via[0].URL
-				if !strings.EqualFold(orig.Scheme, req.URL.Scheme) || !strings.EqualFold(orig.Host, req.URL.Host) {
-					stripSensitiveHeaders(req.Header)
-				}
+			if len(via) > 0 && !SameOrigin(via[0].URL.String(), req.URL.String()) {
+				stripSensitiveHeaders(req.Header)
 			}
 			return nil
 		},

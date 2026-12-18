@@ -178,18 +178,6 @@ func (s *Service) Generate(ctx context.Context, in GenerateInput) (*GenerateOutp
 	}
 
 	persistOne := func(r protocol.ImageResult) (*asset.Asset, error) {
-		var saved *asset.Asset
-		var pErr error
-		if len(r.Bytes) > 0 {
-			saved, pErr = s.assets.SaveFromBytes(ctx, r.Bytes, "image.png", r.MimeType, source)
-		} else if strings.TrimSpace(r.UpstreamURL) != "" {
-			saved, pErr = s.assets.SaveFromURLForProvider(ctx, r.UpstreamURL, decision.ChannelConfig.BaseURL, ".png", source, nil)
-		} else {
-			return nil, errors.New("upstream image result had neither bytes nor url")
-		}
-		if pErr != nil {
-			return nil, pErr
-		}
 		provBytes, _ := json.Marshal(map[string]any{
 			"providerId":     decision.ProviderID,
 			"channelId":      decision.ChannelID,
@@ -201,16 +189,14 @@ func (s *Service) Generate(ctx context.Context, in GenerateInput) (*GenerateOutp
 			"background":     in.Background,
 			"revisedPrompt":  r.RevisedPrompt,
 		})
-		_ = s.assets.SetGovernance(ctx, asset.AssetGovernance{
-			AssetID:        saved.ID,
+		gov := &asset.AssetGovernance{
 			OriginKind:     asset.OriginAIGenerated,
 			UsageClass:     usageClass,
 			License:        "provider_generated_terms",
-			HasAlpha:       saved.HasAlpha,
-			PixelCount:     int64(saved.Width) * int64(saved.Height),
-			Verified:       saved.Width > 0 && saved.Height > 0,
+			Verified:       true,
 			ProvenanceJSON: string(provBytes),
-		})
+		}
+		var ref *asset.AssetRef
 		if strings.TrimSpace(in.OwnerID) != "" || strings.TrimSpace(in.ProjectID) != "" {
 			refType := strings.TrimSpace(in.OwnerType)
 			if refType == "" {
@@ -220,16 +206,23 @@ func (s *Service) Generate(ctx context.Context, in GenerateInput) (*GenerateOutp
 			if ownerID == "" {
 				ownerID = strings.TrimSpace(in.ProjectID)
 			}
-			_, _ = s.assets.AddRef(ctx, asset.AssetRef{
-				AssetID:    saved.ID,
+			ref = &asset.AssetRef{
 				ProjectID:  in.ProjectID,
 				NodeID:     in.NodeID,
 				RefType:    refType,
 				OwnerID:    ownerID,
 				UsageClass: usageClass,
-			})
+			}
 		}
-		return saved, nil
+
+		// Fail-closed: require fully pixel-decoded static raster (PNG/JPEG), atomic governance + ref write.
+		if len(r.Bytes) > 0 {
+			return s.assets.SaveWithGovernanceAndRef(ctx, r.Bytes, "image.png", r.MimeType, source, gov, ref, true)
+		}
+		if strings.TrimSpace(r.UpstreamURL) != "" {
+			return s.assets.SaveFromURLForProviderWithGovernanceAndRef(ctx, r.UpstreamURL, decision.ChannelConfig.BaseURL, ".png", source, nil, gov, ref, true)
+		}
+		return nil, errors.New("upstream image result had neither bytes nor url")
 	}
 
 	firstAsset, err := persistOne(*imgRes)

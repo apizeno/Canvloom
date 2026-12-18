@@ -35,6 +35,8 @@ type BudgetRequest struct {
 	NarrativeDirectorEnabled bool     `json:"narrativeDirectorEnabled,omitempty"`
 	MotionSpecV2Enabled      bool     `json:"motionSpecV2Enabled,omitempty"`
 	StrictMotionSpecV2       bool     `json:"strictMotionSpecV2,omitempty"`
+	AuthorizeImageGeneration bool     `json:"authorizeImageGeneration,omitempty"`
+	MaxImageCalls            *int     `json:"maxImageCalls,omitempty"`
 }
 
 // StageBudget defines the resolved output limit, optional reasoning control, and retry ceiling for a single stage.
@@ -49,23 +51,25 @@ type StageBudget struct {
 
 // BudgetPlan is the resolved per-stage allocation produced by BudgetPlanner.Resolve.
 type BudgetPlan struct {
-	DynamicEnabled           bool        `json:"dynamicEnabled"`
-	Mode                     string      `json:"mode"`
-	Complexity               string      `json:"complexity"`
-	Planning                 StageBudget `json:"planning"`
-	Implementing             StageBudget `json:"implementing"`
-	Repair                   StageBudget `json:"repair"`
-	Critique                 StageBudget `json:"critique"`
-	TotalTokenCap            int         `json:"totalTokenCap,omitempty"`
-	MaxCalls                 int         `json:"maxCalls"`
-	MaxWallTimeSeconds       int         `json:"maxWallTimeSeconds,omitempty"`
-	MaxCostUSD               *float64    `json:"maxCostUsd,omitempty"`
-	InputPricePerMillionUSD  *float64    `json:"inputPricePerMillionUsd,omitempty"`
-	OutputPricePerMillionUSD *float64    `json:"outputPricePerMillionUsd,omitempty"`
-	CostEnforcementStatus    string      `json:"costEnforcementStatus"` // post_call_enforced | post_call_partial_unknown_usage | post_call_partial_unknown_pricing | unenforced_unknown_pricing | not_configured
-	TokenCapEnforcementMode  string      `json:"tokenCapEnforcementMode"`
-	CapabilityConstrained    bool        `json:"capabilityConstrained"`
-	ConstraintNotes          []string    `json:"constraintNotes,omitempty"`
+	DynamicEnabled            bool        `json:"dynamicEnabled"`
+	Mode                      string      `json:"mode"`
+	Complexity                string      `json:"complexity"`
+	Planning                  StageBudget `json:"planning"`
+	Implementing              StageBudget `json:"implementing"`
+	Repair                    StageBudget `json:"repair"`
+	Critique                  StageBudget `json:"critique"`
+	TotalTokenCap             int         `json:"totalTokenCap,omitempty"`
+	MaxCalls                  int         `json:"maxCalls"`
+	ImageCallsCap             int         `json:"imageCallsCap"`
+	ImageGenerationAuthorized bool        `json:"imageGenerationAuthorized"`
+	MaxWallTimeSeconds        int         `json:"maxWallTimeSeconds,omitempty"`
+	MaxCostUSD                *float64    `json:"maxCostUsd,omitempty"`
+	InputPricePerMillionUSD   *float64    `json:"inputPricePerMillionUsd,omitempty"`
+	OutputPricePerMillionUSD  *float64    `json:"outputPricePerMillionUsd,omitempty"`
+	CostEnforcementStatus     string      `json:"costEnforcementStatus"` // post_call_enforced | post_call_partial_unknown_usage | post_call_partial_unknown_pricing | unenforced_unknown_pricing | not_configured
+	TokenCapEnforcementMode   string      `json:"tokenCapEnforcementMode"`
+	CapabilityConstrained     bool        `json:"capabilityConstrained"`
+	ConstraintNotes           []string    `json:"constraintNotes,omitempty"`
 }
 
 // BudgetPlanner computes task- and capability-aware stage budgets (Q1-04, Q1-07).
@@ -328,6 +332,26 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 		}
 	}
 
+	// Resolve explicit image generation budget cap (P0-03):
+	// - Fast mode ALWAYS enforces 0 image calls (preserving historical Fast budget=1).
+	// - Un-authorized requests ALWAYS enforce 0 image calls (env flags NEVER imply billing auth).
+	// - Explicitly authorized Standard/Pro requests receive bounded defaults (1 / 2), clamped by req.MaxImageCalls.
+	imageCallsCap := 0
+	if mode != "fast" && req.AuthorizeImageGeneration {
+		if mode == "pro" {
+			imageCallsCap = 2
+		} else {
+			imageCallsCap = 1
+		}
+		if req.MaxImageCalls != nil {
+			if *req.MaxImageCalls <= 0 {
+				imageCallsCap = 0
+			} else if *req.MaxImageCalls < imageCallsCap {
+				imageCallsCap = *req.MaxImageCalls
+			}
+		}
+	}
+
 	return BudgetPlan{
 		DynamicEnabled: true,
 		Mode:           mode,
@@ -362,16 +386,18 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 			MaxCandidates:   1,
 			ReservedTokens:  critiqueOut,
 		},
-		TotalTokenCap:            req.MaxTotalTokens,
-		MaxCalls:                 maxCalls,
-		MaxWallTimeSeconds:       req.MaxWallTimeSeconds,
-		MaxCostUSD:               req.MaxCostUSD,
-		InputPricePerMillionUSD:  req.InputPricePerMillionUSD,
-		OutputPricePerMillionUSD: req.OutputPricePerMillionUSD,
-		CostEnforcementStatus:    costStatus,
-		TokenCapEnforcementMode:  tokenMode,
-		CapabilityConstrained:    constrained,
-		ConstraintNotes:          notes,
+		TotalTokenCap:             req.MaxTotalTokens,
+		MaxCalls:                  maxCalls,
+		ImageCallsCap:             imageCallsCap,
+		ImageGenerationAuthorized: mode != "fast" && req.AuthorizeImageGeneration && imageCallsCap > 0,
+		MaxWallTimeSeconds:        req.MaxWallTimeSeconds,
+		MaxCostUSD:                req.MaxCostUSD,
+		InputPricePerMillionUSD:   req.InputPricePerMillionUSD,
+		OutputPricePerMillionUSD:  req.OutputPricePerMillionUSD,
+		CostEnforcementStatus:     costStatus,
+		TokenCapEnforcementMode:   tokenMode,
+		CapabilityConstrained:     constrained,
+		ConstraintNotes:           notes,
 	}
 }
 
@@ -396,23 +422,25 @@ type BudgetReservation struct {
 // BudgetTracker enforces atomic reservation and reconciliation across sequential
 // or concurrent LLM calls (Q1-05).
 type BudgetTracker struct {
-	mu                  sync.Mutex
-	plan                BudgetPlan
-	startedAt           time.Time
-	callsStarted        int
-	reservedTokens      int
+	mu                       sync.Mutex
+	plan                     BudgetPlan
+	startedAt                time.Time
+	callsStarted             int
+	imageCallsStarted        int
+	imageCallStatuses        []string
+	reservedTokens           int
 	usedInputTokens          int
 	usedOutputTokens         int
 	usedBillableOutputTokens int
 	usedTotalTokens          int
 	usedReasoningTokens      int
-	unknownUsageCalls   int
-	unknownPricingCalls int
-	knownCostUSD        *float64
-	costLimitExceeded   bool
-	costOvershootUSD    *float64
-	exhausted           bool
-	exhaustedReason     string
+	unknownUsageCalls        int
+	unknownPricingCalls      int
+	knownCostUSD             *float64
+	costLimitExceeded        bool
+	costOvershootUSD         *float64
+	exhausted                bool
+	exhaustedReason          string
 }
 
 func NewBudgetTracker(plan BudgetPlan) *BudgetTracker {
@@ -427,6 +455,39 @@ func (t *BudgetTracker) Plan() BudgetPlan {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.plan
+}
+
+// ReserveImageCall atomically reserves one image generation call against plan.ImageCallsCap.
+// Once reserved, failed / unknown / submission_uncertain calls NEVER refund budget or allow retries.
+func (t *BudgetTracker) ReserveImageCall() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.plan.ImageGenerationAuthorized || t.plan.ImageCallsCap <= 0 {
+		return fmt.Errorf("%w: image generation not authorized or imageCallsCap=0 (mode=%s)", ErrBudgetExceeded, t.plan.Mode)
+	}
+	if t.imageCallsStarted >= t.plan.ImageCallsCap {
+		return fmt.Errorf("%w: image call cap %d reached", ErrBudgetExceeded, t.plan.ImageCallsCap)
+	}
+	t.imageCallsStarted++
+	return nil
+}
+
+// ReconcileImageCall records the terminal status (succeeded | failed | rejected_by_gate | canceled | unknown | submission_uncertain)
+// without refunding the reserved image call quota.
+func (t *BudgetTracker) ReconcileImageCall(status string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if status == "" {
+		status = "unknown"
+	}
+	t.imageCallStatuses = append(t.imageCallStatuses, status)
+}
+
+// ImageCallsUsed returns the number of image calls started/reserved in this run.
+func (t *BudgetTracker) ImageCallsUsed() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.imageCallsStarted
 }
 
 // StartedAt returns the wall-clock start time of the tracked run.

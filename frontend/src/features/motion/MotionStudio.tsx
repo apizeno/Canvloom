@@ -255,6 +255,7 @@ export function MotionStudio({
       html: string
       spec: MotionSpec | null
       model: string | null
+      assetManifest?: MotionAssetManifestEntry[]
     }[]
   >([])
   const [targetScene, setTargetScene] = useState<{
@@ -305,7 +306,6 @@ export function MotionStudio({
     }>
   } | null>(null)
   const [q6PatchError, setQ6PatchError] = useState<string | null>(null)
-  const [assetManifest, setAssetManifest] = useState<MotionAssetManifestEntry[]>([])
   const q6PlayerProbeRef = useRef<{
     probeAt: (
       timeSec: number,
@@ -784,7 +784,6 @@ export function MotionStudio({
       setQ6BindingReport(res.objectBindingReport ?? null)
       setQ6SelectedObjectId(null)
       setQ6PatchError(null)
-      setAssetManifest(res.assetManifest ?? [])
       setQ6VerificationState(null)
       setQ6ComparingBefore(false)
       if (res.runId && res.revisionId && res.htmlSha256) {
@@ -848,6 +847,7 @@ export function MotionStudio({
           html: res.html,
           spec: res.spec ?? null,
           model: res.model || null,
+          assetManifest: res.assetManifest ?? [],
         },
       ])
       if (
@@ -1208,6 +1208,7 @@ export function MotionStudio({
           html: res.html,
           spec: aiSpec,
           model: res.model || aiModelUsed,
+          assetManifest: prev.length > 0 ? prev[prev.length - 1].assetManifest : [],
         },
       ])
       setRefineInput('')
@@ -2634,6 +2635,7 @@ export function MotionStudio({
                               html: pRes.html!,
                               spec: pRes.spec ?? aiSpec,
                               model: aiModelUsed,
+                              assetManifest: prev.length > 0 ? prev[prev.length - 1].assetManifest : [],
                             },
                           ])
                         } catch (err) {
@@ -3228,7 +3230,15 @@ export function MotionStudio({
             ? versionHistory[versionHistory.length - 2].html
             : activeHtml
         }
-        assetManifest={assetManifest}
+        assetManifest={
+          !aiHtml
+            ? []
+            : q6ComparingBefore && versionHistory.length > 1
+              ? (versionHistory[versionHistory.length - 2].assetManifest ?? [])
+              : (versionHistory.find((v) => v.html === aiHtml)?.assetManifest ??
+                  versionHistory[versionHistory.length - 1]?.assetManifest ??
+                  [])
+        }
         legacyLogoUrl={logoAsset?.url ?? null}
         durationSec={scene.durationSec}
         externalSeekSec={q6ExternalSeekSec}
@@ -3341,7 +3351,11 @@ export function MotionStudio({
             title: scene.title,
             audioAssetId: selectedAudioId || undefined,
             profile: exportProfile,
-            assetManifest,
+            assetManifest: !aiHtml
+              ? []
+              : (versionHistory.find((v) => v.html === aiHtml)?.assetManifest ??
+                  versionHistory[versionHistory.length - 1]?.assetManifest ??
+                  []),
             legacyLogoUrl: logoAsset?.url ?? null,
             onProgress: (pct) => setExportProgress(pct),
           })
