@@ -1201,51 +1201,10 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
         result["render"] = render(context, origin, root, directory, final_html, metadata)
         timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
         # P0: Zero-paid production piece-integrity check on QualityLoop=OFF default creation path.
-        try:
-            render_info = result.get("render") or {}
-            kf_list = render_info.get("keyframes") or []
-            frames_payload = []
-            for idx_f, kf in enumerate(kf_list, start=1):
-                rel_p = kf.get("path")
-                if not rel_p:
-                    continue
-                fp = root / rel_p
-                if not fp.exists():
-                    continue
-                frames_payload.append({
-                    "index": idx_f,
-                    "timeSec": float(kf.get("timeSec") or 0.0),
-                    "mimeType": "image/jpeg",
-                    "dataUrl": "data:image/jpeg;base64," + base64.b64encode(fp.read_bytes()).decode("ascii"),
-                    "width": int(kf.get("width") or 960),
-                    "height": int(kf.get("height") or 540),
-                    "isBlank": bool(kf.get("isBlank", False)),
-                })
-            r_loaded = render_info.get("status") == "succeeded"
-            int_payload = {
-                "runId": metadata.get("runId") or "",
-                "revisionId": metadata.get("revisionId") or "rev-000",
-                "declaredDurationSec": int(metadata.get("durationSec") or request.get("durationSec") or 8),
-                "spec": metadata.get("spec"),
-                "runtimeLoaded": r_loaded,
-                "gsapLoaded": r_loaded,
-                "capture": {
-                    "status": "succeeded" if frames_payload else ("capture_failed" if not r_loaded else "empty"),
-                    "frames": frames_payload,
-                },
-            }
-            int_resp = api.post("/api/v1/motion/integrity-check", data=int_payload, timeout=30_000)
-            if int_resp.ok:
-                int_body = int_resp.json()
-                result["productionIntegrity"] = int_body
-                if int_body.get("status") == "PIECE_INTEGRITY_FAILED":
-                    result["generation"]["status"] = "piece_integrity_failed"
-                    result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
-                elif int_body.get("status") == "INVALID_RENDER":
-                    result["generation"]["status"] = "invalid_render"
-                    result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
-        except Exception as exc:
-            result["productionIntegrity"] = {"status": "INSUFFICIENT_EVIDENCE", "error": str(exc)[:160]}
+        int_body = run_default_path_integrity_check(
+            context, origin, api, root, final_html, metadata, request, result.get("render"),
+        )
+        apply_default_path_integrity_result(result, int_body)
     else:
         result["render"] = {
             "status": "not_run",
@@ -1253,6 +1212,153 @@ def live_sample(context, origin, root, directory, request, enable_quality_loop=F
         }
     timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
     return result
+
+
+def run_default_path_integrity_check(context, origin, api, root, final_html, metadata, request, render_info):
+    """Zero-paid production integrity check for QualityLoop=OFF default & Q4 paths.
+    Never conflates MP4 export failure with runtime/GSAP unload; collects real browser
+    runtimeLoaded, gsapLoaded, actualTimelineDuration, and JS errors, and records
+    non-200 / timeout / INSUFFICIENT_EVIDENCE explicitly without silent fallback.
+    """
+    runtime_loaded = None
+    gsap_loaded = None
+    actual_dur = None
+    js_errors = []
+    probe_page = None
+    try:
+        probe_page = context.new_page()
+        probe_page.on("pageerror", lambda exc: js_errors.append(str(exc)[:200]))
+        probe_page.on("console", lambda msg: js_errors.append(msg.text[:200]) if msg.type == "error" else None)
+        probe_page.goto(origin, wait_until="domcontentloaded", timeout=15_000)
+        probe_page.set_content(
+            "<!doctype html><html><body style='margin:0;background:#000;overflow:hidden;'>"
+            "<iframe id='cv-int-stage' sandbox='allow-scripts' style='width:640px;height:360px;border:0;display:block;'></iframe>"
+            "</body></html>",
+            wait_until="load",
+        )
+        probe_page.evaluate(
+            """(h) => {
+                window.__cvIntErrs = [];
+                window.addEventListener('message', (e) => {
+                    const f = document.getElementById('cv-int-stage');
+                    if (!f || e.source !== f.contentWindow || !e.data) return;
+                    if (e.data.type === 'canvloom-error' || e.data.type === 'canvloom-runtime-error') {
+                        window.__cvIntErrs.push(String(e.data.message || e.data.error || e.data.type).slice(0, 200));
+                    }
+                });
+                document.getElementById('cv-int-stage').srcdoc = h;
+            }""",
+            final_html,
+        )
+        probe_page.wait_for_timeout(500)
+        frame = probe_page.locator("#cv-int-stage").element_handle().content_frame()
+        if frame is not None:
+            rt_info = frame.evaluate(
+                """() => ({
+                    runtimeLoaded: !!window.__canvloomMotion,
+                    gsapLoaded: !!window.gsap,
+                    duration: (window.__canvloomMotion && typeof window.__canvloomMotion.getDuration === 'function')
+                        ? Number(window.__canvloomMotion.getDuration())
+                        : null
+                })"""
+            )
+            runtime_loaded = bool(rt_info.get("runtimeLoaded"))
+            gsap_loaded = bool(rt_info.get("gsapLoaded"))
+            if isinstance(rt_info.get("duration"), (int, float)) and rt_info["duration"] > 0:
+                actual_dur = float(rt_info["duration"])
+        iframe_errs = probe_page.evaluate("() => window.__cvIntErrs || []") or []
+        for ie in iframe_errs:
+            if ie and ie not in js_errors:
+                js_errors.append(str(ie)[:200])
+    except Exception as probe_exc:
+        js_errors.append(f"integrity_probe_exception: {str(probe_exc)[:180]}")
+    finally:
+        if probe_page is not None:
+            try:
+                probe_page.close()
+            except Exception:
+                pass
+
+    kf_list = (render_info or {}).get("keyframes") or []
+    frames_payload = []
+    for idx_f, kf in enumerate(kf_list, start=1):
+        rel_p = kf.get("path")
+        if not rel_p:
+            continue
+        fp = root / rel_p
+        if not fp.exists():
+            continue
+        frames_payload.append({
+            "index": idx_f,
+            "timeSec": float(kf.get("timeSec") or 0.0),
+            "mimeType": "image/jpeg",
+            "dataUrl": "data:image/jpeg;base64," + base64.b64encode(fp.read_bytes()).decode("ascii"),
+            "width": int(kf.get("width") or 960),
+            "height": int(kf.get("height") or 540),
+            "isBlank": bool(kf.get("isBlank", False)),
+        })
+
+    cap_status = "succeeded" if frames_payload else ("capture_failed" if (render_info or {}).get("status") not in ("succeeded", None) else "empty")
+    int_payload = {
+        "runId": metadata.get("runId") or "",
+        "revisionId": metadata.get("revisionId") or "rev-000",
+        "declaredDurationSec": int(metadata.get("durationSec") or request.get("durationSec") or 8),
+        "spec": metadata.get("spec"),
+        "jsErrors": js_errors,
+        "capture": {
+            "status": cap_status,
+            "frames": frames_payload,
+        },
+    }
+    if runtime_loaded is not None:
+        int_payload["runtimeLoaded"] = runtime_loaded
+    if gsap_loaded is not None:
+        int_payload["gsapLoaded"] = gsap_loaded
+    if actual_dur is not None:
+        int_payload["actualTimelineDuration"] = actual_dur
+
+    try:
+        int_resp = api.post("/api/v1/motion/integrity-check", data=int_payload, timeout=30_000)
+        if not int_resp.ok:
+            return {
+                "status": "INTEGRITY_CHECK_HTTP_ERROR",
+                "httpStatus": int_resp.status,
+                "passed": False,
+                "modelCalls": 0,
+                "runtimeLoaded": runtime_loaded,
+                "gsapLoaded": gsap_loaded,
+                "jsErrors": js_errors,
+                "error": (int_resp.text() or "")[:240],
+            }
+        body = int_resp.json()
+        body["observedRuntimeLoaded"] = runtime_loaded
+        body["observedGsapLoaded"] = gsap_loaded
+        body["observedJsErrors"] = js_errors
+        return body
+    except Exception as exc:
+        return {
+            "status": "INTEGRITY_CHECK_ERROR",
+            "passed": False,
+            "modelCalls": 0,
+            "runtimeLoaded": runtime_loaded,
+            "gsapLoaded": gsap_loaded,
+            "jsErrors": js_errors,
+            "error": str(exc)[:240],
+        }
+
+
+def apply_default_path_integrity_result(result, int_body):
+    result["productionIntegrity"] = int_body
+    st = (int_body or {}).get("status")
+    result["generation"]["integrityStatus"] = st or "INSUFFICIENT_EVIDENCE"
+    if st == "PIECE_INTEGRITY_FAILED":
+        result["generation"]["status"] = "piece_integrity_failed"
+        result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
+    elif st == "INVALID_RENDER":
+        result["generation"]["status"] = "invalid_render"
+        result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
+    elif st in ("INSUFFICIENT_EVIDENCE", "INTEGRITY_CHECK_HTTP_ERROR", "INTEGRITY_CHECK_ERROR"):
+        result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory") or "insufficient_evidence"
 
 
 def check_vite_capture_module(context, render_origin):
@@ -1691,51 +1797,10 @@ def live_sample_q4(context, origin, root, directory, request, enable_quality_loo
         result["render"] = render(context, origin, root, directory, final_html, metadata)
         timings["finalExportMs"] = round((time.perf_counter() - t_final) * 1000)
         # P0: Zero-paid production piece-integrity check on QualityLoop=OFF default creation path.
-        try:
-            render_info = result.get("render") or {}
-            kf_list = render_info.get("keyframes") or []
-            frames_payload = []
-            for idx_f, kf in enumerate(kf_list, start=1):
-                rel_p = kf.get("path")
-                if not rel_p:
-                    continue
-                fp = root / rel_p
-                if not fp.exists():
-                    continue
-                frames_payload.append({
-                    "index": idx_f,
-                    "timeSec": float(kf.get("timeSec") or 0.0),
-                    "mimeType": "image/jpeg",
-                    "dataUrl": "data:image/jpeg;base64," + base64.b64encode(fp.read_bytes()).decode("ascii"),
-                    "width": int(kf.get("width") or 960),
-                    "height": int(kf.get("height") or 540),
-                    "isBlank": bool(kf.get("isBlank", False)),
-                })
-            r_loaded = render_info.get("status") == "succeeded"
-            int_payload = {
-                "runId": metadata.get("runId") or "",
-                "revisionId": metadata.get("revisionId") or "rev-000",
-                "declaredDurationSec": int(metadata.get("durationSec") or request.get("durationSec") or 8),
-                "spec": metadata.get("spec"),
-                "runtimeLoaded": r_loaded,
-                "gsapLoaded": r_loaded,
-                "capture": {
-                    "status": "succeeded" if frames_payload else ("capture_failed" if not r_loaded else "empty"),
-                    "frames": frames_payload,
-                },
-            }
-            int_resp = api.post("/api/v1/motion/integrity-check", data=int_payload, timeout=30_000)
-            if int_resp.ok:
-                int_body = int_resp.json()
-                result["productionIntegrity"] = int_body
-                if int_body.get("status") == "PIECE_INTEGRITY_FAILED":
-                    result["generation"]["status"] = "piece_integrity_failed"
-                    result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
-                elif int_body.get("status") == "INVALID_RENDER":
-                    result["generation"]["status"] = "invalid_render"
-                    result["generation"]["integrityFailureCategory"] = int_body.get("failureCategory")
-        except Exception as exc:
-            result["productionIntegrity"] = {"status": "INSUFFICIENT_EVIDENCE", "error": str(exc)[:160]}
+        int_body = run_default_path_integrity_check(
+            context, origin, api, root, final_html, metadata, request, result.get("render"),
+        )
+        apply_default_path_integrity_result(result, int_body)
 
     timings["sampleTotalMs"] = round((time.perf_counter() - sample_start) * 1000)
     return result

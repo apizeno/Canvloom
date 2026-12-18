@@ -70,7 +70,8 @@
   - 修复后完整 8s / 24fps MP4：`video-after-runtime-fix.mp4`（`h264`, `960x540`, `24fps`, `192 frames`, `8.000s`，SHA-256：`d797aa79b7ae59a29ff17c3e54515a7d808949a188a8c350a9b89e98407e58fe`）
   - 四个场景与关键转场对照帧：`keyframes-before/` vs `keyframes-after/`（`t = 1.00s, 2.25s, 3.20s, 4.30s, 5.20s, 6.30s, 7.00s, 7.80s`）
 - **不可变 SHA-256 核验**：
-  - 原始冻结 `B02-OFF/index.html`（未修改）：`fc682811429666664a193caa230537acdabf56c546d9ce52c8f58296acb73c47`
+  - 原始冻结 `B02-OFF/index.html`（未修改，原始字节 35,955 bytes，含 Windows CRLF）：`fc682811429666664a193caa230537acdabf56c546d9ce52c8f58296acb73c47`
+  - 原始冻结 `B02-OFF/index.html`（LF 规范化 SHA-256，与前序报告及 Go `response.json` 一致）：`cf4e132996eb614bea223a0640e7c90f2fda190b41edfafa0f2edb96a12293fb`（前后报告差异完全源于 Windows `write_text` CRLF 与 LF 规范化读取口径不同，原始文件零改动）
   - 旧版 `canvloom-primitives.js` (`b4ae329`)：`be356de28e6d91fce3c5d53eb6bf943a9f5ab3b857462c8a3ff10b802f98d022`
   - 新版 `canvloom-primitives.js`（已修复 `autoAlpha`）：`1fbed627b256850554978d034f17a8a1e5fde3fac6423f6e92ca9c87c04708d9`
   - 正式 `canvloom-runtime.js`：`1ebc6860cacd85c2858faf6f94473e8bb29116806b6182af4fce0264503b871f`
