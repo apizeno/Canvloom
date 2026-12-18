@@ -386,6 +386,24 @@ func maxAbsGridDiff(a, b []float64) float64 {
 	return maxD
 }
 
+// CompareFrameVisualDiff compares two rendered frames (base64 or data URL) using the
+// downsampled luma grid and returns (meanAbsDiff, maxAbsDiff, ok).
+func CompareFrameVisualDiff(beforeFrame, afterFrame string) (float64, float64, bool) {
+	strip := func(s string) string {
+		s = strings.TrimSpace(s)
+		if idx := strings.Index(s, ";base64,"); idx >= 0 {
+			return strings.TrimSpace(s[idx+len(";base64,"):])
+		}
+		return s
+	}
+	gA := downsampleFrameLumaGrid(strip(beforeFrame))
+	gB := downsampleFrameLumaGrid(strip(afterFrame))
+	if len(gA) == 0 || len(gA) != len(gB) {
+		return 0, 0, false
+	}
+	return meanAbsGridDiff(gA, gB), maxAbsGridDiff(gA, gB), true
+}
+
 func hasVisibleProbeAt(snaps []RuntimeProbeSnapshot, t float64) bool {
 	for _, s := range snaps {
 		if math.Abs(s.TimeSec-t) <= 0.35 {

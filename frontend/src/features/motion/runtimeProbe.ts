@@ -41,6 +41,22 @@ export interface RuntimeProbeObject {
   hasClipOrMask?: boolean
   parentObjectId?: string
   text?: string
+  scrollWidth?: number
+  clientWidth?: number
+  scrollHeight?: number
+  clientHeight?: number
+  textOverflowClipped?: boolean
+  ancestorClipped?: boolean
+  isDecorativeLayer?: boolean
+  bbox: RuntimeProbeBBox
+}
+
+export interface RuntimeProbeLandmark {
+  id: string
+  sceneId?: string
+  text?: string
+  visible: boolean
+  effectiveOpacity: number
   bbox: RuntimeProbeBBox
 }
 
@@ -51,6 +67,7 @@ export interface RuntimeProbeResult {
   viewportWidth: number
   viewportHeight: number
   objects: RuntimeProbeObject[]
+  unregisteredLandmarks?: RuntimeProbeLandmark[]
   truncatedObjects?: boolean
   rawByteSize: number
   untrustedProbeData: true
@@ -119,6 +136,13 @@ function validateProbePayload(
       hasClipOrMask: Boolean(o.hasClipOrMask),
       parentObjectId: o.parentObjectId ? String(o.parentObjectId).slice(0, 64) : undefined,
       text: o.text ? String(o.text).slice(0, MAX_PROBE_TEXT_CHARS) : undefined,
+      scrollWidth: isFiniteNum(o.scrollWidth) ? o.scrollWidth : undefined,
+      clientWidth: isFiniteNum(o.clientWidth) ? o.clientWidth : undefined,
+      scrollHeight: isFiniteNum(o.scrollHeight) ? o.scrollHeight : undefined,
+      clientHeight: isFiniteNum(o.clientHeight) ? o.clientHeight : undefined,
+      textOverflowClipped: Boolean(o.textOverflowClipped),
+      ancestorClipped: Boolean(o.ancestorClipped),
+      isDecorativeLayer: Boolean(o.isDecorativeLayer),
       bbox: {
         x: b.x,
         y: b.y,
@@ -132,6 +156,37 @@ function validateProbePayload(
     })
   }
 
+  const unregisteredLandmarks: RuntimeProbeLandmark[] = []
+  if (Array.isArray(d.unregisteredLandmarks)) {
+    for (const item of d.unregisteredLandmarks.slice(0, 24)) {
+      if (!item || typeof item !== 'object') continue
+      const lm = item as Record<string, unknown>
+      const id = String(lm.id || '').trim()
+      if (!id || id.length > 64) continue
+      const b = lm.bbox as Record<string, unknown> | undefined
+      if (!b || !isFiniteNum(b.x) || !isFiniteNum(b.y) || !isFiniteNum(b.width) || !isFiniteNum(b.height) || b.width < 0 || b.height < 0) {
+        continue
+      }
+      unregisteredLandmarks.push({
+        id,
+        sceneId: lm.sceneId ? String(lm.sceneId).slice(0, 64) : undefined,
+        text: lm.text ? String(lm.text).slice(0, 80) : undefined,
+        visible: Boolean(lm.visible),
+        effectiveOpacity: isFiniteNum(lm.effectiveOpacity) ? lm.effectiveOpacity : 0,
+        bbox: {
+          x: b.x,
+          y: b.y,
+          width: b.width,
+          height: b.height,
+          px: isFiniteNum(b.px) ? b.px : undefined,
+          py: isFiniteNum(b.py) ? b.py : undefined,
+          pw: isFiniteNum(b.pw) ? b.pw : undefined,
+          ph: isFiniteNum(b.ph) ? b.ph : undefined,
+        },
+      })
+    }
+  }
+
   return {
     requestId: expectedRequestId,
     runSessionId: expectedRunSessionId,
@@ -139,6 +194,7 @@ function validateProbePayload(
     viewportWidth: isFiniteNum(d.viewportWidth) ? d.viewportWidth : 960,
     viewportHeight: isFiniteNum(d.viewportHeight) ? d.viewportHeight : 540,
     objects,
+    unregisteredLandmarks: unregisteredLandmarks.length > 0 ? unregisteredLandmarks : undefined,
     truncatedObjects: Boolean(d.truncatedObjects),
     rawByteSize: byteSize,
     untrustedProbeData: true,

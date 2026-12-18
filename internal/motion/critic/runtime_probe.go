@@ -44,21 +44,40 @@ type RuntimeProbeObject struct {
 	ClippedEdges     []string  `json:"clippedEdges,omitempty"`
 	Rotated          bool      `json:"rotated,omitempty"`
 	HasClipOrMask    bool      `json:"hasClipOrMask,omitempty"`
-	ParentObjectID   string    `json:"parentObjectId,omitempty"`
+	ParentObjectID      string    `json:"parentObjectId,omitempty"`
+	Text                string    `json:"text,omitempty"`
+	ScrollWidth         int       `json:"scrollWidth,omitempty"`
+	ClientWidth         int       `json:"clientWidth,omitempty"`
+	ScrollHeight        int       `json:"scrollHeight,omitempty"`
+	ClientHeight        int       `json:"clientHeight,omitempty"`
+	TextOverflowClipped bool      `json:"textOverflowClipped,omitempty"`
+	AncestorClipped     bool      `json:"ancestorClipped,omitempty"`
+	IsDecorativeLayer   bool      `json:"isDecorativeLayer,omitempty"`
+	BBox                ProbeBBox `json:"bbox"`
+}
+
+// RuntimeProbeLandmark captures a visible unregistered text/label element in the scene
+// so Local Patch collision checks also protect unlabeled sibling typography (e.g. kickers/captions).
+type RuntimeProbeLandmark struct {
+	ID               string    `json:"id"`
+	SceneID          string    `json:"sceneId,omitempty"`
 	Text             string    `json:"text,omitempty"`
+	Visible          bool      `json:"visible"`
+	EffectiveOpacity float64   `json:"effectiveOpacity"`
 	BBox             ProbeBBox `json:"bbox"`
 }
 
 // RuntimeProbeSnapshot is the untrusted postMessage payload captured at a single timestamp.
 type RuntimeProbeSnapshot struct {
-	RequestID        string               `json:"requestId"`
-	RunSessionID     string               `json:"runSessionId"`
-	TimeSec          float64              `json:"timeSec"`
-	ViewportWidth    int                  `json:"viewportWidth"`
-	ViewportHeight   int                  `json:"viewportHeight"`
-	Objects          []RuntimeProbeObject `json:"objects"`
-	TruncatedObjects bool                 `json:"truncatedObjects,omitempty"`
-	RawByteSize      int                  `json:"rawByteSize,omitempty"`
+	RequestID             string                 `json:"requestId"`
+	RunSessionID          string                 `json:"runSessionId"`
+	TimeSec               float64                `json:"timeSec"`
+	ViewportWidth         int                    `json:"viewportWidth"`
+	ViewportHeight        int                    `json:"viewportHeight"`
+	Objects               []RuntimeProbeObject   `json:"objects"`
+	UnregisteredLandmarks []RuntimeProbeLandmark `json:"unregisteredLandmarks,omitempty"`
+	TruncatedObjects      bool                   `json:"truncatedObjects,omitempty"`
+	RawByteSize           int                    `json:"rawByteSize,omitempty"`
 }
 
 // ProbeFinding classifies a single geometric or runtime observation without

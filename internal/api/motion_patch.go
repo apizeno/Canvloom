@@ -34,7 +34,17 @@ type motionRunPatchVerifyReq struct {
 	AfterProbe      *critic.RuntimeProbeSnapshot  `json:"afterProbe,omitempty"`
 	BeforeProbes    []critic.RuntimeProbeSnapshot `json:"beforeProbes,omitempty"`
 	AfterProbes     []critic.RuntimeProbeSnapshot `json:"afterProbes,omitempty"`
+	BeforeFrames    []string                      `json:"beforeFrames,omitempty"`
+	AfterFrames     []string                      `json:"afterFrames,omitempty"`
 	IdempotencyKey  string                        `json:"idempotencyKey,omitempty"`
+}
+
+type patchConflictDetail struct {
+	Kind             string  `json:"kind"` // text_overflow_clip | ancestor_clip | viewport_clip | new_harmful_collision
+	ObjectID         string  `json:"objectId"`
+	ConflictObjectID string  `json:"conflictObjectId,omitempty"`
+	TimeSec          float64 `json:"timeSec"`
+	Detail           string  `json:"detail"`
 }
 
 type motionRunRollbackReq struct {
@@ -436,10 +446,15 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 
 	case "verify":
 		var failReasons []string
+		var conflictDetails []patchConflictDetail
+		techFail := false
+		visualSafetyFail := false
 		if len(body.JSErrors) > 0 {
+			techFail = true
 			failReasons = append(failReasons, fmt.Sprintf("runtime JS errors detected (%d)", len(body.JSErrors)))
 		}
 		if body.BlankFrameCount > 0 {
+			visualSafetyFail = true
 			failReasons = append(failReasons, fmt.Sprintf("blank frames detected (%d)", body.BlankFrameCount))
 		}
 		beforeList := append([]critic.RuntimeProbeSnapshot(nil), body.BeforeProbes...)
@@ -556,14 +571,135 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 					}
 					ao, ok := afterMap[bo.ObjectID]
 					if !ok {
+						visualSafetyFail = true
 						failReasons = append(failReasons, fmt.Sprintf("non-target object %q disappeared at t=%.2fs after patch", bo.ObjectID, ap.TimeSec))
 						continue
 					}
 					if bo.Visible && !ao.Visible {
+						visualSafetyFail = true
 						failReasons = append(failReasons, fmt.Sprintf("non-target object %q became invisible at t=%.2fs after patch", bo.ObjectID, ap.TimeSec))
 					}
 					if math.Abs(ao.BBox.X-bo.BBox.X) > 0.25 || math.Abs(ao.BBox.Y-bo.BBox.Y) > 0.25 {
+						visualSafetyFail = true
 						failReasons = append(failReasons, fmt.Sprintf("non-target object %q shifted unexpectedly at t=%.2fs (dx=%.2f, dy=%.2f)", bo.ObjectID, ap.TimeSec, ao.BBox.X-bo.BBox.X, ao.BBox.Y-bo.BBox.Y))
+					}
+				}
+
+				// P0: Target text overflow / ancestor clipping / viewport clipping & NEW harmful target-vs-non-target collision guard!
+				for tid := range targetSet {
+					ao, aOk := afterMap[tid]
+					if !aOk || !ao.Visible || ao.EffectiveOpacity <= 0.05 {
+						continue
+					}
+					bo, bOk := beforeMap[tid]
+					beforeHOverflow := 0
+					beforeVOverflow := 0
+					if bOk && bo.ClientWidth > 0 && bo.ScrollWidth > bo.ClientWidth {
+						beforeHOverflow = bo.ScrollWidth - bo.ClientWidth
+					}
+					if bOk && bo.ClientHeight > 0 && bo.ScrollHeight > bo.ClientHeight {
+						beforeVOverflow = bo.ScrollHeight - bo.ClientHeight
+					}
+					afterHOverflow := 0
+					afterVOverflow := 0
+					if ao.ClientWidth > 0 && ao.ScrollWidth > ao.ClientWidth {
+						afterHOverflow = ao.ScrollWidth - ao.ClientWidth
+					}
+					if ao.ClientHeight > 0 && ao.ScrollHeight > ao.ClientHeight {
+						afterVOverflow = ao.ScrollHeight - ao.ClientHeight
+					}
+					newHOverflow := afterHOverflow > 4 && afterHOverflow > beforeHOverflow+4
+					newVOverflow := afterVOverflow > 6 && afterVOverflow > beforeVOverflow+6
+					newFlagClip := ao.TextOverflowClipped && (!bOk || !bo.TextOverflowClipped)
+					if newHOverflow || newVOverflow || newFlagClip {
+						visualSafetyFail = true
+						d := fmt.Sprintf("target object %q text overflows or is clipped at t=%.2fs (scroll=%dx%d > client=%dx%d)", tid, ap.TimeSec, ao.ScrollWidth, ao.ScrollHeight, ao.ClientWidth, ao.ClientHeight)
+						failReasons = append(failReasons, d)
+						conflictDetails = append(conflictDetails, patchConflictDetail{Kind: "text_overflow_clip", ObjectID: tid, TimeSec: ap.TimeSec, Detail: d})
+					}
+					if ao.AncestorClipped && (!bOk || !bo.AncestorClipped) {
+						visualSafetyFail = true
+						d := fmt.Sprintf("target object %q is clipped by an overflow:hidden ancestor at t=%.2fs", tid, ap.TimeSec)
+						failReasons = append(failReasons, d)
+						conflictDetails = append(conflictDetails, patchConflictDetail{Kind: "ancestor_clip", ObjectID: tid, TimeSec: ap.TimeSec, Detail: d})
+					}
+					if ao.Clipped && (!bOk || !bo.Clipped) {
+						visualSafetyFail = true
+						d := fmt.Sprintf("target object %q clipped outside viewport (%s) at t=%.2fs", tid, strings.Join(ao.ClippedEdges, ","), ap.TimeSec)
+						failReasons = append(failReasons, d)
+						conflictDetails = append(conflictDetails, patchConflictDetail{Kind: "viewport_clip", ObjectID: tid, TimeSec: ap.TimeSec, Detail: d})
+					}
+
+					// Check NEW harmful collision against every visible non-decorative non-target object.
+					// Preserves pre-existing legitimate overlap/transitions (beforeOv > 0.02), parent-child pairs, and background/decorative layers!
+					if !isDecorativeOrBackgroundObj(ao) {
+						for _, nt := range ap.Objects {
+							if nt.ObjectID == tid || targetSet[nt.ObjectID] || !nt.Visible || nt.EffectiveOpacity <= 0.05 {
+								continue
+							}
+							if nt.ParentObjectID == tid || ao.ParentObjectID == nt.ObjectID {
+								continue
+							}
+							if ao.SceneID != "" && nt.SceneID != "" && ao.SceneID != nt.SceneID {
+								continue
+							}
+							if isDecorativeOrBackgroundObj(nt) {
+								continue
+							}
+							afterOv := patchBBoxOverlapRatio(ao.BBox, nt.BBox)
+							if afterOv <= 0.04 {
+								continue
+							}
+							beforeOv := 0.0
+							if bOk && bo.Visible {
+								if bnt, okNT := beforeMap[nt.ObjectID]; okNT && bnt.Visible {
+									beforeOv = patchBBoxOverlapRatio(bo.BBox, bnt.BBox)
+								}
+							}
+							if beforeOv <= 0.02 {
+								visualSafetyFail = true
+								d := fmt.Sprintf("new harmful collision between target %q and non-target %q at t=%.2fs (overlap %.0f%% -> %.0f%%)", tid, nt.ObjectID, ap.TimeSec, beforeOv*100, afterOv*100)
+								failReasons = append(failReasons, d)
+								conflictDetails = append(conflictDetails, patchConflictDetail{
+									Kind: "new_harmful_collision", ObjectID: tid, ConflictObjectID: nt.ObjectID, TimeSec: ap.TimeSec, Detail: d,
+								})
+							}
+						}
+						// Also check NEW harmful collision against unregistered visible sibling text landmarks (e.g. #s01-kicker, #s01-subnote).
+						beforeLandmarks := make(map[string]critic.RuntimeProbeLandmark, len(bp.UnregisteredLandmarks))
+						for _, blm := range bp.UnregisteredLandmarks {
+							beforeLandmarks[blm.ID] = blm
+						}
+						for _, alm := range ap.UnregisteredLandmarks {
+							if !alm.Visible || alm.EffectiveOpacity <= 0.05 {
+								continue
+							}
+							if ao.SceneID != "" && alm.SceneID != "" && ao.SceneID != alm.SceneID {
+								continue
+							}
+							afterOv := patchBBoxOverlapRatio(ao.BBox, alm.BBox)
+							if afterOv <= 0.04 {
+								continue
+							}
+							beforeOv := 0.0
+							if bOk && bo.Visible {
+								if blm, okLM := beforeLandmarks[alm.ID]; okLM && blm.Visible {
+									beforeOv = patchBBoxOverlapRatio(bo.BBox, blm.BBox)
+								}
+							}
+							if beforeOv <= 0.02 && afterOv-beforeOv >= 0.04 {
+								visualSafetyFail = true
+								lmLabel := alm.ID
+								if alm.Text != "" {
+									lmLabel = fmt.Sprintf("%s (%s)", alm.ID, alm.Text)
+								}
+								d := fmt.Sprintf("new harmful collision between target %q and sibling landmark %q at t=%.2fs (overlap %.0f%% -> %.0f%%)", tid, lmLabel, ap.TimeSec, beforeOv*100, afterOv*100)
+								failReasons = append(failReasons, d)
+								conflictDetails = append(conflictDetails, patchConflictDetail{
+									Kind: "new_harmful_collision", ObjectID: tid, ConflictObjectID: lmLabel, TimeSec: ap.TimeSec, Detail: d,
+								})
+							}
+						}
 					}
 				}
 			}
@@ -581,8 +717,55 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		if len(failReasons) > 0 {
 			reason := "runtime patch verification failed (" + strings.Join(failReasons, "; ") + "); rolled back to parent revision"
 			restored := restoreParent("verification_failed_rolled_back", reason)
-			c.JSON(http.StatusOK, buildRestoredPayload(restored, reason, failReasons))
+			payload := buildRestoredPayload(restored, reason, failReasons)
+			payload["technicalExecutionPassed"] = !techFail
+			payload["visualSafetyPassed"] = !visualSafetyFail
+			payload["visualEffectObserved"] = "not_evaluated"
+			if len(conflictDetails) > 0 {
+				payload["conflictDetails"] = conflictDetails
+			}
+			c.JSON(http.StatusOK, payload)
 			return
+		}
+
+		// P1: Evaluate real visual effect observability (separate from technicalExecutionPassed & visualSafetyPassed).
+		allDecorative := len(targetSet) > 0 && len(afterList) > 0
+		for _, ap := range afterList {
+			for _, o := range ap.Objects {
+				if targetSet[o.ObjectID] && !isDecorativeOrBackgroundObj(o) {
+					allDecorative = false
+				}
+			}
+		}
+		visualEffectObserved := "not_evaluated"
+		visualEffectNote := "no rendered before/after frame pair supplied; visual effect observability not evaluated"
+		var frameMaxDiff, frameMeanDiff float64
+		if len(body.BeforeFrames) > 0 && len(body.BeforeFrames) == len(body.AfterFrames) {
+			compared := 0
+			for i := range body.BeforeFrames {
+				mDiff, xDiff, ok := critic.CompareFrameVisualDiff(body.BeforeFrames[i], body.AfterFrames[i])
+				if ok {
+					compared++
+					if mDiff > frameMeanDiff {
+						frameMeanDiff = mDiff
+					}
+					if xDiff > frameMaxDiff {
+						frameMaxDiff = xDiff
+					}
+				}
+			}
+			if compared > 0 {
+				if (allDecorative && frameMeanDiff < 3.0 && frameMaxDiff < 15.0) || (!allDecorative && frameMaxDiff < 3.0 && frameMeanDiff < 0.4) {
+					visualEffectObserved = "weak_or_imperceptible"
+					visualEffectNote = fmt.Sprintf("DOM attribute updated, but rendered frames show weak or imperceptible visual difference (maxCellDiff=%.2f, meanDiff=%.2f, decorativeLayer=%v; underlying stage background remains unchanged)", frameMaxDiff, frameMeanDiff, allDecorative)
+				} else {
+					visualEffectObserved = "effective"
+					visualEffectNote = fmt.Sprintf("observable visual change confirmed across %d rendered frame pair(s) (maxCellDiff=%.2f, meanDiff=%.2f)", compared, frameMaxDiff, frameMeanDiff)
+				}
+			}
+		} else if allDecorative {
+			visualEffectObserved = "weak_or_imperceptible"
+			visualEffectNote = "target object classified as decorative/background overlay; attribute change may have imperceptible visual effect without altering the underlying stage background"
 		}
 
 		// Technical runtime verification succeeded at sampled timestamp(s)!
@@ -628,6 +811,10 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			"verified":                   true,
 			"runtimeVerified":            true,
 			"technicalRuntimeVerified":   true,
+			"technicalExecutionPassed":   true,
+			"visualSafetyPassed":         true,
+			"visualEffectObserved":       visualEffectObserved,
+			"visualEffectNote":           visualEffectNote,
 			"visualQualityVerified":      visualVerified,
 			"verificationState":          cand.VerificationState,
 			"verificationNote":           cand.VerificationNote,
@@ -751,4 +938,33 @@ func (h *Handlers) RollbackMotionRun(c *gin.Context) {
 		"objectBindingReport": run.ObjectBindingReport,
 		"runReport":           rep,
 	})
+}
+
+func patchBBoxOverlapRatio(a, b critic.ProbeBBox) float64 {
+	if a.Width <= 0 || a.Height <= 0 || b.Width <= 0 || b.Height <= 0 {
+		return 0
+	}
+	x1 := math.Max(a.X, b.X)
+	y1 := math.Max(a.Y, b.Y)
+	x2 := math.Min(a.X+a.Width, b.X+b.Width)
+	y2 := math.Min(a.Y+a.Height, b.Y+b.Height)
+	if x2 <= x1 || y2 <= y1 {
+		return 0
+	}
+	inter := (x2 - x1) * (y2 - y1)
+	minArea := math.Min(a.Width*a.Height, b.Width*b.Height)
+	if minArea <= 0 {
+		return 0
+	}
+	return inter / minArea
+}
+
+func isDecorativeOrBackgroundObj(o critic.RuntimeProbeObject) bool {
+	if o.IsDecorativeLayer || strings.EqualFold(strings.TrimSpace(o.Role), "background") {
+		return true
+	}
+	if o.BBox.Width*o.BBox.Height >= 0.70 && strings.TrimSpace(o.Text) == "" {
+		return true
+	}
+	return false
 }

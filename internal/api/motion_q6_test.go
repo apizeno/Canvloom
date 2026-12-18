@@ -1826,3 +1826,212 @@ func TestQ6DefaultPathIntegrityAndAutoRepairMultiTimestampGate(t *testing.T) {
 		t.Fatalf("expected HTTP strictMotionSpecV2=true to reject v1 spec before Implementing, code=%d implCalled=%v body=%s", strictRec.Code, strictImplCalled, strictRec.Body.String())
 	}
 }
+
+func TestQ6LocalPatchVisualSafetyOverflowCollisionAndVisualEffect(t *testing.T) {
+	v2SpecJSON := `{"schemaVersion":"2.0","title":"纸墨科普","intent":{"type":"knowledge-explainer","objective":"科普"},"canvas":{"width":1920,"height":1080,"fps":60,"duration":8},"seed":2026,"artDirection":{"concept":"纸墨","palette":["#F6F2EA","#182A34"],"typography":"衬线","composition":"居中","motionLanguage":"克制"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"hook","visual":"标题与标签","engine":"gsap-html","objects":[{"id":"obj-bg","label":"纸纹","role":"background","renderKind":"svg","lifecycle":[0,8],"editableProps":["visibility"]},{"id":"obj-kicker","label":"小标","role":"callout","renderKind":"html","lifecycle":[0.2,7.8],"copyText":"01 / 洞察","editableProps":["text","position"]},{"id":"obj-title","label":"主标题","role":"headline","renderKind":"html","lifecycle":[0.2,7.8],"copyText":"见微知著","editableProps":["text","position","scale","color","visibility"]}]}]}`
+	boundHTML := `<!doctype html><html><body><div data-cv-scene="s01"><svg data-cv-obj="obj-bg"><rect width="100%" height="100%"/></svg><div data-cv-obj="obj-kicker" data-cv-text="obj-kicker">01 / 洞察</div><h1 data-cv-obj="obj-title" data-cv-text="obj-title">见微知著</h1></div><script>const tl=gsap.timeline({paused:true});window.CanvloomMotion.registerTimeline(tl,8);</script></body></html>`
+
+	routerEngine, provID, _, _, _ := setupQ3CapturingEnv(t, func(callIdx int, req capturedUpstreamReq) mockChatResp {
+		if strings.Contains(req.SystemPrompt, "Stage 1: Planning") {
+			return mockChatResp{text: v2SpecJSON, finishReason: "stop"}
+		}
+		return mockChatResp{text: boundHTML, finishReason: "stop"}
+	})
+
+	genBody, _ := json.Marshal(map[string]any{
+		"prompt": "极简纸墨科普", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9", "language": "zh",
+		"routeMode": "manual", "providerId": provID, "model": "gpt-4o",
+		"enableMotionSpecV2": true, "enableLocalPatchEdit": true, "disableQualityLoop": true,
+	})
+	gRec := httptest.NewRecorder()
+	gReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(genBody))
+	gReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(gRec, gReq)
+	var gRes struct {
+		RunID      string `json:"runId"`
+		HTMLSHA256 string `json:"htmlSha256"`
+		SpecSHA256 string `json:"specSha256"`
+	}
+	_ = json.Unmarshal(gRec.Body.Bytes(), &gRes)
+
+	curRev, curHTML, curSpec := "rev-000", gRes.HTMLSHA256, gRes.SpecSHA256
+	applyPatch := func(key string, ops []map[string]any) (string, string, string) {
+		pb, _ := json.Marshal(map[string]any{
+			"baseRevisionId": curRev, "baseHtmlSha256": curHTML, "baseSpecSha256": curSpec,
+			"idempotencyKey": key, "ops": ops,
+		})
+		pr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch", bytes.NewReader(pb))
+		req.Header.Set("Content-Type", "application/json")
+		routerEngine.ServeHTTP(pr, req)
+		var out struct {
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+			SpecSHA256 string `json:"specSha256"`
+		}
+		_ = json.Unmarshal(pr.Body.Bytes(), &out)
+		return out.RevisionID, out.HTMLSHA256, out.SpecSHA256
+	}
+
+	// 1. P0 Text overflow/clip -> MUST REJECT & ROLL BACK with visualSafetyPassed=false!
+	rev1, sha1, spec1 := applyPatch("overflow-case", []map[string]any{{"op": "set_text", "objectId": "obj-title", "text": "洞见本质 · 纸墨新篇超长测试"}})
+	ovBody, _ := json.Marshal(map[string]any{
+		"revisionId": rev1, "htmlSha256": sha1, "specSha256": spec1, "action": "verify",
+		"beforeProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "scrollWidth": 220, "clientWidth": 240, "bbox": map[string]any{"x": 0.1, "y": 0.3, "width": 0.3, "height": 0.1}},
+		}}},
+		"afterProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "scrollWidth": 380, "clientWidth": 240, "textOverflowClipped": true, "bbox": map[string]any{"x": 0.1, "y": 0.3, "width": 0.3, "height": 0.1}},
+		}}},
+	})
+	ovRec := httptest.NewRecorder()
+	ovReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(ovBody))
+	ovReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(ovRec, ovReq)
+	var ovRes struct {
+		Verified                 bool `json:"verified"`
+		RolledBack               bool `json:"rolledBack"`
+		TechnicalExecutionPassed bool `json:"technicalExecutionPassed"`
+		VisualSafetyPassed       bool `json:"visualSafetyPassed"`
+		ConflictDetails          []struct {
+			Kind string `json:"kind"`
+		} `json:"conflictDetails"`
+	}
+	_ = json.Unmarshal(ovRec.Body.Bytes(), &ovRes)
+	if ovRes.Verified || !ovRes.RolledBack || !ovRes.TechnicalExecutionPassed || ovRes.VisualSafetyPassed || len(ovRes.ConflictDetails) == 0 || ovRes.ConflictDetails[0].Kind != "text_overflow_clip" {
+		t.Fatalf("expected text_overflow_clip rollback, got %s", ovRec.Body.String())
+	}
+
+	// 2. P0 NEW harmful collision (obj-title shifted up into obj-kicker) -> MUST REJECT & ROLL BACK!
+	rev2, sha2, spec2 := applyPatch("collision-case", []map[string]any{{"op": "set_transform", "objectId": "obj-title", "dy": -30}})
+	colBody, _ := json.Marshal(map[string]any{
+		"revisionId": rev2, "htmlSha256": sha2, "specSha256": spec2, "action": "verify",
+		"beforeProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-bg", "sceneId": "s01", "role": "background", "isDecorativeLayer": true, "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0, "y": 0, "width": 1.0, "height": 1.0}},
+			{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.25, "height": 0.08}},
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.35, "height": 0.12}},
+		}}},
+		"afterProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-bg", "sceneId": "s01", "role": "background", "isDecorativeLayer": true, "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0, "y": 0, "width": 1.0, "height": 1.0}},
+			{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.25, "height": 0.08}},
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.18, "width": 0.35, "height": 0.12}},
+		}}},
+	})
+	colRec := httptest.NewRecorder()
+	colReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(colBody))
+	colReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(colRec, colReq)
+	var colRes struct {
+		Verified        bool `json:"verified"`
+		RolledBack      bool `json:"rolledBack"`
+		ConflictDetails []struct {
+			Kind             string `json:"kind"`
+			ConflictObjectID string `json:"conflictObjectId"`
+		} `json:"conflictDetails"`
+	}
+	_ = json.Unmarshal(colRec.Body.Bytes(), &colRes)
+	if colRes.Verified || !colRes.RolledBack || len(colRes.ConflictDetails) == 0 || colRes.ConflictDetails[0].Kind != "new_harmful_collision" || colRes.ConflictDetails[0].ConflictObjectID != "obj-kicker" {
+		t.Fatalf("expected new_harmful_collision against obj-kicker rollback, got %s", colRec.Body.String())
+	}
+
+	// 3. P1 Weak decorative visibility edit (identical rendered frames) -> visualEffectObserved="weak_or_imperceptible"
+	rev3, sha3, spec3 := applyPatch("weak-vis-case", []map[string]any{{"op": "set_visibility", "objectId": "obj-bg", "visible": false}})
+	samePNG := "data:image/png;base64," + makeSolidTestPNG(245, 242, 234)
+	wvBody, _ := json.Marshal(map[string]any{
+		"revisionId": rev3, "htmlSha256": sha3, "specSha256": spec3, "action": "verify",
+		"beforeProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-bg", "sceneId": "s01", "role": "background", "isDecorativeLayer": true, "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0, "y": 0, "width": 1.0, "height": 1.0}},
+		}}},
+		"afterProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-bg", "sceneId": "s01", "role": "background", "isDecorativeLayer": true, "visible": false, "effectiveOpacity": 0.0, "bbox": map[string]any{"x": 0, "y": 0, "width": 1.0, "height": 1.0}},
+		}}},
+		"beforeFrames": []string{samePNG},
+		"afterFrames":  []string{samePNG},
+	})
+	wvRec := httptest.NewRecorder()
+	wvReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(wvBody))
+	wvReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(wvRec, wvReq)
+	var wvRes struct {
+		Verified                 bool   `json:"verified"`
+		TechnicalExecutionPassed bool   `json:"technicalExecutionPassed"`
+		VisualSafetyPassed       bool   `json:"visualSafetyPassed"`
+		VisualEffectObserved     string `json:"visualEffectObserved"`
+	}
+	_ = json.Unmarshal(wvRec.Body.Bytes(), &wvRes)
+	if !wvRes.Verified || !wvRes.TechnicalExecutionPassed || !wvRes.VisualSafetyPassed || wvRes.VisualEffectObserved != "weak_or_imperceptible" {
+		t.Fatalf("expected weak_or_imperceptible visualEffectObserved for decorative bg hide, got %s", wvRec.Body.String())
+	}
+	curRev, curHTML, curSpec = rev3, sha3, spec3
+
+	// 4. Pre-existing legitimate layer overlap (beforeOv=0.50 -> afterOv=0.52) MUST NOT false-positive!
+	rev4, sha4, spec4 := applyPatch("legit-overlap-case", []map[string]any{{"op": "set_style", "objectId": "obj-title", "color": "#B91C1C"}})
+	diffPNG := "data:image/png;base64," + makeSolidTestPNG(185, 28, 28)
+	loBody, _ := json.Marshal(map[string]any{
+		"revisionId": rev4, "htmlSha256": sha4, "specSha256": spec4, "action": "verify",
+		"beforeProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.25, "width": 0.30, "height": 0.12}},
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.35, "height": 0.12}},
+		}}},
+		"afterProbes": []map[string]any{{"timeSec": 1.0, "objects": []map[string]any{
+			{"objectId": "obj-kicker", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.25, "width": 0.30, "height": 0.12}},
+			{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.35, "height": 0.12}},
+		}}},
+		"beforeFrames": []string{samePNG},
+		"afterFrames":  []string{diffPNG},
+	})
+	loRec := httptest.NewRecorder()
+	loReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(loBody))
+	loReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(loRec, loReq)
+	var loRes struct {
+		Verified             bool   `json:"verified"`
+		VisualSafetyPassed   bool   `json:"visualSafetyPassed"`
+		VisualEffectObserved string `json:"visualEffectObserved"`
+	}
+	_ = json.Unmarshal(loRec.Body.Bytes(), &loRes)
+	if !loRes.Verified || !loRes.VisualSafetyPassed || loRes.VisualEffectObserved != "effective" {
+		t.Fatalf("expected pre-existing legitimate overlap to pass safely with effective visual change, got %s", loRec.Body.String())
+	}
+	curRev, curHTML, curSpec = rev4, sha4, spec4
+
+	// 5. NEW harmful collision against an UNREGISTERED sibling landmark (#s01-kicker) -> MUST REJECT & ROLL BACK!
+	rev5, sha5, spec5 := applyPatch("unregistered-collision-case", []map[string]any{{"op": "set_transform", "objectId": "obj-title", "dy": -30}})
+	ulBody, _ := json.Marshal(map[string]any{
+		"revisionId": rev5, "htmlSha256": sha5, "specSha256": spec5, "action": "verify",
+		"beforeProbes": []map[string]any{{
+			"timeSec": 1.0,
+			"objects": []map[string]any{
+				{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.30, "width": 0.35, "height": 0.12}},
+			},
+			"unregisteredLandmarks": []map[string]any{
+				{"id": "#s01-kicker", "sceneId": "s01", "text": "01 / 观察", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.20, "height": 0.06}},
+			},
+		}},
+		"afterProbes": []map[string]any{{
+			"timeSec": 1.0,
+			"objects": []map[string]any{
+				{"objectId": "obj-title", "sceneId": "s01", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.16, "width": 0.35, "height": 0.12}},
+			},
+			"unregisteredLandmarks": []map[string]any{
+				{"id": "#s01-kicker", "sceneId": "s01", "text": "01 / 观察", "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.15, "width": 0.20, "height": 0.06}},
+			},
+		}},
+	})
+	ulRec := httptest.NewRecorder()
+	ulReq := httptest.NewRequest(http.MethodPost, "/api/v1/motion/runs/"+gRes.RunID+"/patch/verify", bytes.NewReader(ulBody))
+	ulReq.Header.Set("Content-Type", "application/json")
+	routerEngine.ServeHTTP(ulRec, ulReq)
+	var ulRes struct {
+		Verified        bool `json:"verified"`
+		RolledBack      bool `json:"rolledBack"`
+		ConflictDetails []struct {
+			Kind             string `json:"kind"`
+			ConflictObjectID string `json:"conflictObjectId"`
+		} `json:"conflictDetails"`
+	}
+	_ = json.Unmarshal(ulRec.Body.Bytes(), &ulRes)
+	if ulRes.Verified || !ulRes.RolledBack || len(ulRes.ConflictDetails) == 0 || ulRes.ConflictDetails[0].Kind != "new_harmful_collision" || !strings.Contains(ulRes.ConflictDetails[0].ConflictObjectID, "#s01-kicker") {
+		t.Fatalf("expected unregistered sibling landmark collision rollback, got %s", ulRec.Body.String())
+	}
+}
