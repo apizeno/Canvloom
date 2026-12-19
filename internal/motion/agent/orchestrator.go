@@ -22,31 +22,40 @@ type TextInvoker func(ctx context.Context, req protocol.ChatRequest) (*protocol.
 
 // GenerateInput captures a user's motion creation request.
 type GenerateInput struct {
-	Prompt                  string
-	StylePreset             string
-	AspectRatio             string
-	DurationSec             int
-	LogoURL                 string
-	Language                string
-	Mode                    string // fast | standard | pro
-	ModelID                 string
-	ProtocolType            string
-	Budget                  *BudgetRequest
-	Capabilities            *ModelCapabilities
-	DisableDynamicBudget    bool
-	DisableQualityLoop      bool
-	EnableTaskRouting       bool
-	DisableTaskRouting      bool
-	EnableCreativeDesign    bool
-	DisableCreativeDesign   bool
-	EnableVisualReferences  bool
-	DisableVisualReferences bool
-	EnableQ5Primitives      bool
-	DisableQ5Primitives     bool
-	ReferenceIDs            []string
-	Q6Flags                 Q6RequestedFlags
-	StrictMotionSpecV2      bool
-	NarrativeOverride       *NarrativeOverride
+	Prompt                       string
+	StylePreset                  string
+	AspectRatio                  string
+	DurationSec                  int
+	LogoURL                      string
+	Language                     string
+	Mode                         string // fast | standard | pro
+	ModelID                      string
+	ProtocolType                 string
+	Budget                       *BudgetRequest
+	Capabilities                 *ModelCapabilities
+	DisableDynamicBudget         bool
+	DisableQualityLoop           bool
+	EnableTaskRouting            bool
+	DisableTaskRouting           bool
+	EnableCreativeDesign         bool
+	DisableCreativeDesign        bool
+	EnableVisualReferences       bool
+	DisableVisualReferences      bool
+	EnableQ5Primitives           bool
+	DisableQ5Primitives          bool
+	ReferenceIDs                 []string
+	Q6Flags                      Q6RequestedFlags
+	StrictMotionSpecV2           bool
+	NarrativeOverride            *NarrativeOverride
+	Q7Flags                      Q7RequestedFlags
+	Q7EffectiveFlags             *Q7EffectiveFlags
+	AuthorizedAssets             []spec.MotionAssetManifestEntry
+	SharedTracker                *BudgetTracker
+	JobDeadline                  time.Time
+	Q7Report                     *Q7MultimodalReport
+	NativeStyleframeImages       []protocol.ImageInput
+	NativeStyleframeArtifact     *StyleframeArtifact
+	NativeStyleframeArtDirection *FrozenArtDirection
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -59,19 +68,19 @@ type StageTrace struct {
 
 // StageExecutionReport records per-attempt budget, usage, truncation, and outcome (Q1-11).
 type StageExecutionReport struct {
-	Stage               string `json:"stage"`
-	Attempt             int    `json:"attempt"`
-	Status              string `json:"status"`
-	PlannedOutputTokens int    `json:"plannedOutputTokens"`
+	Stage                string `json:"stage"`
+	Attempt              int    `json:"attempt"`
+	Status               string `json:"status"`
+	PlannedOutputTokens  int    `json:"plannedOutputTokens"`
 	InputTokens          *int   `json:"inputTokens,omitempty"`
 	OutputTokens         *int   `json:"outputTokens,omitempty"`
 	BillableOutputTokens *int   `json:"billableOutputTokens,omitempty"`
 	TotalTokens          *int   `json:"totalTokens,omitempty"`
 	ReasoningTokens      *int   `json:"reasoningTokens,omitempty"`
-	DurationMs          int64  `json:"durationMs"`
-	FinishReason        string `json:"finishReason,omitempty"`
-	Truncated           bool   `json:"truncated"`
-	Note                string `json:"note,omitempty"`
+	DurationMs           int64  `json:"durationMs"`
+	FinishReason         string `json:"finishReason,omitempty"`
+	Truncated            bool   `json:"truncated"`
+	Note                 string `json:"note,omitempty"`
 }
 
 // Run status constants distinguish clean success, degraded deliverables, and hard failures.
@@ -84,77 +93,90 @@ const (
 // RunReport provides a sanitized, structured summary of Q1 task analysis, resolved
 // capabilities, dynamic budget allocation, per-stage execution, and degradation state (Q1-11).
 type RunReport struct {
-	SchemaVersion             string                       `json:"schemaVersion"`
-	Status                    string                       `json:"status"` // succeeded | degraded | failed
-	DynamicBudgetEnabled      bool                         `json:"dynamicBudgetEnabled"`
-	TaskAnalysis              TaskAnalysis                 `json:"taskAnalysis"`
-	Capabilities              ModelCapabilities            `json:"capabilities"`
-	BudgetPlan                BudgetPlan                   `json:"budgetPlan"`
-	PlanningStatus            string                       `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
-	StageReports              []StageExecutionReport       `json:"stageReports"`
-	TotalCalls                int                          `json:"totalCalls"`
-	UnknownUsageCalls         int                          `json:"unknownUsageCalls"`
-	UnknownPricingCalls       int                          `json:"unknownPricingCalls,omitempty"`
-	TotalInputTokens          *int                         `json:"totalInputTokens,omitempty"`
-	TotalOutputTokens         *int                         `json:"totalOutputTokens,omitempty"`
-	TotalBillableOutputTokens *int                         `json:"totalBillableOutputTokens,omitempty"`
-	TotalTokens               *int                         `json:"totalTokens,omitempty"`
-	TotalReasoningTokens      *int                         `json:"totalReasoningTokens,omitempty"`
-	EstimatedCostUSD          *float64                     `json:"estimatedCostUsd,omitempty"`
-	CostEnforcementStatus     string                       `json:"costEnforcementStatus"`
-	CostLimitExceeded         bool                         `json:"costLimitExceeded"`
-	CostOvershootUSD          *float64                     `json:"costOvershootUsd,omitempty"`
-	TokenCapEnforcementStatus string                       `json:"tokenCapEnforcementStatus"`
-	ProviderReturnedModel     string                       `json:"providerReturnedModel,omitempty"`
-	Truncated                 bool                         `json:"truncated"`
-	TechnicalPassed           bool                         `json:"technicalPassed"`
-	BudgetExhausted           bool                         `json:"budgetExhausted"`
-	DegradedReasons           []string                     `json:"degradedReasons,omitempty"`
-	RetrievalTrace            *RetrievalTrace              `json:"retrievalTrace,omitempty"`
-	QualityLoop               *QualityLoopReport           `json:"qualityLoop,omitempty"`
-	CreativeDesignEnabled     bool                         `json:"creativeDesignEnabled,omitempty"`
-	Exploration               *CreativeExplorationRecord   `json:"exploration,omitempty"`
-	CreativeBrief             *CreativeBrief               `json:"creativeBrief,omitempty"`
-	FrozenArtDirection        *FrozenArtDirection          `json:"frozenArtDirection,omitempty"`
-	Styleframes               []StyleframeArtifact         `json:"styleframes,omitempty"`
-	DesignRevisions           []DesignRevisionEvent        `json:"designRevisions,omitempty"`
-	ConsistencyReport         *StyleframeConsistencyReport `json:"consistencyReport,omitempty"`
-	PromptFootprints          []PromptFootprint            `json:"promptFootprints,omitempty"`
-	DesignEvidenceAssetID     string                       `json:"designEvidenceAssetId,omitempty"`
-	Q6Flags                   *Q6EffectiveFlags            `json:"q6Flags,omitempty"`
-	ObjectBindingReport       *critic.ObjectBindingReport  `json:"objectBindingReport,omitempty"`
+	SchemaVersion             string                           `json:"schemaVersion"`
+	Status                    string                           `json:"status"` // succeeded | degraded | failed
+	DynamicBudgetEnabled      bool                             `json:"dynamicBudgetEnabled"`
+	TaskAnalysis              TaskAnalysis                     `json:"taskAnalysis"`
+	Capabilities              ModelCapabilities                `json:"capabilities"`
+	BudgetPlan                BudgetPlan                       `json:"budgetPlan"`
+	PlanningStatus            string                           `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
+	StageReports              []StageExecutionReport           `json:"stageReports"`
+	TotalCalls                int                              `json:"totalCalls"`
+	TextCalls                 int                              `json:"textCalls,omitempty"`
+	ImageCalls                int                              `json:"imageCalls,omitempty"`
+	ImageCallsCap             int                              `json:"imageCallsCap,omitempty"`
+	ImageUnknownUsageCalls    int                              `json:"imageUnknownUsageCalls,omitempty"`
+	ImageLedger               []ImageCallLedgerEntry           `json:"imageLedger,omitempty"`
+	UnknownUsageCalls         int                              `json:"unknownUsageCalls"`
+	UnknownPricingCalls       int                              `json:"unknownPricingCalls,omitempty"`
+	TotalInputTokens          *int                             `json:"totalInputTokens,omitempty"`
+	TotalOutputTokens         *int                             `json:"totalOutputTokens,omitempty"`
+	TotalBillableOutputTokens *int                             `json:"totalBillableOutputTokens,omitempty"`
+	TotalTokens               *int                             `json:"totalTokens,omitempty"`
+	TotalReasoningTokens      *int                             `json:"totalReasoningTokens,omitempty"`
+	EstimatedCostUSD          *float64                         `json:"estimatedCostUsd,omitempty"`
+	CostEnforcementStatus     string                           `json:"costEnforcementStatus"`
+	CostLimitExceeded         bool                             `json:"costLimitExceeded"`
+	CostOvershootUSD          *float64                         `json:"costOvershootUsd,omitempty"`
+	TokenCapEnforcementStatus string                           `json:"tokenCapEnforcementStatus"`
+	ProviderReturnedModel     string                           `json:"providerReturnedModel,omitempty"`
+	Truncated                 bool                             `json:"truncated"`
+	TechnicalPassed           bool                             `json:"technicalPassed"`
+	BudgetExhausted           bool                             `json:"budgetExhausted"`
+	DegradedReasons           []string                         `json:"degradedReasons,omitempty"`
+	RetrievalTrace            *RetrievalTrace                  `json:"retrievalTrace,omitempty"`
+	QualityLoop               *QualityLoopReport               `json:"qualityLoop,omitempty"`
+	CreativeDesignEnabled     bool                             `json:"creativeDesignEnabled,omitempty"`
+	Exploration               *CreativeExplorationRecord       `json:"exploration,omitempty"`
+	CreativeBrief             *CreativeBrief                   `json:"creativeBrief,omitempty"`
+	FrozenArtDirection        *FrozenArtDirection              `json:"frozenArtDirection,omitempty"`
+	Styleframes               []StyleframeArtifact             `json:"styleframes,omitempty"`
+	DesignRevisions           []DesignRevisionEvent            `json:"designRevisions,omitempty"`
+	ConsistencyReport         *StyleframeConsistencyReport     `json:"consistencyReport,omitempty"`
+	PromptFootprints          []PromptFootprint                `json:"promptFootprints,omitempty"`
+	DesignEvidenceAssetID     string                           `json:"designEvidenceAssetId,omitempty"`
+	Q6Flags                   *Q6EffectiveFlags                `json:"q6Flags,omitempty"`
+	ObjectBindingReport       *critic.ObjectBindingReport      `json:"objectBindingReport,omitempty"`
+	Q7Flags                   *Q7EffectiveFlags                `json:"q7Flags,omitempty"`
+	Q7Report                  *Q7MultimodalReport              `json:"q7Report,omitempty"`
+	AssetManifest             []spec.MotionAssetManifestEntry  `json:"assetManifest,omitempty"`
+	AssetManifestAudit        *critic.AssetManifestAuditReport `json:"assetManifestAudit,omitempty"`
 }
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
 type GenerateOutput struct {
-	Status                string                      `json:"status"` // succeeded | degraded | failed
-	HTML                  string                      `json:"html"`
-	Spec                  *spec.MotionSpec            `json:"spec,omitempty"`
-	SkillRefs             []string                    `json:"skillRefs"`
-	StyleProfileID        string                      `json:"styleProfileId,omitempty"`
-	RecipeID              string                      `json:"recipeId,omitempty"`
-	KnowledgeRefs         []string                    `json:"knowledgeRefs,omitempty"`
-	CaseRefs              []string                    `json:"caseRefs,omitempty"`
-	PrimitiveRefs         []string                    `json:"primitiveRefs,omitempty"`
-	RetrievalTrace        *RetrievalTrace             `json:"retrievalTrace,omitempty"`
-	Stages                []StageTrace                `json:"stages"`
-	Mode                  string                      `json:"mode"`
-	DurationSec           int                         `json:"durationSec"`
-	AspectRatio           string                      `json:"aspectRatio"`
-	PlanningStatus        string                      `json:"planningStatus,omitempty"`
-	TaskAnalysis          *TaskAnalysis               `json:"taskAnalysis,omitempty"`
-	BudgetPlan            *BudgetPlan                 `json:"budgetPlan,omitempty"`
-	RunReport             *RunReport                  `json:"runReport,omitempty"`
-	Q6Flags               *Q6EffectiveFlags           `json:"q6Flags,omitempty"`
-	ObjectBindingReport   *critic.ObjectBindingReport `json:"objectBindingReport,omitempty"`
-	ProviderReturnedModel string                      `json:"providerReturnedModel,omitempty"`
-	PromptTokens          int                         `json:"-"`
-	CompTokens            int                         `json:"-"`
-	TotalTokens           int                         `json:"-"`
-	ReasoningTokens       int                         `json:"-"`
-	FinishReason          string                      `json:"finishReason,omitempty"`
-	Tracker               *BudgetTracker              `json:"-"`
-	Deadline              time.Time                   `json:"-"`
+	Status                string                           `json:"status"` // succeeded | degraded | failed
+	HTML                  string                           `json:"html"`
+	Spec                  *spec.MotionSpec                 `json:"spec,omitempty"`
+	SkillRefs             []string                         `json:"skillRefs"`
+	StyleProfileID        string                           `json:"styleProfileId,omitempty"`
+	RecipeID              string                           `json:"recipeId,omitempty"`
+	KnowledgeRefs         []string                         `json:"knowledgeRefs,omitempty"`
+	CaseRefs              []string                         `json:"caseRefs,omitempty"`
+	PrimitiveRefs         []string                         `json:"primitiveRefs,omitempty"`
+	RetrievalTrace        *RetrievalTrace                  `json:"retrievalTrace,omitempty"`
+	Stages                []StageTrace                     `json:"stages"`
+	Mode                  string                           `json:"mode"`
+	DurationSec           int                              `json:"durationSec"`
+	AspectRatio           string                           `json:"aspectRatio"`
+	PlanningStatus        string                           `json:"planningStatus,omitempty"`
+	TaskAnalysis          *TaskAnalysis                    `json:"taskAnalysis,omitempty"`
+	BudgetPlan            *BudgetPlan                      `json:"budgetPlan,omitempty"`
+	RunReport             *RunReport                       `json:"runReport,omitempty"`
+	Q6Flags               *Q6EffectiveFlags                `json:"q6Flags,omitempty"`
+	ObjectBindingReport   *critic.ObjectBindingReport      `json:"objectBindingReport,omitempty"`
+	Q7Flags               *Q7EffectiveFlags                `json:"q7Flags,omitempty"`
+	Q7Report              *Q7MultimodalReport              `json:"q7Report,omitempty"`
+	AssetManifest         []spec.MotionAssetManifestEntry  `json:"assetManifest,omitempty"`
+	AssetManifestAudit    *critic.AssetManifestAuditReport `json:"assetManifestAudit,omitempty"`
+	ProviderReturnedModel string                           `json:"providerReturnedModel,omitempty"`
+	PromptTokens          int                              `json:"-"`
+	CompTokens            int                              `json:"-"`
+	TotalTokens           int                              `json:"-"`
+	ReasoningTokens       int                              `json:"-"`
+	FinishReason          string                           `json:"finishReason,omitempty"`
+	Tracker               *BudgetTracker                   `json:"-"`
+	Deadline              time.Time                        `json:"-"`
 }
 
 // Orchestrator coordinates multi-stage Motion planning (MotionSpec), skill routing, M4 resource retrieval,
@@ -251,15 +273,28 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			budgetReq.DisableQualityLoop = true
 		}
 	}
-	plan := o.planner.Resolve(budgetReq, caps)
-	tracker := NewBudgetTracker(plan)
+	var plan BudgetPlan
+	var tracker *BudgetTracker
+	if in.SharedTracker != nil {
+		tracker = in.SharedTracker
+		plan = tracker.Plan()
+	} else {
+		plan = o.planner.Resolve(budgetReq, caps)
+		tracker = NewBudgetTracker(plan)
+	}
 
-	// Q1-05: Wire job-level MaxWallTimeSeconds directly into the invocation Context deadline
+	// Q1-05 / Q7 P1-10: Wire job-level MaxWallTimeSeconds directly into the invocation Context deadline
 	// so even an in-flight streaming LLM call is canceled promptly on wall-time expiration.
+	// When an upstream multimodal stage already computed an absolute JobDeadline, inherit it strictly
+	// instead of granting a fresh full wall-time budget to the text stage.
 	jobCtx := ctx
 	var cancelJob context.CancelFunc
 	var deadline time.Time
-	if plan.MaxWallTimeSeconds > 0 {
+	if !in.JobDeadline.IsZero() {
+		deadline = in.JobDeadline
+		jobCtx, cancelJob = context.WithDeadline(ctx, deadline)
+		defer cancelJob()
+	} else if plan.MaxWallTimeSeconds > 0 {
 		deadline = time.Now().Add(time.Duration(plan.MaxWallTimeSeconds) * time.Second)
 		jobCtx, cancelJob = context.WithDeadline(ctx, deadline)
 		defer cancelJob()
@@ -837,6 +872,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		implSys += q6ImplBlock
 	}
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
+	if assetBlock := buildAuthorizedAssetManifestPromptBlock(in.AuthorizedAssets); assetBlock != "" {
+		implUser += "\n\n" + assetBlock
+	}
 
 	if jobCtx.Err() != nil {
 		report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("implementing canceled: %v", jobCtx.Err()))
@@ -859,14 +897,56 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	if len(implVisRef.AttachedImages) > 0 {
 		retrievalTrace.AttachedVisualReferences = append(retrievalTrace.AttachedVisualReferences, implVisRef.AttachedImages...)
 	}
+
+	// Q7-A Native Styleframe multimodal attachment (strictly gated by text model vision capability).
+	// P1-14: Separate AttachmentPrepared (before HTTP call) from SentToTextModel / ProviderResponded (only after call succeeds).
+	implImages := append([]protocol.ImageInput(nil), implVisRef.ProtocolImages...)
+	implImageBytes := implVisRef.TotalImageBytes
+	q7StyleframePrepared := false
+	q7StyleframeAttached := false
+	q7StyleframeBytes := 0
+	if len(in.NativeStyleframeImages) > 0 {
+		if caps.SupportsVision {
+			for _, sfImg := range in.NativeStyleframeImages {
+				implImages = append(implImages, sfImg)
+				q7StyleframeBytes += len(sfImg.Base64) * 3 / 4
+			}
+			implImageBytes += q7StyleframeBytes
+			q7StyleframePrepared = true
+			implUser += "\n\nNATIVE VISUAL STYLEFRAME (reference_only): Use the attached visual styleframe strictly as art-direction reference for palette, lighting, material mood, and composition. Do NOT embed it via <img> or data-cv-asset-id. Render all typography, data labels, and diagrams procedurally in crisp HTML/SVG."
+			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.AttachmentPrepared = true
+				in.Q7Report.StyleframeEvidence.AttachedImageCount = len(in.NativeStyleframeImages)
+				in.Q7Report.StyleframeEvidence.AttachedProtocol = in.ProtocolType
+				in.Q7Report.StyleframeEvidence.AttachedBytes = q7StyleframeBytes
+			}
+		} else {
+			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.AttachmentPrepared = false
+				in.Q7Report.StyleframeEvidence.AttachedToTextModel = false
+				in.Q7Report.StyleframeEvidence.DegradedReason = "text model does not support vision input; native styleframe not attached"
+			}
+			if in.NativeStyleframeArtDirection != nil {
+				in.NativeStyleframeArtDirection.DegradedWithoutVisual = true
+				in.NativeStyleframeArtDirection.DegradationReason = "text model does not support vision input"
+			}
+		}
+	}
+	if in.NativeStyleframeArtDirection != nil {
+		report.FrozenArtDirection = in.NativeStyleframeArtDirection
+	}
+	if in.NativeStyleframeArtifact != nil {
+		report.Styleframes = append(report.Styleframes, *in.NativeStyleframeArtifact)
+	}
+
 	report.PromptFootprints = append(report.PromptFootprints, PromptFootprint{
 		Stage:                    "implementing",
 		SystemChars:              len(implSys),
 		UserChars:                len(implUser),
 		EstimatedResourceTokens:  implSkRes.BudgetUsed + implResSel.ResourcesTokens + q5PrimTokens + implVisRef.EstimatedTextTokens,
 		EstimatedTotalInputToken: resources.EstimateTokens(implSys) + resources.EstimateTokens(implUser),
-		VisualRefImagesAttached:  len(implVisRef.ProtocolImages),
-		ImageAttachmentBytes:     implVisRef.TotalImageBytes,
+		VisualRefImagesAttached:  len(implImages),
+		ImageAttachmentBytes:     implImageBytes,
 		AttachedVisualReferences: implVisRef.AttachedImages,
 		InjectedQ5Primitives:     q5PrimIDs,
 	})
@@ -877,11 +957,17 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		Reasoning: plan.Implementing.Reasoning,
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: implSys},
-			{Role: "user", Content: implUser, Images: implVisRef.ProtocolImages},
+			{Role: "user", Content: implUser, Images: implImages},
 		},
 	})
 	implElapsed := time.Since(implStart).Milliseconds()
 	if err != nil {
+		if q7StyleframePrepared && in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+			in.Q7Report.StyleframeEvidence.SentToTextModel = false
+			in.Q7Report.StyleframeEvidence.ProviderResponded = false
+			in.Q7Report.StyleframeEvidence.AttachedToTextModel = false
+			in.Q7Report.StyleframeEvidence.FinalCandidateSource = "failed"
+		}
 		tracker.Reconcile(implResv, nil, nil)
 		out.Stages = append(out.Stages, StageTrace{
 			Stage: "implementing", DurationMs: implElapsed,
@@ -897,6 +983,15 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		out.Status = report.Status
 		out.RunReport = report
 		return out, fmt.Errorf("motion implementation stage failed: %w", err)
+	}
+	if q7StyleframePrepared {
+		q7StyleframeAttached = true
+		if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+			in.Q7Report.StyleframeEvidence.SentToTextModel = true
+			in.Q7Report.StyleframeEvidence.ProviderResponded = true
+			in.Q7Report.StyleframeEvidence.AttachedToTextModel = true
+			in.Q7Report.StyleframeEvidence.FinalCandidateSource = "implementing"
+		}
 	}
 	tracker.Reconcile(implResv, implRes.Usage, nil)
 	accumulateUsage(out, implRes.Usage)
@@ -1036,6 +1131,81 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	hardFailed := finalTruncated || !finalTech.Passed
+	if len(in.AuthorizedAssets) > 0 || (in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.MultimodalAssets) {
+		assetAudit := critic.AuditHTMLAssetManifest(out.HTML, in.AuthorizedAssets)
+		out.AssetManifest = append([]spec.MotionAssetManifestEntry(nil), in.AuthorizedAssets...)
+		out.AssetManifestAudit = assetAudit
+		report.AssetManifest = out.AssetManifest
+		report.AssetManifestAudit = assetAudit
+		if out.Spec != nil && len(out.AssetManifest) > 0 {
+			out.Spec.AssetManifest = out.AssetManifest
+		}
+		if in.Q7EffectiveFlags != nil {
+			q7Copy := *in.Q7EffectiveFlags
+			if q7Copy.ActiveInRun == nil {
+				q7Copy.ActiveInRun = map[string]bool{}
+			}
+			q7Copy.ActiveInRun["multimodalAssets"] = assetAudit.Passed && len(assetAudit.BoundProductionAssetIDs) > 0
+			q7Copy.ActiveInRun["nativeStyleframe"] = q7StyleframeAttached
+			out.Q7Flags = &q7Copy
+			report.Q7Flags = &q7Copy
+		}
+		if in.Q7Report != nil {
+			if in.Q7Report.StyleframeEvidence != nil && q7StyleframeAttached {
+				// P1-14: If technical recovery stage produced the final HTML without re-attaching styleframe, record honestly.
+				for _, st := range out.Stages {
+					if st.Stage == "repair" && st.Status == "succeeded" {
+						in.Q7Report.StyleframeEvidence.FinalCandidateSource = "technical_recovery_without_styleframe"
+					}
+				}
+			}
+			if in.Q7Report.ProductionAssetEvidence != nil {
+				// P1-15: Attribute BoundInHTML strictly to THIS run's newly generated Q7-B assets,
+				// never letting pre-existing user assets masquerade as newly generated Q7-B usage.
+				boundSet := make(map[string]bool, len(assetAudit.BoundProductionAssetIDs))
+				for _, bid := range assetAudit.BoundProductionAssetIDs {
+					boundSet[bid] = true
+				}
+				var boundGen, unusedGen, boundUser []string
+				for _, gid := range in.Q7Report.ProductionAssetEvidence.GeneratedAssetIDs {
+					if boundSet[gid] {
+						boundGen = append(boundGen, gid)
+					} else {
+						unusedGen = append(unusedGen, gid)
+					}
+				}
+				for _, uid := range in.Q7Report.ProductionAssetEvidence.UserProvidedAssetIDs {
+					if boundSet[uid] {
+						boundUser = append(boundUser, uid)
+					}
+				}
+				in.Q7Report.ProductionAssetEvidence.BoundGeneratedAssetIDs = boundGen
+				in.Q7Report.ProductionAssetEvidence.UnusedGeneratedAssetIDs = unusedGen
+				in.Q7Report.ProductionAssetEvidence.BoundUserAssetIDs = boundUser
+				in.Q7Report.ProductionAssetEvidence.BoundInHTML = assetAudit.Passed && len(boundGen) > 0
+			}
+			out.Q7Report = in.Q7Report
+			report.Q7Report = in.Q7Report
+		}
+		if !assetAudit.Passed {
+			hardFailed = true
+			for _, v := range assetAudit.Violations {
+				report.DegradedReasons = appendUnique(report.DegradedReasons, fmt.Sprintf("asset manifest violation (%s): %s", v.Code, v.Detail))
+			}
+		}
+	} else if in.Q7EffectiveFlags != nil {
+		q7Copy := *in.Q7EffectiveFlags
+		if q7Copy.ActiveInRun == nil {
+			q7Copy.ActiveInRun = map[string]bool{}
+		}
+		q7Copy.ActiveInRun["nativeStyleframe"] = q7StyleframeAttached
+		out.Q7Flags = &q7Copy
+		report.Q7Flags = &q7Copy
+		if in.Q7Report != nil {
+			out.Q7Report = in.Q7Report
+			report.Q7Report = in.Q7Report
+		}
+	}
 	if q6Flags.MotionSpecV2 {
 		bindingRep := critic.AuditHTMLObjectBindings(out.HTML, motionSpec)
 		out.ObjectBindingReport = bindingRep
@@ -1062,8 +1232,36 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	if !finalTech.Passed {
 		return out, fmt.Errorf("motion HTML failed technical hard-gate verification (score=%.0f)", finalTech.Score)
 	}
+	if out.AssetManifestAudit != nil && !out.AssetManifestAudit.Passed {
+		return out, fmt.Errorf("motion HTML violated server-authoritative AssetManifest (%d violation(s))", len(out.AssetManifestAudit.Violations))
+	}
 
 	return out, nil
+}
+
+func buildAuthorizedAssetManifestPromptBlock(manifest []spec.MotionAssetManifestEntry) string {
+	var lines []string
+	for _, entry := range manifest {
+		if !entry.AuthorizedForProduction || entry.UsageClass != "production_asset" {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf(
+			"- assetId=%q url=%q mime=%q size=%dx%d objectId=%q label=%q",
+			entry.AssetID, entry.URL, entry.MimeType, entry.Width, entry.Height, entry.ObjectID, entry.Label,
+		))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "AUTHORIZED PRODUCTION ASSETS (SERVER-AUTHORITATIVE MANIFEST):\n" +
+		"You MUST bind these verified local assets using <img data-cv-obj=\"<objectId>\" data-cv-asset-id=\"<assetId>\" src=\"<url>\" ...> and animate them with GSAP on the deterministic timeline.\n" +
+		"NEVER invent unauthorized asset IDs, NEVER reference reference_only assets in HTML, and NEVER use external http(s):// image URLs.\n" +
+		strings.Join(lines, "\n")
+}
+
+// IsLegacyBudgetEnvEnabled reports whether the legacy static budget compatibility env var is active.
+func IsLegacyBudgetEnvEnabled() bool {
+	return isLegacyBudgetEnvEnabled()
 }
 
 func isLegacyBudgetEnvEnabled() bool {
@@ -1138,8 +1336,14 @@ func makeStageReport(stage string, attempt, planned int, u *protocol.Usage, elap
 
 func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, techPassed, hardFailed bool) {
 	snap := tracker.Snapshot()
-	report.TotalCalls = snap.CallsStarted
-	report.UnknownUsageCalls = snap.UnknownUsageCalls
+	report.TextCalls = snap.CallsStarted
+	report.ImageCalls = snap.ImageCallsStarted
+	report.ImageCallsCap = snap.ImageCallsCap
+	report.ImageUnknownUsageCalls = snap.ImageUnknownUsageCalls
+	report.ImageLedger = snap.ImageLedger
+	report.TotalCalls = snap.CallsStarted + snap.ImageCallsStarted
+	report.UnknownUsageCalls = snap.UnknownUsageCalls + snap.ImageUnknownUsageCalls
+	report.UnknownPricingCalls = snap.UnknownPricingCalls + snap.ImageUnknownPricingCalls
 	if snap.UsedTotalTokens > 0 || snap.UsedInputTokens > 0 || snap.UsedOutputTokens > 0 || snap.UsedBillableOutputTokens > 0 {
 		in := snap.UsedInputTokens
 		out := snap.UsedOutputTokens
@@ -1158,6 +1362,11 @@ func finalizeRunReport(report *RunReport, tracker *BudgetTracker, truncated, tec
 	}
 	report.EstimatedCostUSD = snap.KnownCostUSD
 	report.CostEnforcementStatus = report.BudgetPlan.CostEnforcementStatus
+	if snap.ImageCallsStarted > 0 && snap.ImageUnknownPricingCalls > 0 {
+		if report.CostEnforcementStatus == "post_call_enforced" {
+			report.CostEnforcementStatus = "post_call_partial_unknown_pricing"
+		}
+	}
 	if report.CostEnforcementStatus == "post_call_enforced" && snap.UnknownUsageCalls > 0 {
 		report.CostEnforcementStatus = "post_call_partial_unknown_usage"
 	}
@@ -1246,7 +1455,7 @@ func validateNativeModelV2Spec(rawText string, parsed *spec.MotionSpec) error {
 				return fmt.Errorf("object %q missing required role in raw model output", id)
 			}
 			rk := strings.TrimSpace(obj.RenderKind)
-			if rk != "html" && rk != "svg" && rk != "canvas-custom" && rk != "hybrid" {
+			if rk != "html" && rk != "svg" && rk != "image_layer" && rk != "canvas-custom" && rk != "hybrid" {
 				return fmt.Errorf("object %q has invalid/missing renderKind %q in raw model output", id, obj.RenderKind)
 			}
 			if len(obj.Lifecycle) != 2 || obj.Lifecycle[0] < 0 || obj.Lifecycle[1] <= obj.Lifecycle[0] {

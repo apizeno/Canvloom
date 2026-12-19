@@ -2,7 +2,7 @@
 
 ## 交接对象
 
-本文面向 Antigravity、Codex 和其他 AI 编程工具。当前已合并 `main` 基线为 `6f044eed2a49caab43ae8f2ed9db27662eb1f58f`（包含 PR #37 Q0 基线、PR #38 E0-E8 工程治理及 PR #39 安全报告通道确认），产品版本为 `0.5.0`。当前 Q0 收尾开发分支为 `antigravity/motion-q0-followup`。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
+本文面向 Antigravity、Codex 和其他 AI 编程工具。当前已合并 `main` 基线为 `7560980f7b7cc2c2eeadae9f18a20797f9b9403f`（已合并至 PR #49 Q6 结项，五项 GitHub Actions CI 全绿），产品版本为 `0.5.0`。当前 Q7（M1～M4 零付费工程实现）研发分支为 `antigravity/motion-q7-multimodal-assets`（Draft PR #50）。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
 
 ## 先读文件
 
@@ -34,7 +34,8 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - `antigravity/motion-q3-task-routing`（PR #45）已完成 Q3 结项并合并到 `main`（`e686b30`），Engineering Acceptance `PASS` / Quality Improvement Target `NOT ACHIEVED`，默认策略调整为 Static Compatibility，冻结索引位于 `docs/motion-quality/Q3-live-baseline-index.json`。
 - `antigravity/motion-q4-creative-design`（PR #46）已完成 Q4 工程结项：Q4 Offline Engineering Acceptance `PASS` / Q4 Batch 1 Quality Improvement Target `NOT ACHIEVED`（CTRL `3.643/5` vs Q4 `2.571/5`，4/4 成片、23/30 次调用、168,339 tokens、0 EOF）/ Styleframe Conditioning Mechanism `PARTIALLY VALIDATED` / Q4.4 Full Live Acceptance `INCOMPLETE`（B03 与纯文本模型实测暂缓）；默认保持 `Static Compatibility`、`enableCreativeDesign` 保持 `Experimental Opt-in`；冻结索引见 `docs/motion-quality/Q4-live-baseline-index.json`，Q0～Q4 整体复盘见 `docs/motion-quality/Q0-Q4-quality-retrospective.md`。
 - `antigravity/motion-q5-references-primitives`（PR #47）已完成 **Q5 正式结项**：`Q5 Engineering Acceptance: PASS` / `Visual Reference Quality: PRELIMINARY POSITIVE`（最终有效 G1 对照 `4.857 vs 4.000`，`+0.857`，`n=1` 探索性对，Planning 2 图 + Implementing 1 图真实附带）/ `Professional Primitives Quality: UNPROVEN`（`0/4` 自主采用）/ `Overall Stable Quality Improvement: 尚未充分证明` / `Paid Evaluation: CLOSED`（三轮累计 `27` 次调用、`697,323` 已计量 tokens，费用保持 `unknown`）；默认保持 `Static Compatibility`，`enableVisualReferences` 与 `enableQ5Primitives` 保持 `Experimental Opt-in`；6 个正式参考案例已准入，C01/C06 v1.1 保持候选；统一冻结索引见 `docs/motion-quality/Q5-live-baseline-index.json`，Q0～Q5 演进回顾见 `docs/motion-quality/Q0-Q5-quality-retrospective.md`，Q6 新研发依据见 `docs/motion-quality/Q6-roadmap-revision-recommendations.md`；GSAP 3.15.1 第三方商业发布许可适用性仍待维护者确认。
-- Q6-Q8 和 Style DNA 2.0 尚未实施。
+- `antigravity/motion-q6-narrative-object-control`（PR #49）已完成 **Q6 正式结项并 Squash Merge 至 `main`（`7560980f`）**：MotionSpec 2.0、智能叙事导演、对象级绑定审计、声明式 Local Patch、三重乐观锁、沙盒多时间点运行时探针与成片完整性检测已合并，单样本 `B02-01` 原稿 `5/5`、原生绑定 `13/13`、局部编辑修复后 `5/5`；跨任务普遍增益、`set_timing` 真实样本与 QualityLoop 2.0 真实收益尚未充分验证；默认策略保持 `Static Compatibility`，Q3～Q6 实验开关默认关闭；历史分支已安全清理。详见 `docs/motion-quality/Q6-final-closeout-acceptance-report.md`。
+- 当前已在 `antigravity/motion-q7-multimodal-assets`（Draft PR #50）完成 **Q7 M1～M4 零付费工程实施**（含 M3 补充修复 P1-12～P1-16 与 M4 `image_layer` 零调用 `replace_asset`/`set_image_frame`、服务器 Revision ID 版本映射与引用事务保护），默认保持 `Static Compatibility`（Q3～Q7 开关默认关闭），真实质量收益标为 `not_evaluated`，详见 `docs/motion-quality/Q7-M1-M2-engineering-acceptance-report.md`、`docs/motion-quality/Q7-M3-engineering-acceptance-report.md` 与 `docs/motion-quality/Q7-M4-engineering-acceptance-report.md`。未经独立技术顾问复审与维护者授权不得自动跨入 M5～M7，Q8 和 Style DNA 2.0（M9）尚未实施。
 
 ## Q0 验收结论与边界
 
@@ -80,23 +81,24 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. 维护者合并 PR #40（Q0 PASS 收尾）。
-2. Antigravity 基于最新 `main` 创建独立分支 `antigravity/motion-q1-budget-planner`，实施 Q1-01～Q1-11。
-3. Q1 完成后在另行获得预算授权的前提下执行 9 次真实对照生成，并与冻结的 Q0 对照组（`docs/motion-quality/Q0-live-baseline-index.json`）混合盲评。
-4. 按 Q1、Q2、Q3、Q4 顺序推进，之后根据质量证据决定 Q5-Q8。
+1. 在 `antigravity/motion-q7-multimodal-assets` 完成 **Q7 第一批次 M1～M2** 零付费工程实施、全量回归验证与简体中文 Draft PR，等待独立技术顾问审查。
+2. 经审查批准后再按授权推进 Q7 后续里程碑（M3～M6 工程与 M7 独立付费预算评测）。
+3. Q7 结项后进入 Q8（完整集成、跨任务盲评与发布验收），最后再独立评估 M9 / Style DNA 2.0。
 
 ## 禁止事项
 
-- 不修改 `motion-m8-quality-baseline` 标签或其提交。
-- 不覆盖 `data/` 中的本地历史媒体与 Q0 冻结对照组，不把大型媒体加入 Git。
+- 不修改 `motion-m8-quality-baseline` 标签或其提交（`95592a3403943779755f6af807ec2935e3f146df`）。
+- 不覆盖 `data/` 中的本地历史媒体与 Q0～Q6 冻结对照组，不把大型媒体加入 Git。
 - 不在缺乏真实证据时更改阶段状态，不伪造模型用量、费用、VLM 评分或人工评审。
-- 不在未获授权时提前实施后续阶段或扩大工程专项范围。
+- 不在未获授权时提前实施后续里程碑/阶段、扩大范围、升级版本号或发布 Release。
 - 不把 API Key、主密钥、私有供应商地址或生产数据库写入日志、报告或提交。
 
-## 中文 PR 提交规范（强制）
+## 中文 PR、排版、合并与分支清理规范（长期强制）
 
 后续所有由 Antigravity 或其他 AI 助手创建与更新的 PR 均须遵守：
 
-- **PR 标题与正文统一使用简体中文**，清晰覆盖：功能变更说明、架构与工作流、工程修复说明、测试验证结果、风险及已知限制、真实质量评测状态。
-- Conventional Commits 前缀（如 `feat(motion):`、`fix(api):`）、代码标识符、技术术语与文件路径允许保留英文。
-- 默认保持 Draft PR 状态，未经维护者明确指令不得自动合并。
+1. **简体中文 PR 规范**：PR 标题与正文统一使用简体中文（Conventional Commits 前缀、文件路径、代码标识符与技术术语允许保留英文），禁止全英文 PR。
+2. **独立 UTF-8 Markdown 文件排版**：创建与更新 PR 必须使用独立 UTF-8 文件：`gh pr create --draft --title "feat(motion): 中文标题" --body-file pr_body.md` 与 `gh pr edit <PR编号> --body-file pr_body.md`，禁止不安全长字符串拼接破坏换行，更新后必须核验 GitHub 实际渲染效果。
+3. **正式 PR 正文 7 项必备结构**：① 阶段建设目标；② 核心功能与架构改动；③ 关键工程问题及处理结果；④ 真实评测及人工验收结果（如已执行）；⑤ 自动化测试与 CI 验证；⑥ 已知限制、风险与未完成事项；⑦ 最终验收结论与相关文档索引。阶段结项时须全量整理最终 PR 正文，而非持续堆积开发日志。
+4. **合并纪律**：默认 Draft PR → 本地全量测试 → 五项 GitHub Actions CI 全绿 → 独立技术顾问审查与修正 → 核验最新 HEAD CI → 经维护者明确授权转为 Ready for Review → Squash Merge → 同步本地 `main` → 核验合并后 `main` 五项 CI 全绿。未经授权严禁自动合并。
+5. **安全分支清理纪律**：阶段合并且 `main` CI 全绿后，结合 PR 合并状态、提交内容及差异（不可仅凭祖先关系判断 Squash Merge）确认无未合并独有有效修改、无其他活动 PR 依赖、工作区干净，再核验 GitHub 自动删源分支、安全删除本地功能分支、清理远程追踪引用并在最终报告记录。绝对禁止删除 `main`、`motion-m8-quality-baseline`、正式版本 Tags/Releases、未合并分支或历史冻结证据。

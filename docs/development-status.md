@@ -1,12 +1,12 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q6-narrative-object-control` (Q6 M1–M6 engineering implementation complete in Draft PR #49; awaiting final technical review and paid evaluation authorization)
-- Base main commit: `ec7869aa35b0c84805c341523bb06578a33ba2bd` (PR #48 post-Q5 maintenance & branch governance merged; CI 5/5 green)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 engineering acceptance PASS at `6127129e`; Q7 first-round live smoke executed on 2026-12-19 with 8/16 text calls & 2/2 image calls, awaiting maintainer blind review & independent advisor review on Draft PR #50)
+- Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q6 M1–M6 + Final Review Fixes Complete (Draft PR #49; Awaiting Final Review & Round-1 4-Sample Paid Eval Authorization)** (`MotionSpec 2.0` v1/v2 compatible contract & 5-tier object capabilities, 4-state Q6 flag governance defaulting to `Static Compatibility`, `Narrative Director` fused into both `GenerateMotion` and Q4 `Design` paths, M3 ownership-verified static binding audit + real Chromium `sandbox="allow-scripts"` runtime probe, M4 P0 switch-bypass fix + P1 mandatory triple version lock + P0 `/patch/verify` runtime verification loop + 7-op declarative Patch Engine + strict sanitizer, M5 full QL2 production chain verified across 7 Mock HTTP scenarios A–G on OpenAI & Gemini protocols, M6 progressive frontend `Q6DirectorPanel` with unverified-preview verification controls + benchmark `--reuse-draft-dir` & `--custom-task-file`; zero paid model API calls; acceptance report: `docs/motion-quality/Q6-engineering-acceptance-report.md`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / **Q6 ROUND-1 LIVE EVAL UNBLINDED (AWAITING ADVISOR REVIEW)**
-- Status: Q6 Round-1 4-Sample Narrative Director Live Eval Unblinded (`B02-ON: 5.000/5` & 6/6 explainer diag `5.000/5`, `B02-OFF: 1.000/5` due to CSS visibility bug, `F01-ON: 4.857/5` & 4/4 freeform protection `5.000/5`, `F01-OFF: 5.000/5`; 8/12 calls on `b3f03145`, Draft PR #49)
-- Last verified at: 2026-12-17 America/Los_Angeles
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 First-Round Live Capability Smoke Executed** (`S04 PASS` skip=0 img, `S01 PASS`, `S02 PASS` real `gpt-image-2` asset bound & exported / M4 exposed Planning-vs-Spec `image_layer` registration gap, `S03 PARTIAL/FAIL` `gpt-image-2` `reference_only` styleframe generated but Implementing failed 401 on `openai.chat` due to omitted `channelId`; `humanQualityImproved=not_evaluated`; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 M1–M4 ENGINEERING PASS · LIVE SMOKE EXECUTED (DRAFT PR #50)**
+- Status: Q7 first-round live smoke completed (`docs/motion-quality/Q7-live-smoke-execution-report.md`); anonymous blind-review pack (`Clip_Alpha.mp4`, `Clip_Beta.mp4`) saved under `data/motion-quality/q7-live-smoke-20261219/blind-review/`; awaiting maintainer human scoring and independent advisor review
+- Last verified at: 2026-12-19 America/Los_Angeles
 
 ## Baselines and protected history
 
@@ -43,9 +43,9 @@
 
 ## Next approved order
 
-1. Squash-merge PR #46 (`antigravity/motion-q4-creative-design`) to `main` and verify 5/5 `main` CI green.
-2. Await maintainer authorization to initialize **Q5** (Reference Library 2.0: curated visual references, real keyframes, executable composable primitives, and license-clean design patterns targeting B01/B02/B03).
+1. Complete Q7 Batch 1 (M1–M2) zero-paid engineering implementation, full regression verification, acceptance report (`docs/motion-quality/Q7-M1-M2-engineering-acceptance-report.md`), and Simplified Chinese Draft PR on `antigravity/motion-q7-multimodal-assets`.
+2. Stop and await independent technical advisor review before proceeding to Q7 M3–M7.
 
 ## Handoff notes
 
-Read `docs/engineering/agent-handoff.md`, `docs/motion-quality/Q4-creative-styleframe-report.md`, and `docs/motion-quality/Q0-Q4-quality-retrospective.md` before changing the repository. Keep `motion-m8-quality-baseline` immutable and preserve all frozen Q0～Q4 evidence indexes. All PR titles and bodies must be written in Simplified Chinese.
+Read `docs/engineering/agent-handoff.md`, `docs/motion-quality/Q6-final-closeout-acceptance-report.md`, and `docs/motion-quality/Q7-architecture-contract-addendum.md` before changing the repository. Keep `motion-m8-quality-baseline` immutable and preserve all frozen Q0～Q6 evidence indexes. All PR titles and bodies must be written in Simplified Chinese via standalone UTF-8 Markdown `--body-file`.

@@ -1,0 +1,1250 @@
+#!/usr/bin/env python3
+"""Q7 First-Round Live Capability Smoke Verification Runner (Mock + Live).
+
+Reuses the real Canvloom Go server, production Motion API, ImageService,
+Asset Governance, isolated compile-time Q7ProductionHarness (real MotionPlayer,
+sandboxMaterializer, motionExporter, runtimeProbe, canvloom-runtime.js), and
+backend FFmpeg MP4 export.
+
+Modes:
+  --mode mock  Zero-paid full end-to-end verification against local Mock Gemini
+               & OpenAI Images servers in an isolated temp directory.
+  --mode live  Authorized sequential live smoke (S04 -> S01 -> S02 + M4 -> S03)
+               against local ./data/canvloom.db using gemini-4-neon (gemini.generate)
+               and gpt-image-2 (openai.images.generate).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import http.server
+import io
+import json
+import os
+import random
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import zlib
+from pathlib import Path
+from typing import Any
+
+from PIL import Image
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = ROOT / "frontend"
+
+# Authorized verbatim prompts (from formal execution instruction)
+PROMPTS = {
+    "S04": (
+        "制作一段 8 秒、16:9 的季度营收增长数据可视化动画。"
+        "使用虚构示例数据：Q1 为 80 万元、Q2 为 100 万元、Q3 为 120 万元、Q4 为 160 万元。"
+        "以清晰的坐标轴、柱状图和精确数字标注展示四个季度的营收变化，"
+        "最后通过增长率公式（Q4 − Q1）÷ Q1 × 100% 展示从 Q1 到 Q4 增长 100% 的结果。"
+        "强调信息准确、视觉层次、清晰排版与连贯动画。"
+    ),
+    "S01": (
+        "制作一段 8 秒、16:9 的高端无线头戴式耳机概念产品宣传动效。"
+        "产品采用深石墨黑金属与柔软皮革材质，突出优雅的工业设计、精致细节和真实光泽。"
+        "运用电影级灯光、产品主体揭示、层次化构图、流畅镜头运动及精简的程序化文字排版，"
+        "营造高端科技品牌广告的视觉质感。"
+    ),
+    "S02": (
+        "制作一段 8 秒、16:9 的高端无线头戴式耳机概念产品宣传动效。"
+        "产品采用深石墨黑金属与柔软皮革材质，突出优雅的工业设计、精致细节和真实光泽。"
+        "运用电影级灯光、产品主体揭示、层次化构图、流畅镜头运动及精简的程序化文字排版，"
+        "营造高端科技品牌广告的视觉质感。"
+    ),
+    "S03": "把品牌故事画成极简几何叙事动画，用色块变形与大字标题讲清理念",
+}
+
+EXECUTION_ORDER = ["S04", "S01", "S02", "S03"]
+KEYFRAME_TIMES = [0.0, 1.6, 3.2, 4.8, 6.4, 7.9]
+MAX_TOTAL_TEXT_CALLS = 16
+MAX_TOTAL_IMAGE_CALLS = 2
+PER_TASK_MAX_TEXT_CALLS = 4
+PER_TASK_DEADLINE_SEC = 360
+TARGET_BUDGET_USD = 5.0
+
+
+def find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes())
+
+
+def make_png_bytes(width: int, height: int, variant: int = 1) -> bytes:
+    """Create a deterministic, visually distinct PNG image offline (0 paid calls)."""
+    img = Image.new("RGBA", (width, height))
+    px = img.load()
+    for y in range(height):
+        for x in range(width):
+            if variant == 1:
+                # Deep studio charcoal + warm amber spotlight ring
+                dx = (x - width / 2) / (width / 2)
+                dy = (y - height / 2) / (height / 2)
+                d = (dx * dx + dy * dy) ** 0.5
+                if 0.35 < d < 0.68:
+                    px[x, y] = (230, 165, 60, 255)
+                else:
+                    px[x, y] = (22 + int(20 * (1 - min(d, 1))), 28, 42, 255)
+            elif variant == 2:
+                # High-contrast teal/cyan geometric studio card (M4 replacement asset)
+                if (x // 48 + y // 48) % 2 == 0:
+                    px[x, y] = (14, 165, 185, 255)
+                else:
+                    px[x, y] = (245, 158, 11, 255)
+                if width * 0.25 < x < width * 0.75 and height * 0.25 < y < height * 0.75:
+                    px[x, y] = (15, 23, 42, 255)
+                if width * 0.36 < x < width * 0.64 and height * 0.36 < y < height * 0.64:
+                    px[x, y] = (248, 250, 252, 255)
+            else:
+                # Minimalist geometric brand styleframe (variant 3)
+                if x < width // 2:
+                    px[x, y] = (15, 23, 42, 255)
+                else:
+                    px[x, y] = (56, 189, 248, 255)
+                if (x - width // 2) ** 2 + (y - height // 2) ** 2 < (min(width, height) // 4) ** 2:
+                    px[x, y] = (244, 63, 94, 255)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def http_json(url: str, method: str = "GET", payload: dict | None = None, timeout: int = 380) -> tuple[int, Any]:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                return resp.status, json.loads(raw)
+            except json.JSONDecodeError:
+                return resp.status, raw
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            return e.code, json.loads(raw)
+        except json.JSONDecodeError:
+            return e.code, raw
+
+
+def http_upload_png(url: str, png_bytes: bytes, filename: str) -> tuple[int, Any]:
+    boundary = "----CanvloomQ7Boundary987654"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        f"Content-Type: image/png\r\n\r\n"
+    ).encode("utf-8") + png_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", errors="replace")
+
+
+def image_mean_abs_diff(path_a: Path, path_b: Path) -> float:
+    img_a = Image.open(path_a).convert("RGB")
+    img_b = Image.open(path_b).convert("RGB").resize(img_a.size)
+    a_bytes = img_a.tobytes()
+    b_bytes = img_b.tobytes()
+    if not a_bytes:
+        return 0.0
+    total = sum(abs(x - y) for x, y in zip(a_bytes, b_bytes))
+    return round(total / len(a_bytes), 4)
+
+
+def image_stats(path: Path) -> dict[str, Any]:
+    img = Image.open(path).convert("RGB")
+    data = img.tobytes()
+    n = len(data)
+    mean_luma = sum(data) / n if n else 0.0
+    # Compute rough variance to detect pure single-color/blank frames
+    step = max(1, len(data) // 9000)
+    sample = data[::step]
+    mean_s = sum(sample) / len(sample) if sample else 0.0
+    var_s = sum((v - mean_s) ** 2 for v in sample) / len(sample) if sample else 0.0
+    return {
+        "width": img.width,
+        "height": img.height,
+        "sha256": sha256_file(path),
+        "meanBrightness": round(mean_luma, 2),
+        "pixelVariance": round(var_s, 2),
+        "isNearlyBlack": mean_luma < 3.0 and var_s < 4.0,
+        "isSolidBlank": var_s < 1.0,
+    }
+
+
+def ffprobe_and_decode_check(mp4_path: Path) -> dict[str, Any]:
+    if not mp4_path.is_file():
+        return {"exists": False, "valid": False, "error": "mp4 file missing"}
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=width,height,r_frame_rate,nb_frames,codec_name:format=duration,size",
+            "-of",
+            "json",
+            str(mp4_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        return {"exists": True, "valid": False, "error": probe.stderr.strip()}
+    info = json.loads(probe.stdout)
+    streams = info.get("streams") or []
+    fmt = info.get("format") or {}
+    vstream = streams[0] if streams else {}
+    dec = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(mp4_path), "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    width = int(vstream.get("width") or 0)
+    height = int(vstream.get("height") or 0)
+    fps_str = str(vstream.get("r_frame_rate") or "0/1")
+    num, den = (fps_str.split("/") + ["1"])[:2]
+    fps = round(float(num) / max(float(den), 1.0), 3)
+    duration = round(float(fmt.get("duration") or 0.0), 3)
+    decode_ok = dec.returncode == 0 and not dec.stderr.strip()
+    dims_ok = width == 960 and height == 540
+    fps_ok = abs(fps - 24.0) <= 0.5
+    dur_ok = 7.0 <= duration <= 9.0
+    return {
+        "exists": True,
+        "sizeBytes": mp4_path.stat().st_size,
+        "sha256": sha256_file(mp4_path),
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "durationSec": duration,
+        "codec": vstream.get("codec_name"),
+        "decodeOk": decode_ok,
+        "decodeStderr": dec.stderr.strip(),
+        "dimsOk": dims_ok,
+        "fpsOk": fps_ok,
+        "durationOk": dur_ok,
+        "valid": bool(decode_ok and dims_ok and fps_ok and dur_ok),
+    }
+
+
+def build_harness_dist(out_dir: Path) -> Path:
+    pnpm = "pnpm.cmd" if os.name == "nt" else "pnpm"
+    env = os.environ.copy()
+    env["VITE_ENABLE_Q7_HARNESS"] = "true"
+    res = subprocess.run(
+        [pnpm, "exec", "vite", "build", "--outDir", str(out_dir), "--emptyOutDir"],
+        cwd=FRONTEND_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"harness build failed:\n{res.stdout}\n{res.stderr}")
+    return out_dir
+
+
+def start_canvloom_server(
+    bin_path: Path,
+    data_dir: Path,
+    static_dir: Path,
+    log_path: Path,
+    enable_q7_env: bool = True,
+) -> tuple[subprocess.Popen, Any, str]:
+    port = find_free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CANVLOOM_")}
+    env.update(
+        {
+            "CANVLOOM_ENV": "development",
+            "CANVLOOM_ADDR": f"127.0.0.1:{port}",
+            "CANVLOOM_DATA_DIR": str(data_dir),
+            "CANVLOOM_DB_PATH": str(data_dir / "canvloom.db"),
+            "CANVLOOM_ASSETS_DIR": str(data_dir / "assets"),
+            "CANVLOOM_STATIC_DIR": str(static_dir),
+        }
+    )
+    if enable_q7_env:
+        env["CANVLOOM_MOTION_Q7_NATIVE_STYLEFRAME"] = "true"
+        env["CANVLOOM_MOTION_Q7_MULTIMODAL_ASSETS"] = "true"
+    log_file = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [str(bin_path)],
+        cwd=ROOT,
+        env=env,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(60):
+        try:
+            st, _ = http_json(f"{base_url}/api/v1/health", timeout=2)
+            if st == 200:
+                return proc, log_file, base_url
+        except Exception:
+            pass
+        time.sleep(0.25)
+    proc.terminate()
+    log_file.close()
+    raise RuntimeError(f"Canvloom server failed to become healthy; see {log_path}")
+
+
+def start_mock_upstream() -> tuple[http.server.ThreadingHTTPServer, int, dict[str, Any]]:
+    """Local Mock Gemini + OpenAI Images server for zero-paid pre-flight verification."""
+    png_hero = make_png_bytes(256, 256, variant=1)
+    png_sf = make_png_bytes(384, 256, variant=3)
+    b64_hero = base64.b64encode(png_hero).decode("ascii")
+    b64_sf = base64.b64encode(png_sf).decode("ascii")
+    state: dict[str, Any] = {
+        "image_calls": 0,
+        "text_calls": 0,
+        "image_requests": [],
+        "gemini_inline_shas": [],
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            raw_body = self.rfile.read(length).decode("utf-8", errors="replace")
+            body = json.loads(raw_body or "{}")
+            if "/images/generations" in self.path:
+                state["image_calls"] += 1
+                state["image_requests"].append(
+                    {"model": body.get("model"), "size": body.get("size"), "n": body.get("n")}
+                )
+                is_sf = "styleframe" in str(body.get("prompt", "")).lower() or body.get("size") == "1536x1024"
+                chosen = b64_sf if is_sf else b64_hero
+                out = json.dumps(
+                    {
+                        "model": str(body.get("model") or "gpt-image-2"),
+                        "output_format": "png",
+                        "size": body.get("size") or "1024x1024",
+                        "usage": {"input_tokens": 36, "output_tokens": 384, "total_tokens": 420},
+                        "data": [{"b64_json": chosen}],
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+                return
+
+            # Gemini generateContent / streamGenerateContent
+            state["text_calls"] += 1
+            joined_text = ""
+            for c in body.get("contents") or []:
+                for part in c.get("parts") or []:
+                    if "text" in part:
+                        joined_text += str(part["text"]) + "\n"
+                    if "inlineData" in part and isinstance(part["inlineData"], dict):
+                        d = part["inlineData"].get("data") or ""
+                        if d:
+                            state["gemini_inline_shas"].append(sha256_bytes(base64.b64decode(d)))
+
+            is_planning = state["text_calls"] % 2 == 1
+            asset_id = ""
+            if 'assetId="ast_' in joined_text:
+                rest = joined_text.split('assetId="', 1)[1]
+                asset_id = rest.split('"', 1)[0]
+
+            if is_planning:
+                if asset_id or ("耳机" in joined_text and state["image_calls"] >= 1):
+                    objs = [
+                        {
+                            "id": "obj-hero-asset-1",
+                            "label": "Headphone Hero",
+                            "role": "hero_subject",
+                            "renderKind": "image_layer",
+                            "lifecycle": [0, 8],
+                            "editableProps": ["position", "scale", "visibility", "zIndex", "replace_asset", "set_image_frame"],
+                        },
+                        {
+                            "id": "obj-headline",
+                            "label": "Headline",
+                            "role": "headline",
+                            "renderKind": "html",
+                            "lifecycle": [0, 8],
+                            "copyText": "APEX ACOUSTICS",
+                            "editableProps": ["text", "position", "color"],
+                        },
+                    ]
+                else:
+                    objs = [
+                        {
+                            "id": "obj-headline",
+                            "label": "Headline",
+                            "role": "headline",
+                            "renderKind": "html",
+                            "lifecycle": [0, 8],
+                            "copyText": "MOTION SHOWCASE",
+                            "editableProps": ["text", "position", "color"],
+                        }
+                    ]
+                content = json.dumps(
+                    {
+                        "schemaVersion": "2.0",
+                        "title": "Q7 Mock Smoke",
+                        "intent": {"type": "showcase", "objective": "smoke"},
+                        "narrative": {
+                            "contentCategory": "product_showcase",
+                            "narrativeMode": "progressive_explanation",
+                            "coreThesis": "Mock smoke scene",
+                            "viewerTakeaway": "Clear motion",
+                            "externalFactChecked": False,
+                        },
+                        "canvas": {"width": 960, "height": 540, "fps": 24, "duration": 8},
+                        "seed": 42,
+                        "artDirection": {
+                            "concept": "studio",
+                            "palette": ["#0b1220", "#38bdf8", "#f59e0b"],
+                            "typography": "sans",
+                            "composition": "balanced",
+                            "motionLanguage": "smooth",
+                        },
+                        "scenes": [
+                            {
+                                "id": "s01",
+                                "start": 0,
+                                "end": 8,
+                                "purpose": "hero",
+                                "visual": "animated scene",
+                                "objects": objs,
+                            }
+                        ],
+                    }
+                )
+            else:
+                if asset_id:
+                    content = (
+                        '<!doctype html><html><head><meta charset="utf-8">'
+                        "<style>html,body{margin:0;width:100%;height:100%;background:#0b1220;overflow:hidden;font-family:sans-serif;}</style>"
+                        "</head><body><div data-cv-scene=\"s01\">"
+                        f'<img id="hero-img" data-cv-obj="obj-hero-asset-1" data-cv-asset-id="{asset_id}" '
+                        f'src="/api/v1/assets/{asset_id}/content" '
+                        'style="position:absolute;left:90px;top:90px;width:360px;height:360px;object-fit:contain;" />'
+                        '<div id="headline" data-cv-obj="obj-headline" '
+                        'style="position:absolute;left:500px;top:210px;color:#f8fafc;font-size:40px;font-weight:700;">APEX ACOUSTICS</div>'
+                        "</div><script>"
+                        "const tl=gsap.timeline({paused:true});"
+                        "tl.fromTo('#hero-img',{x:-40,scale:0.92,opacity:0.4},{x:40,scale:1.04,opacity:1,duration:8,ease:'power2.inOut'},0);"
+                        "tl.fromTo('#headline',{y:24,opacity:0},{y:0,opacity:1,duration:2.5},0.5);"
+                        "CanvloomMotion.registerTimeline(tl,8);"
+                        "</script></body></html>"
+                    )
+                else:
+                    content = (
+                        '<!doctype html><html><head><meta charset="utf-8">'
+                        "<style>html,body{margin:0;width:100%;height:100%;background:#0f172a;overflow:hidden;font-family:sans-serif;}</style>"
+                        "</head><body><div data-cv-scene=\"s01\">"
+                        '<div id="bar" style="position:absolute;left:120px;bottom:100px;width:120px;height:240px;background:#38bdf8;"></div>'
+                        '<div id="headline" data-cv-obj="obj-headline" '
+                        'style="position:absolute;left:320px;top:180px;color:#f8fafc;font-size:42px;font-weight:700;">Q1 80 -> Q4 160 (+100%)</div>'
+                        "</div><script>"
+                        "const tl=gsap.timeline({paused:true});"
+                        "tl.fromTo('#bar',{scaleY:0.1,transformOrigin:'bottom'},{scaleY:1,duration:6,ease:'power2.out'},0);"
+                        "tl.fromTo('#headline',{x:-30,opacity:0.2},{x:30,opacity:1,duration:8},0);"
+                        "CanvloomMotion.registerTimeline(tl,8);"
+                        "</script></body></html>"
+                    )
+
+            chunk = json.dumps(
+                {
+                    "modelVersion": "gemini-4-neon-mock",
+                    "candidates": [
+                        {
+                            "content": {"role": "model", "parts": [{"text": content}]},
+                            "finishReason": "STOP",
+                        }
+                    ],
+                    "usageMetadata": {
+                        "promptTokenCount": 320,
+                        "candidatesTokenCount": 510,
+                        "totalTokenCount": 830,
+                    },
+                }
+            )
+            payload_bytes = f"data: {chunk}\n\n".encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(payload_bytes)))
+            self.end_headers()
+            self.wfile.write(payload_bytes)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = int(server.server_address[1])
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, port, state
+
+
+def render_and_export_in_browser(
+    base_url: str,
+    page: Any,
+    html: str,
+    asset_manifest: list[dict],
+    duration_sec: int,
+    sample_dir: Path,
+    title: str,
+    export_filename: str = "export.mp4",
+) -> dict[str, Any]:
+    """Render in real MotionPlayer (Q7ProductionHarness), capture 6 keyframes, verify determinism, export MP4."""
+    kf_dir = sample_dir / "keyframes"
+    kf_dir.mkdir(parents=True, exist_ok=True)
+
+    # Mount in real MotionPlayer
+    page.evaluate(
+        """(payload) => {
+            window.__Q7_PROD_HARNESS__.setPlayerPayload(payload);
+        }""",
+        {"html": html, "assetManifest": asset_manifest, "durationSec": duration_sec},
+    )
+
+    # Wait for iframe and CanvloomMotion runtime to boot
+    iframe_loc = page.locator("iframe").first
+    iframe_loc.wait_for(state="visible", timeout=20000)
+    page.wait_for_timeout(1200)
+
+    # Check CSP/sandbox attributes on real MotionPlayer iframe
+    sandbox_attr = iframe_loc.get_attribute("sandbox") or ""
+    if "allow-same-origin" in sandbox_attr or "allow-scripts" not in sandbox_attr:
+        raise RuntimeError(f"Sandbox integrity violation: sandbox={sandbox_attr!r}")
+
+    # Capture 6 keyframes + repeat seek determinism check at t=3.2s using real canvloom-capture-frame
+    def capture_frame_at(t_sec: float, out_path: Path) -> None:
+        res = page.evaluate(
+            """async (t) => {
+                const iframe = document.querySelector('iframe');
+                if (!iframe || !iframe.contentWindow) throw new Error('iframe missing');
+                return await new Promise((resolve, reject) => {
+                    const timer = setTimeout(() => {
+                        window.removeEventListener('message', onMsg);
+                        reject(new Error('canvloom-capture-frame timeout at t=' + t));
+                    }, 15000);
+                    const onMsg = (e) => {
+                        if (e.source !== iframe.contentWindow) return;
+                        const d = e.data;
+                        if (d && d.type === 'canvloom-frame-data') {
+                            clearTimeout(timer);
+                            window.removeEventListener('message', onMsg);
+                            resolve(d);
+                        } else if (d && d.type === 'canvloom-frame-error') {
+                            clearTimeout(timer);
+                            window.removeEventListener('message', onMsg);
+                            reject(new Error(d.error || 'frame error'));
+                        }
+                    };
+                    window.addEventListener('message', onMsg);
+                    iframe.contentWindow.postMessage({ type: 'canvloom-capture-frame', timeSec: t, width: 960, height: 540, quality: 0.95 }, '*');
+                });
+            }""",
+            t_sec,
+        )
+        data_url = res.get("dataUrl") or ""
+        if "," not in data_url:
+            raise RuntimeError(f"canvloom-capture-frame returned no dataUrl at t={t_sec}")
+        raw_img = base64.b64decode(data_url.split(",", 1)[1])
+        # Convert to PNG for lossless deterministic comparison
+        im = Image.open(io.BytesIO(raw_img)).convert("RGB")
+        im.save(out_path, format="PNG")
+
+    kf_stats: list[dict[str, Any]] = []
+    kf_paths: list[Path] = []
+    for idx, t_sec in enumerate(KEYFRAME_TIMES):
+        kf_path = kf_dir / f"kf_{idx:02d}_{t_sec:.1f}s.png"
+        capture_frame_at(t_sec, kf_path)
+        st = image_stats(kf_path)
+        st["timeSec"] = t_sec
+        st["file"] = kf_path.name
+        kf_stats.append(st)
+        kf_paths.append(kf_path)
+
+    # Repeat seek at 3.2s to verify deterministic seek
+    repeat_path = kf_dir / "kf_repeat_3.2s.png"
+    capture_frame_at(3.2, repeat_path)
+    repeat_diff = image_mean_abs_diff(kf_paths[2], repeat_path)
+
+    # Compute inter-frame motion diffs
+    motion_diffs = [
+        image_mean_abs_diff(kf_paths[i], kf_paths[i + 1]) for i in range(len(kf_paths) - 1)
+    ]
+    max_motion_diff = max(motion_diffs) if motion_diffs else 0.0
+    all_blank = all(s["isSolidBlank"] or s["isNearlyBlack"] for s in kf_stats)
+
+    # Run real production exportMotionVideo -> backend FFmpeg MP4
+    mp4_path = sample_dir / export_filename
+    export_error = ""
+    try:
+        export_res = page.evaluate(
+            """async (opts) => {
+                return await window.__Q7_PROD_HARNESS__.exportVideo(opts);
+            }""",
+            {
+                "html": html,
+                "assetManifest": asset_manifest,
+                "durationSec": duration_sec,
+                "title": title,
+            },
+        )
+        if isinstance(export_res, dict) and export_res.get("downloadUrl"):
+            dl_url = export_res["downloadUrl"]
+            if dl_url.startswith("/"):
+                dl_url = base_url + dl_url
+            with urllib.request.urlopen(dl_url, timeout=60) as r_mp4:
+                mp4_path.write_bytes(r_mp4.read())
+        else:
+            export_error = f"exportVideo returned no downloadUrl: {export_res}"
+    except Exception as e:
+        export_res = None
+        export_error = str(e)
+
+    ffprobe_info = ffprobe_and_decode_check(mp4_path)
+    render_valid = bool(
+        ffprobe_info.get("valid")
+        and not all_blank
+        and repeat_diff <= 2.0
+    )
+    return {
+        "sandboxAttr": sandbox_attr,
+        "keyframes": kf_stats,
+        "repeatSeekDiffAt3_2s": repeat_diff,
+        "interFrameDiffs": motion_diffs,
+        "maxInterFrameDiff": max_motion_diff,
+        "allFramesBlankOrBlack": all_blank,
+        "exportResult": export_res,
+        "exportError": export_error,
+        "mp4": ffprobe_info,
+        "renderStatus": "VALID" if render_valid else "INVALID_RENDER",
+    }
+
+
+def extract_call_counts(resp: dict[str, Any]) -> tuple[int, int, dict[str, Any]]:
+    run_report = resp.get("runReport") or {}
+    text_calls = int(run_report.get("textCalls") or 0)
+    if text_calls == 0:
+        stages = run_report.get("stageReports") or []
+        text_calls = sum(int(s.get("calls") or 1) for s in stages if isinstance(s, dict) and s.get("stage"))
+    image_ledger = resp.get("imageLedger") or run_report.get("imageLedger") or []
+    image_calls = int(run_report.get("imageCalls") or len(image_ledger) or 0)
+    thinking_tokens = sum(
+        int(s.get("thinkingTokens") or 0)
+        for s in (run_report.get("stageReports") or [])
+        if isinstance(s, dict)
+    )
+    tokens = {
+        "inputTokens": int(run_report.get("totalInputTokens") or 0),
+        "outputTokens": int(run_report.get("totalOutputTokens") or 0),
+        "billableOutputTokens": int(run_report.get("totalBillableOutputTokens") or 0),
+        "thinkingTokens": thinking_tokens,
+        "totalTokens": int(run_report.get("totalTokens") or 0),
+    }
+    return text_calls, image_calls, tokens
+
+
+def run_m4_edit_on_s02(
+    base_url: str,
+    page: Any,
+    s02_resp: dict[str, Any],
+    s02_dir: Path,
+    m4_dir: Path,
+) -> dict[str, Any]:
+    """Execute full zero-LLM M4 edit cycle on S02's REAL generated image_layer."""
+    m4_dir.mkdir(parents=True, exist_ok=True)
+    run_id = s02_resp.get("runId") or ""
+    rev_id = s02_resp.get("revisionId") or ""
+    html_sha = s02_resp.get("htmlSha256") or ""
+    spec_sha = s02_resp.get("specSha256") or ""
+    orig_html = s02_resp.get("html") or ""
+    orig_manifest = s02_resp.get("assetManifest") or []
+    spec_obj = s02_resp.get("spec") or {}
+
+    # Find an actual registered image_layer object in S02's real output
+    target_obj_id = ""
+    for scene in spec_obj.get("scenes") or []:
+        for obj in scene.get("objects") or []:
+            if obj.get("renderKind") == "image_layer" or obj.get("assetBinding"):
+                target_obj_id = str(obj.get("id") or "")
+                break
+        if target_obj_id:
+            break
+    if not target_obj_id:
+        # Check objectBindingReport for any bound image_layer
+        obr = s02_resp.get("objectBindingReport") or {}
+        for item in obr.get("items") or []:
+            if item.get("renderKind") == "image_layer" and item.get("status") == "unique_bound":
+                target_obj_id = str(item.get("objectId") or "")
+                break
+
+    if not run_id or not target_obj_id:
+        return {
+            "status": "NOT_APPLICABLE_OR_FAIL",
+            "reason": f"S02 real output did not register an editable image_layer (runId={run_id!r}, targetObj={target_obj_id!r})",
+            "textModelCalls": 0,
+            "imageModelCalls": 0,
+        }
+
+    # Upload offline-generated deterministic PNG replacement asset (0 paid calls)
+    repl_png = make_png_bytes(512, 512, variant=2)
+    repl_path = m4_dir / "offline_replacement_asset.png"
+    repl_path.write_bytes(repl_png)
+    up_st, up_resp = http_upload_png(f"{base_url}/api/v1/assets", repl_png, "q7-m4-offline-replacement.png")
+    if up_st not in (200, 201):
+        return {"status": "FAIL", "reason": f"upload replacement asset failed: {up_st} {up_resp}", "textModelCalls": 0, "imageModelCalls": 0}
+    repl_asset_id = up_resp["id"]
+
+    # Apply replace_asset + set_image_frame (0 LLM calls)
+    patch_payload = {
+        "baseRevisionId": rev_id,
+        "baseHtmlSha256": html_sha,
+        "baseSpecSha256": spec_sha,
+        "ops": [
+            {"op": "replace_asset", "objectId": target_obj_id, "assetId": repl_asset_id},
+            {
+                "op": "set_image_frame",
+                "objectId": target_obj_id,
+                "fit": "cover",
+                "zoom": 1.12,
+                "posX": 55,
+                "posY": 45,
+            },
+        ],
+    }
+    p_st, p_resp = http_json(f"{base_url}/api/v1/motion/runs/{run_id}/patch", method="POST", payload=patch_payload, timeout=30)
+    (m4_dir / "patch_response.json").write_text(json.dumps(p_resp, ensure_ascii=False, indent=2), encoding="utf-8")
+    if p_st != 200:
+        return {"status": "FAIL", "reason": f"patch failed ({p_st}): {p_resp}", "targetObjectId": target_obj_id, "textModelCalls": 0, "imageModelCalls": 0}
+
+    patched_html = p_resp.get("html") or ""
+    patched_manifest = p_resp.get("assetManifest") or []
+    patched_rev_id = p_resp.get("revisionId") or ""
+    patched_html_sha = p_resp.get("htmlSha256") or ""
+    patched_spec_sha = p_resp.get("specSha256") or ""
+    (m4_dir / "patched.html").write_text(patched_html, encoding="utf-8")
+
+    probe_times = [0.8, 3.2, 6.4]
+
+    def collect_probes_and_frames(html_in: str, manifest_in: list[dict], prefix: str) -> tuple[list[dict], list[str]]:
+        page.evaluate(
+            "(payload) => window.__Q7_PROD_HARNESS__.setPlayerPayload(payload)",
+            {"html": html_in, "assetManifest": manifest_in, "durationSec": 8},
+        )
+        iframe_loc = page.locator("iframe").first
+        iframe_loc.wait_for(state="visible", timeout=20000)
+        page.wait_for_timeout(1200)
+        probes: list[dict] = []
+        frames: list[str] = []
+        for idx, t_sec in enumerate(probe_times):
+            probe_res = page.evaluate(
+                """async (arg) => {
+                    const iframe = document.querySelector('iframe');
+                    return await window.__Q7_PROD_HARNESS__.probe(iframe, {
+                        runSessionId: arg.runId,
+                        timeSec: arg.timeSec,
+                        timeoutMs: 8000,
+                    });
+                }""",
+                {"runId": run_id, "timeSec": t_sec},
+            )
+            if isinstance(probe_res, dict):
+                probes.append(probe_res)
+            frame_res = page.evaluate(
+                """async (t) => {
+                    const iframe = document.querySelector('iframe');
+                    return await new Promise((resolve, reject) => {
+                        const timer = setTimeout(() => { window.removeEventListener('message', onMsg); reject(new Error('frame timeout')); }, 15000);
+                        const onMsg = (e) => {
+                            if (e.source !== iframe.contentWindow) return;
+                            const d = e.data;
+                            if (d && d.type === 'canvloom-frame-data') {
+                                clearTimeout(timer); window.removeEventListener('message', onMsg); resolve(d);
+                            } else if (d && d.type === 'canvloom-frame-error') {
+                                clearTimeout(timer); window.removeEventListener('message', onMsg); reject(new Error(d.error || 'frame error'));
+                            }
+                        };
+                        window.addEventListener('message', onMsg);
+                        iframe.contentWindow.postMessage({ type: 'canvloom-capture-frame', timeSec: t, width: 960, height: 540, quality: 0.92 }, '*');
+                    });
+                }""",
+                t_sec,
+            )
+            data_url = frame_res.get("dataUrl") or ""
+            frames.append(data_url)
+            if "," in data_url:
+                im = Image.open(io.BytesIO(base64.b64decode(data_url.split(",", 1)[1]))).convert("RGB")
+                im.save(m4_dir / f"{prefix}_probe_{idx}_{t_sec:.1f}s.png", format="PNG")
+        return probes, frames
+
+    # Collect beforeProbes + beforeFrames on ORIGINAL S02 work
+    before_probes, before_frames = collect_probes_and_frames(orig_html, orig_manifest, "before")
+    # Collect afterProbes + afterFrames on PATCHED S02 work
+    after_probes, after_frames = collect_probes_and_frames(patched_html, patched_manifest, "after")
+
+    # Call official action='verify' with real before/after probes & frames
+    verify_payload = {
+        "revisionId": patched_rev_id,
+        "htmlSha256": patched_html_sha,
+        "specSha256": patched_spec_sha,
+        "action": "verify",
+        "runSessionId": run_id,
+        "beforeProbes": before_probes,
+        "afterProbes": after_probes,
+        "beforeFrames": before_frames,
+        "afterFrames": after_frames,
+    }
+    v_st, v_resp = http_json(f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify", method="POST", payload=verify_payload, timeout=30)
+    (m4_dir / "verify_response.json").write_text(json.dumps(v_resp, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Export patched MP4 via real motionExporter + FFmpeg
+    patched_render = render_and_export_in_browser(
+        base_url, page, patched_html, patched_manifest, 8, m4_dir / "patched_render", "S02_M4_Patched", "patched.mp4"
+    )
+
+    # Execute official rollback (action='undo')
+    u_st, u_resp = http_json(
+        f"{base_url}/api/v1/motion/runs/{run_id}/rollback",
+        method="POST",
+        payload={"action": "undo"},
+        timeout=30,
+    )
+    (m4_dir / "undo_response.json").write_text(json.dumps(u_resp, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    undo_html = u_resp.get("html") or "" if isinstance(u_resp, dict) else ""
+    undo_manifest = u_resp.get("assetManifest") or [] if isinstance(u_resp, dict) else []
+    undo_render = None
+    if u_st == 200 and undo_html:
+        undo_render = render_and_export_in_browser(
+            base_url, page, undo_html, undo_manifest, 8, m4_dir / "undo_render", "S02_M4_Undo", "undo_restored.mp4"
+        )
+
+    # Pixel comparison: Original S02 t=3.2s vs Patched t=3.2s vs Undo-Restored t=3.2s
+    orig_kf = s02_dir / "keyframes" / "kf_02_3.2s.png"
+    patched_kf = m4_dir / "patched_render" / "keyframes" / "kf_02_3.2s.png"
+    undo_kf = m4_dir / "undo_render" / "keyframes" / "kf_02_3.2s.png"
+    diff_orig_vs_patched = image_mean_abs_diff(orig_kf, patched_kf) if orig_kf.is_file() and patched_kf.is_file() else None
+    diff_orig_vs_undo = image_mean_abs_diff(orig_kf, undo_kf) if orig_kf.is_file() and undo_kf.is_file() else None
+
+    undo_rev_ok = isinstance(u_resp, dict) and u_resp.get("revisionId") == rev_id and u_resp.get("htmlSha256") == html_sha
+    m4_ok = (
+        p_st == 200
+        and v_st == 200
+        and isinstance(v_resp, dict)
+        and not v_resp.get("rolledBack")
+        and patched_render.get("renderStatus") == "VALID"
+        and u_st == 200
+        and undo_rev_ok
+        and undo_render is not None
+        and undo_render.get("renderStatus") == "VALID"
+        and (diff_orig_vs_patched or 0.0) > 0.5
+        and (diff_orig_vs_undo is not None and diff_orig_vs_undo <= 2.5)
+    )
+    return {
+        "status": "PASS" if m4_ok else "PARTIAL_OR_FAIL",
+        "targetObjectId": target_obj_id,
+        "replacementAssetId": repl_asset_id,
+        "replacementAssetSha256": sha256_bytes(repl_png),
+        "patchHttpStatus": p_st,
+        "patchedRevisionId": patched_rev_id,
+        "verifyHttpStatus": v_st,
+        "verifyRolledBack": v_resp.get("rolledBack") if isinstance(v_resp, dict) else None,
+        "verifySummary": v_resp.get("verification") if isinstance(v_resp, dict) else None,
+        "undoHttpStatus": u_st,
+        "undoRestoredRevisionId": u_resp.get("revisionId") if isinstance(u_resp, dict) else None,
+        "undoMatchesOriginalSha": undo_rev_ok,
+        "pixelDiffOrigVsPatchedAt3_2s": diff_orig_vs_patched,
+        "pixelDiffOrigVsUndoAt3_2s": diff_orig_vs_undo,
+        "patchedRender": patched_render,
+        "undoRender": undo_render,
+        "textModelCalls": 0,
+        "imageModelCalls": 0,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["mock", "live"], required=True)
+    parser.add_argument("--out-dir", type=str, default="")
+    parser.add_argument("--provider-id", type=str, default="prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d")
+    parser.add_argument("--channel-id", type=str, default="")
+    parser.add_argument("--image-channel-id", type=str, default="")
+    parser.add_argument("--text-model", type=str, default="gemini-4-neon")
+    parser.add_argument("--image-model", type=str, default="gpt-image-2")
+    args = parser.parse_args()
+
+    date_tag = dt.datetime.now().strftime("%Y%m%d")
+    if args.out_dir:
+        out_dir = Path(args.out_dir).resolve()
+    elif args.mode == "live":
+        out_dir = ROOT / "data" / "motion-quality" / f"q7-live-smoke-{date_tag}"
+    else:
+        out_dir = Path(tempfile.mkdtemp(prefix="canvloom-q7-smoke-mock-"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    tmp_work = Path(tempfile.mkdtemp(prefix="canvloom-q7-smoke-build-"))
+    bin_path = tmp_work / ("canvloom-server.exe" if os.name == "nt" else "canvloom-server")
+    print(f"[Q7-Smoke:{args.mode}] Building Go server binary...")
+    subprocess.run(["go", "build", "-o", str(bin_path), "./cmd/server"], cwd=ROOT, check=True)
+
+    print(f"[Q7-Smoke:{args.mode}] Building isolated Q7ProductionHarness frontend bundle...")
+    harness_dist = build_harness_dist(tmp_work / "harness-dist")
+
+    mock_server = None
+    mock_state: dict[str, Any] = {}
+    server_proc = None
+    server_log = None
+
+    try:
+        if args.mode == "mock":
+            data_dir = tmp_work / "mock-data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            mock_server, mock_port, mock_state = start_mock_upstream()
+            server_proc, server_log, base_url = start_canvloom_server(
+                bin_path, data_dir, harness_dist, out_dir / "server.log", enable_q7_env=True
+            )
+            st, prov = http_json(
+                f"{base_url}/api/v1/providers",
+                method="POST",
+                payload={
+                    "name": "Q7 Mock Gemini+Images",
+                    "baseUrl": f"http://127.0.0.1:{mock_port}",
+                    "apiKey": "mock-key",
+                    "channels": [
+                        {"protocolType": "gemini.generate", "baseUrlMode": "root", "timeoutMs": 30000},
+                        {"protocolType": "openai.images.generate", "baseUrlMode": "root", "timeoutMs": 30000},
+                    ],
+                },
+            )
+            assert st in (200, 201), f"mock provider create failed: {st} {prov}"
+            prov_id = prov["id"]
+            text_model = "gemini-4-neon"
+            image_model = "gpt-image-2"
+        else:
+            data_dir = ROOT / "data"
+            server_proc, server_log, base_url = start_canvloom_server(
+                bin_path, data_dir, harness_dist, out_dir / "server.log", enable_q7_env=True
+            )
+            prov_id = args.provider_id
+            text_model = args.text_model
+            image_model = args.image_model
+
+        ledger: dict[str, Any] = {
+            "mode": args.mode,
+            "startedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "costBudgetMode": "target_only",
+            "targetBudgetUsd": TARGET_BUDGET_USD,
+            "hardCaps": {
+                "maxTotalTextCalls": MAX_TOTAL_TEXT_CALLS,
+                "maxTotalImageCalls": MAX_TOTAL_IMAGE_CALLS,
+                "perTaskMaxTextCalls": PER_TASK_MAX_TEXT_CALLS,
+                "perTaskDeadlineSec": PER_TASK_DEADLINE_SEC,
+                "m4EditModelCalls": 0,
+            },
+            "cumulativeTextCalls": 0,
+            "cumulativeImageCalls": 0,
+            "cumulativeInputTokens": 0,
+            "cumulativeOutputTokens": 0,
+            "cumulativeThinkingTokens": 0,
+            "cumulativeTotalTokens": 0,
+            "actualCostUsd": None,
+            "costStatus": "unknown",
+            "aborted": False,
+            "abortReason": "",
+            "samples": {},
+        }
+        render_integrity: dict[str, Any] = {}
+        sample_responses: dict[str, dict[str, Any]] = {}
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.goto(f"{base_url}/?__q7_harness=1", wait_until="domcontentloaded")
+            page.wait_for_function("() => Boolean(window.__Q7_PROD_HARNESS__)", timeout=20000)
+
+            for sample_id in EXECUTION_ORDER:
+                if ledger["aborted"]:
+                    break
+
+                # Enforce hard cumulative caps BEFORE sending request
+                rem_text = MAX_TOTAL_TEXT_CALLS - ledger["cumulativeTextCalls"]
+                rem_img = MAX_TOTAL_IMAGE_CALLS - ledger["cumulativeImageCalls"]
+                if rem_text <= 0:
+                    ledger["aborted"] = True
+                    ledger["abortReason"] = "cumulative text call cap (16) reached"
+                    break
+
+                req_text_cap = min(PER_TASK_MAX_TEXT_CALLS, rem_text)
+                if sample_id == "S04":
+                    q7a, q7b, auth_img, img_cap, img_size = False, True, True, min(1, rem_img), "1024x1024"
+                elif sample_id == "S01":
+                    q7a, q7b, auth_img, img_cap, img_size = False, False, False, 0, ""
+                elif sample_id == "S02":
+                    q7a, q7b, auth_img, img_cap, img_size = False, True, True, min(1, rem_img), "1024x1024"
+                else:  # S03
+                    q7a, q7b, auth_img, img_cap, img_size = True, False, True, min(1, rem_img), "1536x1024"
+
+                if auth_img and img_cap <= 0:
+                    ledger["aborted"] = True
+                    ledger["abortReason"] = f"cumulative image call cap ({MAX_TOTAL_IMAGE_CALLS}) exhausted before {sample_id}"
+                    break
+
+                sample_dir = out_dir / sample_id
+                sample_dir.mkdir(parents=True, exist_ok=True)
+
+                payload: dict[str, Any] = {
+                    "prompt": PROMPTS[sample_id],
+                    "aspectRatio": "16:9",
+                    "durationSec": 8,
+                    "language": "zh",
+                    "mode": "standard",
+                    "routeMode": "manual",
+                    "providerId": prov_id,
+                    "model": text_model,
+                    "disableQualityLoop": True,
+                    "enableMotionSpecV2": True,
+                    "enableLocalPatchEdit": True,
+                    "enableNativeStyleframe": q7a,
+                    "enableMultimodalAssets": q7b,
+                    "authorizeImageGeneration": auth_img,
+                    "maxImageCalls": img_cap,
+                    "budget": {
+                        "maxCalls": req_text_cap,
+                        "maxWallTimeSeconds": PER_TASK_DEADLINE_SEC,
+                        "disableQualityLoop": True,
+                    },
+                }
+                if args.mode == "live" and args.channel_id:
+                    payload["channelId"] = args.channel_id
+                if auth_img:
+                    payload["imageRouteMode"] = "manual"
+                    payload["imageProviderId"] = prov_id
+                    if args.mode == "live" and args.image_channel_id:
+                        payload["imageChannelId"] = args.image_channel_id
+                    payload["imageModel"] = image_model
+                    if img_size:
+                        payload["imageSize"] = img_size
+
+                (sample_dir / "request.json").write_text(
+                    json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+
+                print(f"[Q7-Smoke:{args.mode}] Running {sample_id} (Q7-A={q7a}, Q7-B={q7b}, imgCap={img_cap}, imgSize={img_size or 'N/A'})...")
+                t0 = time.time()
+                st, resp = http_json(f"{base_url}/api/v1/motion/generate", method="POST", payload=payload, timeout=PER_TASK_DEADLINE_SEC + 30)
+                wall_ms = int((time.time() - t0) * 1000)
+
+                (sample_dir / "response.json").write_text(
+                    json.dumps(resp, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+
+                if not isinstance(resp, dict):
+                    ledger["samples"][sample_id] = {"httpStatus": st, "wallMs": wall_ms, "error": str(resp)}
+                    ledger["aborted"] = True
+                    ledger["abortReason"] = f"{sample_id} non-JSON HTTP {st}"
+                    break
+
+                t_calls, i_calls, tok = extract_call_counts(resp)
+                ledger["cumulativeTextCalls"] += t_calls
+                ledger["cumulativeImageCalls"] += i_calls
+                ledger["cumulativeInputTokens"] += tok["inputTokens"]
+                ledger["cumulativeOutputTokens"] += tok["outputTokens"]
+                ledger["cumulativeThinkingTokens"] += tok["thinkingTokens"]
+                ledger["cumulativeTotalTokens"] += tok["totalTokens"]
+
+                sample_entry = {
+                    "httpStatus": st,
+                    "wallMs": wall_ms,
+                    "textCalls": t_calls,
+                    "imageCalls": i_calls,
+                    "tokens": tok,
+                    "model": resp.get("model"),
+                    "runId": resp.get("runId"),
+                    "revisionId": resp.get("revisionId"),
+                    "q7Report": resp.get("q7Report"),
+                    "imageLedger": resp.get("imageLedger"),
+                    "assetManifestCount": len(resp.get("assetManifest") or []),
+                }
+                ledger["samples"][sample_id] = sample_entry
+                sample_responses[sample_id] = resp
+
+                # Save HTML, Spec, AssetManifest, and copy any generated/referenced assets
+                html_str = resp.get("html") or ""
+                if html_str:
+                    (sample_dir / "motion.html").write_text(html_str, encoding="utf-8")
+                if resp.get("spec"):
+                    (sample_dir / "spec.json").write_text(json.dumps(resp["spec"], ensure_ascii=False, indent=2), encoding="utf-8")
+                manifest = resp.get("assetManifest") or []
+                (sample_dir / "asset_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+                # Download persisted assets for evidence archival
+                assets_out = sample_dir / "assets"
+                assets_out.mkdir(exist_ok=True)
+                for idx_a, entry in enumerate(manifest):
+                    aid = entry.get("assetId")
+                    if aid:
+                        try:
+                            with urllib.request.urlopen(f"{base_url}/api/v1/assets/{aid}/content", timeout=15) as r_a:
+                                raw_a = r_a.read()
+                                ext = ".jpg" if "jpeg" in str(entry.get("mimeType", "")).lower() else ".png"
+                                (assets_out / f"{idx_a}_{aid}_{entry.get('usageClass','asset')}{ext}").write_bytes(raw_a)
+                        except Exception:
+                            pass
+
+                # Hard stop check for S04 unexpected image call
+                if sample_id == "S04" and i_calls > 0:
+                    ledger["aborted"] = True
+                    ledger["abortReason"] = f"S04 unexpectedly invoked image generation ({i_calls} calls)"
+                    print(f"[Q7-Smoke:{args.mode}] HARD STOP: {ledger['abortReason']}")
+                    break
+
+                # Render & export MP4 in real MotionPlayer
+                if st == 200 and html_str:
+                    print(f"[Q7-Smoke:{args.mode}] Rendering & exporting {sample_id} in real MotionPlayer...")
+                    r_info = render_and_export_in_browser(
+                        base_url, page, html_str, manifest, 8, sample_dir, f"Q7_{sample_id}", "export.mp4"
+                    )
+                    render_integrity[sample_id] = r_info
+                    print(
+                        f"[Q7-Smoke:{args.mode}] {sample_id}: HTTP={st}, textCalls={t_calls}, imgCalls={i_calls}, "
+                        f"render={r_info['renderStatus']}, mp4Valid={r_info['mp4'].get('valid')}, "
+                        f"repeatSeekDiff={r_info['repeatSeekDiffAt3_2s']}"
+                    )
+                else:
+                    render_integrity[sample_id] = {"renderStatus": "GENERATION_FAILED", "httpStatus": st}
+                    print(f"[Q7-Smoke:{args.mode}] {sample_id} generation failed: HTTP {st}")
+
+                # Immediately execute M4 zero-LLM edit verification after S02
+                if sample_id == "S02" and st == 200 and html_str:
+                    print(f"[Q7-Smoke:{args.mode}] Running M4 zero-LLM edit verification on real S02 work...")
+                    m4_res = run_m4_edit_on_s02(base_url, page, resp, sample_dir, out_dir / "M4-edit")
+                    (out_dir / "M4-edit" / "m4_summary.json").write_text(
+                        json.dumps(m4_res, ensure_ascii=False, indent=2), encoding="utf-8"
+                    )
+                    render_integrity["M4-edit"] = m4_res
+                    print(
+                        f"[Q7-Smoke:{args.mode}] M4-edit status={m4_res.get('status')}, "
+                        f"origVsPatched={m4_res.get('pixelDiffOrigVsPatchedAt3_2s')}, "
+                        f"origVsUndo={m4_res.get('pixelDiffOrigVsUndoAt3_2s')}"
+                    )
+
+            browser.close()
+
+        # Build anonymous blind-review pack for S01 vs S02 (keep unblinding map secret in file)
+        s01_mp4 = out_dir / "S01" / "export.mp4"
+        s02_mp4 = out_dir / "S02" / "export.mp4"
+        blind_dir = out_dir / "blind-review"
+        blind_dir.mkdir(exist_ok=True)
+        if s01_mp4.is_file() and s02_mp4.is_file():
+            pair = [("S01", s01_mp4), ("S02", s02_mp4)]
+            rng = random.SystemRandom()
+            rng.shuffle(pair)
+            labels = ["Clip_Alpha", "Clip_Beta"]
+            unblind_map = {}
+            for lbl, (sid, src_mp4) in zip(labels, pair):
+                dst = blind_dir / f"{lbl}.mp4"
+                shutil.copy2(src_mp4, dst)
+                unblind_map[lbl] = {"sampleId": sid, "sha256": sha256_file(dst)}
+            (blind_dir / "unblinding-map.json").write_text(
+                json.dumps(unblind_map, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+
+        ledger["finishedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
+        if args.mode == "mock":
+            ledger["mockUpstreamAudit"] = {
+                "imageCalls": mock_state["image_calls"],
+                "textCalls": mock_state["text_calls"],
+                "imageRequests": mock_state["image_requests"],
+                "geminiInlineDataCount": len(mock_state["gemini_inline_shas"]),
+                "geminiInlineDataShas": mock_state["gemini_inline_shas"],
+            }
+
+        (out_dir / "budget-ledger.json").write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
+        (out_dir / "render-integrity.json").write_text(json.dumps(render_integrity, ensure_ascii=False, indent=2), encoding="utf-8")
+        (out_dir / "run-manifest.json").write_text(
+            json.dumps(
+                {
+                    "mode": args.mode,
+                    "outDir": str(out_dir),
+                    "textModel": text_model,
+                    "imageModel": image_model,
+                    "executionOrder": EXECUTION_ORDER,
+                    "costBudgetMode": "target_only",
+                    "targetBudgetUsd": TARGET_BUDGET_USD,
+                    "aborted": ledger["aborted"],
+                    "abortReason": ledger["abortReason"],
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+
+        print(f"\n[Q7-Smoke:{args.mode}] Complete. Evidence saved to: {out_dir}")
+        print(
+            f"[Q7-Smoke:{args.mode}] Cumulative textCalls={ledger['cumulativeTextCalls']}/{MAX_TOTAL_TEXT_CALLS}, "
+            f"imageCalls={ledger['cumulativeImageCalls']}/{MAX_TOTAL_IMAGE_CALLS}, aborted={ledger['aborted']}"
+        )
+
+        if args.mode == "mock":
+            assert not ledger["aborted"], f"Mock smoke aborted: {ledger['abortReason']}"
+            assert ledger["samples"]["S04"]["imageCalls"] == 0, "S04 must skip image generation"
+            assert ledger["samples"]["S01"]["imageCalls"] == 0, "S01 must have 0 image calls"
+            assert ledger["samples"]["S02"]["imageCalls"] == 1, "S02 must have 1 image call"
+            assert ledger["samples"]["S03"]["imageCalls"] == 1, "S03 must have 1 image call"
+            assert mock_state["image_calls"] == 2, f"Expected 2 total mock image calls, got {mock_state['image_calls']}"
+            assert any(r["size"] == "1536x1024" for r in mock_state["image_requests"]), "S03 must request 1536x1024"
+            assert len(mock_state["gemini_inline_shas"]) == 1, "S03 must send real Gemini inlineData attachment"
+            assert render_integrity["M4-edit"]["status"] == "PASS", f"M4 mock failed: {render_integrity['M4-edit']}"
+            for sid in EXECUTION_ORDER:
+                assert render_integrity[sid]["renderStatus"] == "VALID", f"{sid} render invalid: {render_integrity[sid]}"
+            print("[Q7-Smoke:mock] ALL ZERO-PAID MOCK ASSERTIONS PASSED!")
+        return 0
+    finally:
+        if server_proc is not None:
+            server_proc.terminate()
+            try:
+                server_proc.wait(timeout=5)
+            except Exception:
+                server_proc.kill()
+        if server_log is not None:
+            server_log.close()
+        if mock_server is not None:
+            mock_server.shutdown()
+            mock_server.server_close()
+        shutil.rmtree(tmp_work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

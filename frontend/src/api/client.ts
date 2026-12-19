@@ -1177,6 +1177,8 @@ export interface MotionPatchOp {
     | 'set_visibility'
     | 'set_timing'
     | 'replace_object_subtree'
+    | 'replace_asset'
+    | 'set_image_frame'
   objectId: string
   text?: string
   dx?: number
@@ -1192,6 +1194,12 @@ export interface MotionPatchOp {
   startSec?: number
   endSec?: number
   replacementHtml?: string
+  assetId?: string
+  fit?: 'contain' | 'cover' | 'fill'
+  zoom?: number
+  posX?: number
+  posY?: number
+  cropInset?: [number, number, number, number]
 }
 
 export interface MotionPatchResponse {
@@ -1209,6 +1217,7 @@ export interface MotionPatchResponse {
   htmlSha256?: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   appliedOps?: number
   affectedObjectIds?: string[]
   nonTargetCheckPassed?: boolean
@@ -1219,6 +1228,7 @@ export interface MotionPatchResponse {
   fullRefineAvailable?: boolean
   autoFullRegenBlocked?: boolean
   llmCallsUsed?: number
+  imageCallsUsed?: number
 }
 
 export interface MotionPatchConflictDetail {
@@ -1244,6 +1254,7 @@ export interface MotionPatchVerifyResponse {
   conflictDetails?: MotionPatchConflictDetail[]
   verificationState: string
   verificationNote?: string
+  candidateRevisionId?: string
   revisionId: string
   selectedRevisionId: string
   activeRevisionId: string
@@ -1252,6 +1263,7 @@ export interface MotionPatchVerifyResponse {
   htmlSha256?: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   objectBindingReport?: MotionObjectBindingReport | null
   reasons?: string[]
 }
@@ -1265,7 +1277,23 @@ export interface MotionRollbackResponse {
   htmlSha256: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   objectBindingReport?: MotionObjectBindingReport | null
+}
+
+export interface MotionAssetManifestEntry {
+  assetId: string
+  url: string
+  mimeType: string
+  width?: number
+  height?: number
+  sha256?: string
+  hasAlpha?: boolean
+  usageClass: 'production_asset' | 'reference_only' | 'subject_anchor' | string
+  originKind?: string
+  authorizedForProduction: boolean
+  objectId?: string
+  label?: string
 }
 
 export interface MotionResult {
@@ -1296,6 +1324,7 @@ export interface MotionResult {
   qualityLoop?: MotionQualityLoopInfo
   q6Flags?: MotionQ6EffectiveFlags | null
   objectBindingReport?: MotionObjectBindingReport | null
+  assetManifest?: MotionAssetManifestEntry[] | null
 }
 
 export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
@@ -1379,6 +1408,18 @@ export async function generateMotionApi(
     disableQualityLoopV2?: boolean
     narrativeOverride?: MotionNarrativeOverride
     referenceIds?: string[]
+    enableNativeStyleframe?: boolean
+    disableNativeStyleframe?: boolean
+    enableMultimodalAssets?: boolean
+    disableMultimodalAssets?: boolean
+    authorizeImageGeneration?: boolean
+    maxImageCalls?: number
+    imageRouteMode?: RouteMode
+    imageProviderId?: string
+    imageChannelId?: string
+    imageModel?: string
+    imagePrompt?: string
+    authorizedAssetIds?: string[]
   },
   signal?: AbortSignal,
 ): Promise<MotionResult> {

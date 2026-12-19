@@ -18,7 +18,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-// The 7 strictly typed declarative Patch operations (M4).
+// The 9 strictly typed declarative Patch operations (Q6 M4 + Q7 M4 image_layer ops).
 const (
 	OpSetText               = "set_text"
 	OpSetTransform          = "set_transform"
@@ -27,6 +27,8 @@ const (
 	OpSetVisibility         = "set_visibility"
 	OpSetTiming             = "set_timing"
 	OpReplaceObjectSubtree  = "replace_object_subtree"
+	OpReplaceAsset          = "replace_asset"
+	OpSetImageFrame         = "set_image_frame"
 	overrideStyleElementID  = "cv-patch-overrides"
 	maxPatchOpsPerRequest   = 24
 	maxTextReplacementChars = 240
@@ -41,24 +43,46 @@ var (
 	}
 )
 
+// ResolvedPatchAsset is populated EXCLUSIVELY by the trusted server after re-verifying
+// asset governance, MIME decode validity, and production authorization (never deserialized from client JSON).
+type ResolvedPatchAsset struct {
+	AssetID    string
+	URL        string
+	MimeType   string
+	Width      int
+	Height     int
+	SHA256     string
+	HasAlpha   bool
+	UsageClass string
+	OriginKind string
+	Label      string
+}
+
 // MotionPatchOp is a single strictly typed, parameter-validated declarative operation.
 type MotionPatchOp struct {
-	Op              string   `json:"op"`
-	ObjectID        string   `json:"objectId"`
-	Text            *string  `json:"text,omitempty"`
-	DX              *float64 `json:"dx,omitempty"`
-	DY              *float64 `json:"dy,omitempty"`
-	Scale           *float64 `json:"scale,omitempty"`
-	Color           *string  `json:"color,omitempty"`
-	BackgroundColor *string  `json:"backgroundColor,omitempty"`
-	Fill            *string  `json:"fill,omitempty"`
-	Stroke          *string  `json:"stroke,omitempty"`
-	Opacity         *float64 `json:"opacity,omitempty"`
-	ZIndex          *int     `json:"zIndex,omitempty"`
-	Visible         *bool    `json:"visible,omitempty"`
-	StartSec        *float64 `json:"startSec,omitempty"`
-	EndSec          *float64 `json:"endSec,omitempty"`
-	ReplacementHTML *string  `json:"replacementHtml,omitempty"`
+	Op              string              `json:"op"`
+	ObjectID        string              `json:"objectId"`
+	Text            *string             `json:"text,omitempty"`
+	DX              *float64            `json:"dx,omitempty"`
+	DY              *float64            `json:"dy,omitempty"`
+	Scale           *float64            `json:"scale,omitempty"`
+	Color           *string             `json:"color,omitempty"`
+	BackgroundColor *string             `json:"backgroundColor,omitempty"`
+	Fill            *string             `json:"fill,omitempty"`
+	Stroke          *string             `json:"stroke,omitempty"`
+	Opacity         *float64            `json:"opacity,omitempty"`
+	ZIndex          *int                `json:"zIndex,omitempty"`
+	Visible         *bool               `json:"visible,omitempty"`
+	StartSec        *float64            `json:"startSec,omitempty"`
+	EndSec          *float64            `json:"endSec,omitempty"`
+	ReplacementHTML *string             `json:"replacementHtml,omitempty"`
+	AssetID         *string             `json:"assetId,omitempty"`
+	Fit             *string             `json:"fit,omitempty"`       // contain | cover | fill
+	Zoom            *float64            `json:"zoom,omitempty"`      // 0.25 .. 4.0
+	PosX            *float64            `json:"posX,omitempty"`      // 0 .. 100 (%)
+	PosY            *float64            `json:"posY,omitempty"`      // 0 .. 100 (%)
+	CropInset       *[4]float64         `json:"cropInset,omitempty"` // [top, right, bottom, left] %
+	ResolvedAsset   *ResolvedPatchAsset `json:"-"`                   // server-authoritative only
 }
 
 // MotionPatchRequest is the version-locked atomic patch input.
@@ -404,6 +428,143 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 			}
 			objNode.Parent.InsertBefore(sanitizedRoot, objNode)
 			objNode.Parent.RemoveChild(objNode)
+			appliedCount++
+
+		case OpReplaceAsset:
+			tagLower := strings.ToLower(objNode.Data)
+			if tagLower != "img" && tagLower != "image" {
+				res.FallbackReason = "target_not_image_layer"
+				return res, fmt.Errorf("op[%d]: object %q (<%s>) is not a controllable HTML <img> or SVG <image> layer", i, oid, objNode.Data)
+			}
+			if op.ResolvedAsset == nil || strings.TrimSpace(op.ResolvedAsset.AssetID) == "" {
+				res.FallbackReason = "unresolved_patch_asset"
+				return res, fmt.Errorf("op[%d]: replace_asset requires server-authoritative resolved production asset", i)
+			}
+			if op.ResolvedAsset.UsageClass != "production_asset" {
+				res.FallbackReason = "asset_not_authorized_for_production"
+				return res, fmt.Errorf("op[%d]: asset %q (usageClass=%q) is forbidden for production replace_asset", i, op.ResolvedAsset.AssetID, op.ResolvedAsset.UsageClass)
+			}
+			fitVal := "contain"
+			if op.Fit != nil && strings.TrimSpace(*op.Fit) != "" {
+				f := strings.ToLower(strings.TrimSpace(*op.Fit))
+				if f != "contain" && f != "cover" && f != "fill" {
+					res.FallbackReason = "invalid_image_fit"
+					return res, fmt.Errorf("op[%d]: invalid fit %q (allowed: contain|cover|fill)", i, f)
+				}
+				fitVal = f
+			}
+			setAttr(objNode, "data-cv-asset-id", op.ResolvedAsset.AssetID)
+			layerKind := "html_img"
+			if tagLower == "img" {
+				setAttr(objNode, "src", op.ResolvedAsset.URL)
+				props := ensureRuleMap(overrideRules, oid)
+				props["object-fit"] = fitVal + " !important"
+			} else {
+				layerKind = "svg_image"
+				setAttr(objNode, "href", op.ResolvedAsset.URL)
+				if hasAttr(objNode, "xlink:href") {
+					setAttr(objNode, "xlink:href", op.ResolvedAsset.URL)
+				}
+				setAttr(objNode, "preserveAspectRatio", svgPreserveAspectRatio(fitVal))
+			}
+			updateSpecObjectAssetBinding(workingSpec, oid, op.ResolvedAsset, layerKind, fitVal)
+			appliedCount++
+
+		case OpSetImageFrame:
+			tagLower := strings.ToLower(objNode.Data)
+			if tagLower != "img" && tagLower != "image" {
+				res.FallbackReason = "target_not_image_layer"
+				return res, fmt.Errorf("op[%d]: object %q (<%s>) is not a controllable HTML <img> or SVG <image> layer", i, oid, objNode.Data)
+			}
+			props := ensureRuleMap(overrideRules, oid)
+			changed := false
+			frameCfg := &spec.ImageFrameConfig{}
+			if op.Fit != nil {
+				f := strings.ToLower(strings.TrimSpace(*op.Fit))
+				if f != "contain" && f != "cover" && f != "fill" {
+					res.FallbackReason = "invalid_image_fit"
+					return res, fmt.Errorf("op[%d]: invalid fit %q (allowed: contain|cover|fill)", i, f)
+				}
+				frameCfg.Fit = f
+				if tagLower == "img" {
+					props["object-fit"] = f + " !important"
+				} else {
+					setAttr(objNode, "preserveAspectRatio", svgPreserveAspectRatio(f))
+				}
+				changed = true
+			}
+			if op.PosX != nil || op.PosY != nil {
+				if tagLower == "image" {
+					// P1-18: SVG <image> does not support CSS object-position; reject explicitly instead of mutating Spec only.
+					res.FallbackReason = "svg_image_position_unsupported"
+					return res, fmt.Errorf("op[%d]: SVG <image> object %q does not support continuous posX/posY framing; use fit, zoom, or cropInset", i, oid)
+				}
+				// P1-18: Preserve the unmodified axis from existing MotionSpec framing (default 50% only when unset)
+				// so sequential single-axis edits keep Spec and rendered object-position 100% consistent.
+				px, py := 50.0, 50.0
+				if existing := getSpecObjectImageFrame(workingSpec, oid); existing != nil {
+					if existing.PosX != nil {
+						px = *existing.PosX
+					}
+					if existing.PosY != nil {
+						py = *existing.PosY
+					}
+				}
+				if op.PosX != nil {
+					if math.IsNaN(*op.PosX) || math.IsInf(*op.PosX, 0) || *op.PosX < 0 || *op.PosX > 100 {
+						res.FallbackReason = "invalid_image_pos_x"
+						return res, fmt.Errorf("op[%d]: posX %.2f out of bounds [0, 100]", i, *op.PosX)
+					}
+					px = *op.PosX
+				}
+				if op.PosY != nil {
+					if math.IsNaN(*op.PosY) || math.IsInf(*op.PosY, 0) || *op.PosY < 0 || *op.PosY > 100 {
+						res.FallbackReason = "invalid_image_pos_y"
+						return res, fmt.Errorf("op[%d]: posY %.2f out of bounds [0, 100]", i, *op.PosY)
+					}
+					py = *op.PosY
+				}
+				pxCopy, pyCopy := px, py
+				frameCfg.PosX = &pxCopy
+				frameCfg.PosY = &pyCopy
+				props["object-position"] = fmt.Sprintf("%.1f%% %.1f%% !important", px, py)
+				changed = true
+			}
+			if op.Zoom != nil {
+				z := *op.Zoom
+				if math.IsNaN(z) || math.IsInf(z, 0) || z < 0.25 || z > 4.0 {
+					res.FallbackReason = "invalid_image_zoom"
+					return res, fmt.Errorf("op[%d]: zoom %.2f out of bounds [0.25, 4.0]", i, z)
+				}
+				frameCfg.Zoom = &z
+				props["scale"] = fmt.Sprintf("%.3f", z)
+				if tagLower == "image" {
+					props["transform-box"] = "fill-box"
+					props["transform-origin"] = "center"
+				}
+				changed = true
+			}
+			if op.CropInset != nil {
+				ins := *op.CropInset
+				for idx, v := range ins {
+					if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 45 {
+						res.FallbackReason = "invalid_image_crop_inset"
+						return res, fmt.Errorf("op[%d]: cropInset[%d]=%.2f out of bounds [0, 45]", i, idx, v)
+					}
+				}
+				if ins[0]+ins[2] > 85 || ins[1]+ins[3] > 85 {
+					res.FallbackReason = "invalid_image_crop_inset"
+					return res, fmt.Errorf("op[%d]: cropInset sum exceeds 85%%", i)
+				}
+				frameCfg.CropInset = &ins
+				props["clip-path"] = fmt.Sprintf("inset(%.1f%% %.1f%% %.1f%% %.1f%%) !important", ins[0], ins[1], ins[2], ins[3])
+				changed = true
+			}
+			if !changed {
+				res.FallbackReason = "empty_image_frame_op"
+				return res, fmt.Errorf("op[%d]: set_image_frame requires at least one of fit, zoom, posX, posY, cropInset", i)
+			}
+			updateSpecObjectImageFrame(workingSpec, oid, frameCfg)
 			appliedCount++
 
 		default:
@@ -778,6 +939,134 @@ func updateSpecObjectLifecycle(sp *spec.MotionSpec, oid string, startS, endS flo
 		for oi := range sp.Scenes[si].Objects {
 			if sp.Scenes[si].Objects[oi].ID == oid {
 				sp.Scenes[si].Objects[oi].Lifecycle = [2]float64{startS, endS}
+				return
+			}
+		}
+	}
+}
+
+func setAttr(n *html.Node, key, val string) {
+	for i := range n.Attr {
+		if strings.EqualFold(n.Attr[i].Key, key) {
+			n.Attr[i].Val = val
+			return
+		}
+	}
+	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
+}
+
+func hasAttr(n *html.Node, key string) bool {
+	for _, a := range n.Attr {
+		if strings.EqualFold(a.Key, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func svgPreserveAspectRatio(fit string) string {
+	switch fit {
+	case "cover":
+		return "xMidYMid slice"
+	case "fill":
+		return "none"
+	default:
+		return "xMidYMid meet"
+	}
+}
+
+func updateSpecObjectAssetBinding(sp *spec.MotionSpec, oid string, ra *ResolvedPatchAsset, layerKind, fitVal string) {
+	if sp == nil || ra == nil {
+		return
+	}
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid {
+				obj := &sp.Scenes[si].Objects[oi]
+				var prevFrame *spec.ImageFrameConfig
+				if obj.AssetBinding != nil && obj.AssetBinding.Frame != nil {
+					cp := *obj.AssetBinding.Frame
+					prevFrame = &cp
+				}
+				if prevFrame == nil {
+					prevFrame = &spec.ImageFrameConfig{Fit: fitVal}
+				} else if fitVal != "" {
+					prevFrame.Fit = fitVal
+				}
+				obj.RenderKind = "image_layer"
+				obj.CapabilityTier = spec.CapabilityTierImageLayer
+				obj.AssetBinding = &spec.ObjectAssetBinding{
+					AssetID:                ra.AssetID,
+					AssetSHA256:            ra.SHA256,
+					URL:                    ra.URL,
+					MimeType:               ra.MimeType,
+					Width:                  ra.Width,
+					Height:                 ra.Height,
+					UsageClass:             ra.UsageClass,
+					OriginKind:             ra.OriginKind,
+					LayerKind:              layerKind,
+					FitMode:                fitVal,
+					HasAlpha:               ra.HasAlpha,
+					Frame:                  prevFrame,
+					InternalPixelsEditable: false,
+				}
+				return
+			}
+		}
+	}
+}
+
+func getSpecObjectImageFrame(sp *spec.MotionSpec, oid string) *spec.ImageFrameConfig {
+	if sp == nil {
+		return nil
+	}
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid && sp.Scenes[si].Objects[oi].AssetBinding != nil {
+				return sp.Scenes[si].Objects[oi].AssetBinding.Frame
+			}
+		}
+	}
+	return nil
+}
+
+func updateSpecObjectImageFrame(sp *spec.MotionSpec, oid string, frameCfg *spec.ImageFrameConfig) {
+	if sp == nil || frameCfg == nil {
+		return
+	}
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid {
+				obj := &sp.Scenes[si].Objects[oi]
+				if obj.AssetBinding == nil {
+					obj.AssetBinding = &spec.ObjectAssetBinding{
+						UsageClass:             "production_asset",
+						InternalPixelsEditable: false,
+					}
+				}
+				if obj.AssetBinding.Frame == nil {
+					obj.AssetBinding.Frame = &spec.ImageFrameConfig{}
+				}
+				if frameCfg.Fit != "" {
+					obj.AssetBinding.Frame.Fit = frameCfg.Fit
+					obj.AssetBinding.FitMode = frameCfg.Fit
+				}
+				if frameCfg.Zoom != nil {
+					z := *frameCfg.Zoom
+					obj.AssetBinding.Frame.Zoom = &z
+				}
+				if frameCfg.PosX != nil {
+					x := *frameCfg.PosX
+					obj.AssetBinding.Frame.PosX = &x
+				}
+				if frameCfg.PosY != nil {
+					y := *frameCfg.PosY
+					obj.AssetBinding.Frame.PosY = &y
+				}
+				if frameCfg.CropInset != nil {
+					ins := *frameCfg.CropInset
+					obj.AssetBinding.Frame.CropInset = &ins
+				}
 				return
 			}
 		}

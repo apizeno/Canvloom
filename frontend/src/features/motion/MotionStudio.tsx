@@ -62,6 +62,13 @@ import {
   type RouteMode,
 } from '../../api/client'
 import { useI18nStore, useT } from '../../i18n'
+import {
+  appendEditedVersion,
+  getActiveAssetManifest,
+  syncServerUndo,
+  undoLatestVersion,
+  type MotionVersionEntry,
+} from './motionVersionState'
 import { filterModelsByModality } from '../models/modalityFilter'
 import {
   exportMotionVideo,
@@ -247,15 +254,7 @@ export function MotionStudio({
   const [aiVersion, setAiVersion] = useState(0)
   const [aiModelUsed, setAiModelUsed] = useState<string | null>(null)
   const [bundledHtml, setBundledHtml] = useState<string | null>(null)
-  const [versionHistory, setVersionHistory] = useState<
-    {
-      version: number
-      label: string
-      html: string
-      spec: MotionSpec | null
-      model: string | null
-    }[]
-  >([])
+  const [versionHistory, setVersionHistory] = useState<MotionVersionEntry[]>([])
   const [targetScene, setTargetScene] = useState<{
     id: string
     start: number
@@ -841,10 +840,12 @@ export function MotionStudio({
       setVersionHistory([
         {
           version: 1,
+          revisionId: res.revisionId || 'rev-000',
           label: `v1 · ${motionMode}`,
           html: res.html,
           spec: res.spec ?? null,
           model: res.model || null,
+          assetManifest: res.assetManifest ?? [],
         },
       ])
       if (
@@ -1041,18 +1042,20 @@ export function MotionStudio({
         if (finalRes.html && finalRes.html !== runMeta.html) {
           setAiHtml(finalRes.html)
           setVersionHistory((prev) => {
-            const nextVer = prev.length + 1
-            setAiVersion(nextVer)
-            return [
-              ...prev,
+            const resVer = appendEditedVersion(
+              { history: prev, activeVersion: aiVersion },
               {
-                version: nextVer,
-                label: `v${nextVer} · q2-${finalRes.selectedRevisionId || 'repaired'}`,
+                baseVersion: aiVersion,
+                baseRevisionId: q6ActiveRun?.revisionId || 'rev-000',
+                revisionId: finalRes.selectedRevisionId || undefined,
+                labelSuffix: `q2-${finalRes.selectedRevisionId || 'repaired'}`,
                 html: finalRes.html!,
                 spec: specForHistory,
                 model: modelForHistory,
               },
-            ]
+            )
+            setAiVersion(resVer.entry.version)
+            return resVer.state.history
           })
           setCritiqueBanner({
             status: finalRes.status === 'succeeded' ? 'repaired' : 'needs_review',
@@ -1193,20 +1196,20 @@ export function MotionStudio({
         channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
         model: routeMode === 'manual' ? modelId.trim() : undefined,
       })
-      const nextVer = aiVersion + 1
-      setAiHtml(res.html)
-      setAiVersion(nextVer)
-      setAiModelUsed(res.model || null)
-      setVersionHistory((prev) => [
-        ...prev,
+      const refined = appendEditedVersion(
+        { history: versionHistory, activeVersion: aiVersion },
         {
-          version: nextVer,
-          label: targetScene ? `v${nextVer} · ${targetScene.id}` : `v${nextVer} · refine`,
+          baseVersion: aiVersion,
+          labelSuffix: targetScene ? targetScene.id : 'refine',
           html: res.html,
           spec: aiSpec,
           model: res.model || aiModelUsed,
         },
-      ])
+      )
+      setAiHtml(res.html)
+      setAiVersion(refined.entry.version)
+      setAiModelUsed(res.model || null)
+      setVersionHistory(refined.state.history)
       setRefineInput('')
     } catch (err) {
       setMotionErr((err as Error).message)
@@ -2426,17 +2429,29 @@ export function MotionStudio({
                           }
                           if (vRes.rolledBack && vRes.html) {
                             q6BeforeProbeRef.current = null
-                            setAiHtml(vRes.html)
-                            if (vRes.spec) setAiSpec(vRes.spec)
+                            const synced = syncServerUndo(
+                              { history: versionHistory, activeVersion: aiVersion },
+                              {
+                                targetRevisionId: vRes.revisionId,
+                                dropCandidateRevisionId:
+                                  vRes.candidateRevisionId || q6ActiveRun.revisionId,
+                                html: vRes.html,
+                                spec: vRes.spec ?? undefined,
+                                assetManifest: vRes.assetManifest,
+                                model: aiModelUsed,
+                              },
+                            )
+                            setAiHtml(synced.restored.html)
+                            setAiSpec(synced.restored.spec)
+                            setAiVersion(synced.restored.version)
+                            setAiModelUsed(synced.restored.model)
+                            setVersionHistory(synced.state.history)
                             setQ6ActiveRun({
                               runId: q6ActiveRun.runId,
                               revisionId: vRes.revisionId,
                               htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
                               specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
                             })
-                            setVersionHistory((prev) =>
-                              prev.length > 1 ? prev.slice(0, -1) : prev,
-                            )
                             setQ6PatchError(
                               (vRes.reasons && vRes.reasons.join('; ')) ||
                                 'Runtime verification failed; rolled back',
@@ -2479,10 +2494,27 @@ export function MotionStudio({
                           })
                           q6BeforeProbeRef.current = null
                           setQ6VerificationState(null)
-                          if (vRes.html) setAiHtml(vRes.html)
-                          if (vRes.spec) setAiSpec(vRes.spec)
                           if (vRes.objectBindingReport) {
                             setQ6BindingReport(vRes.objectBindingReport)
+                          }
+                          if (vRes.html) {
+                            const synced = syncServerUndo(
+                              { history: versionHistory, activeVersion: aiVersion },
+                              {
+                                targetRevisionId: vRes.revisionId,
+                                dropCandidateRevisionId:
+                                  vRes.candidateRevisionId || q6ActiveRun.revisionId,
+                                html: vRes.html,
+                                spec: vRes.spec ?? undefined,
+                                assetManifest: vRes.assetManifest,
+                                model: aiModelUsed,
+                              },
+                            )
+                            setAiHtml(synced.restored.html)
+                            setAiSpec(synced.restored.spec)
+                            setAiVersion(synced.restored.version)
+                            setAiModelUsed(synced.restored.model)
+                            setVersionHistory(synced.state.history)
                           }
                           setQ6ActiveRun({
                             runId: q6ActiveRun.runId,
@@ -2490,9 +2522,6 @@ export function MotionStudio({
                             htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
                             specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
                           })
-                          setVersionHistory((prev) =>
-                            prev.length > 1 ? prev.slice(0, -1) : prev,
-                          )
                         } catch (err) {
                           setQ6PatchError(
                             err instanceof Error ? err.message : 'Reject rollback failed',
@@ -2621,18 +2650,21 @@ export function MotionStudio({
                               specSha256: pRes.specSha256,
                             })
                           }
-                          const nextVer = aiVersion + 1
-                          setAiVersion(nextVer)
-                          setVersionHistory((prev) => [
-                            ...prev,
+                          const patched = appendEditedVersion(
+                            { history: versionHistory, activeVersion: aiVersion },
                             {
-                              version: nextVer,
-                              label: `v${nextVer} · patch:${targetObjectId}`,
+                              baseVersion: aiVersion,
+                              baseRevisionId: q6ActiveRun.revisionId,
+                              revisionId: pRes.revisionId,
+                              labelSuffix: `patch:${targetObjectId}`,
                               html: pRes.html!,
                               spec: pRes.spec ?? aiSpec,
                               model: aiModelUsed,
+                              assetManifestOverride: pRes.assetManifest,
                             },
-                          ])
+                          )
+                          setAiVersion(patched.entry.version)
+                          setVersionHistory(patched.state.history)
                         } catch (err) {
                           setQ6PatchError(
                             err instanceof Error ? err.message : 'Local patch failed',
@@ -2642,11 +2674,22 @@ export function MotionStudio({
                         }
                       }}
                       onUndo={() => {
+                        const applyLocalUndo = () => {
+                          const undone = undoLatestVersion({
+                            history: versionHistory,
+                            activeVersion: aiVersion,
+                          })
+                          if (undone.restored) {
+                            setAiHtml(undone.restored.html)
+                            setAiSpec(undone.restored.spec)
+                            setAiVersion(undone.restored.version)
+                            setAiModelUsed(undone.restored.model)
+                          }
+                          setVersionHistory(undone.state.history)
+                        }
                         if (q6ActiveRun) {
                           void rollbackMotionRunApi(q6ActiveRun.runId, { action: 'undo' })
                             .then((rb) => {
-                              setAiHtml(rb.html)
-                              if (rb.spec) setAiSpec(rb.spec)
                               if (rb.objectBindingReport) {
                                 setQ6BindingReport(rb.objectBindingReport)
                               }
@@ -2657,24 +2700,31 @@ export function MotionStudio({
                                 specSha256: rb.specSha256,
                               })
                               setQ6VerificationState(null)
-                              setVersionHistory((prev) =>
-                                prev.length > 1 ? prev.slice(0, -1) : prev,
+                              const synced = syncServerUndo(
+                                { history: versionHistory, activeVersion: aiVersion },
+                                {
+                                  targetRevisionId: rb.revisionId,
+                                  html: rb.html,
+                                  spec: rb.spec ?? undefined,
+                                  assetManifest: rb.assetManifest,
+                                  model: aiModelUsed,
+                                },
                               )
+                              setAiHtml(synced.restored.html)
+                              setAiSpec(synced.restored.spec)
+                              setAiVersion(synced.restored.version)
+                              setAiModelUsed(synced.restored.model)
+                              setVersionHistory(synced.state.history)
                             })
                             .catch(() => {
-                              // fallback to local in-memory history undo if server run expired
-                              if (versionHistory.length > 1) {
-                                const prevItem = versionHistory[versionHistory.length - 2]
-                                setAiHtml(prevItem.html)
-                                setAiSpec(prevItem.spec)
-                                setVersionHistory((prev) => prev.slice(0, -1))
-                              }
+                              // P0-09: Explicitly decouple server run before local-only fallback
+                              // so local version never diverges from an attached server runId.
+                              setQ6ActiveRun(null)
+                              setQ6VerificationState(null)
+                              applyLocalUndo()
                             })
                         } else if (versionHistory.length > 1) {
-                          const prevItem = versionHistory[versionHistory.length - 2]
-                          setAiHtml(prevItem.html)
-                          setAiSpec(prevItem.spec)
-                          setVersionHistory((prev) => prev.slice(0, -1))
+                          applyLocalUndo()
                         }
                       }}
                       onReplanWithNarrativeOverride={(ov) => {
@@ -3225,6 +3275,14 @@ export function MotionStudio({
             ? versionHistory[versionHistory.length - 2].html
             : activeHtml
         }
+        assetManifest={
+          !aiHtml
+            ? []
+            : q6ComparingBefore && versionHistory.length > 1
+              ? (versionHistory[versionHistory.length - 2].assetManifest ?? [])
+              : getActiveAssetManifest(versionHistory, aiVersion)
+        }
+        legacyLogoUrl={logoAsset?.url ?? null}
         durationSec={scene.durationSec}
         externalSeekSec={q6ExternalSeekSec}
         highlightObjectId={q6ComparingBefore ? null : q6SelectedObjectId}
@@ -3336,6 +3394,10 @@ export function MotionStudio({
             title: scene.title,
             audioAssetId: selectedAudioId || undefined,
             profile: exportProfile,
+            assetManifest: !aiHtml
+              ? []
+              : getActiveAssetManifest(versionHistory, aiVersion),
+            legacyLogoUrl: logoAsset?.url ?? null,
             onProgress: (pct) => setExportProgress(pct),
           })
             .then((res) => {
