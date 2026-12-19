@@ -1,12 +1,12 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 engineering acceptance PASS at `6127129e`, CI 5/5 green; live smoke pre-flight preparation ready, awaiting maintainer model & budget approval on Draft PR #50)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 engineering acceptance PASS at `6127129e`; Q7 first-round live smoke executed on 2026-12-19 with 8/16 text calls & 2/2 image calls, awaiting maintainer blind review & independent advisor review on Draft PR #50)
 - Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M1–M4 Engineering Acceptance `PASS` & Live Smoke Pre-Flight Preparation** (P0-09/P1-17/P1-18/P1-19 verified PASS; real aesthetic quality remains `not_evaluated`; zero paid model calls; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 M1–M4 ENGINEERING PASS · LIVE SMOKE PRE-FLIGHT READY (DRAFT PR #50)**
-- Status: Q7 M1–M4 engineering acceptance PASS (`6127129e`, CI Run `50457295397` 5/5 green); zero-paid live smoke preparation plan completed (`docs/motion-quality/Q7-live-smoke-preparation-plan.md`); awaiting maintainer confirmation of active image model, dimensions, and budget ceiling before any paid execution
-- Last verified at: 2026-12-18 America/Los_Angeles
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 First-Round Live Capability Smoke Executed** (`S04 PASS` skip=0 img, `S01 PASS`, `S02 PASS` real `gpt-image-2` asset bound & exported / M4 exposed Planning-vs-Spec `image_layer` registration gap, `S03 PARTIAL/FAIL` `gpt-image-2` `reference_only` styleframe generated but Implementing failed 401 on `openai.chat` due to omitted `channelId`; `humanQualityImproved=not_evaluated`; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 M1–M4 ENGINEERING PASS · LIVE SMOKE EXECUTED (DRAFT PR #50)**
+- Status: Q7 first-round live smoke completed (`docs/motion-quality/Q7-live-smoke-execution-report.md`); anonymous blind-review pack (`Clip_Alpha.mp4`, `Clip_Beta.mp4`) saved under `data/motion-quality/q7-live-smoke-20261219/blind-review/`; awaiting maintainer human scoring and independent advisor review
+- Last verified at: 2026-12-19 America/Los_Angeles
 
 ## Baselines and protected history
 

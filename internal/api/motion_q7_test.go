@@ -23,6 +23,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/credential"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
+	"github.com/apizeno/Canvloom/internal/protocol/adapters/gemini"
 	"github.com/apizeno/Canvloom/internal/protocol/adapters/openai"
 	"github.com/apizeno/Canvloom/internal/provider"
 	"github.com/apizeno/Canvloom/internal/storage/sqlite"
@@ -1500,5 +1501,175 @@ func TestQ7M4P117MultiAssetBatchRefAtomicRollbackAndP009RestoredManifest(t *test
 	_ = json.Unmarshal(wReject.Body.Bytes(), &rejResp)
 	if !rejResp.RolledBack || rejResp.RevisionID != "rev-000" || len(rejResp.AssetManifest) != 2 || rejResp.AssetManifest[0].AssetID != assetA1.ID {
 		t.Fatalf("P0-09: reject response must include authoritative restored assetManifest for rev-000, got %+v", rejResp)
+	}
+}
+
+func TestQ7ImageSizeOverrideAndGeminiInlineDataAttachment(t *testing.T) {
+	t.Setenv("CANVLOOM_MOTION_Q7_NATIVE_STYLEFRAME", "true")
+	t.Setenv("CANVLOOM_MOTION_Q7_MULTIMODAL_ASSETS", "true")
+
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	dataDir := t.TempDir()
+	creds, err := credential.NewStore(db, dataDir, "")
+	if err != nil {
+		t.Fatalf("creds: %v", err)
+	}
+
+	sfPNG := makeValidQ7PNG(t, 192, 128)
+	sfB64 := base64.StdEncoding.EncodeToString(sfPNG)
+	sfSum := sha256.Sum256(sfPNG)
+	sfSHA := hex.EncodeToString(sfSum[:])
+
+	var observedImgSize string
+	var observedInlineSHA string
+	var observedInlineMime string
+	geminiCalls := 0
+	imageCalls := 0
+
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/images/generations") {
+			imageCalls++
+			var reqBody map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&reqBody)
+			if s, ok := reqBody["size"].(string); ok {
+				observedImgSize = s
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "mock-gpt-image-2",
+				"data":  []map[string]any{{"b64_json": sfB64}},
+				"usage": map[string]any{"input_tokens": 42, "output_tokens": 100, "total_tokens": 142},
+			})
+			return
+		}
+		// Gemini generateContent / streamGenerateContent mock
+		geminiCalls++
+		var rawReq map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&rawReq)
+		if contents, ok := rawReq["contents"].([]any); ok {
+			for _, cAny := range contents {
+				cMap, _ := cAny.(map[string]any)
+				if parts, ok := cMap["parts"].([]any); ok {
+					for _, pAny := range parts {
+						pMap, _ := pAny.(map[string]any)
+						if inline, ok := pMap["inlineData"].(map[string]any); ok {
+							if d, ok := inline["data"].(string); ok && d != "" {
+								if rawBytes, decErr := base64.StdEncoding.DecodeString(d); decErr == nil {
+									sum := sha256.Sum256(rawBytes)
+									observedInlineSHA = hex.EncodeToString(sum[:])
+								}
+							}
+							if m, ok := inline["mimeType"].(string); ok {
+								observedInlineMime = m
+							}
+						}
+					}
+				}
+			}
+		}
+		var textOut string
+		if geminiCalls == 1 {
+			textOut = `{"schemaVersion":"2.0","title":"Brand Story","intent":{"type":"brand","objective":"story"},"canvas":{"width":960,"height":540,"fps":24,"duration":8},"seed":7,"artDirection":{"concept":"minimal","palette":["#0f172a","#38bdf8"],"typography":"sans","composition":"geometric","motionLanguage":"crisp"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"brand","visual":"geometric morph","objects":[{"id":"obj-title","label":"Title","role":"headline","renderKind":"html","lifecycle":[0,8],"copyText":"Brand Story"}]}]}`
+		} else {
+			textOut = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;background:#0f172a;overflow:hidden;}</style></head><body><div data-cv-scene="s01"><div id="title" data-cv-obj="obj-title" style="position:absolute;left:120px;top:200px;color:#38bdf8;font-size:42px;">Brand Story</div></div><script>const tl=gsap.timeline({paused:true});tl.fromTo('#title',{opacity:0,y:20},{opacity:1,y:0,duration:8});CanvloomMotion.registerTimeline(tl,8);</script></body></html>`
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"modelVersion": "gemini-4-neon-mock",
+			"candidates": []map[string]any{
+				{
+					"content":      map[string]any{"role": "model", "parts": []map[string]any{{"text": textOut}}},
+					"finishReason": "STOP",
+				},
+			},
+			"usageMetadata": map[string]any{
+				"promptTokenCount":     120,
+				"candidatesTokenCount": 210,
+				"totalTokenCount":      330,
+			},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
+	}))
+	defer mockUpstream.Close()
+
+	provSvc := provider.NewService(db, creds)
+	prov, err := provSvc.Create(ctx, provider.ProviderInput{
+		Name:    "Mock Gemini + Image Provider",
+		BaseURL: mockUpstream.URL,
+		APIKey:  "mock-key",
+		Channels: []provider.ChannelInput{
+			{ProtocolType: gemini.ProtocolGenerate, BaseURLMode: "root", TimeoutMs: 10000},
+			{ProtocolType: openai.ProtocolImagesGenerate, BaseURLMode: "root", TimeoutMs: 10000},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+
+	routerEng := NewRouter(config.Config{DataDir: dataDir, AssetsDir: dataDir + "/assets"}, db, creds, nil)
+	postJSON := func(payload map[string]any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routerEng.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. Invalid imageSize must return 400 before any upstream call.
+	wBad := postJSON(map[string]any{
+		"prompt": "把品牌故事画成极简几何叙事动画", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "gemini-4-neon",
+		"enableNativeStyleframe": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-gpt-image-2",
+		"imageSize": "invalid-size",
+	})
+	if wBad.Code != http.StatusBadRequest || imageCalls != 0 || geminiCalls != 0 {
+		t.Fatalf("expected 400 with 0 upstream calls on invalid imageSize, got code=%d imgCalls=%d geminiCalls=%d", wBad.Code, imageCalls, geminiCalls)
+	}
+
+	// 2. Valid imageSize=1536x1024 must reach /images/generations and attach exact SHA-256 via Gemini inlineData.
+	wOK := postJSON(map[string]any{
+		"prompt": "把品牌故事画成极简几何叙事动画", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "gemini-4-neon", "disableQualityLoop": true,
+		"enableMotionSpecV2": true, "enableLocalPatchEdit": true,
+		"enableNativeStyleframe": true, "authorizeImageGeneration": true, "maxImageCalls": 1,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-gpt-image-2",
+		"imageSize": "1536x1024",
+	})
+	if wOK.Code != http.StatusOK {
+		t.Fatalf("Q7-A Gemini inlineData generate failed (%d): %s", wOK.Code, wOK.Body.String())
+	}
+	if observedImgSize != "1536x1024" {
+		t.Fatalf("expected /images/generations size=1536x1024, got %q", observedImgSize)
+	}
+	if observedInlineSHA != sfSHA || observedInlineMime != "image/png" {
+		t.Fatalf("expected Gemini inlineData SHA=%s mime=image/png, got sha=%s mime=%s", sfSHA, observedInlineSHA, observedInlineMime)
+	}
+	var resp struct {
+		Q7Report struct {
+			StyleframeEvidence struct {
+				RequestedSize        string `json:"requestedSize"`
+				AttachmentPrepared   bool   `json:"attachmentPrepared"`
+				SentToTextModel      bool   `json:"sentToTextModel"`
+				ProviderResponded    bool   `json:"providerResponded"`
+				AttachedToTextModel  bool   `json:"attachedToTextModel"`
+				AttachedProtocol     string `json:"attachedProtocol"`
+				FinalCandidateSource string `json:"finalCandidateSource"`
+			} `json:"styleframeEvidence"`
+		} `json:"q7Report"`
+	}
+	_ = json.Unmarshal(wOK.Body.Bytes(), &resp)
+	sf := resp.Q7Report.StyleframeEvidence
+	if sf.RequestedSize != "1536x1024" || !sf.AttachmentPrepared || !sf.SentToTextModel || !sf.ProviderResponded || !sf.AttachedToTextModel || sf.AttachedProtocol != gemini.ProtocolGenerate || sf.FinalCandidateSource != "implementing" {
+		t.Fatalf("unexpected Q7-A Gemini styleframe evidence: %+v", sf)
 	}
 }

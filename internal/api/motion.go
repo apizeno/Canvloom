@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -174,6 +175,7 @@ type motionGenerateReq struct {
 	ImageProviderID          string                         `json:"imageProviderId,omitempty"`
 	ImageChannelID           string                         `json:"imageChannelId,omitempty"`
 	ImageModel               string                         `json:"imageModel,omitempty"`
+	ImageSize                string                         `json:"imageSize,omitempty"`
 	ImagePrompt              string                         `json:"imagePrompt,omitempty"`
 	AuthorizedAssetIDs       []string                       `json:"authorizedAssetIds,omitempty"`
 	Budget                   *motionBudgetReq               `json:"budget,omitempty"`
@@ -205,6 +207,11 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	prompt := strings.TrimSpace(body.Prompt)
 	if prompt == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt is required"})
+		return
+	}
+	imageSizeOverride, sizeErr := validateOptionalImageSize(body.ImageSize)
+	if sizeErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": sizeErr.Error()})
 		return
 	}
 	dur := clampMotionDuration(body.DurationSec)
@@ -402,6 +409,9 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 
 		if q7EffFlags.NativeStyleframe {
 			sfReqSize, _ := motionagent.ResolveStyleframeImageSize(ratio)
+			if imageSizeOverride != "" {
+				sfReqSize = imageSizeOverride
+			}
 			sfEv := &motionagent.Q7AStyleframeEvidence{
 				Planned:              true,
 				UsageClass:           asset.UsageReferenceOnly,
@@ -580,6 +590,10 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 						imgPrompt = "Clean studio hero visual asset with no embedded text or letters for motion graphic: " + prompt
 					}
 				}
+				prodReqSize := "1024x1024"
+				if imageSizeOverride != "" {
+					prodReqSize = imageSizeOverride
+				}
 				imgOut, imgErr := h.imageGen.Generate(runCtx, imagegen.GenerateInput{
 					OwnerType:  "motion_run",
 					OwnerID:    pendingRunOwnerID,
@@ -590,7 +604,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					ChannelID:  body.ImageChannelID,
 					Model:      body.ImageModel,
 					Prompt:     imgPrompt,
-					Size:       "1024x1024",
+					Size:       prodReqSize,
 					Count:      1,
 				})
 				if imgErr != nil {
@@ -1202,4 +1216,24 @@ func ensureMotionTimeoutForTask(d *router.Decision, mode, complexity string) {
 
 func normalizeMotionHTML(raw string) string {
 	return motionruntime.SanitizeAndWrapHTML(raw)
+}
+
+func validateOptionalImageSize(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if strings.EqualFold(s, "auto") {
+		return "auto", nil
+	}
+	parts := strings.Split(strings.ToLower(s), "x")
+	if len(parts) != 2 {
+		return "", fmt.Errorf("invalid imageSize %q: expected WxH (e.g. 1536x1024) or auto", raw)
+	}
+	w, errW := strconv.Atoi(parts[0])
+	h, errH := strconv.Atoi(parts[1])
+	if errW != nil || errH != nil || w < 256 || w > 4096 || h < 256 || h > 4096 {
+		return "", fmt.Errorf("invalid imageSize %q: width and height must be between 256 and 4096", raw)
+	}
+	return fmt.Sprintf("%dx%d", w, h), nil
 }
