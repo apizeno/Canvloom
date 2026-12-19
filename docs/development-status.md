@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 Batch 1 M1–M2 zero-paid engineering implementation in progress)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M2 pre-gate closeout + M3 zero-paid engineering implementation complete, awaiting Round-3/M3 independent review on Draft PR #50)
 - Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 Batch 1 (M1–M2) Zero-Paid Engineering Implementation** (Asset SSRF/SVG/decode/reference-protection governance, shared `ImageService`, authoritative server-side `AssetManifest`, and minimal end-to-end production-asset vertical slice with StrictCSP + `sandbox="allow-scripts"` + deterministic seek + FFmpeg MP4 export; zero paid model calls; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 Batch 1 M1–M2 IN PROGRESS**
-- Status: Q7 Batch 1 M1–M2 authorized for zero-paid engineering implementation; M3–M7 gated behind independent technical review
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M1–M3 Zero-Paid Engineering Implementation** (Asset SSRF/SVG/decode/reference-protection governance, shared `ImageService`, authoritative server-side `AssetManifest`, unified multimodal `BudgetTracker` & shared job `Deadline`, Q7-A `reference_only` native styleframe with real multimodal HTTP attachment, Q7-B procedural-first `AssetPlanner` & production-asset loop, real `MotionStudio` monotonic version state, and StrictCSP + `sandbox="allow-scripts"` + FFmpeg MP4 E2E; zero paid model calls; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 M1–M3 ZERO-PAID ENGINEERING COMPLETE (DRAFT PR #50)**
+- Status: Q7 M1–M2 pre-gate (P0-08, P1-10, P1-11) and M3 (Q7-A & Q7-B) implemented offline with zero paid calls; M4–M7 gated behind independent technical review
 - Last verified at: 2026-12-18 America/Los_Angeles
 
 ## Baselines and protected history

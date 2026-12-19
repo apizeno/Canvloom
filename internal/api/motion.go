@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -311,12 +313,14 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	q7EffFlags := motionagent.ResolveQ7Flags(q7ReqFlags, imageSvcAvail)
 
 	// Single unified BudgetPlan & BudgetTracker shared across image generation AND Orchestrator text stages.
+	// P0-08: Preserve legacy budget env & explicit request compatibility identically when Q7 is OFF or ON.
 	unifiedBudgetReq := motionagent.BudgetRequest{
 		Mode:                     body.Mode,
 		Complexity:               analysis.Complexity,
 		DurationSeconds:          dur,
 		SceneCount:               analysis.EstimatedScenes,
-		DisableQualityLoop:       disableQL,
+		DisableDynamicBudget:     motionagent.IsLegacyBudgetEnvEnabled(),
+		DisableQualityLoop:       disableQL || motionagent.IsQualityLoopDisabledEnv(),
 		NarrativeDirectorEnabled: q6InitFlags.NarrativeDirector,
 		MotionSpecV2Enabled:      q6InitFlags.MotionSpecV2,
 		StrictMotionSpecV2:       body.StrictMotionSpecV2,
@@ -330,7 +334,10 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		unifiedBudgetReq.MaxCostUSD = budgetReq.MaxCostUSD
 		unifiedBudgetReq.InputPricePerMillionUSD = budgetReq.InputPricePerMillionUSD
 		unifiedBudgetReq.OutputPricePerMillionUSD = budgetReq.OutputPricePerMillionUSD
-		unifiedBudgetReq.DisableDynamicBudget = budgetReq.DisableDynamicBudget
+		unifiedBudgetReq.AllowedModalities = budgetReq.AllowedModalities
+		if budgetReq.DisableDynamicBudget {
+			unifiedBudgetReq.DisableDynamicBudget = true
+		}
 		if budgetReq.DisableQualityLoop {
 			unifiedBudgetReq.DisableQualityLoop = true
 		}
@@ -338,6 +345,16 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	genCapsForBudget := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, capOverride)
 	unifiedPlan := (motionagent.BudgetPlanner{}).Resolve(unifiedBudgetReq, genCapsForBudget)
 	unifiedTracker := motionagent.NewBudgetTracker(unifiedPlan)
+
+	// P1-10: Compute a single absolute job Deadline at run start and share it across image & text stages.
+	runCtx := c.Request.Context()
+	var cancelRun context.CancelFunc
+	var jobDeadline time.Time
+	if unifiedPlan.MaxWallTimeSeconds > 0 {
+		jobDeadline = start.Add(time.Duration(unifiedPlan.MaxWallTimeSeconds) * time.Second)
+		runCtx, cancelRun = context.WithDeadline(c.Request.Context(), jobDeadline)
+		defer cancelRun()
+	}
 
 	pendingRunOwnerID := "mrun_pending_" + uuid.NewString()
 	runFinalized := false
@@ -349,109 +366,301 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	}()
 
 	var authorizedManifest []spec.MotionAssetManifestEntry
+	var nativeStyleframeImages []protocol.ImageInput
+	var nativeStyleframeArtifact *motionagent.StyleframeArtifact
+	var nativeStyleframeArtDir *motionagent.FrozenArtDirection
+	var styleframeAssetID string
 
-	if q7EffFlags.MultimodalAssets {
+	var q7Report *motionagent.Q7MultimodalReport
+	if q7EffFlags.NativeStyleframe || q7EffFlags.MultimodalAssets {
+		// Pre-gate mode, authorization, and hard maxCostUsd unknown-pricing constraints before planning/arbitration.
+		effectiveImageCap := unifiedPlan.ImageCallsCap
+		blockReason := ""
 		if strings.EqualFold(strings.TrimSpace(body.Mode), "fast") {
-			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked: fast mode enforces imageCallsCap=0")
-			q7EffFlags.Available["multimodalAssets"] = false
-			q7EffFlags.MultimodalAssets = false
+			effectiveImageCap = 0
+			blockReason = "fast mode enforces imageCallsCap=0"
 		} else if !body.AuthorizeImageGeneration {
-			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked: explicit authorizeImageGeneration=true is required (env flag alone is not billing authorization)")
-			q7EffFlags.Available["multimodalAssets"] = false
-			q7EffFlags.MultimodalAssets = false
+			effectiveImageCap = 0
+			blockReason = "explicit authorizeImageGeneration=true is required (env flag alone is not billing authorization)"
 		} else if unifiedPlan.ImageCostEnforcementStatus == "blocked_unknown_pricing" {
-			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked: maxCostUsd hard cap configured with unknown image pricing")
-			q7EffFlags.Available["multimodalAssets"] = false
-			q7EffFlags.MultimodalAssets = false
-		} else if resErr := unifiedTracker.ReserveImageCall(); resErr != nil {
-			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets image generation blocked by budget: "+resErr.Error())
-			q7EffFlags.Available["multimodalAssets"] = false
-			q7EffFlags.MultimodalAssets = false
-		} else if h.imageGen != nil {
-			imgPrompt := strings.TrimSpace(body.ImagePrompt)
-			if imgPrompt == "" {
-				imgPrompt = "Clean studio hero visual asset with no embedded text for motion graphic: " + prompt
+			effectiveImageCap = 0
+			blockReason = "maxCostUsd hard cap configured with unknown image pricing"
+		}
+
+		planDec := motionagent.PlanQ7Multimodal(
+			prompt,
+			body.ImagePrompt,
+			analysis,
+			q7EffFlags,
+			genCapsForBudget,
+			effectiveImageCap,
+		)
+		q7Report = &motionagent.Q7MultimodalReport{
+			QuotaArbitrationPolicy: planDec.QuotaArbitrationPolicy,
+			AssetPlan:              planDec.AssetPlan,
+		}
+
+		if q7EffFlags.NativeStyleframe {
+			sfEv := &motionagent.Q7AStyleframeEvidence{
+				Planned:              true,
+				UsageClass:           asset.UsageReferenceOnly,
+				HumanQualityImproved: "not_evaluated",
 			}
-			imgOut, imgErr := h.imageGen.Generate(c.Request.Context(), imagegen.GenerateInput{
-				OwnerType:  "motion_run",
-				OwnerID:    pendingRunOwnerID,
-				UsageClass: asset.UsageProductionAsset,
-				Source:     "motion_q7_generated",
-				RouteMode:  body.ImageRouteMode,
-				ProviderID: body.ImageProviderID,
-				ChannelID:  body.ImageChannelID,
-				Model:      body.ImageModel,
-				Prompt:     imgPrompt,
-				Size:       "1024x1024",
-				Count:      1,
-			})
-			if imgErr != nil {
-				ledgerStatus := "failed"
-				billingStatus := "unknown"
-				var durMs int64
-				if imgOut != nil {
-					if imgOut.LedgerStatus != "" {
-						ledgerStatus = imgOut.LedgerStatus
-					}
-					if imgOut.Usage != nil && imgOut.Usage.BillingStatus != "" {
-						billingStatus = imgOut.Usage.BillingStatus
-					}
-					durMs = imgOut.DurationMs
-				}
-				// Never refund budget or auto-retry on failed / unknown / submission_uncertain.
-				unifiedTracker.ReconcileImageCall(motionagent.ImageCallLedgerEntry{
-					Status:          ledgerStatus,
-					ModelRequested:  body.ImageModel,
-					ImagesRequested: 1,
-					ImagesReturned:  0,
-					UsageReported:   false,
-					BillingStatus:   billingStatus,
-					DurationMs:      durMs,
-					Error:           imgErr.Error(),
+			q7Report.StyleframeEvidence = sfEv
+			if blockReason != "" {
+				sfEv.DegradedReason = "nativeStyleframe image generation blocked: " + blockReason
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+				q7EffFlags.Available["nativeStyleframe"] = false
+				q7EffFlags.NativeStyleframe = false
+			} else if !planDec.RunStyleframe {
+				sfEv.DegradedReason = planDec.StyleframeSkipReason
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "nativeStyleframe skipped: "+planDec.StyleframeSkipReason)
+			} else if resErr := unifiedTracker.ReserveImageCall(); resErr != nil {
+				sfEv.DegradedReason = "nativeStyleframe blocked by budget: " + resErr.Error()
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+			} else if h.imageGen != nil {
+				sfEv.ImageAPICalled = true
+				sfPrompt := "Clean cinematic visual styleframe keyframe reference (palette, lighting, composition, material mood, no text labels) for motion graphic: " + prompt
+				sfOut, sfErr := h.imageGen.Generate(runCtx, imagegen.GenerateInput{
+					OwnerType:  "motion_run",
+					OwnerID:    pendingRunOwnerID,
+					UsageClass: asset.UsageReferenceOnly,
+					Source:     "motion_q7_styleframe",
+					RouteMode:  body.ImageRouteMode,
+					ProviderID: body.ImageProviderID,
+					ChannelID:  body.ImageChannelID,
+					Model:      body.ImageModel,
+					Prompt:     sfPrompt,
+					Size:       "1024x1024",
+					Count:      1,
 				})
-				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodal production asset generation failed ("+ledgerStatus+"): "+imgErr.Error())
-			} else if imgOut != nil && imgOut.Asset != nil {
-				entry := motionagent.ImageCallLedgerEntry{
-					Status:          imgOut.LedgerStatus,
-					AssetID:         imgOut.Asset.ID,
-					ModelRequested:  imgOut.ModelRequested,
-					ModelReturned:   imgOut.ModelReturned,
-					ImagesRequested: 1,
-					ImagesReturned:  1,
-					BillingStatus:   "unknown",
-					DurationMs:      imgOut.DurationMs,
-				}
-				if imgOut.Usage != nil {
-					entry.ImagesReturned = imgOut.Usage.ImagesReturned
-					entry.UsageReported = imgOut.Usage.UsageReported
-					if imgOut.Usage.BillingStatus != "" {
-						entry.BillingStatus = imgOut.Usage.BillingStatus
+				if sfErr != nil {
+					ledgerStatus := "failed"
+					billingStatus := "unknown"
+					var durMs int64
+					if sfOut != nil {
+						if sfOut.LedgerStatus != "" {
+							ledgerStatus = sfOut.LedgerStatus
+						}
+						if sfOut.Usage != nil && sfOut.Usage.BillingStatus != "" {
+							billingStatus = sfOut.Usage.BillingStatus
+						}
+						durMs = sfOut.DurationMs
+					} else if errors.Is(sfErr, context.DeadlineExceeded) {
+						ledgerStatus = "submission_uncertain"
 					}
-					if imgOut.Usage.UsageReported {
-						inT := imgOut.Usage.InputTokens
-						outT := imgOut.Usage.OutputTokens
-						totT := imgOut.Usage.TotalTokens
-						entry.InputTokens = &inT
-						entry.OutputTokens = &outT
-						entry.TotalTokens = &totT
+					unifiedTracker.ReconcileImageCall(motionagent.ImageCallLedgerEntry{
+						Status:          ledgerStatus,
+						ModelRequested:  body.ImageModel,
+						ImagesRequested: 1,
+						ImagesReturned:  0,
+						UsageReported:   false,
+						BillingStatus:   billingStatus,
+						DurationMs:      durMs,
+						Error:           sfErr.Error(),
+					})
+					sfEv.DegradedReason = "native styleframe generation failed (" + ledgerStatus + "): " + sfErr.Error()
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+				} else if sfOut != nil && sfOut.Asset != nil {
+					entry := motionagent.ImageCallLedgerEntry{
+						Status:          sfOut.LedgerStatus,
+						AssetID:         sfOut.Asset.ID,
+						ModelRequested:  sfOut.ModelRequested,
+						ModelReturned:   sfOut.ModelReturned,
+						ImagesRequested: 1,
+						ImagesReturned:  1,
+						BillingStatus:   "unknown",
+						DurationMs:      sfOut.DurationMs,
+					}
+					if sfOut.Usage != nil {
+						entry.ImagesReturned = sfOut.Usage.ImagesReturned
+						entry.UsageReported = sfOut.Usage.UsageReported
+						if sfOut.Usage.BillingStatus != "" {
+							entry.BillingStatus = sfOut.Usage.BillingStatus
+						}
+						if sfOut.Usage.UsageReported {
+							inT := sfOut.Usage.InputTokens
+							outT := sfOut.Usage.OutputTokens
+							totT := sfOut.Usage.TotalTokens
+							entry.InputTokens = &inT
+							entry.OutputTokens = &outT
+							entry.TotalTokens = &totT
+						}
+					}
+					unifiedTracker.ReconcileImageCall(entry)
+
+					a := sfOut.Asset
+					sfEv.ImageGenerated = true
+					sfEv.GatePassed = true
+					sfEv.AssetID = a.ID
+					sfEv.AssetSHA256 = a.SHA256
+					styleframeAssetID = a.ID
+
+					// Register in AssetManifest explicitly as reference_only (AuthorizedForProduction=false)
+					// so both AssetManifestAudit and sandboxMaterializer strictly forbid production <img> embedding.
+					authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+						AssetID:                 a.ID,
+						URL:                     a.URL,
+						MimeType:                a.MimeType,
+						Width:                   a.Width,
+						Height:                  a.Height,
+						SHA256:                  a.SHA256,
+						HasAlpha:                a.HasAlpha,
+						UsageClass:              asset.UsageReferenceOnly,
+						OriginKind:              asset.OriginAIGenerated,
+						AuthorizedForProduction: false,
+						Label:                   "Q7-A Native Visual Styleframe (reference_only)",
+					})
+
+					art, frozen := motionagent.BuildQ7NativeStyleframeArtifact(prompt, ratio, a.ID, a.URL, a.SHA256, a.Width, a.Height, int(a.SizeBytes))
+					nativeStyleframeArtifact = &art
+					nativeStyleframeArtDir = &frozen
+					sfEv.FrozenInArtDirection = true
+					sfEv.ArtDirectionHash = frozen.Hash
+
+					// Read persisted bytes from local asset store for multimodal attachment to vision-capable Implementer.
+					if diskPath, pathErr := h.assets.FilePath(a); pathErr == nil {
+						if rawBytes, readErr := os.ReadFile(diskPath); readErr == nil && len(rawBytes) > 0 {
+							nativeStyleframeImages = append(nativeStyleframeImages, protocol.ImageInput{
+								MimeType: a.MimeType,
+								Base64:   base64.StdEncoding.EncodeToString(rawBytes),
+								FileName: "q7-native-styleframe.png",
+							})
+						} else {
+							sfEv.DegradedReason = "failed to read persisted styleframe bytes for vision attachment"
+							q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+						}
 					}
 				}
-				unifiedTracker.ReconcileImageCall(entry)
-				a := imgOut.Asset
-				authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
-					AssetID:                 a.ID,
-					URL:                     a.URL,
-					MimeType:                a.MimeType,
-					Width:                   a.Width,
-					Height:                  a.Height,
-					SHA256:                  a.SHA256,
-					HasAlpha:                a.HasAlpha,
-					UsageClass:              asset.UsageProductionAsset,
-					OriginKind:              asset.OriginAIGenerated,
-					AuthorizedForProduction: true,
-					ObjectID:                "obj-hero-asset-1",
-					Label:                   "Generated Production Asset",
+			}
+		}
+
+		if q7EffFlags.MultimodalAssets {
+			prodEv := &motionagent.Q7BProductionAssetEvidence{
+				Planned:                    true,
+				NativeGenerationNeeded:     planDec.ProductionAssetNeeded,
+				DecisionReason:             planDec.ProductionAssetReason,
+				PlannedRole:                planDec.ProductionAssetRole,
+				MaterializedInSandbox:      "not_evaluated_backend",
+				LoadedAndAnimatedInRuntime: "not_evaluated_backend",
+				ExportedInMP4:              "not_evaluated_backend",
+				HumanQualityImproved:       "not_evaluated",
+			}
+			q7Report.ProductionAssetEvidence = prodEv
+
+			if blockReason != "" {
+				prodEv.DegradedReason = "multimodalAssets image generation blocked: " + blockReason
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, prodEv.DegradedReason)
+				q7EffFlags.Available["multimodalAssets"] = false
+				q7EffFlags.MultimodalAssets = false
+			} else if !planDec.RunProductionAsset {
+				prodEv.DegradedReason = planDec.ProductionSkipReason
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets skipped: "+planDec.ProductionSkipReason)
+			} else if resErr := unifiedTracker.ReserveImageCall(); resErr != nil {
+				prodEv.DegradedReason = "multimodalAssets image generation blocked by budget: " + resErr.Error()
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, prodEv.DegradedReason)
+				q7EffFlags.Available["multimodalAssets"] = false
+				q7EffFlags.MultimodalAssets = false
+			} else if h.imageGen != nil {
+				prodEv.ImageAPICalled = true
+				imgPrompt := strings.TrimSpace(body.ImagePrompt)
+				if imgPrompt == "" {
+					if planDec.ProductionAssetRole == "background_texture" {
+						imgPrompt = "Clean atmospheric background texture/visual layer with no embedded text or letters for motion graphic: " + prompt
+					} else {
+						imgPrompt = "Clean studio hero visual asset with no embedded text or letters for motion graphic: " + prompt
+					}
+				}
+				imgOut, imgErr := h.imageGen.Generate(runCtx, imagegen.GenerateInput{
+					OwnerType:  "motion_run",
+					OwnerID:    pendingRunOwnerID,
+					UsageClass: asset.UsageProductionAsset,
+					Source:     "motion_q7_generated",
+					RouteMode:  body.ImageRouteMode,
+					ProviderID: body.ImageProviderID,
+					ChannelID:  body.ImageChannelID,
+					Model:      body.ImageModel,
+					Prompt:     imgPrompt,
+					Size:       "1024x1024",
+					Count:      1,
 				})
+				if imgErr != nil {
+					ledgerStatus := "failed"
+					billingStatus := "unknown"
+					var durMs int64
+					if imgOut != nil {
+						if imgOut.LedgerStatus != "" {
+							ledgerStatus = imgOut.LedgerStatus
+						}
+						if imgOut.Usage != nil && imgOut.Usage.BillingStatus != "" {
+							billingStatus = imgOut.Usage.BillingStatus
+						}
+						durMs = imgOut.DurationMs
+					} else if errors.Is(imgErr, context.DeadlineExceeded) {
+						ledgerStatus = "submission_uncertain"
+					}
+					// Never refund budget or auto-retry on failed / unknown / submission_uncertain.
+					unifiedTracker.ReconcileImageCall(motionagent.ImageCallLedgerEntry{
+						Status:          ledgerStatus,
+						ModelRequested:  body.ImageModel,
+						ImagesRequested: 1,
+						ImagesReturned:  0,
+						UsageReported:   false,
+						BillingStatus:   billingStatus,
+						DurationMs:      durMs,
+						Error:           imgErr.Error(),
+					})
+					prodEv.DegradedReason = "multimodal production asset generation failed (" + ledgerStatus + "): " + imgErr.Error()
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, prodEv.DegradedReason)
+				} else if imgOut != nil && imgOut.Asset != nil {
+					entry := motionagent.ImageCallLedgerEntry{
+						Status:          imgOut.LedgerStatus,
+						AssetID:         imgOut.Asset.ID,
+						ModelRequested:  imgOut.ModelRequested,
+						ModelReturned:   imgOut.ModelReturned,
+						ImagesRequested: 1,
+						ImagesReturned:  1,
+						BillingStatus:   "unknown",
+						DurationMs:      imgOut.DurationMs,
+					}
+					if imgOut.Usage != nil {
+						entry.ImagesReturned = imgOut.Usage.ImagesReturned
+						entry.UsageReported = imgOut.Usage.UsageReported
+						if imgOut.Usage.BillingStatus != "" {
+							entry.BillingStatus = imgOut.Usage.BillingStatus
+						}
+						if imgOut.Usage.UsageReported {
+							inT := imgOut.Usage.InputTokens
+							outT := imgOut.Usage.OutputTokens
+							totT := imgOut.Usage.TotalTokens
+							entry.InputTokens = &inT
+							entry.OutputTokens = &outT
+							entry.TotalTokens = &totT
+						}
+					}
+					unifiedTracker.ReconcileImageCall(entry)
+					a := imgOut.Asset
+					prodEv.ImageGenerated = true
+					prodEv.GatePassed = true
+					prodEv.PersistedAndPinned = true
+					prodEv.AuthorizedInAssetManifest = true
+					prodEv.AssetIDs = append(prodEv.AssetIDs, a.ID)
+
+					authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+						AssetID:                 a.ID,
+						URL:                     a.URL,
+						MimeType:                a.MimeType,
+						Width:                   a.Width,
+						Height:                  a.Height,
+						SHA256:                  a.SHA256,
+						HasAlpha:                a.HasAlpha,
+						UsageClass:              asset.UsageProductionAsset,
+						OriginKind:              asset.OriginAIGenerated,
+						AuthorizedForProduction: true,
+						ObjectID:                "obj-hero-asset-1",
+						Label:                   "Generated Production Asset (" + planDec.ProductionAssetRole + ")",
+					})
+				}
 			}
 		}
 	}
@@ -512,34 +721,39 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	}
 
 	orchOut, err := defaultMotionOrchestrator.Generate(
-		c.Request.Context(),
+		runCtx,
 		motionagent.GenerateInput{
-			Prompt:                  prompt,
-			StylePreset:             strings.TrimSpace(body.StylePreset),
-			AspectRatio:             ratio,
-			DurationSec:             dur,
-			LogoURL:                 strings.TrimSpace(body.LogoURL),
-			Language:                lang,
-			Mode:                    body.Mode,
-			ModelID:                 decision.ProviderModelID,
-			ProtocolType:            decision.ProtocolType,
-			Budget:                  budgetReq,
-			Capabilities:            capOverride,
-			DisableQualityLoop:      disableQL,
-			EnableTaskRouting:       enableTRParam,
-			DisableTaskRouting:      disableTRParam,
-			EnableVisualReferences:  body.EnableVisualReferences,
-			DisableVisualReferences: body.DisableVisualReferences,
-			EnableQ5Primitives:      body.EnableQ5Primitives,
-			DisableQ5Primitives:     body.DisableQ5Primitives,
-			ReferenceIDs:            body.ReferenceIDs,
-			Q6Flags:                 q6ReqFlags,
-			StrictMotionSpecV2:      body.StrictMotionSpecV2,
-			NarrativeOverride:       body.NarrativeOverride,
-			Q7Flags:                 q7ReqFlags,
-			Q7EffectiveFlags:        &q7EffFlags,
-			AuthorizedAssets:        authorizedManifest,
-			SharedTracker:           unifiedTracker,
+			Prompt:                       prompt,
+			StylePreset:                  strings.TrimSpace(body.StylePreset),
+			AspectRatio:                  ratio,
+			DurationSec:                  dur,
+			LogoURL:                      strings.TrimSpace(body.LogoURL),
+			Language:                     lang,
+			Mode:                         body.Mode,
+			ModelID:                      decision.ProviderModelID,
+			ProtocolType:                 decision.ProtocolType,
+			Budget:                       budgetReq,
+			Capabilities:                 capOverride,
+			DisableQualityLoop:           disableQL,
+			EnableTaskRouting:            enableTRParam,
+			DisableTaskRouting:           disableTRParam,
+			EnableVisualReferences:       body.EnableVisualReferences,
+			DisableVisualReferences:      body.DisableVisualReferences,
+			EnableQ5Primitives:           body.EnableQ5Primitives,
+			DisableQ5Primitives:          body.DisableQ5Primitives,
+			ReferenceIDs:                 body.ReferenceIDs,
+			Q6Flags:                      q6ReqFlags,
+			StrictMotionSpecV2:           body.StrictMotionSpecV2,
+			NarrativeOverride:            body.NarrativeOverride,
+			Q7Flags:                      q7ReqFlags,
+			Q7EffectiveFlags:             &q7EffFlags,
+			AuthorizedAssets:             authorizedManifest,
+			SharedTracker:                unifiedTracker,
+			JobDeadline:                  jobDeadline,
+			Q7Report:                     q7Report,
+			NativeStyleframeImages:       nativeStyleframeImages,
+			NativeStyleframeArtifact:     nativeStyleframeArtifact,
+			NativeStyleframeArtDirection: nativeStyleframeArtDir,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)
@@ -697,17 +911,25 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		ObjectBindingReport: orchOut.ObjectBindingReport,
 	}
 	runID := h.qualityRuns.Create(qRun)
-	// P0-07: Fail-closed finalization of business asset references.
-	// Only bound assets stay pinned to finalized runID; unused provisional refs are released.
+	// P0-07 / M3: Fail-closed finalization of business asset references.
+	// Keep bound production assets AND frozen Q7-A reference_only styleframes pinned to runID;
+	// release unused provisional refs so they are never permanently locked.
 	// If ReassignRefsOwner fails, abort and return HTTP 500 (NEVER return HTTP 200 with unprotected assets).
 	if h.assets != nil && len(authorizedManifest) > 0 {
+		var keepAssetIDs []string
 		if orchOut.AssetManifestAudit != nil && orchOut.AssetManifestAudit.Passed && len(orchOut.AssetManifestAudit.BoundProductionAssetIDs) > 0 {
-			_ = h.assets.RemoveRefsByOwnerExceptAssets(c.Request.Context(), "motion_run", pendingRunOwnerID, orchOut.AssetManifestAudit.BoundProductionAssetIDs)
+			keepAssetIDs = append(keepAssetIDs, orchOut.AssetManifestAudit.BoundProductionAssetIDs...)
+		}
+		if styleframeAssetID != "" {
+			keepAssetIDs = append(keepAssetIDs, styleframeAssetID)
+		}
+		if len(keepAssetIDs) > 0 {
+			_ = h.assets.RemoveRefsByOwnerExceptAssets(c.Request.Context(), "motion_run", pendingRunOwnerID, keepAssetIDs)
 			if err := h.assets.ReassignRefsOwner(c.Request.Context(), "motion_run", pendingRunOwnerID, runID); err != nil {
 				// Leave runFinalized=false so defer cleans up provisional refs; return fail-closed error.
 				c.JSON(http.StatusInternalServerError, gin.H{
 					"status":      motionagent.RunStatusFailed,
-					"error":       "failed to commit production asset references: " + err.Error(),
+					"error":       "failed to commit motion asset references: " + err.Error(),
 					"durationMs":  durationMs,
 					"imageLedger": unifiedTracker.ImageLedger(),
 					"runReport":   orchOut.RunReport,
@@ -755,6 +977,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"runReport":             orchOut.RunReport,
 		"q6Flags":               orchOut.Q6Flags,
 		"q7Flags":               orchOut.Q7Flags,
+		"q7Report":              orchOut.Q7Report,
 		"assetManifest":         orchOut.AssetManifest,
 		"assetManifestAudit":    orchOut.AssetManifestAudit,
 		"imageLedger":           unifiedTracker.ImageLedger(),

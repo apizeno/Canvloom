@@ -51,6 +51,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck & Build
         run: pnpm build
+      - name: Run MotionStudio version state tests (P1-11)
+        working-directory: .
+        run: node scripts/test_motion_version_state.mjs
 
   motion-q0:
     runs-on: ubuntu-latest

@@ -22,35 +22,40 @@ type TextInvoker func(ctx context.Context, req protocol.ChatRequest) (*protocol.
 
 // GenerateInput captures a user's motion creation request.
 type GenerateInput struct {
-	Prompt                  string
-	StylePreset             string
-	AspectRatio             string
-	DurationSec             int
-	LogoURL                 string
-	Language                string
-	Mode                    string // fast | standard | pro
-	ModelID                 string
-	ProtocolType            string
-	Budget                  *BudgetRequest
-	Capabilities            *ModelCapabilities
-	DisableDynamicBudget    bool
-	DisableQualityLoop      bool
-	EnableTaskRouting       bool
-	DisableTaskRouting      bool
-	EnableCreativeDesign    bool
-	DisableCreativeDesign   bool
-	EnableVisualReferences  bool
-	DisableVisualReferences bool
-	EnableQ5Primitives      bool
-	DisableQ5Primitives     bool
-	ReferenceIDs            []string
-	Q6Flags                 Q6RequestedFlags
-	StrictMotionSpecV2      bool
-	NarrativeOverride       *NarrativeOverride
-	Q7Flags                 Q7RequestedFlags
-	Q7EffectiveFlags        *Q7EffectiveFlags
-	AuthorizedAssets        []spec.MotionAssetManifestEntry
-	SharedTracker           *BudgetTracker
+	Prompt                       string
+	StylePreset                  string
+	AspectRatio                  string
+	DurationSec                  int
+	LogoURL                      string
+	Language                     string
+	Mode                         string // fast | standard | pro
+	ModelID                      string
+	ProtocolType                 string
+	Budget                       *BudgetRequest
+	Capabilities                 *ModelCapabilities
+	DisableDynamicBudget         bool
+	DisableQualityLoop           bool
+	EnableTaskRouting            bool
+	DisableTaskRouting           bool
+	EnableCreativeDesign         bool
+	DisableCreativeDesign        bool
+	EnableVisualReferences       bool
+	DisableVisualReferences      bool
+	EnableQ5Primitives           bool
+	DisableQ5Primitives          bool
+	ReferenceIDs                 []string
+	Q6Flags                      Q6RequestedFlags
+	StrictMotionSpecV2           bool
+	NarrativeOverride            *NarrativeOverride
+	Q7Flags                      Q7RequestedFlags
+	Q7EffectiveFlags             *Q7EffectiveFlags
+	AuthorizedAssets             []spec.MotionAssetManifestEntry
+	SharedTracker                *BudgetTracker
+	JobDeadline                  time.Time
+	Q7Report                     *Q7MultimodalReport
+	NativeStyleframeImages       []protocol.ImageInput
+	NativeStyleframeArtifact     *StyleframeArtifact
+	NativeStyleframeArtDirection *FrozenArtDirection
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -133,6 +138,7 @@ type RunReport struct {
 	Q6Flags                   *Q6EffectiveFlags                `json:"q6Flags,omitempty"`
 	ObjectBindingReport       *critic.ObjectBindingReport      `json:"objectBindingReport,omitempty"`
 	Q7Flags                   *Q7EffectiveFlags                `json:"q7Flags,omitempty"`
+	Q7Report                  *Q7MultimodalReport              `json:"q7Report,omitempty"`
 	AssetManifest             []spec.MotionAssetManifestEntry  `json:"assetManifest,omitempty"`
 	AssetManifestAudit        *critic.AssetManifestAuditReport `json:"assetManifestAudit,omitempty"`
 }
@@ -160,6 +166,7 @@ type GenerateOutput struct {
 	Q6Flags               *Q6EffectiveFlags                `json:"q6Flags,omitempty"`
 	ObjectBindingReport   *critic.ObjectBindingReport      `json:"objectBindingReport,omitempty"`
 	Q7Flags               *Q7EffectiveFlags                `json:"q7Flags,omitempty"`
+	Q7Report              *Q7MultimodalReport              `json:"q7Report,omitempty"`
 	AssetManifest         []spec.MotionAssetManifestEntry  `json:"assetManifest,omitempty"`
 	AssetManifestAudit    *critic.AssetManifestAuditReport `json:"assetManifestAudit,omitempty"`
 	ProviderReturnedModel string                           `json:"providerReturnedModel,omitempty"`
@@ -276,12 +283,18 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		tracker = NewBudgetTracker(plan)
 	}
 
-	// Q1-05: Wire job-level MaxWallTimeSeconds directly into the invocation Context deadline
+	// Q1-05 / Q7 P1-10: Wire job-level MaxWallTimeSeconds directly into the invocation Context deadline
 	// so even an in-flight streaming LLM call is canceled promptly on wall-time expiration.
+	// When an upstream multimodal stage already computed an absolute JobDeadline, inherit it strictly
+	// instead of granting a fresh full wall-time budget to the text stage.
 	jobCtx := ctx
 	var cancelJob context.CancelFunc
 	var deadline time.Time
-	if plan.MaxWallTimeSeconds > 0 {
+	if !in.JobDeadline.IsZero() {
+		deadline = in.JobDeadline
+		jobCtx, cancelJob = context.WithDeadline(ctx, deadline)
+		defer cancelJob()
+	} else if plan.MaxWallTimeSeconds > 0 {
 		deadline = time.Now().Add(time.Duration(plan.MaxWallTimeSeconds) * time.Second)
 		jobCtx, cancelJob = context.WithDeadline(ctx, deadline)
 		defer cancelJob()
@@ -884,14 +897,53 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	if len(implVisRef.AttachedImages) > 0 {
 		retrievalTrace.AttachedVisualReferences = append(retrievalTrace.AttachedVisualReferences, implVisRef.AttachedImages...)
 	}
+
+	// Q7-A Native Styleframe multimodal attachment (strictly gated by text model vision capability).
+	implImages := append([]protocol.ImageInput(nil), implVisRef.ProtocolImages...)
+	implImageBytes := implVisRef.TotalImageBytes
+	q7StyleframeAttached := false
+	if len(in.NativeStyleframeImages) > 0 {
+		if caps.SupportsVision {
+			sfBytes := 0
+			for _, sfImg := range in.NativeStyleframeImages {
+				implImages = append(implImages, sfImg)
+				sfBytes += len(sfImg.Base64) * 3 / 4
+			}
+			implImageBytes += sfBytes
+			q7StyleframeAttached = true
+			implUser += "\n\nNATIVE VISUAL STYLEFRAME (reference_only): Use the attached visual styleframe strictly as art-direction reference for palette, lighting, material mood, and composition. Do NOT embed it via <img> or data-cv-asset-id. Render all typography, data labels, and diagrams procedurally in crisp HTML/SVG."
+			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.AttachedToTextModel = true
+				in.Q7Report.StyleframeEvidence.AttachedImageCount = len(in.NativeStyleframeImages)
+				in.Q7Report.StyleframeEvidence.AttachedProtocol = in.ProtocolType
+				in.Q7Report.StyleframeEvidence.AttachedBytes = sfBytes
+			}
+		} else {
+			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.AttachedToTextModel = false
+				in.Q7Report.StyleframeEvidence.DegradedReason = "text model does not support vision input; native styleframe not attached"
+			}
+			if in.NativeStyleframeArtDirection != nil {
+				in.NativeStyleframeArtDirection.DegradedWithoutVisual = true
+				in.NativeStyleframeArtDirection.DegradationReason = "text model does not support vision input"
+			}
+		}
+	}
+	if in.NativeStyleframeArtDirection != nil {
+		report.FrozenArtDirection = in.NativeStyleframeArtDirection
+	}
+	if in.NativeStyleframeArtifact != nil {
+		report.Styleframes = append(report.Styleframes, *in.NativeStyleframeArtifact)
+	}
+
 	report.PromptFootprints = append(report.PromptFootprints, PromptFootprint{
 		Stage:                    "implementing",
 		SystemChars:              len(implSys),
 		UserChars:                len(implUser),
 		EstimatedResourceTokens:  implSkRes.BudgetUsed + implResSel.ResourcesTokens + q5PrimTokens + implVisRef.EstimatedTextTokens,
 		EstimatedTotalInputToken: resources.EstimateTokens(implSys) + resources.EstimateTokens(implUser),
-		VisualRefImagesAttached:  len(implVisRef.ProtocolImages),
-		ImageAttachmentBytes:     implVisRef.TotalImageBytes,
+		VisualRefImagesAttached:  len(implImages),
+		ImageAttachmentBytes:     implImageBytes,
 		AttachedVisualReferences: implVisRef.AttachedImages,
 		InjectedQ5Primitives:     q5PrimIDs,
 	})
@@ -902,7 +954,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		Reasoning: plan.Implementing.Reasoning,
 		Messages: []protocol.ChatMessage{
 			{Role: "system", Content: implSys},
-			{Role: "user", Content: implUser, Images: implVisRef.ProtocolImages},
+			{Role: "user", Content: implUser, Images: implImages},
 		},
 	})
 	implElapsed := time.Since(implStart).Milliseconds()
@@ -1076,8 +1128,16 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				q7Copy.ActiveInRun = map[string]bool{}
 			}
 			q7Copy.ActiveInRun["multimodalAssets"] = assetAudit.Passed && len(assetAudit.BoundProductionAssetIDs) > 0
+			q7Copy.ActiveInRun["nativeStyleframe"] = q7StyleframeAttached
 			out.Q7Flags = &q7Copy
 			report.Q7Flags = &q7Copy
+		}
+		if in.Q7Report != nil {
+			if in.Q7Report.ProductionAssetEvidence != nil {
+				in.Q7Report.ProductionAssetEvidence.BoundInHTML = assetAudit.Passed && len(assetAudit.BoundProductionAssetIDs) > 0
+			}
+			out.Q7Report = in.Q7Report
+			report.Q7Report = in.Q7Report
 		}
 		if !assetAudit.Passed {
 			hardFailed = true
@@ -1087,8 +1147,16 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 	} else if in.Q7EffectiveFlags != nil {
 		q7Copy := *in.Q7EffectiveFlags
+		if q7Copy.ActiveInRun == nil {
+			q7Copy.ActiveInRun = map[string]bool{}
+		}
+		q7Copy.ActiveInRun["nativeStyleframe"] = q7StyleframeAttached
 		out.Q7Flags = &q7Copy
 		report.Q7Flags = &q7Copy
+		if in.Q7Report != nil {
+			out.Q7Report = in.Q7Report
+			report.Q7Report = in.Q7Report
+		}
 	}
 	if q6Flags.MotionSpecV2 {
 		bindingRep := critic.AuditHTMLObjectBindings(out.HTML, motionSpec)
@@ -1141,6 +1209,11 @@ func buildAuthorizedAssetManifestPromptBlock(manifest []spec.MotionAssetManifest
 		"You MUST bind these verified local assets using <img data-cv-obj=\"<objectId>\" data-cv-asset-id=\"<assetId>\" src=\"<url>\" ...> and animate them with GSAP on the deterministic timeline.\n" +
 		"NEVER invent unauthorized asset IDs, NEVER reference reference_only assets in HTML, and NEVER use external http(s):// image URLs.\n" +
 		strings.Join(lines, "\n")
+}
+
+// IsLegacyBudgetEnvEnabled reports whether the legacy static budget compatibility env var is active.
+func IsLegacyBudgetEnvEnabled() bool {
+	return isLegacyBudgetEnvEnabled()
 }
 
 func isLegacyBudgetEnvEnabled() bool {

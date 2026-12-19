@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apizeno/Canvloom/internal/asset"
 	"github.com/apizeno/Canvloom/internal/config"
@@ -499,5 +500,465 @@ func TestQ7M2AssetManifestAuditStrictChecks(t *testing.T) {
 		if rep.Passed || len(rep.Violations) == 0 || rep.Violations[0].Code != tc.code {
 			t.Fatalf("expected %s for %s, got %+v", tc.code, tc.html, rep)
 		}
+	}
+}
+
+func TestQ7PreGateP008LegacyBudgetEnvAndP110SharedDeadline(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+	dataDir := t.TempDir()
+	creds, err := credential.NewStore(db, dataDir, "")
+	if err != nil {
+		t.Fatalf("cred store: %v", err)
+	}
+
+	pngBytes := makeValidQ7PNG(t, 64, 64)
+	b64PNG := base64.StdEncoding.EncodeToString(pngBytes)
+
+	var imageDelay time.Duration
+	var textDelay time.Duration
+	imageCalls := 0
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/images/generations") {
+			imageCalls++
+			if imageDelay > 0 {
+				select {
+				case <-time.After(imageDelay):
+				case <-r.Context().Done():
+					return
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "mock-img-v1",
+				"data":  []map[string]any{{"b64_json": b64PNG}},
+			})
+			return
+		}
+		if textDelay > 0 {
+			select {
+			case <-time.After(textDelay):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		content := `<!doctype html><html><body><div id="ok">OK</div><script>const tl=gsap.timeline({paused:true});tl.to('#ok',{x:10,duration:3});CanvloomMotion.registerTimeline(tl,3);</script></body></html>`
+		chunk, _ := json.Marshal(map[string]any{
+			"id":    "chatcmpl-pregate",
+			"model": "mock-text-v1",
+			"choices": []map[string]any{
+				{"delta": map[string]any{"content": content}, "finish_reason": "stop"},
+			},
+			"usage": map[string]any{"prompt_tokens": 50, "completion_tokens": 80, "total_tokens": 130},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+	}))
+	defer mockUpstream.Close()
+
+	provSvc := provider.NewService(db, creds)
+	prov, err := provSvc.Create(ctx, provider.ProviderInput{
+		Name:    "Mock PreGate Provider",
+		BaseURL: mockUpstream.URL,
+		APIKey:  "mock-key",
+		Channels: []provider.ChannelInput{
+			{ProtocolType: openai.ProtocolChat, BaseURLMode: "root", TimeoutMs: 10000},
+			{ProtocolType: openai.ProtocolImagesGenerate, BaseURLMode: "root", TimeoutMs: 10000},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+
+	routerEng := NewRouter(config.Config{DataDir: dataDir, AssetsDir: dataDir + "/assets"}, db, creds, nil)
+	postGenerate := func(payload map[string]any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routerEng.ServeHTTP(w, req)
+		return w
+	}
+
+	// P0-08: CANVLOOM_MOTION_LEGACY_BUDGET=1 MUST activate legacy budget plan via real Motion HTTP API
+	// and explicit maxCalls MUST NOT silently authorize image generation.
+	t.Setenv("CANVLOOM_MOTION_LEGACY_BUDGET", "1")
+	wLegacy := postGenerate(map[string]any{
+		"prompt": "P0-08 旧预算环境变量兼容测试", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text-v1", "disableQualityLoop": true,
+		"budget": map[string]any{"maxCalls": 10},
+	})
+	if wLegacy.Code != http.StatusOK {
+		t.Fatalf("P0-08 legacy budget request failed (%d): %s", wLegacy.Code, wLegacy.Body.String())
+	}
+	var legacyResp struct {
+		BudgetPlan struct {
+			DynamicEnabled bool `json:"dynamicEnabled"`
+			ImageCallsCap  int  `json:"imageCallsCap"`
+		} `json:"budgetPlan"`
+	}
+	_ = json.Unmarshal(wLegacy.Body.Bytes(), &legacyResp)
+	if legacyResp.BudgetPlan.DynamicEnabled {
+		t.Fatalf("P0-08: expected budgetPlan.dynamicEnabled=false (legacy static plan) when CANVLOOM_MOTION_LEGACY_BUDGET=1, got %s", wLegacy.Body.String())
+	}
+	if legacyResp.BudgetPlan.ImageCallsCap != 0 || imageCalls != 0 {
+		t.Fatalf("P0-08: explicit maxCalls must not silently authorize image calls, got cap=%d calls=%d", legacyResp.BudgetPlan.ImageCallsCap, imageCalls)
+	}
+	t.Setenv("CANVLOOM_MOTION_LEGACY_BUDGET", "")
+
+	// P1-10: Shared absolute job Deadline across image & text stages.
+	// MaxWallTimeSeconds=2; image takes 1.2s; text takes 1.5s -> total 2.7s > 2.0s.
+	// Text stage MUST inherit the remaining ~0.8s deadline and fail (NOT get a fresh 2.0s!),
+	// while preserving the 1 committed imageLedger entry without retrying.
+	imageDelay = 1200 * time.Millisecond
+	textDelay = 1500 * time.Millisecond
+	startAt := time.Now()
+	wDeadline := postGenerate(map[string]any{
+		"prompt": "P1-10 统一绝对截止时间回归测试", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text-v1", "disableQualityLoop": true,
+		"enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-v1",
+		"budget": map[string]any{"maxWallTimeSeconds": 2},
+	})
+	elapsed := time.Since(startAt)
+	if wDeadline.Code == http.StatusOK {
+		t.Fatalf("P1-10: expected text stage to fail under shared 2s absolute deadline after 1.2s image stage, but got HTTP 200 in %v", elapsed)
+	}
+	if elapsed > 2600*time.Millisecond {
+		t.Fatalf("P1-10: expected run to terminate near 2s absolute deadline, took %v", elapsed)
+	}
+	if imageCalls != 1 {
+		t.Fatalf("P1-10: expected exactly 1 image call without retry, got %d", imageCalls)
+	}
+	var dlBody struct {
+		ImageLedger []map[string]any `json:"imageLedger"`
+	}
+	_ = json.Unmarshal(wDeadline.Body.Bytes(), &dlBody)
+	if len(dlBody.ImageLedger) != 1 {
+		t.Fatalf("P1-10: expected preserved imageLedger on deadline failure, got %s", wDeadline.Body.String())
+	}
+}
+
+func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+	dataDir := t.TempDir()
+	creds, err := credential.NewStore(db, dataDir, "")
+	if err != nil {
+		t.Fatalf("cred store: %v", err)
+	}
+
+	pngBytes := makeValidQ7PNG(t, 128, 72)
+	b64PNG := base64.StdEncoding.EncodeToString(pngBytes)
+
+	imageCalls := 0
+	failImageAPI := false
+	embedRefOnlyInHTML := false
+	lastStyleframeAssetID := ""
+	chatHTTPImagePartsTotal := 0
+
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/images/generations") {
+			imageCalls++
+			if failImageAPI {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":{"message":"mock image provider 500"}}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model":         "mock-img-m3-v1",
+				"output_format": "png",
+				"usage": map[string]any{
+					"input_tokens":  32,
+					"output_tokens": 256,
+					"total_tokens":  288,
+				},
+				"data": []map[string]any{{"b64_json": b64PNG}},
+			})
+			return
+		}
+
+		// Parse raw OpenAI Chat Completions JSON payload to verify REAL multimodal image_url parts!
+		var rawReq map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&rawReq)
+		joined := ""
+		imgPartsInThisReq := 0
+		if msgs, ok := rawReq["messages"].([]any); ok {
+			for _, mAny := range msgs {
+				m, _ := mAny.(map[string]any)
+				switch content := m["content"].(type) {
+				case string:
+					joined += content + "\n"
+				case []any:
+					for _, pAny := range content {
+						p, _ := pAny.(map[string]any)
+						if p["type"] == "text" {
+							if txt, ok := p["text"].(string); ok {
+								joined += txt + "\n"
+							}
+						}
+						if p["type"] == "image_url" {
+							if iu, ok := p["image_url"].(map[string]any); ok {
+								if u, ok := iu["url"].(string); ok && strings.HasPrefix(u, "data:image/png;base64,") {
+									imgPartsInThisReq++
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		isPlanning := false
+		if rf, ok := rawReq["response_format"].(map[string]any); ok {
+			if rf["type"] == "json_object" || rf["type"] == "json_schema" {
+				isPlanning = true
+			}
+		}
+		if !isPlanning && strings.Contains(joined, "MotionSpec") && !strings.Contains(joined, "HTML") && !strings.Contains(joined, "NATIVE VISUAL STYLEFRAME") {
+			isPlanning = true
+		}
+
+		var content string
+		if isPlanning {
+			content = `{"schemaVersion":"1.0","title":"M3 Showcase","intent":{"type":"showcase","objective":"test"},"canvas":{"width":960,"height":540,"fps":24,"duration":4},"seed":7,"artDirection":{"concept":"studio","palette":["#0b1220","#f8fafc"],"typography":"sans","composition":"centered","motionLanguage":"smooth"},"scenes":[{"id":"s01","start":0,"end":4,"purpose":"hero","visual":"studio showcase"}]}`
+		} else {
+			chatHTTPImagePartsTotal += imgPartsInThisReq
+			assetID := ""
+			assetURL := ""
+			objID := "obj-hero-asset-1"
+			if idx := strings.Index(joined, `assetId="ast_`); idx >= 0 {
+				rest := joined[idx+len(`assetId="`):]
+				if end := strings.Index(rest, `"`); end > 0 {
+					assetID = rest[:end]
+					assetURL = "/api/v1/assets/" + assetID + "/content"
+				}
+			}
+			if idx := strings.Index(joined, `objectId="`); idx >= 0 {
+				rest := joined[idx+len(`objectId="`):]
+				if end := strings.Index(rest, `"`); end > 0 {
+					objID = rest[:end]
+				}
+			}
+			imgTag := ""
+			if embedRefOnlyInHTML && lastStyleframeAssetID != "" {
+				imgTag = fmt.Sprintf(`<img id="illegal-sf" data-cv-asset-id="%s" src="/api/v1/assets/%s/content" />`, lastStyleframeAssetID, lastStyleframeAssetID)
+			} else if assetID != "" {
+				imgTag = fmt.Sprintf(`<img id="hero-img" data-cv-obj="%s" data-cv-asset-id="%s" src="%s" style="position:absolute;left:100px;top:80px;width:320px;height:180px;" />`, objID, assetID, assetURL)
+			}
+			content = fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%%;height:100%%;background:#0b1220;overflow:hidden;}</style></head><body><div data-cv-scene="s01">%s<div id="headline" style="position:absolute;left:460px;top:150px;color:#fff;font-size:32px;">M3 Multimodal</div></div><script>const tl=gsap.timeline({paused:true});tl.to('#headline',{x:24,duration:4});CanvloomMotion.registerTimeline(tl,4);</script></body></html>`, imgTag)
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"id":    "chatcmpl-m3",
+			"model": "mock-vision-text-v1",
+			"choices": []map[string]any{
+				{"delta": map[string]any{"content": content}, "finish_reason": "stop"},
+			},
+			"usage": map[string]any{"prompt_tokens": 120, "completion_tokens": 220, "total_tokens": 340},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+	}))
+	defer mockUpstream.Close()
+
+	provSvc := provider.NewService(db, creds)
+	prov, err := provSvc.Create(ctx, provider.ProviderInput{
+		Name:    "Mock M3 Provider",
+		BaseURL: mockUpstream.URL,
+		APIKey:  "mock-key",
+		Channels: []provider.ChannelInput{
+			{ProtocolType: openai.ProtocolChat, BaseURLMode: "root", TimeoutMs: 10000},
+			{ProtocolType: openai.ProtocolImagesGenerate, BaseURLMode: "root", TimeoutMs: 10000},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+
+	routerEng := NewRouter(config.Config{DataDir: dataDir, AssetsDir: dataDir + "/assets"}, db, creds, nil)
+	postGenerate := func(payload map[string]any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routerEng.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. Q7-OFF: zero image calls, zero HTTP image_url parts.
+	chatHTTPImagePartsTotal = 0
+	wOff := postGenerate(map[string]any{
+		"prompt": "高端手表产品发布片头", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "visionEnabled": true, "disableQualityLoop": true,
+	})
+	if wOff.Code != http.StatusOK || imageCalls != 0 || chatHTTPImagePartsTotal != 0 {
+		t.Fatalf("M3 Q7-OFF failed: code=%d imageCalls=%d httpImgParts=%d", wOff.Code, imageCalls, chatHTTPImagePartsTotal)
+	}
+
+	// 2. Q7-A Native Styleframe ONLY (vision-capable text model):
+	// MUST generate 1 reference_only image, freeze ArtDirection, attach REAL image_url in HTTP payload,
+	// pin ref to finalized runID (DELETE -> 409), and report complete Q7-A evidence chain.
+	chatHTTPImagePartsTotal = 0
+	wQ7A := postGenerate(map[string]any{
+		"prompt": "高端手表产品发布片头", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "visionEnabled": true, "disableQualityLoop": true,
+		"enableNativeStyleframe": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
+	})
+	if wQ7A.Code != http.StatusOK || imageCalls != 1 {
+		t.Fatalf("M3 Q7-A failed: code=%d imageCalls=%d body=%s", wQ7A.Code, imageCalls, wQ7A.Body.String())
+	}
+	if chatHTTPImagePartsTotal != 1 {
+		t.Fatalf("M3 Q7-A: expected 1 real data:image/png;base64 image_url part in HTTP /chat/completions payload, got %d; body=%s", chatHTTPImagePartsTotal, wQ7A.Body.String())
+	}
+	var respA struct {
+		Q7Flags struct {
+			ActiveInRun map[string]bool `json:"activeInRun"`
+		} `json:"q7Flags"`
+		Q7Report struct {
+			QuotaArbitrationPolicy string `json:"quotaArbitrationPolicy"`
+			StyleframeEvidence     struct {
+				Planned              bool   `json:"planned"`
+				ImageAPICalled       bool   `json:"imageApiCalled"`
+				ImageGenerated       bool   `json:"imageGenerated"`
+				GatePassed           bool   `json:"gatePassed"`
+				FrozenInArtDirection bool   `json:"frozenInArtDirection"`
+				AttachedToTextModel  bool   `json:"attachedToTextModel"`
+				AttachedImageCount   int    `json:"attachedImageCount"`
+				AttachedProtocol     string `json:"attachedProtocol"`
+				AssetID              string `json:"assetId"`
+				UsageClass           string `json:"usageClass"`
+				ArtDirectionHash     string `json:"artDirectionHash"`
+				HumanQualityImproved string `json:"humanQualityImproved"`
+			} `json:"styleframeEvidence"`
+		} `json:"q7Report"`
+		AssetManifest []spec.MotionAssetManifestEntry `json:"assetManifest"`
+	}
+	_ = json.Unmarshal(wQ7A.Body.Bytes(), &respA)
+	sfEv := respA.Q7Report.StyleframeEvidence
+	if !sfEv.Planned || !sfEv.ImageAPICalled || !sfEv.ImageGenerated || !sfEv.GatePassed || !sfEv.FrozenInArtDirection || !sfEv.AttachedToTextModel || sfEv.AttachedImageCount != 1 || sfEv.UsageClass != "reference_only" || sfEv.ArtDirectionHash == "" || sfEv.HumanQualityImproved != "not_evaluated" {
+		t.Fatalf("M3 Q7-A evidence chain incomplete: %+v", sfEv)
+	}
+	if !respA.Q7Flags.ActiveInRun["nativeStyleframe"] || respA.Q7Flags.ActiveInRun["multimodalAssets"] {
+		t.Fatalf("M3 Q7-A activeInRun mismatch: %+v", respA.Q7Flags.ActiveInRun)
+	}
+	if len(respA.AssetManifest) != 1 || respA.AssetManifest[0].AuthorizedForProduction || respA.AssetManifest[0].UsageClass != "reference_only" {
+		t.Fatalf("M3 Q7-A styleframe must be reference_only (authorizedForProduction=false), got %+v", respA.AssetManifest)
+	}
+	lastStyleframeAssetID = sfEv.AssetID
+	wDelSF := httptest.NewRecorder()
+	routerEng.ServeHTTP(wDelSF, httptest.NewRequest(http.MethodDelete, "/api/v1/assets/"+sfEv.AssetID, nil))
+	if wDelSF.Code != http.StatusConflict {
+		t.Fatalf("M3 Q7-A: pinned reference_only styleframe must be protected (409), got %d", wDelSF.Code)
+	}
+
+	// 3. Non-vision text model (visionEnabled=false) with Q7-A enabled:
+	// MUST skip image spend, attach 0 HTTP images, and record honest degradation.
+	chatHTTPImagePartsTotal = 0
+	wNoVis := postGenerate(map[string]any{
+		"prompt": "高端手表产品发布片头", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text-only", "visionEnabled": false, "disableQualityLoop": true,
+		"enableNativeStyleframe": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
+	})
+	if wNoVis.Code != http.StatusOK || imageCalls != 1 || chatHTTPImagePartsTotal != 0 {
+		t.Fatalf("M3 non-vision Q7-A must skip image call & attach 0 images: code=%d imageCalls=%d httpImgParts=%d", wNoVis.Code, imageCalls, chatHTTPImagePartsTotal)
+	}
+
+	// 4. Q7-B Procedural-first AssetPlanner: pure bar chart/formula task skips unnecessary image generation.
+	wChart := postGenerate(map[string]any{
+		"prompt": "绘制一个柱状图展示季度增长公式与数据图表", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "visionEnabled": true, "disableQualityLoop": true,
+		"enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
+	})
+	if wChart.Code != http.StatusOK || imageCalls != 1 {
+		t.Fatalf("M3 Q7-B procedural chart task should skip unnecessary image call: code=%d imageCalls=%d", wChart.Code, imageCalls)
+	}
+
+	// 5. Dual-switch Q7-A + Q7-B Quota Competition in Standard mode (ImageCallsCap=1):
+	// MUST NOT double-dip! Total image calls increases by ONLY 1 (prioritized for Q7-B production asset).
+	chatHTTPImagePartsTotal = 0
+	wDualStd := postGenerate(map[string]any{
+		"prompt": "高端耳机产品写实发布片头", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "visionEnabled": true, "disableQualityLoop": true,
+		"enableNativeStyleframe": true, "enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
+	})
+	if wDualStd.Code != http.StatusOK || imageCalls != 2 || chatHTTPImagePartsTotal != 0 {
+		t.Fatalf("M3 dual-switch standard (cap=1) must spend exactly 1 image call (production priority): code=%d imageCalls=%d httpImgParts=%d", wDualStd.Code, imageCalls, chatHTTPImagePartsTotal)
+	}
+
+	// 6. Dual-switch Q7-A + Q7-B in Pro mode (ImageCallsCap=2):
+	// Spends 2 shared image calls -> BOTH Q7-A (attached in HTTP payload) AND Q7-B (bound in HTML) succeed!
+	chatHTTPImagePartsTotal = 0
+	wDualPro := postGenerate(map[string]any{
+		"prompt": "高端相机产品写实发布片头", "mode": "pro", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "visionEnabled": true, "disableQualityLoop": true,
+		"enableNativeStyleframe": true, "enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
+	})
+	if wDualPro.Code != http.StatusOK || imageCalls != 4 || chatHTTPImagePartsTotal != 1 {
+		t.Fatalf("M3 dual-switch pro (cap=2) must run both Q7-A & Q7-B: code=%d imageCalls=%d httpImgParts=%d body=%s", wDualPro.Code, imageCalls, chatHTTPImagePartsTotal, wDualPro.Body.String())
+	}
+	var respDualPro struct {
+		ImageLedger []map[string]any `json:"imageLedger"`
+		Q7Report    struct {
+			QuotaArbitrationPolicy string `json:"quotaArbitrationPolicy"`
+			StyleframeEvidence     struct {
+				AttachedToTextModel bool `json:"attachedToTextModel"`
+			} `json:"styleframeEvidence"`
+			ProductionAssetEvidence struct {
+				BoundInHTML          bool   `json:"boundInHtml"`
+				PersistedAndPinned   bool   `json:"persistedAndPinned"`
+				HumanQualityImproved string `json:"humanQualityImproved"`
+			} `json:"productionAssetEvidence"`
+		} `json:"q7Report"`
+	}
+	_ = json.Unmarshal(wDualPro.Body.Bytes(), &respDualPro)
+	if len(respDualPro.ImageLedger) != 2 || respDualPro.Q7Report.QuotaArbitrationPolicy != "dual_quota_both_styleframe_and_asset" || !respDualPro.Q7Report.StyleframeEvidence.AttachedToTextModel || !respDualPro.Q7Report.ProductionAssetEvidence.BoundInHTML || respDualPro.Q7Report.ProductionAssetEvidence.HumanQualityImproved != "not_evaluated" {
+		t.Fatalf("M3 dual-switch pro evidence mismatch: %+v", respDualPro)
+	}
+
+	// 7. reference_only production render interception: if LLM attempts to embed styleframe in <img>, MUST reject HTTP 422.
+	embedRefOnlyInHTML = true
+	wRefBlock := postGenerate(map[string]any{
+		"prompt": "非法嵌入样稿测试", "mode": "fast", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "disableQualityLoop": true,
+		"authorizedAssetIds": []string{lastStyleframeAssetID},
+	})
+	embedRefOnlyInHTML = false
+	if wRefBlock.Code == http.StatusOK || !strings.Contains(wRefBlock.Body.String(), "reference_only_production_violation") {
+		t.Fatalf("M3: embedding reference_only styleframe in <img> must be rejected with reference_only_production_violation, got %d (%s)", wRefBlock.Code, wRefBlock.Body.String())
+	}
+
+	// 8. Image generation API failure gracefully degrades to Static Compatibility text path & records failed ledger without retry.
+	prevCalls := imageCalls
+	failImageAPI = true
+	wImgFail := postGenerate(map[string]any{
+		"prompt": "产品写实视觉失败降级测试", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "visionEnabled": true, "disableQualityLoop": true,
+		"enableNativeStyleframe": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
+	})
+	failImageAPI = false
+	if wImgFail.Code != http.StatusOK || imageCalls != prevCalls+1 {
+		t.Fatalf("M3 image failure must gracefully degrade (200) without retry: code=%d deltaCalls=%d", wImgFail.Code, imageCalls-prevCalls)
 	}
 }
