@@ -1177,6 +1177,8 @@ export interface MotionPatchOp {
     | 'set_visibility'
     | 'set_timing'
     | 'replace_object_subtree'
+    | 'replace_asset'
+    | 'set_image_frame'
   objectId: string
   text?: string
   dx?: number
@@ -1192,6 +1194,12 @@ export interface MotionPatchOp {
   startSec?: number
   endSec?: number
   replacementHtml?: string
+  assetId?: string
+  fit?: 'contain' | 'cover' | 'fill'
+  zoom?: number
+  posX?: number
+  posY?: number
+  cropInset?: [number, number, number, number]
 }
 
 export interface MotionPatchResponse {
@@ -1209,6 +1217,7 @@ export interface MotionPatchResponse {
   htmlSha256?: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   appliedOps?: number
   affectedObjectIds?: string[]
   nonTargetCheckPassed?: boolean
@@ -1219,6 +1228,7 @@ export interface MotionPatchResponse {
   fullRefineAvailable?: boolean
   autoFullRegenBlocked?: boolean
   llmCallsUsed?: number
+  imageCallsUsed?: number
 }
 
 export interface MotionPatchConflictDetail {
@@ -1265,6 +1275,7 @@ export interface MotionRollbackResponse {
   htmlSha256: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   objectBindingReport?: MotionObjectBindingReport | null
 }
 

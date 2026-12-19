@@ -3,11 +3,14 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -664,20 +667,40 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 
 	pngBytes := makeValidQ7PNG(t, 128, 72)
 	b64PNG := base64.StdEncoding.EncodeToString(pngBytes)
+	sfSum := sha256.Sum256(pngBytes)
+	sfExpectedSHA := hex.EncodeToString(sfSum[:])
+
+	// Distinct PNG bytes for Q7-B production asset in dual-switch & P1-14 verification (different dimensions & pixels).
+	prodPngBytes := makeValidQ7PNG(t, 96, 96)
+	b64ProdPNG := base64.StdEncoding.EncodeToString(prodPngBytes)
 
 	imageCalls := 0
 	failImageAPI := false
 	embedRefOnlyInHTML := false
+	embedRefOnlyInlineCopy := false
+	bindOnlyUserAssetID := ""
 	lastStyleframeAssetID := ""
+	lastImageReqSize := ""
 	chatHTTPImagePartsTotal := 0
+	var chatHTTPDecodedImageSHAs []string
 
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/images/generations") {
 			imageCalls++
+			var imgReq struct {
+				Prompt string `json:"prompt"`
+				Size   string `json:"size"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&imgReq)
+			lastImageReqSize = imgReq.Size
 			if failImageAPI {
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = w.Write([]byte(`{"error":{"message":"mock image provider 500"}}`))
 				return
+			}
+			retB64 := b64PNG
+			if !strings.Contains(strings.ToLower(imgReq.Prompt), "styleframe") {
+				retB64 = b64ProdPNG
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -688,12 +711,12 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 					"output_tokens": 256,
 					"total_tokens":  288,
 				},
-				"data": []map[string]any{{"b64_json": b64PNG}},
+				"data": []map[string]any{{"b64_json": retB64}},
 			})
 			return
 		}
 
-		// Parse raw OpenAI Chat Completions JSON payload to verify REAL multimodal image_url parts!
+		// Parse raw OpenAI Chat Completions JSON payload to verify REAL multimodal image_url parts + decoded SHA-256!
 		var rawReq map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&rawReq)
 		joined := ""
@@ -716,6 +739,11 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 							if iu, ok := p["image_url"].(map[string]any); ok {
 								if u, ok := iu["url"].(string); ok && strings.HasPrefix(u, "data:image/png;base64,") {
 									imgPartsInThisReq++
+									rawB64 := strings.TrimPrefix(u, "data:image/png;base64,")
+									if dec, decErr := base64.StdEncoding.DecodeString(rawB64); decErr == nil {
+										h := sha256.Sum256(dec)
+										chatHTTPDecodedImageSHAs = append(chatHTTPDecodedImageSHAs, hex.EncodeToString(h[:]))
+									}
 								}
 							}
 						}
@@ -756,8 +784,12 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 				}
 			}
 			imgTag := ""
-			if embedRefOnlyInHTML && lastStyleframeAssetID != "" {
+			if embedRefOnlyInlineCopy {
+				imgTag = fmt.Sprintf(`<img id="illegal-inline-sf" src="data:image/png;base64,%s" />`, b64PNG)
+			} else if embedRefOnlyInHTML && lastStyleframeAssetID != "" {
 				imgTag = fmt.Sprintf(`<img id="illegal-sf" data-cv-asset-id="%s" src="/api/v1/assets/%s/content" />`, lastStyleframeAssetID, lastStyleframeAssetID)
+			} else if bindOnlyUserAssetID != "" {
+				imgTag = fmt.Sprintf(`<img id="user-only-img" data-cv-obj="obj-user-asset-1" data-cv-asset-id="%s" src="/api/v1/assets/%s/content" style="position:absolute;left:100px;top:80px;width:320px;height:180px;" />`, bindOnlyUserAssetID, bindOnlyUserAssetID)
 			} else if assetID != "" {
 				imgTag = fmt.Sprintf(`<img id="hero-img" data-cv-obj="%s" data-cv-asset-id="%s" src="%s" style="position:absolute;left:100px;top:80px;width:320px;height:180px;" />`, objID, assetID, assetURL)
 			}
@@ -812,9 +844,12 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 	}
 
 	// 2. Q7-A Native Styleframe ONLY (vision-capable text model):
-	// MUST generate 1 reference_only image, freeze ArtDirection, attach REAL image_url in HTTP payload,
+	// MUST request 1792x1024 for 16:9 (P1-13), generate 1 reference_only image, freeze ArtDirection,
+	// attach REAL image_url in HTTP payload whose decoded SHA-256 matches styleframe AssetSHA256 (P1-14),
 	// pin ref to finalized runID (DELETE -> 409), and report complete Q7-A evidence chain.
 	chatHTTPImagePartsTotal = 0
+	chatHTTPDecodedImageSHAs = nil
+	lastImageReqSize = ""
 	wQ7A := postGenerate(map[string]any{
 		"prompt": "高端手表产品发布片头", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
 		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "visionEnabled": true, "disableQualityLoop": true,
@@ -824,8 +859,11 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 	if wQ7A.Code != http.StatusOK || imageCalls != 1 {
 		t.Fatalf("M3 Q7-A failed: code=%d imageCalls=%d body=%s", wQ7A.Code, imageCalls, wQ7A.Body.String())
 	}
-	if chatHTTPImagePartsTotal != 1 {
-		t.Fatalf("M3 Q7-A: expected 1 real data:image/png;base64 image_url part in HTTP /chat/completions payload, got %d; body=%s", chatHTTPImagePartsTotal, wQ7A.Body.String())
+	if lastImageReqSize != "1792x1024" {
+		t.Fatalf("P1-13: expected 16:9 styleframe request size=1792x1024, got %q", lastImageReqSize)
+	}
+	if chatHTTPImagePartsTotal != 1 || len(chatHTTPDecodedImageSHAs) != 1 || chatHTTPDecodedImageSHAs[0] != sfExpectedSHA {
+		t.Fatalf("P1-14: expected 1 decoded HTTP image_url with SHA-256=%s, got parts=%d shas=%v", sfExpectedSHA, chatHTTPImagePartsTotal, chatHTTPDecodedImageSHAs)
 	}
 	var respA struct {
 		Q7Flags struct {
@@ -960,5 +998,350 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 	failImageAPI = false
 	if wImgFail.Code != http.StatusOK || imageCalls != prevCalls+1 {
 		t.Fatalf("M3 image failure must gracefully degrade (200) without retry: code=%d deltaCalls=%d", wImgFail.Code, imageCalls-prevCalls)
+	}
+
+	// 9. P1-15 reverse test: pre-existing user asset A IS bound in HTML while newly generated Q7-B asset B is NOT bound.
+	// Q7-B productionAssetEvidence.boundInHtml MUST be false, boundUserAssetIds=[A], unusedGeneratedAssetIds=[B].
+	assetSvcM3 := asset.NewService(db, dataDir+"/assets")
+	userAssetA, err := assetSvcM3.SaveFromBytes(ctx, makeValidQ7PNG(t, 80, 80), "userA.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save user asset A: %v", err)
+	}
+	bindOnlyUserAssetID = userAssetA.ID
+	wAttrRev := postGenerate(map[string]any{
+		"prompt": "高端手机产品发布片头", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "visionEnabled": true, "disableQualityLoop": true,
+		"enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
+		"authorizedAssetIds": []string{userAssetA.ID},
+	})
+	bindOnlyUserAssetID = ""
+	if wAttrRev.Code != http.StatusOK {
+		t.Fatalf("P1-15 reverse test failed (%d): %s", wAttrRev.Code, wAttrRev.Body.String())
+	}
+	var attrResp struct {
+		Q7Report struct {
+			ProductionAssetEvidence struct {
+				BoundInHTML             bool     `json:"boundInHtml"`
+				BoundUserAssetIDs       []string `json:"boundUserAssetIds"`
+				UnusedGeneratedAssetIDs []string `json:"unusedGeneratedAssetIds"`
+			} `json:"productionAssetEvidence"`
+		} `json:"q7Report"`
+	}
+	_ = json.Unmarshal(wAttrRev.Body.Bytes(), &attrResp)
+	pe := attrResp.Q7Report.ProductionAssetEvidence
+	if pe.BoundInHTML || len(pe.BoundUserAssetIDs) != 1 || pe.BoundUserAssetIDs[0] != userAssetA.ID || len(pe.UnusedGeneratedAssetIDs) != 1 {
+		t.Fatalf("P1-15: user asset A bound must NOT credit unbound generated asset B: got %+v", pe)
+	}
+
+	// 10. P1-16: Direct inline base64 copy of known reference_only styleframe bytes MUST be intercepted by SHA-256.
+	embedRefOnlyInlineCopy = true
+	wInlineRef := postGenerate(map[string]any{
+		"prompt": "非法内联样稿复制测试", "mode": "fast", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-vision-text-v1", "disableQualityLoop": true,
+		"authorizedAssetIds": []string{lastStyleframeAssetID},
+	})
+	embedRefOnlyInlineCopy = false
+	if wInlineRef.Code == http.StatusOK || !strings.Contains(wInlineRef.Body.String(), "reference_only_inline_copy_violation") {
+		t.Fatalf("P1-16: inline base64 copy of reference_only styleframe must be rejected with reference_only_inline_copy_violation, got %d (%s)", wInlineRef.Code, wInlineRef.Body.String())
+	}
+}
+
+func makeValidQ7JPEG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, color.RGBA{R: 210, G: uint8((x * 3) % 255), B: 90, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestQ7M4ReplaceAssetAndSetImageFrameZeroLLM(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+	dataDir := t.TempDir()
+	creds, err := credential.NewStore(db, dataDir, "")
+	if err != nil {
+		t.Fatalf("cred store: %v", err)
+	}
+
+	pngA := makeValidQ7PNG(t, 128, 72)
+	b64A := base64.StdEncoding.EncodeToString(pngA)
+	jpegB := makeValidQ7JPEG(t, 160, 90)
+	pngC := makeValidQ7PNG(t, 100, 100)
+
+	textCalls := 0
+	imageCalls := 0
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/images/generations") {
+			imageCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": "mock-img-m4",
+				"data":  []map[string]any{{"b64_json": b64A}},
+			})
+			return
+		}
+		textCalls++
+		var rawReq map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&rawReq)
+		joined := ""
+		if msgs, ok := rawReq["messages"].([]any); ok {
+			for _, mAny := range msgs {
+				m, _ := mAny.(map[string]any)
+				if s, ok := m["content"].(string); ok {
+					joined += s + "\n"
+				}
+			}
+		}
+		isPlanning := textCalls == 1
+		if rf, ok := rawReq["response_format"].(map[string]any); ok && (rf["type"] == "json_object" || rf["type"] == "json_schema") {
+			isPlanning = true
+		}
+		var content string
+		if isPlanning {
+			content = `{"schemaVersion":"2.0","title":"M4 Image Layer","intent":{"type":"showcase","objective":"test"},"narrative":{"contentCategory":"product_showcase","narrativeMode":"progressive_explanation","coreThesis":"Watch launch showcase","viewerTakeaway":"Clean design","externalFactChecked":false},"canvas":{"width":960,"height":540,"fps":24,"duration":4},"seed":11,"artDirection":{"concept":"studio","palette":["#0f172a","#ffffff"],"typography":"sans","composition":"split","motionLanguage":"smooth"},"scenes":[{"id":"s01","start":0,"end":4,"purpose":"hero","visual":"product hero","objects":[{"id":"obj-hero-asset-1","label":"Hero Product","role":"hero_subject","renderKind":"image_layer","lifecycle":[0,4],"editableProps":["position","scale","visibility","zIndex","replace_asset","set_image_frame"]},{"id":"obj-headline","label":"Headline","role":"headline","renderKind":"html","lifecycle":[0,4],"copyText":"Original Headline","editableProps":["text","position","color"]}]}]}`
+		} else {
+			assetID := ""
+			if idx := strings.Index(joined, `assetId="ast_`); idx >= 0 {
+				rest := joined[idx+len(`assetId="`):]
+				if end := strings.Index(rest, `"`); end > 0 {
+					assetID = rest[:end]
+				}
+			}
+			content = fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%%;height:100%%;background:#0f172a;overflow:hidden;}</style></head><body><div data-cv-scene="s01"><img id="hero-img" data-cv-obj="obj-hero-asset-1" data-cv-asset-id="%s" src="/api/v1/assets/%s/content" style="position:absolute;left:80px;top:90px;width:360px;height:240px;" /><div id="headline" data-cv-obj="obj-headline" style="position:absolute;left:500px;top:160px;color:#fff;font-size:32px;">Original Headline</div></div><script>const tl=gsap.timeline({paused:true});tl.fromTo('#hero-img',{x:-30},{x:30,duration:4});CanvloomMotion.registerTimeline(tl,4);</script></body></html>`, assetID, assetID)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"id":    "chatcmpl-m4",
+			"model": "mock-text-m4",
+			"choices": []map[string]any{
+				{"delta": map[string]any{"content": content}, "finish_reason": "stop"},
+			},
+			"usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 200, "total_tokens": 300},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+	}))
+	defer mockUpstream.Close()
+
+	provSvc := provider.NewService(db, creds)
+	prov, err := provSvc.Create(ctx, provider.ProviderInput{
+		Name:    "Mock M4 Provider",
+		BaseURL: mockUpstream.URL,
+		APIKey:  "mock-key",
+		Channels: []provider.ChannelInput{
+			{ProtocolType: openai.ProtocolChat, BaseURLMode: "root", TimeoutMs: 10000},
+			{ProtocolType: openai.ProtocolImagesGenerate, BaseURLMode: "root", TimeoutMs: 10000},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+
+	routerEng := NewRouter(config.Config{DataDir: dataDir, AssetsDir: dataDir + "/assets"}, db, creds, nil)
+	postJSON := func(path string, payload map[string]any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routerEng.ServeHTTP(w, req)
+		return w
+	}
+
+	// Generate base Q6+Q7 run (rev-000) with image_layer obj-hero-asset-1 bound to generated asset A.
+	wGen := postJSON("/api/v1/motion/generate", map[string]any{
+		"prompt": "高端手表产品发布片头", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text-m4", "disableQualityLoop": true,
+		"enableMotionSpecV2": true, "enableLocalPatchEdit": true,
+		"enableMultimodalAssets": true, "authorizeImageGeneration": true,
+		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m4",
+	})
+	if wGen.Code != http.StatusOK {
+		t.Fatalf("M4 base generate failed (%d): %s", wGen.Code, wGen.Body.String())
+	}
+	var genResp struct {
+		RunID               string                          `json:"runId"`
+		RevisionID          string                          `json:"revisionId"`
+		HTMLSHA256          string                          `json:"htmlSha256"`
+		SpecSHA256          string                          `json:"specSha256"`
+		AssetManifest       []spec.MotionAssetManifestEntry `json:"assetManifest"`
+		ObjectBindingReport *critic.ObjectBindingReport     `json:"objectBindingReport"`
+	}
+	_ = json.Unmarshal(wGen.Body.Bytes(), &genResp)
+	if genResp.RunID == "" || len(genResp.AssetManifest) != 1 || genResp.ObjectBindingReport == nil || genResp.ObjectBindingReport.EditableObjectCount < 2 {
+		t.Fatalf("M4 expected runId + 1 manifest + >=2 editable bindings, got bindings=%+v body=%s", genResp.ObjectBindingReport, wGen.Body.String())
+	}
+	assetAID := genResp.AssetManifest[0].AssetID
+
+	// Prepare local assets: valid JPEG B, valid PNG C, and forbidden reference_only asset RefOnly.
+	assetSvc := asset.NewService(db, dataDir+"/assets")
+	assetB, err := assetSvc.SaveFromBytes(ctx, jpegB, "replacement-b.jpg", "image/jpeg", "upload")
+	if err != nil {
+		t.Fatalf("save asset B: %v", err)
+	}
+	assetC, err := assetSvc.SaveFromBytes(ctx, pngC, "replacement-c.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save asset C: %v", err)
+	}
+	refOnlyAsset, err := assetSvc.SaveFromBytes(ctx, makeValidQ7PNG(t, 64, 64), "ref-only.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save refOnly: %v", err)
+	}
+	_ = assetSvc.SetGovernance(ctx, asset.AssetGovernance{
+		AssetID: refOnlyAsset.ID, OriginKind: asset.OriginAIGenerated, UsageClass: asset.UsageReferenceOnly, Verified: true,
+	})
+
+	// Record model call counts BEFORE all M4 edits — MUST remain strictly ZERO extra calls!
+	textCallsBeforeM4 := textCalls
+	imageCallsBeforeM4 := imageCalls
+
+	// 1. Forbidden reference_only replace_asset -> HTTP 403, zero mutation.
+	wRefRej := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": genResp.RevisionID, "baseHtmlSha256": genResp.HTMLSHA256, "baseSpecSha256": genResp.SpecSHA256,
+		"ops": []map[string]any{{"op": "replace_asset", "objectId": "obj-hero-asset-1", "assetId": refOnlyAsset.ID}},
+	})
+	if wRefRej.Code != http.StatusForbidden || !strings.Contains(wRefRej.Body.String(), "asset_not_authorized_for_production") {
+		t.Fatalf("M4: reference_only replace_asset must return 403 asset_not_authorized_for_production, got %d (%s)", wRefRej.Code, wRefRej.Body.String())
+	}
+
+	// 2. Non-existent Asset ID -> HTTP 404.
+	wMissing := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": genResp.RevisionID, "baseHtmlSha256": genResp.HTMLSHA256, "baseSpecSha256": genResp.SpecSHA256,
+		"ops": []map[string]any{{"op": "replace_asset", "objectId": "obj-hero-asset-1", "assetId": "ast_does_not_exist"}},
+	})
+	if wMissing.Code != http.StatusNotFound {
+		t.Fatalf("M4: missing assetId must return 404, got %d", wMissing.Code)
+	}
+
+	// 3. Transactional asset_refs commit failure -> HTTP 500 fail-closed, preserves rev-000!
+	if _, err := db.ExecContext(ctx, `CREATE TRIGGER test_m4_fail_ref_insert BEFORE INSERT ON asset_refs BEGIN SELECT RAISE(ABORT, 'injected_ref_insert_fail'); END;`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	wRefFail := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": genResp.RevisionID, "baseHtmlSha256": genResp.HTMLSHA256, "baseSpecSha256": genResp.SpecSHA256,
+		"ops": []map[string]any{{"op": "replace_asset", "objectId": "obj-hero-asset-1", "assetId": assetC.ID}},
+	})
+	_, _ = db.ExecContext(ctx, `DROP TRIGGER IF EXISTS test_m4_fail_ref_insert;`)
+	if wRefFail.Code != http.StatusInternalServerError {
+		t.Fatalf("M4: asset_refs commit failure must return 500 fail-closed, got %d (%s)", wRefFail.Code, wRefFail.Body.String())
+	}
+
+	// 4. Valid JPEG replace_asset (different aspect ratio, fit=cover) -> HTTP 200, rev-001, non-target headline preserved!
+	wRep := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": genResp.RevisionID, "baseHtmlSha256": genResp.HTMLSHA256, "baseSpecSha256": genResp.SpecSHA256,
+		"ops": []map[string]any{{"op": "replace_asset", "objectId": "obj-hero-asset-1", "assetId": assetB.ID, "fit": "cover"}},
+	})
+	if wRep.Code != http.StatusOK {
+		t.Fatalf("M4 valid replace_asset failed (%d): %s", wRep.Code, wRep.Body.String())
+	}
+	var repResp struct {
+		RevisionID           string                          `json:"revisionId"`
+		HTML                 string                          `json:"html"`
+		HTMLSHA256           string                          `json:"htmlSha256"`
+		SpecSHA256           string                          `json:"specSha256"`
+		NonTargetCheckPassed bool                            `json:"nonTargetCheckPassed"`
+		LLMCallsUsed         int                             `json:"llmCallsUsed"`
+		ImageCallsUsed       int                             `json:"imageCallsUsed"`
+		AssetManifest        []spec.MotionAssetManifestEntry `json:"assetManifest"`
+	}
+	_ = json.Unmarshal(wRep.Body.Bytes(), &repResp)
+	if repResp.RevisionID != "rev-001" || !repResp.NonTargetCheckPassed || repResp.LLMCallsUsed != 0 || repResp.ImageCallsUsed != 0 {
+		t.Fatalf("M4 replace_asset response mismatch: %+v", repResp)
+	}
+	if !strings.Contains(repResp.HTML, assetB.ID) || !strings.Contains(repResp.HTML, "Original Headline") {
+		t.Fatalf("M4 replace_asset must bind assetB and preserve unrelated headline")
+	}
+	if len(repResp.AssetManifest) != 1 || repResp.AssetManifest[0].AssetID != assetB.ID {
+		t.Fatalf("M4 rev-001 AssetManifest must point to assetB, got %+v", repResp.AssetManifest)
+	}
+
+	// Promote rev-001 via accept_unverified so subsequent patch & undo operate on rev-001.
+	wVer := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch/verify", map[string]any{
+		"revisionId": repResp.RevisionID, "htmlSha256": repResp.HTMLSHA256, "specSha256": repResp.SpecSHA256,
+		"action": "accept_unverified",
+	})
+	if wVer.Code != http.StatusOK {
+		t.Fatalf("M4 verify accept_unverified failed (%d): %s", wVer.Code, wVer.Body.String())
+	}
+
+	// 5. Stale revision conflict (using rev-000 after rev-001 is selected) -> HTTP 409 Conflict.
+	wStale := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": genResp.RevisionID, "baseHtmlSha256": genResp.HTMLSHA256, "baseSpecSha256": genResp.SpecSHA256,
+		"ops": []map[string]any{{"op": "set_image_frame", "objectId": "obj-hero-asset-1", "fit": "contain"}},
+	})
+	if wStale.Code != http.StatusConflict {
+		t.Fatalf("M4: stale revision must return 409 Conflict, got %d", wStale.Code)
+	}
+
+	// 6. set_image_frame declarative framing & crop on rev-001 -> HTTP 200, rev-002!
+	wFrame := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": repResp.RevisionID, "baseHtmlSha256": repResp.HTMLSHA256, "baseSpecSha256": repResp.SpecSHA256,
+		"ops": []map[string]any{{
+			"op": "set_image_frame", "objectId": "obj-hero-asset-1",
+			"fit": "cover", "zoom": 1.25, "posX": 30, "posY": 65, "cropInset": []float64{5, 10, 5, 10},
+		}},
+	})
+	if wFrame.Code != http.StatusOK {
+		t.Fatalf("M4 set_image_frame failed (%d): %s", wFrame.Code, wFrame.Body.String())
+	}
+	var frameResp struct {
+		RevisionID string `json:"revisionId"`
+		HTML       string `json:"html"`
+	}
+	_ = json.Unmarshal(wFrame.Body.Bytes(), &frameResp)
+	if frameResp.RevisionID != "rev-002" || !strings.Contains(frameResp.HTML, "object-position: 30.0% 65.0%") || !strings.Contains(frameResp.HTML, "clip-path: inset(5.0% 10.0% 5.0% 10.0%)") {
+		t.Fatalf("M4 set_image_frame CSS overrides missing: rev=%s", frameResp.RevisionID)
+	}
+
+	// Reject set_image_frame on non-image object (obj-headline) -> HTTP 422.
+	wBadTarget := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": repResp.RevisionID, "baseHtmlSha256": repResp.HTMLSHA256, "baseSpecSha256": repResp.SpecSHA256,
+		"ops": []map[string]any{{"op": "set_image_frame", "objectId": "obj-headline", "fit": "cover"}},
+	})
+	if wBadTarget.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("M4: set_image_frame on non-image object must return 422, got %d", wBadTarget.Code)
+	}
+
+	// 7. BOTH old asset A and new asset B MUST be delete-protected (409 Conflict) while run history references them!
+	for _, aid := range []string{assetAID, assetB.ID} {
+		wDel := httptest.NewRecorder()
+		routerEng.ServeHTTP(wDel, httptest.NewRequest(http.MethodDelete, "/api/v1/assets/"+aid, nil))
+		if wDel.Code != http.StatusConflict {
+			t.Fatalf("M4: asset %s referenced by run history must return 409 Conflict on DELETE, got %d", aid, wDel.Code)
+		}
+	}
+
+	// 8. Rollback (Undo) from rev-001 -> MUST restore rev-000 HTML, Spec, AND rev-000 AssetManifest (asset A)!
+	wUndo := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/rollback", map[string]any{"action": "undo"})
+	if wUndo.Code != http.StatusOK {
+		t.Fatalf("M4 rollback undo failed (%d): %s", wUndo.Code, wUndo.Body.String())
+	}
+	var undoResp struct {
+		RevisionID    string                          `json:"revisionId"`
+		HTML          string                          `json:"html"`
+		AssetManifest []spec.MotionAssetManifestEntry `json:"assetManifest"`
+	}
+	_ = json.Unmarshal(wUndo.Body.Bytes(), &undoResp)
+	if undoResp.RevisionID != "rev-000" || len(undoResp.AssetManifest) != 1 || undoResp.AssetManifest[0].AssetID != assetAID || !strings.Contains(undoResp.HTML, assetAID) {
+		t.Fatalf("M4 rollback undo must restore rev-000 with assetA manifest, got %+v", undoResp)
+	}
+
+	// 9. Strict zero-LLM & zero-image-call assertion across ALL M4 operations!
+	if textCalls != textCallsBeforeM4 || imageCalls != imageCallsBeforeM4 {
+		t.Fatalf("M4 edit operations MUST invoke 0 LLM calls and 0 image calls: textDelta=%d imageDelta=%d",
+			textCalls-textCallsBeforeM4, imageCalls-imageCallsBeforeM4)
 	}
 }

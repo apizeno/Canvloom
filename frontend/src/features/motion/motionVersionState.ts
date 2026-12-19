@@ -2,6 +2,7 @@ import type { MotionAssetManifestEntry, MotionSpec } from '../../api/client'
 
 export interface MotionVersionEntry {
   version: number
+  revisionId?: string
   label: string
   html: string
   spec: MotionSpec | null
@@ -49,6 +50,23 @@ export function getActiveVersionEntry(
 }
 
 /**
+ * Finds the exact local version entry mapped to a server Revision ID (e.g. "rev-000", "rev-001").
+ */
+export function findVersionByRevisionId(
+  history: MotionVersionEntry[],
+  revisionId?: string | null,
+): MotionVersionEntry | null {
+  const rid = (revisionId ?? '').trim()
+  if (!rid) return null
+  for (let i = history.length - 1; i >= 0; i--) {
+    if (history[i].revisionId === rid) {
+      return history[i]
+    }
+  }
+  return null
+}
+
+/**
  * Returns the exact AssetManifest bound to activeVersion, or [] if not found.
  * Never silently falls back to the last entry in history.
  */
@@ -62,12 +80,15 @@ export function getActiveAssetManifest(
 
 /**
  * Appends a new edited/repaired version with a strictly monotonic unique version ID,
- * inheriting the AssetManifest from the exact baseVersion being edited unless overridden.
+ * inheriting the AssetManifest from the exact baseVersion (or baseRevisionId when specified)
+ * unless assetManifestOverride is provided by the authoritative server response.
  */
 export function appendEditedVersion(
   state: MotionVersionState,
   opts: {
     baseVersion: number
+    baseRevisionId?: string | null
+    revisionId?: string
     labelSuffix: string
     html: string
     spec: MotionSpec | null
@@ -76,7 +97,9 @@ export function appendEditedVersion(
   },
 ): { state: MotionVersionState; entry: MotionVersionEntry } {
   const nextVer = nextMonotonicVersion(state.history)
-  const baseEntry = getActiveVersionEntry(state.history, opts.baseVersion)
+  const baseEntry =
+    findVersionByRevisionId(state.history, opts.baseRevisionId) ??
+    getActiveVersionEntry(state.history, opts.baseVersion)
   const inheritedManifest =
     opts.assetManifestOverride !== undefined
       ? [...opts.assetManifestOverride]
@@ -86,6 +109,7 @@ export function appendEditedVersion(
 
   const entry: MotionVersionEntry = {
     version: nextVer,
+    revisionId: opts.revisionId,
     label: `v${nextVer} · ${opts.labelSuffix}`,
     html: opts.html,
     spec: opts.spec,
@@ -123,16 +147,72 @@ export function selectVersion(
 }
 
 /**
- * Undoes the most recent version in history and synchronizes activeVersion,
- * HTML, Spec, Model, and AssetManifest to the restored entry.
+ * Synchronizes local version state with an authoritative server Rollback/Undo response.
+ * Matches the exact local version by server targetRevisionId (never overwriting a guessed local entry),
+ * synchronizes HTML, Spec, AssetManifest, and activeVersion, and preserves immutable history.
+ */
+export function syncServerUndo(
+  state: MotionVersionState,
+  serverRollback: {
+    targetRevisionId: string
+    html: string
+    spec?: MotionSpec | null
+    assetManifest?: MotionAssetManifestEntry[]
+    model?: string | null
+  },
+): { state: MotionVersionState; restored: MotionVersionEntry } {
+  const exactMatch = findVersionByRevisionId(state.history, serverRollback.targetRevisionId)
+  if (exactMatch) {
+    const updated: MotionVersionEntry = {
+      ...exactMatch,
+      html: serverRollback.html,
+      spec: serverRollback.spec !== undefined ? serverRollback.spec : exactMatch.spec,
+      assetManifest:
+        serverRollback.assetManifest !== undefined
+          ? [...serverRollback.assetManifest]
+          : exactMatch.assetManifest
+            ? [...exactMatch.assetManifest]
+            : [],
+    }
+    const nextHistory = state.history.map((item) =>
+      item.version === exactMatch.version ? updated : item,
+    )
+    return {
+      restored: updated,
+      state: {
+        history: nextHistory,
+        activeVersion: updated.version,
+      },
+    }
+  }
+
+  // If the server revision wasn't previously recorded locally, append it cleanly with its exact
+  // revisionId and authoritative AssetManifest instead of overwriting an unrelated local version.
+  const nextVer = nextMonotonicVersion(state.history)
+  const restored: MotionVersionEntry = {
+    version: nextVer,
+    revisionId: serverRollback.targetRevisionId,
+    label: `v${nextVer} · restored:${serverRollback.targetRevisionId}`,
+    html: serverRollback.html,
+    spec: serverRollback.spec ?? null,
+    model: serverRollback.model ?? null,
+    assetManifest: serverRollback.assetManifest ? [...serverRollback.assetManifest] : [],
+  }
+  return {
+    restored,
+    state: {
+      history: [...state.history, restored],
+      activeVersion: restored.version,
+    },
+  }
+}
+
+/**
+ * Local-only fallback undo when no server run is active: pops the most recent version
+ * and synchronizes activeVersion, HTML, Spec, Model, and AssetManifest.
  */
 export function undoLatestVersion(
   state: MotionVersionState,
-  serverOverride?: {
-    html?: string
-    spec?: MotionSpec | null
-    assetManifest?: MotionAssetManifestEntry[]
-  },
 ): { state: MotionVersionState; restored: MotionVersionEntry | null } {
   if (state.history.length <= 1) {
     const only = state.history[0] ?? null
@@ -145,25 +225,12 @@ export function undoLatestVersion(
     }
   }
   const trimmed = state.history.slice(0, -1)
-  const lastIdx = trimmed.length - 1
-  const target = trimmed[lastIdx]
-  const synced: MotionVersionEntry = {
-    ...target,
-    html: serverOverride?.html ?? target.html,
-    spec: serverOverride?.spec !== undefined ? serverOverride.spec : target.spec,
-    assetManifest:
-      serverOverride?.assetManifest !== undefined
-        ? [...serverOverride.assetManifest]
-        : target.assetManifest
-          ? [...target.assetManifest]
-          : [],
-  }
-  const nextHistory = [...trimmed.slice(0, lastIdx), synced]
+  const target = trimmed[trimmed.length - 1]
   return {
-    restored: synced,
+    restored: target,
     state: {
-      history: nextHistory,
-      activeVersion: synced.version,
+      history: trimmed,
+      activeVersion: target.version,
     },
   }
 }

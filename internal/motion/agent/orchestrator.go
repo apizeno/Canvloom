@@ -899,27 +899,30 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	// Q7-A Native Styleframe multimodal attachment (strictly gated by text model vision capability).
+	// P1-14: Separate AttachmentPrepared (before HTTP call) from SentToTextModel / ProviderResponded (only after call succeeds).
 	implImages := append([]protocol.ImageInput(nil), implVisRef.ProtocolImages...)
 	implImageBytes := implVisRef.TotalImageBytes
+	q7StyleframePrepared := false
 	q7StyleframeAttached := false
+	q7StyleframeBytes := 0
 	if len(in.NativeStyleframeImages) > 0 {
 		if caps.SupportsVision {
-			sfBytes := 0
 			for _, sfImg := range in.NativeStyleframeImages {
 				implImages = append(implImages, sfImg)
-				sfBytes += len(sfImg.Base64) * 3 / 4
+				q7StyleframeBytes += len(sfImg.Base64) * 3 / 4
 			}
-			implImageBytes += sfBytes
-			q7StyleframeAttached = true
+			implImageBytes += q7StyleframeBytes
+			q7StyleframePrepared = true
 			implUser += "\n\nNATIVE VISUAL STYLEFRAME (reference_only): Use the attached visual styleframe strictly as art-direction reference for palette, lighting, material mood, and composition. Do NOT embed it via <img> or data-cv-asset-id. Render all typography, data labels, and diagrams procedurally in crisp HTML/SVG."
 			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
-				in.Q7Report.StyleframeEvidence.AttachedToTextModel = true
+				in.Q7Report.StyleframeEvidence.AttachmentPrepared = true
 				in.Q7Report.StyleframeEvidence.AttachedImageCount = len(in.NativeStyleframeImages)
 				in.Q7Report.StyleframeEvidence.AttachedProtocol = in.ProtocolType
-				in.Q7Report.StyleframeEvidence.AttachedBytes = sfBytes
+				in.Q7Report.StyleframeEvidence.AttachedBytes = q7StyleframeBytes
 			}
 		} else {
 			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.AttachmentPrepared = false
 				in.Q7Report.StyleframeEvidence.AttachedToTextModel = false
 				in.Q7Report.StyleframeEvidence.DegradedReason = "text model does not support vision input; native styleframe not attached"
 			}
@@ -959,6 +962,12 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	})
 	implElapsed := time.Since(implStart).Milliseconds()
 	if err != nil {
+		if q7StyleframePrepared && in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+			in.Q7Report.StyleframeEvidence.SentToTextModel = false
+			in.Q7Report.StyleframeEvidence.ProviderResponded = false
+			in.Q7Report.StyleframeEvidence.AttachedToTextModel = false
+			in.Q7Report.StyleframeEvidence.FinalCandidateSource = "failed"
+		}
 		tracker.Reconcile(implResv, nil, nil)
 		out.Stages = append(out.Stages, StageTrace{
 			Stage: "implementing", DurationMs: implElapsed,
@@ -974,6 +983,15 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		out.Status = report.Status
 		out.RunReport = report
 		return out, fmt.Errorf("motion implementation stage failed: %w", err)
+	}
+	if q7StyleframePrepared {
+		q7StyleframeAttached = true
+		if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+			in.Q7Report.StyleframeEvidence.SentToTextModel = true
+			in.Q7Report.StyleframeEvidence.ProviderResponded = true
+			in.Q7Report.StyleframeEvidence.AttachedToTextModel = true
+			in.Q7Report.StyleframeEvidence.FinalCandidateSource = "implementing"
+		}
 	}
 	tracker.Reconcile(implResv, implRes.Usage, nil)
 	accumulateUsage(out, implRes.Usage)
@@ -1133,8 +1151,38 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			report.Q7Flags = &q7Copy
 		}
 		if in.Q7Report != nil {
+			if in.Q7Report.StyleframeEvidence != nil && q7StyleframeAttached {
+				// P1-14: If technical recovery stage produced the final HTML without re-attaching styleframe, record honestly.
+				for _, st := range out.Stages {
+					if st.Stage == "repair" && st.Status == "succeeded" {
+						in.Q7Report.StyleframeEvidence.FinalCandidateSource = "technical_recovery_without_styleframe"
+					}
+				}
+			}
 			if in.Q7Report.ProductionAssetEvidence != nil {
-				in.Q7Report.ProductionAssetEvidence.BoundInHTML = assetAudit.Passed && len(assetAudit.BoundProductionAssetIDs) > 0
+				// P1-15: Attribute BoundInHTML strictly to THIS run's newly generated Q7-B assets,
+				// never letting pre-existing user assets masquerade as newly generated Q7-B usage.
+				boundSet := make(map[string]bool, len(assetAudit.BoundProductionAssetIDs))
+				for _, bid := range assetAudit.BoundProductionAssetIDs {
+					boundSet[bid] = true
+				}
+				var boundGen, unusedGen, boundUser []string
+				for _, gid := range in.Q7Report.ProductionAssetEvidence.GeneratedAssetIDs {
+					if boundSet[gid] {
+						boundGen = append(boundGen, gid)
+					} else {
+						unusedGen = append(unusedGen, gid)
+					}
+				}
+				for _, uid := range in.Q7Report.ProductionAssetEvidence.UserProvidedAssetIDs {
+					if boundSet[uid] {
+						boundUser = append(boundUser, uid)
+					}
+				}
+				in.Q7Report.ProductionAssetEvidence.BoundGeneratedAssetIDs = boundGen
+				in.Q7Report.ProductionAssetEvidence.UnusedGeneratedAssetIDs = unusedGen
+				in.Q7Report.ProductionAssetEvidence.BoundUserAssetIDs = boundUser
+				in.Q7Report.ProductionAssetEvidence.BoundInHTML = assetAudit.Passed && len(boundGen) > 0
 			}
 			out.Q7Report = in.Q7Report
 			report.Q7Report = in.Q7Report
@@ -1407,7 +1455,7 @@ func validateNativeModelV2Spec(rawText string, parsed *spec.MotionSpec) error {
 				return fmt.Errorf("object %q missing required role in raw model output", id)
 			}
 			rk := strings.TrimSpace(obj.RenderKind)
-			if rk != "html" && rk != "svg" && rk != "canvas-custom" && rk != "hybrid" {
+			if rk != "html" && rk != "svg" && rk != "image_layer" && rk != "canvas-custom" && rk != "hybrid" {
 				return fmt.Errorf("object %q has invalid/missing renderKind %q in raw model output", id, obj.RenderKind)
 			}
 			if len(obj.Lifecycle) != 2 || obj.Lifecycle[0] < 0 || obj.Lifecycle[1] <= obj.Lifecycle[0] {

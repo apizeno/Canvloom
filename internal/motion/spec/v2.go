@@ -146,14 +146,16 @@ var (
 	}
 
 	allowedEditableProps = map[string]bool{
-		"text":       true,
-		"position":   true,
-		"scale":      true,
-		"color":      true,
-		"visibility": true,
-		"zIndex":     true,
-		"timing":     true,
-		"subtree":    true,
+		"text":            true,
+		"position":        true,
+		"scale":           true,
+		"color":           true,
+		"visibility":      true,
+		"zIndex":          true,
+		"timing":          true,
+		"subtree":         true,
+		"replace_asset":   true,
+		"set_image_frame": true,
 	}
 
 	allowedFactKinds = map[string]bool{

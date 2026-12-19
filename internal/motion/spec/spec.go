@@ -84,12 +84,31 @@ type MotionAssetManifestEntry struct {
 }
 
 // ObjectAssetBinding binds a MotionSpec 2.0 SceneObject to a persisted local asset ID.
+// ImageFrameConfig holds strictly bounded, declarative framing & crop parameters
+// for an image_layer object (M4 set_image_frame). Controls internal image framing
+// without altering the object's outer canvas trajectory or timeline.
+type ImageFrameConfig struct {
+	Fit       string      `json:"fit,omitempty"`       // contain | cover | fill
+	Zoom      *float64    `json:"zoom,omitempty"`      // 0.25 .. 4.0
+	PosX      *float64    `json:"posX,omitempty"`      // 0 .. 100 (%)
+	PosY      *float64    `json:"posY,omitempty"`      // 0 .. 100 (%)
+	CropInset *[4]float64 `json:"cropInset,omitempty"` // [top, right, bottom, left] % (0..45 each)
+}
+
 type ObjectAssetBinding struct {
-	AssetID                string `json:"assetId"`
-	UsageClass             string `json:"usageClass"`        // production_asset
-	FitMode                string `json:"fitMode,omitempty"` // contain | cover
-	HasAlpha               bool   `json:"hasAlpha,omitempty"`
-	InternalPixelsEditable bool   `json:"internalPixelsEditable"` // always false for raster layers
+	AssetID                string            `json:"assetId"`
+	AssetSHA256            string            `json:"assetSha256,omitempty"`
+	URL                    string            `json:"url,omitempty"`
+	MimeType               string            `json:"mimeType,omitempty"`
+	Width                  int               `json:"width,omitempty"`
+	Height                 int               `json:"height,omitempty"`
+	UsageClass             string            `json:"usageClass"`           // production_asset
+	OriginKind             string            `json:"originKind,omitempty"` // ai_generated | user_upload | legacy_unclassified
+	LayerKind              string            `json:"layerKind,omitempty"`  // html_img | svg_image | canvas_limited
+	FitMode                string            `json:"fitMode,omitempty"`    // contain | cover | fill
+	HasAlpha               bool              `json:"hasAlpha,omitempty"`
+	Frame                  *ImageFrameConfig `json:"frame,omitempty"`
+	InternalPixelsEditable bool              `json:"internalPixelsEditable"` // always false for raster layers
 }
 
 // MotionSpec is the versioned intermediate protocol connecting creative direction,

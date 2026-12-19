@@ -33,6 +33,7 @@ export interface MaterializeError {
   code:
     | 'unauthorized_asset_reference'
     | 'reference_only_production_violation'
+    | 'reference_only_inline_copy_violation'
     | 'unsupported_asset_mime'
     | 'asset_too_large'
     | 'asset_fetch_failed'
@@ -154,9 +155,42 @@ export async function materializeSandboxedMotionHtml(
 
   // Build authoritative allowlist map from server-issued AssetManifest.
   const manifestById = new Map<string, AuthoritativeAssetManifestEntry>()
+  const refOnlyBySha = new Map<string, string>()
   for (const entry of opts?.assetManifest ?? []) {
     const id = String(entry.assetId || '').trim()
     if (id) manifestById.set(id, entry)
+    if (entry.usageClass === 'reference_only' && entry.sha256) {
+      refOnlyBySha.set(entry.sha256.trim().toLowerCase(), id)
+    }
+  }
+
+  // P1-16: Intercept direct base64 data URI copies of known reference_only assets by SHA-256.
+  if (refOnlyBySha.size > 0 && typeof crypto !== 'undefined' && crypto.subtle) {
+    const inlineDataRe = /<(?:img|image)\b[^>]*(?:src|href|xlink:href)=["'](data:image\/[^;]+;base64,([^"']+))["']/gi
+    let im: RegExpExecArray | null
+    while ((im = inlineDataRe.exec(html)) !== null) {
+      const b64 = (im[2] || '').trim()
+      if (!b64) continue
+      try {
+        const bin = atob(b64)
+        const bytes = new Uint8Array(bin.length)
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+        const digest = await crypto.subtle.digest('SHA-256', bytes)
+        const hex = Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('')
+        const refId = refOnlyBySha.get(hex)
+        if (refId) {
+          errors.push({
+            code: 'reference_only_inline_copy_violation',
+            assetId: refId,
+            detail: `Inline data URI matches reference_only asset "${refId}" (sha256=${hex.slice(0, 16)}) and is forbidden in production HTML`,
+          })
+        }
+      } catch {
+        // Ignore malformed inline data URIs; they will not match a valid reference_only SHA-256.
+      }
+    }
   }
 
   // Optional legacy compatibility: if host explicitly passed a local logoUrl, allow that exact asset ID.

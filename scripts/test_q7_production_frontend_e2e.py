@@ -153,15 +153,22 @@ def main() -> int:
                 mock_log["text_calls"] += 1
                 joined = "\n".join(str(m.get("content", "")) for m in body.get("messages", []))
                 resp_fmt = body.get("response_format") or {}
-                if resp_fmt.get("type") in ("json_object", "json_schema") or ("MotionSpec" in joined and "AUTHORIZED PRODUCTION ASSETS" not in joined and "HTML" not in joined):
+                if mock_log["text_calls"] % 2 == 1 or resp_fmt.get("type") in ("json_object", "json_schema"):
                     content = json.dumps({
-                        "schemaVersion": "1.0",
+                        "schemaVersion": "2.0",
                         "title": "Q7 Prod Frontend Slice",
                         "intent": {"type": "showcase", "objective": "test"},
-                        "canvas": {"width": 960, "height": 540, "fps": 24, "duration": 2},
+                        "narrative": {"contentCategory": "product_showcase", "narrativeMode": "progressive_explanation", "coreThesis": "Hero showcase", "viewerTakeaway": "Clean visual", "externalFactChecked": False},
+                        "canvas": {"width": 960, "height": 540, "fps": 24, "duration": 3},
                         "seed": 7,
                         "artDirection": {"concept": "clean", "palette": ["#0b1220", "#ffffff"], "typography": "sans", "composition": "balanced", "motionLanguage": "smooth"},
-                        "scenes": [{"id": "s01", "start": 0, "end": 2, "purpose": "hero", "visual": "hero asset"}],
+                        "scenes": [{
+                            "id": "s01", "start": 0, "end": 3, "purpose": "hero", "visual": "hero asset",
+                            "objects": [
+                                {"id": "obj-hero-asset-1", "label": "Hero Asset", "role": "hero_subject", "renderKind": "image_layer", "lifecycle": [0, 3], "editableProps": ["position", "scale", "visibility", "zIndex", "replace_asset", "set_image_frame"]},
+                                {"id": "obj-title", "label": "Title", "role": "headline", "renderKind": "html", "lifecycle": [0, 3], "copyText": "Version A Asset", "editableProps": ["text", "position", "color"]},
+                            ],
+                        }],
                     })
                 else:
                     asset_id = ""
@@ -289,12 +296,14 @@ def main() -> int:
                     const resA = await h.generate({
                         prompt: '版本 A 生产素材',
                         mode: 'standard',
-                        durationSec: 2,
+                        durationSec: 3,
                         aspectRatio: '16:9',
                         routeMode: 'manual',
                         providerId: provId,
                         model: 'mock-prod-text',
                         disableQualityLoop: true,
+                        enableMotionSpecV2: true,
+                        enableLocalPatchEdit: true,
                         enableMultimodalAssets: true,
                         authorizeImageGeneration: true,
                         imageRouteMode: 'manual',
@@ -304,7 +313,7 @@ def main() -> int:
                     const resB = await h.generate({
                         prompt: '版本 B 生产素材',
                         mode: 'standard',
-                        durationSec: 2,
+                        durationSec: 3,
                         aspectRatio: '16:9',
                         routeMode: 'manual',
                         providerId: provId,
@@ -417,6 +426,45 @@ def main() -> int:
                         if (origCrypto) Object.defineProperty(window, 'crypto', origCrypto);
                     }
 
+                    // M4 Real Browser + FFmpeg E2E: Zero-LLM replace_asset (A -> B) + set_image_frame + export + Undo (B -> A).
+                    const patchResp = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            baseRevisionId: resA.revisionId,
+                            baseHtmlSha256: resA.htmlSha256,
+                            baseSpecSha256: resA.specSha256,
+                            ops: [
+                                { op: 'replace_asset', objectId: 'obj-hero-asset-1', assetId: manifestB[0].assetId, fit: 'cover' },
+                                { op: 'set_image_frame', objectId: 'obj-hero-asset-1', fit: 'cover', zoom: 1.15, posX: 40, posY: 60, cropInset: [5, 5, 5, 5] },
+                            ],
+                        }),
+                    }).then((r) => r.json());
+                    if (!patchResp.applied || !patchResp.html) {
+                        throw new Error('M4 patch failed: ' + JSON.stringify(patchResp));
+                    }
+                    const m4Exported = await h.exportVideo({
+                        html: patchResp.html,
+                        assetManifest: patchResp.assetManifest || [],
+                        durationSec: 2,
+                        title: 'q7-m4-patched',
+                    });
+                    await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch/verify`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            revisionId: patchResp.revisionId,
+                            htmlSha256: patchResp.htmlSha256,
+                            specSha256: patchResp.specSha256,
+                            action: 'accept_unverified',
+                        }),
+                    });
+                    const undoResp = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/rollback`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'undo' }),
+                    }).then((r) => r.json());
+
                     return {
                         sandboxAttr,
                         hasStrictCsp: srcDoc.includes("default-src 'none'") && srcDoc.includes("img-src 'self' data: blob:"),
@@ -424,6 +472,12 @@ def main() -> int:
                         deterministicEqual: f1a.dataUrl === f1b.dataUrl,
                         motionObserved: f0.dataUrl !== f2.dataUrl,
                         exported,
+                        m4PatchedApplied: Boolean(patchResp.applied && patchResp.llmCallsUsed === 0 && patchResp.imageCallsUsed === 0 && patchResp.nonTargetCheckPassed),
+                        m4PatchedAssetId: (patchResp.assetManifest && patchResp.assetManifest[0]?.assetId) || '',
+                        m4PatchedHeadlinePreserved: String(patchResp.html || '').includes('Version A Asset'),
+                        m4Exported,
+                        m4UndoRevId: undoResp.revisionId || '',
+                        m4UndoAssetId: (undoResp.assetManifest && undoResp.assetManifest[0]?.assetId) || '',
                         distinctManifests: manifestA[0]?.assetId !== manifestB[0]?.assetId,
                         crossVerRejected: crossVerErr.includes('unauthorized_asset_reference'),
                         forgedBlockedInPlayer: forgedIframeSrcDoc.includes('Blocked unsafe motion asset candidate') && !forgedIframeSrcDoc.includes('ast_forged_unauth_999'),
@@ -439,7 +493,17 @@ def main() -> int:
             )
             browser.close()
 
-        assert mock_log["image_calls"] == 2, f"expected 2 image calls (ver A + ver B), got {mock_log}"
+        assert mock_log["image_calls"] == 2, f"expected 2 image calls (ver A + ver B, 0 during M4), got {mock_log}"
+        assert mock_log["text_calls"] == 4, f"expected 4 text calls (ver A + ver B, 0 during M4), got {mock_log}"
+        assert pos["m4PatchedApplied"] is True, f"M4 patch failed: {pos}"
+        assert pos["m4PatchedAssetId"] == pos["assetIdB"], f"M4 patched manifest mismatch: {pos}"
+        assert pos["m4PatchedHeadlinePreserved"] is True, "M4 patch unexpectedly modified non-target headline"
+        assert pos["m4Exported"]["format"] == "mp4", f"M4 patched MP4 export failed: {pos['m4Exported']}"
+        assert pos["m4UndoRevId"] == "rev-000" and pos["m4UndoAssetId"] == pos["assetIdA"], f"M4 undo mismatch: {pos}"
+        m4_mp4_bytes = _NO_PROXY_OPENER.open(base_url + pos["m4Exported"]["downloadUrl"], timeout=30).read()
+        m4_mp4_path = tmp_dir / "q7_m4_patched.mp4"
+        m4_mp4_path.write_bytes(m4_mp4_bytes)
+        assert len(m4_mp4_bytes) > 5000, f"M4 patched MP4 too small: {len(m4_mp4_bytes)}"
         assert pos["distinctManifests"] is True, "expected distinct AssetManifests for version A and version B"
         assert pos["crossVerRejected"] is True, "P1-08: version A manifest must reject version B asset"
         assert pos["sandboxAttr"] == "allow-scripts", f"sandbox widened: {pos['sandboxAttr']}"

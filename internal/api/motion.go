@@ -401,9 +401,12 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		}
 
 		if q7EffFlags.NativeStyleframe {
+			sfReqSize, _ := motionagent.ResolveStyleframeImageSize(ratio)
 			sfEv := &motionagent.Q7AStyleframeEvidence{
 				Planned:              true,
 				UsageClass:           asset.UsageReferenceOnly,
+				TargetAspectRatio:    ratio,
+				RequestedSize:        sfReqSize,
 				HumanQualityImproved: "not_evaluated",
 			}
 			q7Report.StyleframeEvidence = sfEv
@@ -420,7 +423,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
 			} else if h.imageGen != nil {
 				sfEv.ImageAPICalled = true
-				sfPrompt := "Clean cinematic visual styleframe keyframe reference (palette, lighting, composition, material mood, no text labels) for motion graphic: " + prompt
+				sfPrompt := "Clean cinematic visual styleframe keyframe reference (palette, lighting, composition, material mood, no text labels, target aspect ratio " + ratio + ") for motion graphic: " + prompt
 				sfOut, sfErr := h.imageGen.Generate(runCtx, imagegen.GenerateInput{
 					OwnerType:  "motion_run",
 					OwnerID:    pendingRunOwnerID,
@@ -431,7 +434,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					ChannelID:  body.ImageChannelID,
 					Model:      body.ImageModel,
 					Prompt:     sfPrompt,
-					Size:       "1024x1024",
+					Size:       sfReqSize,
 					Count:      1,
 				})
 				if sfErr != nil {
@@ -494,6 +497,12 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					sfEv.GatePassed = true
 					sfEv.AssetID = a.ID
 					sfEv.AssetSHA256 = a.SHA256
+					sfEv.ActualWidth = a.Width
+					sfEv.ActualHeight = a.Height
+					actualRatioStr, ratioMatched, ratioNote := motionagent.EvaluateAspectRatioMatch(ratio, a.Width, a.Height)
+					sfEv.ActualAspectRatio = actualRatioStr
+					sfEv.AspectRatioMatched = ratioMatched
+					sfEv.AspectDegradationNote = ratioNote
 					styleframeAssetID = a.ID
 
 					// Register in AssetManifest explicitly as reference_only (AuthorizedForProduction=false)
@@ -645,6 +654,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					prodEv.PersistedAndPinned = true
 					prodEv.AuthorizedInAssetManifest = true
 					prodEv.AssetIDs = append(prodEv.AssetIDs, a.ID)
+					prodEv.GeneratedAssetIDs = append(prodEv.GeneratedAssetIDs, a.ID)
 
 					authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
 						AssetID:                 a.ID,
@@ -701,6 +711,9 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					UsageClass: usageClass,
 				}); refErr != nil {
 					continue
+				}
+				if q7Report != nil && q7Report.ProductionAssetEvidence != nil {
+					q7Report.ProductionAssetEvidence.UserProvidedAssetIDs = append(q7Report.ProductionAssetEvidence.UserProvidedAssetIDs, a.ID)
 				}
 			}
 			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{

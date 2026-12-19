@@ -65,6 +65,7 @@ import { useI18nStore, useT } from '../../i18n'
 import {
   appendEditedVersion,
   getActiveAssetManifest,
+  syncServerUndo,
   undoLatestVersion,
   type MotionVersionEntry,
 } from './motionVersionState'
@@ -839,6 +840,7 @@ export function MotionStudio({
       setVersionHistory([
         {
           version: 1,
+          revisionId: res.revisionId || 'rev-000',
           label: `v1 · ${motionMode}`,
           html: res.html,
           spec: res.spec ?? null,
@@ -1040,11 +1042,12 @@ export function MotionStudio({
         if (finalRes.html && finalRes.html !== runMeta.html) {
           setAiHtml(finalRes.html)
           setVersionHistory((prev) => {
-            const baseVer = prev.length > 0 ? prev[prev.length - 1].version : aiVersion
             const resVer = appendEditedVersion(
-              { history: prev, activeVersion: baseVer },
+              { history: prev, activeVersion: aiVersion },
               {
-                baseVersion: baseVer,
+                baseVersion: aiVersion,
+                baseRevisionId: q6ActiveRun?.revisionId || 'rev-000',
+                revisionId: finalRes.selectedRevisionId || undefined,
                 labelSuffix: `q2-${finalRes.selectedRevisionId || 'repaired'}`,
                 html: finalRes.html!,
                 spec: specForHistory,
@@ -2625,10 +2628,13 @@ export function MotionStudio({
                             { history: versionHistory, activeVersion: aiVersion },
                             {
                               baseVersion: aiVersion,
+                              baseRevisionId: q6ActiveRun.revisionId,
+                              revisionId: pRes.revisionId,
                               labelSuffix: `patch:${targetObjectId}`,
                               html: pRes.html!,
                               spec: pRes.spec ?? aiSpec,
                               model: aiModelUsed,
+                              assetManifestOverride: pRes.assetManifest,
                             },
                           )
                           setAiVersion(patched.entry.version)
@@ -2642,11 +2648,11 @@ export function MotionStudio({
                         }
                       }}
                       onUndo={() => {
-                        const applyLocalUndo = (override?: { html?: string; spec?: MotionSpec | null }) => {
-                          const undone = undoLatestVersion(
-                            { history: versionHistory, activeVersion: aiVersion },
-                            override,
-                          )
+                        const applyLocalUndo = () => {
+                          const undone = undoLatestVersion({
+                            history: versionHistory,
+                            activeVersion: aiVersion,
+                          })
                           if (undone.restored) {
                             setAiHtml(undone.restored.html)
                             setAiSpec(undone.restored.spec)
@@ -2668,10 +2674,21 @@ export function MotionStudio({
                                 specSha256: rb.specSha256,
                               })
                               setQ6VerificationState(null)
-                              applyLocalUndo({
-                                html: rb.html,
-                                spec: rb.spec ?? undefined,
-                              })
+                              const synced = syncServerUndo(
+                                { history: versionHistory, activeVersion: aiVersion },
+                                {
+                                  targetRevisionId: rb.revisionId,
+                                  html: rb.html,
+                                  spec: rb.spec ?? undefined,
+                                  assetManifest: rb.assetManifest,
+                                  model: aiModelUsed,
+                                },
+                              )
+                              setAiHtml(synced.restored.html)
+                              setAiSpec(synced.restored.spec)
+                              setAiVersion(synced.restored.version)
+                              setAiModelUsed(synced.restored.model)
+                              setVersionHistory(synced.state.history)
                             })
                             .catch(() => {
                               // fallback to local in-memory history undo if server run expired

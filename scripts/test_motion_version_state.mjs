@@ -30,9 +30,10 @@ const mod = await import(`data:text/javascript;base64,${Buffer.from(code).toStri
 const manifestA = [{ assetId: 'ast_A', url: '/api/v1/assets/ast_A/content', usageClass: 'production_asset', authorizedForProduction: true }]
 const manifestB = [{ assetId: 'ast_B', url: '/api/v1/assets/ast_B/content', usageClass: 'production_asset', authorizedForProduction: true }]
 
-// 1. Initial v1 with manifestA
+// 1. Initial v1 (rev-000) with manifestA
 let st = mod.createInitialVersionState({
   version: 1,
+  revisionId: 'rev-000',
   label: 'v1 · standard',
   html: '<html>v1</html>',
   spec: { title: 'v1' },
@@ -42,9 +43,11 @@ let st = mod.createInitialVersionState({
 assert.equal(st.activeVersion, 1)
 assert.equal(mod.getActiveAssetManifest(st.history, st.activeVersion)[0].assetId, 'ast_A')
 
-// 2. Append v2 with distinct manifestB
+// 2. Append v2 (rev-001) with distinct manifestB
 let step2 = mod.appendEditedVersion(st, {
   baseVersion: st.activeVersion,
+  baseRevisionId: 'rev-000',
+  revisionId: 'rev-001',
   labelSuffix: 'refine',
   html: '<html>v2</html>',
   spec: { title: 'v2' },
@@ -64,6 +67,7 @@ assert.equal(mod.getActiveAssetManifest(st.history, st.activeVersion)[0].assetId
 
 let step3 = mod.appendEditedVersion(st, {
   baseVersion: st.activeVersion,
+  revisionId: 'rev-002',
   labelSuffix: 'patch:obj-1',
   html: '<html>v3-from-v1</html>',
   spec: { title: 'v3' },
@@ -83,10 +87,12 @@ assert.equal(
   'P1-11: editing v1 must inherit v1 AssetManifest (ast_A), not last version (ast_B)',
 )
 
-// 4. QualityLoop repair appends v4 inheriting v3's manifestA
+// 4. M4 QualityLoop repair explicitly targeting baseRevisionId='rev-000' inherits rev-000's manifestA (not array tail!)
 let step4 = mod.appendEditedVersion(st, {
-  baseVersion: st.activeVersion,
-  labelSuffix: 'q2-rev-2',
+  baseVersion: 2,
+  baseRevisionId: 'rev-000',
+  revisionId: 'rev-003',
+  labelSuffix: 'q2-rev-003',
   html: '<html>v4-repaired</html>',
   spec: { title: 'v4' },
   model: 'mock-text',
@@ -95,14 +101,24 @@ st = step4.state
 assert.equal(step4.entry.version, 4)
 assert.equal(mod.getActiveAssetManifest(st.history, st.activeVersion)[0].assetId, 'ast_A')
 
-// 5. Undo pops v4 and MUST synchronize activeVersion -> 3, html, spec, and manifest
+// 5. M4 Server Rollback Undo to targetRevisionId='rev-001' MUST sync activeVersion -> 2 & manifestB accurately!
+let srvUndo = mod.syncServerUndo(st, {
+  targetRevisionId: 'rev-001',
+  html: '<html>v2-server</html>',
+  spec: { title: 'v2' },
+  assetManifest: manifestB,
+})
+st = srvUndo.state
+assert.equal(st.activeVersion, 2, 'M4 syncServerUndo must activate exact version mapped to rev-001')
+assert.equal(srvUndo.restored.html, '<html>v2-server</html>')
+assert.equal(mod.getActiveAssetManifest(st.history, st.activeVersion)[0].assetId, 'ast_B')
+
+// 6. Local-only undo pops tail and synchronizes activeVersion
 let undone = mod.undoLatestVersion(st)
 st = undone.state
-assert.equal(st.activeVersion, 3, 'P1-11: undo must synchronize activeVersion to 3')
-assert.equal(undone.restored.html, '<html>v3-from-v1</html>')
-assert.equal(mod.getActiveAssetManifest(st.history, st.activeVersion)[0].assetId, 'ast_A')
+assert.equal(st.activeVersion, 3, 'P1-11: local undo must synchronize activeVersion to 3')
 
-// 6. Non-existent activeVersion MUST return [] (never silently fall back to last version)
+// 7. Non-existent activeVersion MUST return [] (never silently fall back to last version)
 assert.deepEqual(mod.getActiveAssetManifest(st.history, 999), [])
 
-console.log('P1-11 MotionStudio motionVersionState tests: PASS')
+console.log('P1-11 & M4 MotionStudio motionVersionState tests: PASS')

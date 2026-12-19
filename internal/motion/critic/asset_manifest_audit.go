@@ -1,6 +1,9 @@
 package critic
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
@@ -49,6 +52,7 @@ func AuditHTMLAssetManifest(htmlSrc string, manifest []spec.MotionAssetManifestE
 	}
 
 	byID := make(map[string]spec.MotionAssetManifestEntry, len(manifest))
+	refOnlyBySHA := make(map[string]string)
 	for _, entry := range manifest {
 		id := strings.TrimSpace(entry.AssetID)
 		if id == "" {
@@ -57,6 +61,9 @@ func AuditHTMLAssetManifest(htmlSrc string, manifest []spec.MotionAssetManifestE
 		byID[id] = entry
 		if entry.AuthorizedForProduction && entry.UsageClass == "production_asset" {
 			rep.AuthorizedCount++
+		}
+		if entry.UsageClass == "reference_only" && strings.TrimSpace(entry.SHA256) != "" {
+			refOnlyBySHA[strings.ToLower(strings.TrimSpace(entry.SHA256))] = id
 		}
 	}
 
@@ -148,6 +155,18 @@ func AuditHTMLAssetManifest(htmlSrc string, manifest []spec.MotionAssetManifestE
 					lower := strings.ToLower(imgSrc)
 					if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 						recordViolation("external_image_url_forbidden", attrAssetID, fmt.Sprintf("external image URL %q is forbidden in isolated motion HTML", imgSrc))
+					} else if strings.HasPrefix(lower, "data:image/") && len(refOnlyBySHA) > 0 {
+						// P1-16: Intercept direct base64 inline copy of known reference_only styleframe bytes by SHA-256.
+						if commaIdx := strings.Index(imgSrc, ";base64,"); commaIdx >= 0 {
+							b64Payload := strings.TrimSpace(imgSrc[commaIdx+len(";base64,"):])
+							if decoded, decErr := base64.StdEncoding.DecodeString(b64Payload); decErr == nil && len(decoded) > 0 {
+								sum := sha256.Sum256(decoded)
+								hexSum := strings.ToLower(hex.EncodeToString(sum[:]))
+								if refID, matched := refOnlyBySHA[hexSum]; matched {
+									recordViolation("reference_only_inline_copy_violation", refID, fmt.Sprintf("inline data URI matches reference_only asset %q (sha256=%s) and is forbidden in production HTML", refID, hexSum[:16]))
+								}
+							}
+						}
 					} else if m := localAssetURLRe.FindStringSubmatch(imgSrc); len(m) == 2 {
 						urlAssetID = m[1]
 					}

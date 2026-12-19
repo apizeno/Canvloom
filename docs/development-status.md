@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M2 pre-gate closeout + M3 zero-paid engineering implementation complete, awaiting Round-3/M3 independent review on Draft PR #50)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 zero-paid engineering implementation complete, awaiting independent review on Draft PR #50)
 - Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M1–M3 Zero-Paid Engineering Implementation** (Asset SSRF/SVG/decode/reference-protection governance, shared `ImageService`, authoritative server-side `AssetManifest`, unified multimodal `BudgetTracker` & shared job `Deadline`, Q7-A `reference_only` native styleframe with real multimodal HTTP attachment, Q7-B procedural-first `AssetPlanner` & production-asset loop, real `MotionStudio` monotonic version state, and StrictCSP + `sandbox="allow-scripts"` + FFmpeg MP4 E2E; zero paid model calls; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 M1–M3 ZERO-PAID ENGINEERING COMPLETE (DRAFT PR #50)**
-- Status: Q7 M1–M2 pre-gate (P0-08, P1-10, P1-11) and M3 (Q7-A & Q7-B) implemented offline with zero paid calls; M4–M7 gated behind independent technical review
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M1–M4 Zero-Paid Engineering Implementation** (Asset SSRF/SVG/decode/reference-protection governance, shared `ImageService`, authoritative server-side `AssetManifest`, unified multimodal `BudgetTracker` & shared job `Deadline`, Q7-A `reference_only` native styleframe with real multimodal HTTP attachment & SHA-256 inline-copy guard, Q7-B procedural-first `AssetPlanner`, M4 zero-LLM `image_layer` `replace_asset`/`set_image_frame` declarative Local Patch & server revision sync, and StrictCSP + `sandbox="allow-scripts"` + FFmpeg MP4 E2E; zero paid model calls; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 M1–M4 ZERO-PAID ENGINEERING COMPLETE (DRAFT PR #50)**
+- Status: Q7 M1–M4 (including M3 P1-12..P1-16 supplement fixes and M4 object-level asset editing) implemented offline with zero paid calls; M5–M7 gated behind independent technical review
 - Last verified at: 2026-12-18 America/Los_Angeles
 
 ## Baselines and protected history
