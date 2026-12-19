@@ -426,7 +426,60 @@ def main() -> int:
                         if (origCrypto) Object.defineProperty(window, 'crypto', origCrypto);
                     }
 
-                    // M4 Real Browser + FFmpeg E2E: Zero-LLM replace_asset (A -> B) + set_image_frame + export + Undo (B -> A).
+                    // P1-19 Real M4 Browser Runtime Verification (action='verify', 3 timestamps, real pixel diff, Reject, Verify-Fail, Undo + Re-preview/Export/Edit).
+                    const probeTimes = [0.25, 1.0, 1.75];
+                    const waitReadyIframe = async (marker) => {
+                        let el = null;
+                        for (let i = 0; i < 60; i++) {
+                            el = document.querySelector('iframe[title="Q7 Production Harness"]');
+                            const sd = el ? (el.getAttribute('srcdoc') || '') : '';
+                            if (sd.includes(marker) && sd.includes('data:image/png;base64,')) break;
+                            await new Promise((r) => setTimeout(r, 100));
+                        }
+                        await new Promise((r) => setTimeout(r, 250));
+                        return el;
+                    };
+                    const captureAt = (el, t) => new Promise((resolve, reject) => {
+                        const reqId = 'p119-' + Math.random().toString(36).slice(2);
+                        const timer = setTimeout(() => reject(new Error('timeout capture ' + t)), 8000);
+                        const fn = (e) => {
+                            if (e.source !== el.contentWindow) return;
+                            const d = e.data || {};
+                            if (d.requestId !== reqId) return;
+                            if (d.type === 'canvloom-frame-data') {
+                                clearTimeout(timer);
+                                window.removeEventListener('message', fn);
+                                resolve(d);
+                            } else if (d.type === 'canvloom-frame-error') {
+                                clearTimeout(timer);
+                                window.removeEventListener('message', fn);
+                                reject(new Error(d.error || 'frame error'));
+                            }
+                        };
+                        window.addEventListener('message', fn);
+                        el.contentWindow.postMessage({ type: 'canvloom-capture-frame', timeSec: t, width: 960, height: 540, quality: 0.9, requestId: reqId }, '*');
+                    });
+                    const sampleProbesAndFrames = async (el, sessId) => {
+                        const probes = [];
+                        const frames = [];
+                        for (const t of probeTimes) {
+                            const pr = await h.probe(el, { runSessionId: sessId, timeSec: t, timeoutMs: 8000 });
+                            probes.push(pr);
+                            const fr = await captureAt(el, t);
+                            frames.push(fr.dataUrl);
+                        }
+                        return { probes, frames };
+                    };
+
+                    // 1) Restore rev-000 (Asset A) into real MotionPlayer and collect BEFORE probes & frames at 3 lifecycle timestamps.
+                    h.setVersions([
+                        { id: 'ver-A', html: resA.html, assetManifest: resA.assetManifest || [], durationSec: 2 },
+                    ], 'ver-A');
+                    const beforeIframe = await waitReadyIframe('Version A Asset');
+                    const sessId = 'p119-sess-' + Date.now();
+                    const beforeSample = await sampleProbesAndFrames(beforeIframe, sessId);
+
+                    // 2) Apply real zero-LLM replace_asset (A -> B orange/red) + set_image_frame via production Patch API.
                     const patchResp = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
@@ -436,33 +489,120 @@ def main() -> int:
                             baseSpecSha256: resA.specSha256,
                             ops: [
                                 { op: 'replace_asset', objectId: 'obj-hero-asset-1', assetId: manifestB[0].assetId, fit: 'cover' },
-                                { op: 'set_image_frame', objectId: 'obj-hero-asset-1', fit: 'cover', zoom: 1.15, posX: 40, posY: 60, cropInset: [5, 5, 5, 5] },
+                                { op: 'set_image_frame', objectId: 'obj-hero-asset-1', fit: 'cover', posX: 25, posY: 75, cropInset: [5, 5, 5, 5] },
                             ],
                         }),
                     }).then((r) => r.json());
                     if (!patchResp.applied || !patchResp.html) {
                         throw new Error('M4 patch failed: ' + JSON.stringify(patchResp));
                     }
-                    const m4Exported = await h.exportVideo({
-                        html: patchResp.html,
-                        assetManifest: patchResp.assetManifest || [],
-                        durationSec: 2,
-                        title: 'q7-m4-patched',
-                    });
-                    await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch/verify`, {
+
+                    // 3) Render rev-001 (Asset B) in real MotionPlayer.tsx and collect AFTER probes & frames at same 3 timestamps.
+                    h.setVersions([
+                        { id: 'ver-A', html: resA.html, assetManifest: resA.assetManifest || [], durationSec: 2 },
+                        { id: 'ver-patched', html: patchResp.html, assetManifest: patchResp.assetManifest || [], durationSec: 2 },
+                    ], 'ver-patched');
+                    const afterIframe = await waitReadyIframe('clip-path: inset(5.0%');
+                    const afterSample = await sampleProbesAndFrames(afterIframe, sessId);
+
+                    // 4) Run REAL Runtime Verification (action='verify') with 3-timestamp probes & frames!
+                    const verifyResp = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch/verify`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             revisionId: patchResp.revisionId,
                             htmlSha256: patchResp.htmlSha256,
                             specSha256: patchResp.specSha256,
-                            action: 'accept_unverified',
+                            action: 'verify',
+                            runSessionId: sessId,
+                            beforeProbes: beforeSample.probes,
+                            afterProbes: afterSample.probes,
+                            beforeFrames: beforeSample.frames,
+                            afterFrames: afterSample.frames,
                         }),
+                    }).then((r) => r.json());
+
+                    const m4Exported = await h.exportVideo({
+                        html: patchResp.html,
+                        assetManifest: patchResp.assetManifest || [],
+                        durationSec: 2,
+                        title: 'q7-m4-patched',
                     });
+
+                    // 5) Active Reject test on rev-002 -> restores rev-001 with authoritative assetManifest (Asset B).
+                    const patch2 = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            baseRevisionId: patchResp.revisionId,
+                            baseHtmlSha256: patchResp.htmlSha256,
+                            baseSpecSha256: patchResp.specSha256,
+                            ops: [{ op: 'set_image_frame', objectId: 'obj-hero-asset-1', posX: 80 }],
+                        }),
+                    }).then((r) => r.json());
+                    const rejectResp = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch/verify`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            revisionId: patch2.revisionId,
+                            htmlSha256: patch2.htmlSha256,
+                            specSha256: patch2.specSha256,
+                            action: 'reject',
+                        }),
+                    }).then((r) => r.json());
+
+                    // 6) Runtime Verification Failed test on rev-003 -> automatic rollback to rev-001 with authoritative assetManifest (Asset B).
+                    const patch3 = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            baseRevisionId: patchResp.revisionId,
+                            baseHtmlSha256: patchResp.htmlSha256,
+                            baseSpecSha256: patchResp.specSha256,
+                            ops: [{ op: 'set_image_frame', objectId: 'obj-hero-asset-1', posY: 20 }],
+                        }),
+                    }).then((r) => r.json());
+                    const failVerifyResp = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch/verify`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            revisionId: patch3.revisionId,
+                            htmlSha256: patch3.htmlSha256,
+                            specSha256: patch3.specSha256,
+                            action: 'verify',
+                            runSessionId: sessId,
+                            jsErrors: ['Simulated runtime crash for P1-19'],
+                            beforeProbes: afterSample.probes,
+                            afterProbes: afterSample.probes,
+                        }),
+                    }).then((r) => r.json());
+
+                    // 7) Undo rev-001 -> restores rev-000 (Asset A), re-preview in MotionPlayer, confirm pixel restoration, export & continue editing!
                     const undoResp = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/rollback`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ action: 'undo' }),
+                    }).then((r) => r.json());
+                    h.setVersions([
+                        { id: 'ver-restored', html: undoResp.html, assetManifest: undoResp.assetManifest || [], durationSec: 2 },
+                    ], 'ver-restored');
+                    const restoredIframe = await waitReadyIframe('Version A Asset');
+                    const restoredMidFrame = await captureAt(restoredIframe, 1.0);
+                    const restoredExported = await h.exportVideo({
+                        html: undoResp.html,
+                        assetManifest: undoResp.assetManifest || [],
+                        durationSec: 2,
+                        title: 'q7-m4-restored-a',
+                    });
+                    const postUndoPatch = await fetch(`/api/v1/motion/runs/${encodeURIComponent(resA.runId)}/patch`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            baseRevisionId: undoResp.revisionId,
+                            baseHtmlSha256: undoResp.htmlSha256,
+                            baseSpecSha256: undoResp.specSha256,
+                            ops: [{ op: 'set_image_frame', objectId: 'obj-hero-asset-1', fit: 'contain' }],
+                        }),
                     }).then((r) => r.json());
 
                     return {
@@ -475,9 +615,17 @@ def main() -> int:
                         m4PatchedApplied: Boolean(patchResp.applied && patchResp.llmCallsUsed === 0 && patchResp.imageCallsUsed === 0 && patchResp.nonTargetCheckPassed),
                         m4PatchedAssetId: (patchResp.assetManifest && patchResp.assetManifest[0]?.assetId) || '',
                         m4PatchedHeadlinePreserved: String(patchResp.html || '').includes('Version A Asset'),
+                        m4RuntimeVerified: Boolean(verifyResp.verified && verifyResp.runtimeVerified && verifyResp.distinctTimestampsVerified === 3),
+                        m4VisualEffectObserved: verifyResp.visualEffectObserved || '',
+                        m4PixelChangedBetweenAB: beforeSample.frames[1] !== afterSample.frames[1],
+                        m4RejectRestoredOK: Boolean(rejectResp.rolledBack && rejectResp.revisionId === patchResp.revisionId && rejectResp.assetManifest?.[0]?.assetId === manifestB[0].assetId),
+                        m4FailVerifyRolledBackOK: Boolean(failVerifyResp.rolledBack && !failVerifyResp.verified && failVerifyResp.revisionId === patchResp.revisionId && failVerifyResp.assetManifest?.[0]?.assetId === manifestB[0].assetId),
                         m4Exported,
                         m4UndoRevId: undoResp.revisionId || '',
                         m4UndoAssetId: (undoResp.assetManifest && undoResp.assetManifest[0]?.assetId) || '',
+                        m4RestoredPixelMatchesA: restoredMidFrame.dataUrl === beforeSample.frames[1] && restoredMidFrame.dataUrl !== afterSample.frames[1],
+                        m4RestoredExportedFormat: restoredExported.format,
+                        m4PostUndoPatchApplied: Boolean(postUndoPatch.applied && postUndoPatch.llmCallsUsed === 0),
                         distinctManifests: manifestA[0]?.assetId !== manifestB[0]?.assetId,
                         crossVerRejected: crossVerErr.includes('unauthorized_asset_reference'),
                         forgedBlockedInPlayer: forgedIframeSrcDoc.includes('Blocked unsafe motion asset candidate') && !forgedIframeSrcDoc.includes('ast_forged_unauth_999'),
@@ -498,8 +646,16 @@ def main() -> int:
         assert pos["m4PatchedApplied"] is True, f"M4 patch failed: {pos}"
         assert pos["m4PatchedAssetId"] == pos["assetIdB"], f"M4 patched manifest mismatch: {pos}"
         assert pos["m4PatchedHeadlinePreserved"] is True, "M4 patch unexpectedly modified non-target headline"
+        assert pos["m4RuntimeVerified"] is True, f"P1-19 real 3-timestamp action='verify' failed: {pos}"
+        assert pos["m4VisualEffectObserved"] == "effective", f"P1-19 expected visualEffectObserved='effective', got {pos['m4VisualEffectObserved']}"
+        assert pos["m4PixelChangedBetweenAB"] is True, "P1-19 expected real rendered pixel change between Asset A and Asset B"
+        assert pos["m4RejectRestoredOK"] is True, f"P1-19 active Reject restore failed: {pos}"
+        assert pos["m4FailVerifyRolledBackOK"] is True, f"P1-19 verification-failed auto-rollback failed: {pos}"
         assert pos["m4Exported"]["format"] == "mp4", f"M4 patched MP4 export failed: {pos['m4Exported']}"
         assert pos["m4UndoRevId"] == "rev-000" and pos["m4UndoAssetId"] == pos["assetIdA"], f"M4 undo mismatch: {pos}"
+        assert pos["m4RestoredPixelMatchesA"] is True, "P1-19 expected restored rev-000 pixels to match Asset A and differ from Asset B"
+        assert pos["m4RestoredExportedFormat"] == "mp4", "P1-19 expected restored rev-000 to export cleanly to MP4"
+        assert pos["m4PostUndoPatchApplied"] is True, "P1-19 expected restored rev-000 to remain editable via patch"
         m4_mp4_bytes = _NO_PROXY_OPENER.open(base_url + pos["m4Exported"]["downloadUrl"], timeout=30).read()
         m4_mp4_path = tmp_dir / "q7_m4_patched.mp4"
         m4_mp4_path.write_bytes(m4_mp4_bytes)
@@ -547,6 +703,14 @@ def main() -> int:
             "motionObserved": pos["motionObserved"],
             "forgedBlockedInPlayer": pos["forgedBlockedInPlayer"],
             "brokenImageExportBlocked": bool(pos["brokenExportErr"]),
+            "m4RuntimeVerified3Timestamps": pos["m4RuntimeVerified"],
+            "m4VisualEffectObserved": pos["m4VisualEffectObserved"],
+            "m4PixelChangedBetweenAB": pos["m4PixelChangedBetweenAB"],
+            "m4RejectRestoredOK": pos["m4RejectRestoredOK"],
+            "m4FailVerifyRolledBackOK": pos["m4FailVerifyRolledBackOK"],
+            "m4RestoredPixelMatchesA": pos["m4RestoredPixelMatchesA"],
+            "m4RestoredExportedFormat": pos["m4RestoredExportedFormat"],
+            "m4PostUndoPatchApplied": pos["m4PostUndoPatchApplied"],
             "mp4Bytes": len(mp4_bytes),
             "mp4Sha256": hashlib.sha256(mp4_bytes).hexdigest()[:16],
         }, ensure_ascii=False))

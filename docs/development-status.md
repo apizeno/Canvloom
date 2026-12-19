@@ -5,7 +5,7 @@
 - Product version: `0.5.0`
 - Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M1–M4 Zero-Paid Engineering Implementation** (Asset SSRF/SVG/decode/reference-protection governance, shared `ImageService`, authoritative server-side `AssetManifest`, unified multimodal `BudgetTracker` & shared job `Deadline`, Q7-A `reference_only` native styleframe with real multimodal HTTP attachment & SHA-256 inline-copy guard, Q7-B procedural-first `AssetPlanner`, M4 zero-LLM `image_layer` `replace_asset`/`set_image_frame` declarative Local Patch & server revision sync, and StrictCSP + `sandbox="allow-scripts"` + FFmpeg MP4 E2E; zero paid model calls; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
 - Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 M1–M4 ZERO-PAID ENGINEERING COMPLETE (DRAFT PR #50)**
-- Status: Q7 M1–M4 (including M3 P1-12..P1-16 supplement fixes and M4 object-level asset editing) implemented offline with zero paid calls; M5–M7 gated behind independent technical review
+- Status: Q7 M1–M4 (including M3 P1-12..P1-16 supplement fixes, M4 object-level asset editing, and M4 review fixes P0-09 & P1-17..P1-19) implemented offline with zero paid calls; M5–M7 gated behind independent technical review
 - Last verified at: 2026-12-18 America/Los_Angeles
 
 ## Baselines and protected history

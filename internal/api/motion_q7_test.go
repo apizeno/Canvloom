@@ -1345,3 +1345,160 @@ func TestQ7M4ReplaceAssetAndSetImageFrameZeroLLM(t *testing.T) {
 			textCalls-textCallsBeforeM4, imageCalls-imageCallsBeforeM4)
 	}
 }
+
+func TestQ7M4P117MultiAssetBatchRefAtomicRollbackAndP009RestoredManifest(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+	dataDir := t.TempDir()
+	creds, err := credential.NewStore(db, dataDir, "")
+	if err != nil {
+		t.Fatalf("cred store: %v", err)
+	}
+
+	assetSvc := asset.NewService(db, dataDir+"/assets")
+	assetA1, err := assetSvc.SaveFromBytes(ctx, makeValidQ7PNG(t, 120, 80), "orig-a1.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save A1: %v", err)
+	}
+	assetA2, err := assetSvc.SaveFromBytes(ctx, makeValidQ7PNG(t, 120, 80), "orig-a2.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save A2: %v", err)
+	}
+	assetB, err := assetSvc.SaveFromBytes(ctx, makeValidQ7JPEG(t, 160, 90), "new-b.jpg", "image/jpeg", "upload")
+	if err != nil {
+		t.Fatalf("save B: %v", err)
+	}
+	assetC, err := assetSvc.SaveFromBytes(ctx, makeValidQ7PNG(t, 100, 100), "new-c.png", "image/png", "upload")
+	if err != nil {
+		t.Fatalf("save C: %v", err)
+	}
+
+	textCalls := 0
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		textCalls++
+		var content string
+		if textCalls == 1 {
+			content = `{"schemaVersion":"2.0","title":"Dual Image Batch","intent":{"type":"showcase","objective":"test"},"narrative":{"contentCategory":"product_showcase","narrativeMode":"progressive_explanation","coreThesis":"Dual","viewerTakeaway":"Dual","externalFactChecked":false},"canvas":{"width":960,"height":540,"fps":24,"duration":4},"seed":5,"artDirection":{"concept":"studio","palette":["#0f172a","#ffffff"],"typography":"sans","composition":"split","motionLanguage":"smooth"},"scenes":[{"id":"s01","start":0,"end":4,"purpose":"hero","visual":"dual","objects":[{"id":"obj-user-asset-1","label":"Img 1","role":"hero_subject","renderKind":"image_layer","lifecycle":[0,4],"editableProps":["replace_asset","set_image_frame"]},{"id":"obj-user-asset-2","label":"Img 2","role":"decoration","renderKind":"image_layer","lifecycle":[0,4],"editableProps":["replace_asset","set_image_frame"]}]}]}`
+		} else {
+			content = fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"></head><body><div data-cv-scene="s01"><img id="img1" data-cv-obj="obj-user-asset-1" data-cv-asset-id="%s" src="/api/v1/assets/%s/content" style="width:200px;height:120px;" /><img id="img2" data-cv-obj="obj-user-asset-2" data-cv-asset-id="%s" src="/api/v1/assets/%s/content" style="width:200px;height:120px;" /></div><script>const tl=gsap.timeline({paused:true});tl.to('#img1',{x:20,duration:4});CanvloomMotion.registerTimeline(tl,4);</script></body></html>`, assetA1.ID, assetA1.ID, assetA2.ID, assetA2.ID)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"id":    "chatcmpl-p117",
+			"model": "mock-text-p117",
+			"choices": []map[string]any{
+				{"delta": map[string]any{"content": content}, "finish_reason": "stop"},
+			},
+			"usage": map[string]any{"prompt_tokens": 80, "completion_tokens": 120, "total_tokens": 200},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+	}))
+	defer mockUpstream.Close()
+
+	provSvc := provider.NewService(db, creds)
+	prov, err := provSvc.Create(ctx, provider.ProviderInput{
+		Name: "Mock P117", BaseURL: mockUpstream.URL, APIKey: "mock-key",
+		Channels: []provider.ChannelInput{{ProtocolType: openai.ProtocolChat, BaseURLMode: "root", TimeoutMs: 10000}},
+	})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	routerEng := NewRouter(config.Config{DataDir: dataDir, AssetsDir: dataDir + "/assets"}, db, creds, nil)
+	postJSON := func(path string, payload map[string]any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routerEng.ServeHTTP(w, req)
+		return w
+	}
+
+	wGen := postJSON("/api/v1/motion/generate", map[string]any{
+		"prompt": "双图批次替换测试", "mode": "standard", "durationSec": 4, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "mock-text-p117", "disableQualityLoop": true,
+		"enableMotionSpecV2": true, "enableLocalPatchEdit": true,
+		"authorizedAssetIds": []string{assetA1.ID, assetA2.ID},
+	})
+	if wGen.Code != http.StatusOK {
+		t.Fatalf("P1-17 base generate failed (%d): %s", wGen.Code, wGen.Body.String())
+	}
+	var genResp struct {
+		RunID      string `json:"runId"`
+		RevisionID string `json:"revisionId"`
+		HTMLSHA256 string `json:"htmlSha256"`
+		SpecSHA256 string `json:"specSha256"`
+	}
+	_ = json.Unmarshal(wGen.Body.Bytes(), &genResp)
+
+	// P1-17 Fault Injection: fail ONLY on the 2nd asset_refs insert (assetC) inside the batch!
+	trigSQL := fmt.Sprintf(`CREATE TRIGGER test_p117_fail_second BEFORE INSERT ON asset_refs WHEN NEW.asset_id = '%s' BEGIN SELECT RAISE(ABORT, 'fail_second_batch_ref'); END;`, assetC.ID)
+	if _, err := db.ExecContext(ctx, trigSQL); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	wBatchFail := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": genResp.RevisionID, "baseHtmlSha256": genResp.HTMLSHA256, "baseSpecSha256": genResp.SpecSHA256,
+		"ops": []map[string]any{
+			{"op": "replace_asset", "objectId": "obj-user-asset-1", "assetId": assetB.ID},
+			{"op": "replace_asset", "objectId": "obj-user-asset-2", "assetId": assetC.ID},
+		},
+	})
+	_, _ = db.ExecContext(ctx, `DROP TRIGGER IF EXISTS test_p117_fail_second;`)
+	if wBatchFail.Code != http.StatusInternalServerError {
+		t.Fatalf("P1-17: expected 500 on 2nd ref failure in batch, got %d (%s)", wBatchFail.Code, wBatchFail.Body.String())
+	}
+
+	// Assert ZERO residual asset_refs for BOTH assetB (1st in failed batch!) and assetC (2nd)!
+	for _, aid := range []string{assetB.ID, assetC.ID} {
+		refs, err := assetSvc.ListRefs(ctx, aid)
+		if err != nil || len(refs) != 0 {
+			t.Fatalf("P1-17: failed batch MUST leave 0 residual refs for %s, got %+v err=%v", aid, refs, err)
+		}
+	}
+	// Assert historical assets A1 & A2 remain 409-protected!
+	for _, aid := range []string{assetA1.ID, assetA2.ID} {
+		wDel := httptest.NewRecorder()
+		routerEng.ServeHTTP(wDel, httptest.NewRequest(http.MethodDelete, "/api/v1/assets/"+aid, nil))
+		if wDel.Code != http.StatusConflict {
+			t.Fatalf("P1-17: historical asset %s must remain 409 protected, got %d", aid, wDel.Code)
+		}
+	}
+
+	// Now apply valid replace_asset (assetB), then test P0-09 Reject returns authoritative restored assetManifest (A1 & A2)!
+	wPatchOK := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+		"baseRevisionId": genResp.RevisionID, "baseHtmlSha256": genResp.HTMLSHA256, "baseSpecSha256": genResp.SpecSHA256,
+		"ops": []map[string]any{{"op": "replace_asset", "objectId": "obj-user-asset-1", "assetId": assetB.ID}},
+	})
+	if wPatchOK.Code != http.StatusOK {
+		t.Fatalf("P0-09 patch failed (%d): %s", wPatchOK.Code, wPatchOK.Body.String())
+	}
+	var pOK struct {
+		RevisionID string `json:"revisionId"`
+		HTMLSHA256 string `json:"htmlSha256"`
+		SpecSHA256 string `json:"specSha256"`
+	}
+	_ = json.Unmarshal(wPatchOK.Body.Bytes(), &pOK)
+
+	wReject := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch/verify", map[string]any{
+		"revisionId": pOK.RevisionID, "htmlSha256": pOK.HTMLSHA256, "specSha256": pOK.SpecSHA256,
+		"action": "reject",
+	})
+	if wReject.Code != http.StatusOK {
+		t.Fatalf("P0-09 reject failed (%d): %s", wReject.Code, wReject.Body.String())
+	}
+	var rejResp struct {
+		RevisionID    string                          `json:"revisionId"`
+		RolledBack    bool                            `json:"rolledBack"`
+		AssetManifest []spec.MotionAssetManifestEntry `json:"assetManifest"`
+	}
+	_ = json.Unmarshal(wReject.Body.Bytes(), &rejResp)
+	if !rejResp.RolledBack || rejResp.RevisionID != "rev-000" || len(rejResp.AssetManifest) != 2 || rejResp.AssetManifest[0].AssetID != assetA1.ID {
+		t.Fatalf("P0-09: reject response must include authoritative restored assetManifest for rev-000, got %+v", rejResp)
+	}
+}

@@ -494,15 +494,28 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 				changed = true
 			}
 			if op.PosX != nil || op.PosY != nil {
-				px := 50.0
-				py := 50.0
+				if tagLower == "image" {
+					// P1-18: SVG <image> does not support CSS object-position; reject explicitly instead of mutating Spec only.
+					res.FallbackReason = "svg_image_position_unsupported"
+					return res, fmt.Errorf("op[%d]: SVG <image> object %q does not support continuous posX/posY framing; use fit, zoom, or cropInset", i, oid)
+				}
+				// P1-18: Preserve the unmodified axis from existing MotionSpec framing (default 50% only when unset)
+				// so sequential single-axis edits keep Spec and rendered object-position 100% consistent.
+				px, py := 50.0, 50.0
+				if existing := getSpecObjectImageFrame(workingSpec, oid); existing != nil {
+					if existing.PosX != nil {
+						px = *existing.PosX
+					}
+					if existing.PosY != nil {
+						py = *existing.PosY
+					}
+				}
 				if op.PosX != nil {
 					if math.IsNaN(*op.PosX) || math.IsInf(*op.PosX, 0) || *op.PosX < 0 || *op.PosX > 100 {
 						res.FallbackReason = "invalid_image_pos_x"
 						return res, fmt.Errorf("op[%d]: posX %.2f out of bounds [0, 100]", i, *op.PosX)
 					}
 					px = *op.PosX
-					frameCfg.PosX = &px
 				}
 				if op.PosY != nil {
 					if math.IsNaN(*op.PosY) || math.IsInf(*op.PosY, 0) || *op.PosY < 0 || *op.PosY > 100 {
@@ -510,11 +523,11 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 						return res, fmt.Errorf("op[%d]: posY %.2f out of bounds [0, 100]", i, *op.PosY)
 					}
 					py = *op.PosY
-					frameCfg.PosY = &py
 				}
-				if tagLower == "img" {
-					props["object-position"] = fmt.Sprintf("%.1f%% %.1f%% !important", px, py)
-				}
+				pxCopy, pyCopy := px, py
+				frameCfg.PosX = &pxCopy
+				frameCfg.PosY = &pyCopy
+				props["object-position"] = fmt.Sprintf("%.1f%% %.1f%% !important", px, py)
 				changed = true
 			}
 			if op.Zoom != nil {
@@ -1001,6 +1014,20 @@ func updateSpecObjectAssetBinding(sp *spec.MotionSpec, oid string, ra *ResolvedP
 			}
 		}
 	}
+}
+
+func getSpecObjectImageFrame(sp *spec.MotionSpec, oid string) *spec.ImageFrameConfig {
+	if sp == nil {
+		return nil
+	}
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid && sp.Scenes[si].Objects[oi].AssetBinding != nil {
+				return sp.Scenes[si].Objects[oi].AssetBinding.Frame
+			}
+		}
+	}
+	return nil
 }
 
 func updateSpecObjectImageFrame(sp *spec.MotionSpec, oid string, frameCfg *spec.ImageFrameConfig) {

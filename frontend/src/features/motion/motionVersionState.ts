@@ -146,21 +146,29 @@ export function selectVersion(
 }
 
 /**
- * Synchronizes local version state with an authoritative server Rollback/Undo response.
+ * Synchronizes local version state with an authoritative server Rollback/Undo/Reject/Verify-Fail response.
  * Matches the exact local version by server targetRevisionId (never overwriting a guessed local entry),
- * synchronizes HTML, Spec, AssetManifest, and activeVersion, and preserves immutable history.
+ * optionally prunes an explicitly discarded candidateRevisionId (rejected or failed verification),
+ * and synchronizes HTML, Spec, AssetManifest, Model, and activeVersion atomically.
  */
 export function syncServerUndo(
   state: MotionVersionState,
   serverRollback: {
     targetRevisionId: string
+    dropCandidateRevisionId?: string | null
     html: string
     spec?: MotionSpec | null
     assetManifest?: MotionAssetManifestEntry[]
     model?: string | null
   },
 ): { state: MotionVersionState; restored: MotionVersionEntry } {
-  const exactMatch = findVersionByRevisionId(state.history, serverRollback.targetRevisionId)
+  const dropId = (serverRollback.dropCandidateRevisionId ?? '').trim()
+  const baseHistory =
+    dropId && dropId !== serverRollback.targetRevisionId
+      ? state.history.filter((item) => item.revisionId !== dropId)
+      : state.history
+
+  const exactMatch = findVersionByRevisionId(baseHistory, serverRollback.targetRevisionId)
   if (exactMatch) {
     const updated: MotionVersionEntry = {
       ...exactMatch,
@@ -172,7 +180,7 @@ export function syncServerUndo(
           ? [...exactMatch.assetManifest]
           : [],
     }
-    const nextHistory = state.history.map((item) =>
+    const nextHistory = baseHistory.map((item) =>
       item.version === exactMatch.version ? updated : item,
     )
     return {
@@ -186,7 +194,7 @@ export function syncServerUndo(
 
   // If the server revision wasn't previously recorded locally, append it cleanly with its exact
   // revisionId and authoritative AssetManifest instead of overwriting an unrelated local version.
-  const nextVer = nextMonotonicVersion(state.history)
+  const nextVer = nextMonotonicVersion(baseHistory)
   const restored: MotionVersionEntry = {
     version: nextVer,
     revisionId: serverRollback.targetRevisionId,
@@ -201,7 +209,7 @@ export function syncServerUndo(
   return {
     restored,
     state: {
-      history: [...state.history, restored],
+      history: [...baseHistory, restored],
       activeVersion: restored.version,
     },
   }

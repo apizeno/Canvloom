@@ -379,30 +379,37 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		}
 	}
 
-	// M4 Transactional asset_refs commit BEFORE switching ActiveRevisionID (fail-closed).
-	// Historical asset refs for run.RunID are retained so prior revisions and Undo remain protected (409).
+	// M4 / P1-17 Atomic multi-asset asset_refs transaction BEFORE switching ActiveRevisionID (fail-closed).
+	// All new asset refs in this patch commit together or roll back together; historical refs for run.RunID remain intact.
 	if h.assets != nil && len(pendingNewAssetIDs) > 0 {
+		batchRefs := make([]asset.AssetRef, 0, len(pendingNewAssetIDs))
+		seenAID := make(map[string]bool, len(pendingNewAssetIDs))
 		for _, newAID := range pendingNewAssetIDs {
-			if _, refErr := h.assets.AddRef(c.Request.Context(), asset.AssetRef{
+			if seenAID[newAID] {
+				continue
+			}
+			seenAID[newAID] = true
+			batchRefs = append(batchRefs, asset.AssetRef{
 				AssetID:    newAID,
 				RefType:    "motion_run",
 				OwnerID:    run.RunID,
 				UsageClass: asset.UsageProductionAsset,
-			}); refErr != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"runId":               run.RunID,
-					"status":              motionagent.RunStatusFailed,
-					"applied":             false,
-					"fallbackReason":      "asset_ref_commit_failed",
-					"error":               "failed to commit production asset reference for replacement asset: " + refErr.Error(),
-					"preservedRevisionId": activeRev.RevisionID,
-					"preservedHtmlSha256": activeRev.HTMLSHA256,
-					"preservedSpecSha256": currentSpecHash,
-					"llmCallsUsed":        0,
-					"imageCallsUsed":      0,
-				})
-				return
-			}
+			})
+		}
+		if refErr := h.assets.AddRefsBatch(c.Request.Context(), batchRefs); refErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"runId":               run.RunID,
+				"status":              motionagent.RunStatusFailed,
+				"applied":             false,
+				"fallbackReason":      "asset_ref_commit_failed",
+				"error":               "failed to atomically commit replacement asset references: " + refErr.Error(),
+				"preservedRevisionId": activeRev.RevisionID,
+				"preservedHtmlSha256": activeRev.HTMLSHA256,
+				"preservedSpecSha256": currentSpecHash,
+				"llmCallsUsed":        0,
+				"imageCallsUsed":      0,
+			})
+			return
 		}
 	}
 
@@ -591,11 +598,16 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			if rSpecSHA == "" {
 				rSpecSHA = motionpatch.HashSpec(rSpec)
 			}
+			rManifest := make([]spec.MotionAssetManifestEntry, len(restored.AssetManifest))
+			copy(rManifest, restored.AssetManifest)
 			payload["revisionId"] = restored.RevisionID
 			payload["html"] = restored.HTML
 			payload["htmlSha256"] = restored.HTMLSHA256
 			payload["spec"] = rSpec
 			payload["specSha256"] = rSpecSHA
+			payload["assetManifest"] = rManifest
+		} else {
+			payload["assetManifest"] = []spec.MotionAssetManifestEntry{}
 		}
 		return payload
 	}

@@ -507,6 +507,56 @@ func (s *Service) AddRef(ctx context.Context, ref AssetRef) (*AssetRef, error) {
 	return &ref, nil
 }
 
+// AddRefsBatch atomically inserts multiple business asset references inside a single SQLite transaction (P1-17).
+// Either every reference in the batch is committed or none are, leaving historical refs completely untouched.
+func (s *Service) AddRefsBatch(ctx context.Context, refs []AssetRef) error {
+	if len(refs) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin asset refs batch tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	for i := range refs {
+		ref := refs[i]
+		if strings.TrimSpace(ref.AssetID) == "" {
+			return fmt.Errorf("refs[%d]: assetId is required", i)
+		}
+		if strings.TrimSpace(ref.RefType) == "" {
+			ref.RefType = "project_node"
+		}
+		if strings.TrimSpace(ref.UsageClass) == "" {
+			ref.UsageClass = UsageProductionAsset
+		}
+		if strings.TrimSpace(ref.OwnerID) == "" {
+			ref.OwnerID = ref.ProjectID
+		}
+		if ref.ID == "" {
+			ref.ID = "aref_" + uuid.NewString()
+		}
+		if ref.CreatedAt == "" {
+			ref.CreatedAt = now
+		}
+		var projParam any
+		if strings.TrimSpace(ref.ProjectID) != "" {
+			projParam = strings.TrimSpace(ref.ProjectID)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO asset_refs (id, asset_id, project_id, node_id, ref_type, owner_id, usage_class, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, ref.ID, ref.AssetID, projParam, ref.NodeID, ref.RefType, ref.OwnerID, ref.UsageClass, ref.CreatedAt); err != nil {
+			return fmt.Errorf("insert batch asset ref[%d] (%s): %w", i, ref.AssetID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit asset refs batch tx: %w", err)
+	}
+	return nil
+}
+
 // ReassignRefsOwner transactionally rebinds provisional references (e.g. pendingRunOwnerID)
 // to the finalized run/revision owner ID.
 func (s *Service) ReassignRefsOwner(ctx context.Context, refType, oldOwnerID, newOwnerID string) error {

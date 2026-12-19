@@ -139,3 +139,89 @@ func TestPatchEngineAllSevenOpsAndSecurityBoundaries(t *testing.T) {
 		t.Fatalf("expected timing_not_deterministically_editable, err=%v reason=%q", err, timRes.FallbackReason)
 	}
 }
+
+func TestM4P118SetImageFrameSingleAxisPreservationAndSVGRejection(t *testing.T) {
+	f64Ptr := func(v float64) *float64 { return &v }
+	strPtr := func(v string) *string { return &v }
+	sp := &spec.MotionSpec{
+		SchemaVersion: spec.SchemaVersionV2,
+		Title:         "M4 P1-18 Image Frame Parity",
+		Canvas:        spec.CanvasSpec{Width: 960, Height: 540, FPS: 24, Duration: 4},
+		Scenes: []spec.Scene{
+			{
+				ID: "s01", Start: 0, End: 4,
+				Objects: []spec.SceneObject{
+					{
+						ID: "obj-html-img", Label: "HTML Image", Role: "hero_subject", RenderKind: "image_layer",
+						Lifecycle: [2]float64{0, 4}, EditableProps: []string{"replace_asset", "set_image_frame"},
+					},
+					{
+						ID: "obj-svg-img", Label: "SVG Image", Role: "decoration", RenderKind: "image_layer",
+						Lifecycle: [2]float64{0, 4}, EditableProps: []string{"replace_asset", "set_image_frame"},
+					},
+				},
+			},
+		},
+	}
+	doc := `<!doctype html><html><head><meta charset="utf-8"></head><body>
+<div data-cv-scene="s01">
+  <img id="img1" data-cv-obj="obj-html-img" data-cv-asset-id="ast_1" src="/api/v1/assets/ast_1/content" style="width:300px;height:200px;" />
+  <svg width="300" height="200"><image id="svgimg1" data-cv-obj="obj-svg-img" data-cv-asset-id="ast_2" href="/api/v1/assets/ast_2/content" width="300" height="200" /></svg>
+</div>
+<script>const tl=gsap.timeline({paused:true});tl.to('#img1',{x:10,duration:4});CanvloomMotion.registerTimeline(tl,4);</script>
+</body></html>`
+
+	// 1. Single-axis posX=20 on HTML <img> -> posY defaults to 50.0, both recorded in Spec & CSS.
+	res1, err := ApplyPatch(doc, sp, MotionPatchRequest{
+		Source:          "user_direct",
+		TargetObjectIDs: []string{"obj-html-img"},
+		Ops:             []MotionPatchOp{{Op: OpSetImageFrame, ObjectID: "obj-html-img", PosX: f64Ptr(20)}},
+	})
+	if err != nil || !res1.Applied {
+		t.Fatalf("step 1 posX=20 failed: err=%v res=%+v", err, res1)
+	}
+	if !strings.Contains(res1.NewHTML, "object-position: 20.0% 50.0% !important") {
+		t.Fatalf("expected object-position 20.0%% 50.0%% after posX=20, html=%s", res1.NewHTML)
+	}
+
+	// 2. Subsequent single-axis posY=80 on HTML <img> -> MUST preserve posX=20.0 (never reset to 50.0)!
+	res2, err := ApplyPatch(res1.NewHTML, res1.NewSpec, MotionPatchRequest{
+		Source:          "user_direct",
+		TargetObjectIDs: []string{"obj-html-img"},
+		Ops:             []MotionPatchOp{{Op: OpSetImageFrame, ObjectID: "obj-html-img", PosY: f64Ptr(80)}},
+	})
+	if err != nil || !res2.Applied {
+		t.Fatalf("step 2 posY=80 failed: err=%v res=%+v", err, res2)
+	}
+	if !strings.Contains(res2.NewHTML, "object-position: 20.0% 80.0% !important") {
+		t.Fatalf("P1-18: expected preserved posX=20.0%% with new posY=80.0%%, html=%s", res2.NewHTML)
+	}
+	frame := res2.NewSpec.Scenes[0].Objects[0].AssetBinding.Frame
+	if frame == nil || frame.PosX == nil || frame.PosY == nil || *frame.PosX != 20 || *frame.PosY != 80 {
+		t.Fatalf("P1-18: MotionSpec frame mismatch with rendered CSS: %+v", frame)
+	}
+
+	// 3. SVG <image> with posX MUST be explicitly rejected (never mutate Spec without real rendering)!
+	svgBad, err := ApplyPatch(res2.NewHTML, res2.NewSpec, MotionPatchRequest{
+		Source:          "user_direct",
+		TargetObjectIDs: []string{"obj-svg-img"},
+		Ops:             []MotionPatchOp{{Op: OpSetImageFrame, ObjectID: "obj-svg-img", PosX: f64Ptr(30)}},
+	})
+	if err == nil || svgBad.FallbackReason != "svg_image_position_unsupported" {
+		t.Fatalf("P1-18: expected svg_image_position_unsupported for SVG <image> posX, err=%v reason=%q", err, svgBad.FallbackReason)
+	}
+
+	// 4. SVG <image> with supported fit="cover" + cropInset succeeds with preserveAspectRatio & clip-path.
+	crop := [4]float64{5, 10, 5, 10}
+	svgOK, err := ApplyPatch(res2.NewHTML, res2.NewSpec, MotionPatchRequest{
+		Source:          "user_direct",
+		TargetObjectIDs: []string{"obj-svg-img"},
+		Ops:             []MotionPatchOp{{Op: OpSetImageFrame, ObjectID: "obj-svg-img", Fit: strPtr("cover"), CropInset: &crop}},
+	})
+	if err != nil || !svgOK.Applied {
+		t.Fatalf("P1-18: SVG <image> fit+cropInset failed: err=%v res=%+v", err, svgOK)
+	}
+	if !strings.Contains(svgOK.NewHTML, `preserveAspectRatio="xMidYMid slice"`) || !strings.Contains(svgOK.NewHTML, "clip-path: inset(5.0% 10.0% 5.0% 10.0%) !important") {
+		t.Fatalf("P1-18: expected SVG preserveAspectRatio & clip-path, html=%s", svgOK.NewHTML)
+	}
+}

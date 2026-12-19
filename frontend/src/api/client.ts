@@ -1254,6 +1254,7 @@ export interface MotionPatchVerifyResponse {
   conflictDetails?: MotionPatchConflictDetail[]
   verificationState: string
   verificationNote?: string
+  candidateRevisionId?: string
   revisionId: string
   selectedRevisionId: string
   activeRevisionId: string
@@ -1262,6 +1263,7 @@ export interface MotionPatchVerifyResponse {
   htmlSha256?: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   objectBindingReport?: MotionObjectBindingReport | null
   reasons?: string[]
 }

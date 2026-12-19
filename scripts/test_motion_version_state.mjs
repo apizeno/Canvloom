@@ -113,10 +113,24 @@ assert.equal(st.activeVersion, 2, 'M4 syncServerUndo must activate exact version
 assert.equal(srvUndo.restored.html, '<html>v2-server</html>')
 assert.equal(mod.getActiveAssetManifest(st.history, st.activeVersion)[0].assetId, 'ast_B')
 
+// 5b. P0-09 Reject / Verification-Failed path: dropCandidateRevisionId prunes failed candidate rev-003
+// and restores exact parent targetRevisionId='rev-000' with manifestA and activeVersion=1!
+let srvVerifyFail = mod.syncServerUndo(st, {
+  targetRevisionId: 'rev-000',
+  dropCandidateRevisionId: 'rev-003',
+  html: '<html>v1-restored</html>',
+  spec: { title: 'v1' },
+  assetManifest: manifestA,
+})
+st = srvVerifyFail.state
+assert.equal(st.activeVersion, 1, 'P0-09 verify-fail/reject must sync activeVersion to 1 (rev-000)')
+assert.equal(st.history.some((v) => v.revisionId === 'rev-003'), false, 'P0-09 must prune explicitly discarded candidate rev-003')
+assert.equal(mod.getActiveAssetManifest(st.history, st.activeVersion)[0].assetId, 'ast_A')
+
 // 6. Local-only undo pops tail and synchronizes activeVersion
 let undone = mod.undoLatestVersion(st)
 st = undone.state
-assert.equal(st.activeVersion, 3, 'P1-11: local undo must synchronize activeVersion to 3')
+assert.equal(st.activeVersion, 2, 'P1-11: local undo must synchronize activeVersion to 2')
 
 // 7. Non-existent activeVersion MUST return [] (never silently fall back to last version)
 assert.deepEqual(mod.getActiveAssetManifest(st.history, 999), [])

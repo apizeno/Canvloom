@@ -1,13 +1,24 @@
 # Canvloom Motion Agent 2.5 · Q7 M4 对象级素材编辑工程验收报告（含 M3 限定补充修复）
 
-- **研发范围**：M3 限定补充修复（P1-12～P1-16）+ Q7 M4 对象级素材编辑（`image_layer` 契约、零模型调用 `replace_asset` 与 `set_image_frame`、权威服务端引用事务、服务器 Revision ID 与本地版本映射及真实浏览器/FFmpeg 导出回归）
+- **研发范围**：M3 限定补充修复（P1-12～P1-16）+ Q7 M4 对象级素材编辑 + **M4 独立技术复审限定修复（P0-09、P1-17～P1-19）**
 - **研发分支**：`antigravity/motion-q7-multimodal-assets`（Draft PR #50）
 - **基准 `main` SHA**：`7560980f7b7cc2c2eeadae9f18a20797f9b9403f`（PR #49 Q6 结项合并）
 - **保护基线**：`motion-m8-quality-baseline` → `95592a3403943779755f6af807ec2935e3f146df`（零修改）
 - **产品版本**：`0.5.0`（未升级，未发布 Release/Tag）
 - **付费模型调用次数**：`0`（全程零付费，仅使用 Mock HTTP、离线夹具与本地测试服务器）
 - **默认策略与开关状态**：继续保持 `Static Compatibility`；Q3～Q7 全部实验开关默认 `false`
-- **当前验收口径**：**已完成 M3 限定补充修复与 M4 零付费工程实现及离线/浏览器回归，真实人工审片与艺术质量收益标注 `not_evaluated`，尚未进入 M5～M7、Q8 或 M9。**
+- **当前验收口径**：**已完成 M3 限定补充修复、M4 对象级素材编辑及 M4 独立复审 P0-09/P1-17～P1-19 全项修复与离线/浏览器回归，真实人工审片与艺术质量收益标注 `not_evaluated`，尚未进入 M5～M7、Q8 或 M9。**
+
+---
+
+## 0. M4 独立技术复审限定修复矩阵（P0-09、P1-17～P1-19）
+
+| 复审编号 | 根因与修复方案 | 修改文件与函数 | 实际测试与真实证据 |
+| --- | --- | --- | --- |
+| **P0-09：统一全部权威 Revision 回退路径** | 原 `onVerifyPatch` 失败分支与 `onRejectPatch` 仍采用 `prev.slice(0, -1)` 且未同步 `aiVersion`，`buildRestoredPayload()` 未返回恢复 Revision 的权威 `assetManifest`。修复为：① `buildRestoredPayload()` 始终返回非 `nil` `assetManifest`（空为 `[]`）；② `syncServerUndo()` 支持 `dropCandidateRevisionId` 精确匹配并激活 `targetRevisionId`，同步 HTML、Spec、Manifest、Model、`activeVersion`；③ `MotionStudio.tsx` 的 Undo、Reject、Verify-Fail 三路径全部统一接入 `syncServerUndo()`；④ 服务端 Undo 失败降级本地时显式 `setQ6ActiveRun(null)` 解除不一致的服务器关联 | [motion_patch.go](file:///f:/Canvloom/Canvloom/internal/api/motion_patch.go)（`buildRestoredPayload`）、[client.ts](file:///f:/Canvloom/Canvloom/frontend/src/api/client.ts)、[motionVersionState.ts](file:///f:/Canvloom/Canvloom/frontend/src/features/motion/motionVersionState.ts)（`syncServerUndo`）、[MotionStudio.tsx](file:///f:/Canvloom/Canvloom/frontend/src/features/motion/MotionStudio.tsx) | ① `TestQ7M4P117MultiAssetBatchRefAtomicRollbackAndP009RestoredManifest` 验证 Reject 返回 `rev-000` 权威 `assetManifest`；<br>② `test_motion_version_state.mjs` 验证 Undo / Reject / Verify-Fail 精确同步 `activeVersion` 与不同素材 A/B 清单；<br>③ `test_q6_m4_m6_e2e.py` 与 `test_q7_production_frontend_e2e.py` 全通过 |
+| **P1-17：多资产引用原子提交** | 原 `PatchMotionRun()` 循环逐个调用 `AddRef()`，第二条失败时第一条残留。新增 `asset.Service.AddRefsBatch()` 在单个 SQLite `BeginTx` 事务内原子提交整批 `asset_refs`（全成功或全回滚），历史有效 Revision 引用保持完整 | [service.go](file:///f:/Canvloom/Canvloom/internal/asset/service.go)（`AddRefsBatch`）、[motion_patch.go](file:///f:/Canvloom/Canvloom/internal/api/motion_patch.go)（`PatchMotionRun`） | `TestQ7M4P117MultiAssetBatchRefAtomicRollbackAndP009RestoredManifest`：双图批量替换（`assetB` + `assetC`）并注入 SQLite 触发器仅在第 2 条 `assetC` 报错，断言：① HTTP 500；② `rev-000` 不变；③ `assetB` 与 `assetC` 残留引用数均为 `0`；④ 历史 `assetA1`/`assetA2` 保持 `409 Conflict` 保护（`PASS`） |
+| **P1-18：图像构图契约与真实渲染一致** | 原 HTML `<img>` 单轴改 `posX`/`posY` 会将另一轴重置为 `50%`，且 SVG `<image>` 接受 `posX`/`posY` 后仅改 Spec 未真实渲染。修复为：① HTML `<img>` 读取 `getSpecObjectImageFrame()` 保留另一轴原值并同步写入 Spec 与 `object-position`；② SVG `<image>` 显式拒绝 `posX`/`posY`（`svg_image_position_unsupported`），仅支持 `fit`（`preserveAspectRatio`）、`zoom`、`cropInset`；③ 明确区分对象级 `set_transform` 与图像构图 `set_image_frame` | [patch.go](file:///f:/Canvloom/Canvloom/internal/motion/patch/patch.go)（`OpSetImageFrame`、`getSpecObjectImageFrame`） | `TestM4P118SetImageFrameSingleAxisPreservationAndSVGRejection`：连续 `posX=20` → `posY=80` 实测最终 CSS `object-position: 20.0% 80.0% !important` 与 Spec 完全一致；SVG `posX` 报 `svg_image_position_unsupported`；SVG `fit=cover` + `cropInset` 成功（`PASS`） |
+| **P1-19：真正的 M4 浏览器运行时验收** | 原 E2E 使用 `action='accept_unverified'` 跳过真实探针验证。扩展 [test_q7_production_frontend_e2e.py](file:///f:/Canvloom/Canvloom/scripts/test_q7_production_frontend_e2e.py) 与 [Q7ProductionHarness.tsx](file:///f:/Canvloom/Canvloom/frontend/src/features/motion/Q7ProductionHarness.tsx)（暴露真实 `inspectBoundObjectsInIframe`）：在 3 个时间点（`0.25s`/`1.0s`/`1.75s`）采集真实 `beforeProbes`/`afterProbes` 与 `beforeFrames`/`afterFrames`，走正式 `action='verify'`，覆盖视觉像素变化、主动 Reject、Verify-Fail 自动回退、Undo 像素恢复及再预览/再导出/再编辑 | [Q7ProductionHarness.tsx](file:///f:/Canvloom/Canvloom/frontend/src/features/motion/Q7ProductionHarness.tsx)、[test_q7_production_frontend_e2e.py](file:///f:/Canvloom/Canvloom/scripts/test_q7_production_frontend_e2e.py) | 实测 `PASS`：`m4RuntimeVerified3Timestamps=true`、`m4VisualEffectObserved="effective"`、`m4PixelChangedBetweenAB=true`、`m4RejectRestoredOK=true`、`m4FailVerifyRolledBackOK=true`、`m4RestoredPixelMatchesA=true`、`m4RestoredExportedFormat="mp4"`、`m4PostUndoPatchApplied=true`，且 0 额外模型调用（明确区分真实 Studio 状态模块测试、生产组件 Harness E2E 与后端直接 API 测试的各自证明边界） |
 
 ---
 

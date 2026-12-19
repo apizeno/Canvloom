@@ -2429,17 +2429,29 @@ export function MotionStudio({
                           }
                           if (vRes.rolledBack && vRes.html) {
                             q6BeforeProbeRef.current = null
-                            setAiHtml(vRes.html)
-                            if (vRes.spec) setAiSpec(vRes.spec)
+                            const synced = syncServerUndo(
+                              { history: versionHistory, activeVersion: aiVersion },
+                              {
+                                targetRevisionId: vRes.revisionId,
+                                dropCandidateRevisionId:
+                                  vRes.candidateRevisionId || q6ActiveRun.revisionId,
+                                html: vRes.html,
+                                spec: vRes.spec ?? undefined,
+                                assetManifest: vRes.assetManifest,
+                                model: aiModelUsed,
+                              },
+                            )
+                            setAiHtml(synced.restored.html)
+                            setAiSpec(synced.restored.spec)
+                            setAiVersion(synced.restored.version)
+                            setAiModelUsed(synced.restored.model)
+                            setVersionHistory(synced.state.history)
                             setQ6ActiveRun({
                               runId: q6ActiveRun.runId,
                               revisionId: vRes.revisionId,
                               htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
                               specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
                             })
-                            setVersionHistory((prev) =>
-                              prev.length > 1 ? prev.slice(0, -1) : prev,
-                            )
                             setQ6PatchError(
                               (vRes.reasons && vRes.reasons.join('; ')) ||
                                 'Runtime verification failed; rolled back',
@@ -2482,10 +2494,27 @@ export function MotionStudio({
                           })
                           q6BeforeProbeRef.current = null
                           setQ6VerificationState(null)
-                          if (vRes.html) setAiHtml(vRes.html)
-                          if (vRes.spec) setAiSpec(vRes.spec)
                           if (vRes.objectBindingReport) {
                             setQ6BindingReport(vRes.objectBindingReport)
+                          }
+                          if (vRes.html) {
+                            const synced = syncServerUndo(
+                              { history: versionHistory, activeVersion: aiVersion },
+                              {
+                                targetRevisionId: vRes.revisionId,
+                                dropCandidateRevisionId:
+                                  vRes.candidateRevisionId || q6ActiveRun.revisionId,
+                                html: vRes.html,
+                                spec: vRes.spec ?? undefined,
+                                assetManifest: vRes.assetManifest,
+                                model: aiModelUsed,
+                              },
+                            )
+                            setAiHtml(synced.restored.html)
+                            setAiSpec(synced.restored.spec)
+                            setAiVersion(synced.restored.version)
+                            setAiModelUsed(synced.restored.model)
+                            setVersionHistory(synced.state.history)
                           }
                           setQ6ActiveRun({
                             runId: q6ActiveRun.runId,
@@ -2493,9 +2522,6 @@ export function MotionStudio({
                             htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
                             specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
                           })
-                          setVersionHistory((prev) =>
-                            prev.length > 1 ? prev.slice(0, -1) : prev,
-                          )
                         } catch (err) {
                           setQ6PatchError(
                             err instanceof Error ? err.message : 'Reject rollback failed',
@@ -2691,7 +2717,10 @@ export function MotionStudio({
                               setVersionHistory(synced.state.history)
                             })
                             .catch(() => {
-                              // fallback to local in-memory history undo if server run expired
+                              // P0-09: Explicitly decouple server run before local-only fallback
+                              // so local version never diverges from an attached server runId.
+                              setQ6ActiveRun(null)
+                              setQ6VerificationState(null)
                               applyLocalUndo()
                             })
                         } else if (versionHistory.length > 1) {

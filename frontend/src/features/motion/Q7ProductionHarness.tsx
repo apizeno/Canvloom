@@ -6,6 +6,7 @@ import {
 } from '../../api/client'
 import { MotionPlayer } from './MotionPlayer'
 import { exportMotionVideo, type MotionExportOutcome } from './motionExporter'
+import { inspectBoundObjectsInIframe } from './runtimeProbe'
 import { materializeSandboxedMotionHtml } from './sandboxMaterializer'
 
 export interface HarnessVersionEntry {
@@ -35,6 +36,7 @@ declare global {
         title: string
       }) => Promise<MotionExportOutcome>
       materialize: typeof materializeSandboxedMotionHtml
+      probe: typeof inspectBoundObjectsInIframe
     }
   }
 }
@@ -109,6 +111,7 @@ export function Q7ProductionHarness() {
         profile: '540p24',
       }),
     materialize: materializeSandboxedMotionHtml,
+    probe: inspectBoundObjectsInIframe,
   }
 
   return (
