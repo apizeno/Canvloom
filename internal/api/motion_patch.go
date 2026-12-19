@@ -186,7 +186,8 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 	// and asset_governance on the server before applying patch or committing asset_refs.
 	resolvedOps := make([]motionpatch.MotionPatchOp, len(body.Ops))
 	copy(resolvedOps, body.Ops)
-	nextManifest := append([]spec.MotionAssetManifestEntry(nil), activeRev.AssetManifest...)
+	nextManifest := make([]spec.MotionAssetManifestEntry, len(activeRev.AssetManifest))
+	copy(nextManifest, activeRev.AssetManifest)
 	var pendingNewAssetIDs []string
 
 	for i := range resolvedOps {
@@ -1123,6 +1124,8 @@ func (h *Handlers) RollbackMotionRun(c *gin.Context) {
 	run.ObjectBindingReport = critic.AuditHTMLObjectBindings(target.HTML, restoredSpec)
 	run.SelectionReason = fmt.Sprintf("user rolled back to immutable revision %s", target.RevisionID)
 
+	restoredManifest := make([]spec.MotionAssetManifestEntry, len(target.AssetManifest))
+	copy(restoredManifest, target.AssetManifest)
 	rep := run.BuildRunReportLocked()
 	c.JSON(http.StatusOK, gin.H{
 		"runId":               run.RunID,
@@ -1134,7 +1137,7 @@ func (h *Handlers) RollbackMotionRun(c *gin.Context) {
 		"htmlSha256":          target.HTMLSHA256,
 		"spec":                restoredSpec,
 		"specSha256":          restoredSpecHash,
-		"assetManifest":       target.AssetManifest,
+		"assetManifest":       restoredManifest,
 		"objectBindingReport": run.ObjectBindingReport,
 		"runReport":           rep,
 	})

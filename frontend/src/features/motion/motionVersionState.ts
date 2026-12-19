@@ -100,12 +100,11 @@ export function appendEditedVersion(
   const baseEntry =
     findVersionByRevisionId(state.history, opts.baseRevisionId) ??
     getActiveVersionEntry(state.history, opts.baseVersion)
-  const inheritedManifest =
-    opts.assetManifestOverride !== undefined
-      ? [...opts.assetManifestOverride]
-      : baseEntry?.assetManifest
-        ? [...baseEntry.assetManifest]
-        : []
+  const inheritedManifest = Array.isArray(opts.assetManifestOverride)
+    ? [...opts.assetManifestOverride]
+    : baseEntry?.assetManifest
+      ? [...baseEntry.assetManifest]
+      : []
 
   const entry: MotionVersionEntry = {
     version: nextVer,
@@ -167,12 +166,11 @@ export function syncServerUndo(
       ...exactMatch,
       html: serverRollback.html,
       spec: serverRollback.spec !== undefined ? serverRollback.spec : exactMatch.spec,
-      assetManifest:
-        serverRollback.assetManifest !== undefined
-          ? [...serverRollback.assetManifest]
-          : exactMatch.assetManifest
-            ? [...exactMatch.assetManifest]
-            : [],
+      assetManifest: Array.isArray(serverRollback.assetManifest)
+        ? [...serverRollback.assetManifest]
+        : exactMatch.assetManifest
+          ? [...exactMatch.assetManifest]
+          : [],
     }
     const nextHistory = state.history.map((item) =>
       item.version === exactMatch.version ? updated : item,
@@ -196,7 +194,9 @@ export function syncServerUndo(
     html: serverRollback.html,
     spec: serverRollback.spec ?? null,
     model: serverRollback.model ?? null,
-    assetManifest: serverRollback.assetManifest ? [...serverRollback.assetManifest] : [],
+    assetManifest: Array.isArray(serverRollback.assetManifest)
+      ? [...serverRollback.assetManifest]
+      : [],
   }
   return {
     restored,
