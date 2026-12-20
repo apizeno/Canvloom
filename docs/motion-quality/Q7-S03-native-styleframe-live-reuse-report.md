@@ -1,13 +1,79 @@
-# Canvloom Motion Agent 2.5 · Q7-A S03 最小真实能力补证执行与零付费整改报告
+# Canvloom Motion Agent 2.5 · Q7-A S03 最小真实能力补证执行报告（汇总三轮独立实验）
+
+- **研发分支 / Draft PR**：`antigravity/motion-q7-multimodal-assets` / PR #50（保持 `DRAFT`）
+- **版本与保护基线**：`VERSION=0.5.0`、`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`、`Static Compatibility`（Q3～Q7 实验开关默认关闭）、8 个 M8 示例与全部三轮冻结证据零篡改。
+- **人工质量评价**：`humanQualityImproved = "not_evaluated"`（`s03-reuse-verify-02` 已产出完整 MP4 与关键帧，等待维护者与独立技术顾问人工审片评分）。
+
+---
+
+## 总览：三轮 S03 独立实验结论对照（全部冻结保留）
+
+| 实验轮次 | 批次 ID / 证据目录 | 执行基线 HEAD | 实际协议 | 文本/图像调用 | 工程与真实链路结论 | 核心说明 |
+| --- | --- | --- | --- | --- | --- | --- |
+| **首轮冒烟 S03** | `q7-live-smoke-20261219` | `1257dab3` | `openai.chat` + `openai.images.generate` | 文本 `2` / 图像 `1` | **`FAIL`** | `gpt-image-2` 生成 `reference_only` 样稿 `ast_f5b2b56d-3698-4559-bc2b-fa368884227f`（`1672×941`）；Planning 成功，Implementing 401 失败（详见 `Q7-live-smoke-execution-report.md`） |
+| **第一次补证** | `s03-reuse-verify-01` | `abb9e0c6` | `gemini.generate` | 文本 `2/2` / 图像 `0/0` | **`FAIL`** | 样稿前置准入通过；Planning 两次在约 `5.0s` 遇 `EOF`（历史根因 `unconfirmed`），未进入 Implementing；触发 **P0-16**（`budget.disableRetries=true`）与失败态 `q7Report` 整改 |
+| **第二次补证（最终）** | **`s03-reuse-verify-02`** | **`c3e80015`** | **`gemini.generate`** | **文本 `2/2` / 图像 `0/0`** | **`PASS`** | **10 项真实多模态闭环验收全部通过**：零新增生图、原样稿真实复用并经 Gemini `inlineData` 附带至 Implementing、`reference_only` 零偷渡、16/16 对象 DOM 绑定、`repeatSeekDiff=0.0`、960×540@24fps 8.0s H.264 MP4 实测解码通过 |
+
+---
+
+## 第一部分：第二次补证（`s03-reuse-verify-02`）完整实测证据（**`PASS`**）
+
+- **执行日期 / UTC 时间窗口**：`2026-12-20T12:46:25Z` ～ `2026-12-20T12:50:18Z`（北京时间 `2026-12-20 20:46:25` ～ `20:50:18`，总耗时 `200,640 ms` / `360 s` 截止时间）
+- **实测基线 HEAD**：`c3e80015786435cbdd6bf67f176c1a1446e55d50`（CI Run `50617299069` 五项全绿）
+- **运行 ID / 版本 ID**：`runId = "qrun-4cce70e9-6bee-4995-b15f-3f3b7741a7a8"`、`revisionId = "rev-000"`
+
+### 1.1 调用、路由与预算核验（逐阶段底层证据）
+
+| 核验项 | 实际记录值 |
+| --- | --- |
+| 执行范围 | 仅 `S03`（`B03` 原始提示词：`把品牌故事画成极简几何叙事动画，用色块变形与大字标题讲清理念`） |
+| 请求模型 / 供应商返回模型 | `gemini-4-neon` / `gemini-4-neon` |
+| 实际路由（`resolved*`） | `resolvedProviderId = "prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d"`、`resolvedChannelId = "chan_17e16c63-2729-4742-bbf6-e0ffc77a6962"`、`resolvedProtocolType = "gemini.generate"`（零漂移） |
+| 文本调用次数 | **`2 / 2`**（Planning `1` 次 + Implementing `1` 次，`budget.disableRetries=true`，零自动重试） |
+| 图像调用次数 | **`0 / 0`**（`authorizeImageGeneration=false`，`imageLedger = []`，`quotaArbitrationPolicy = "zero_image_quota"`） |
+| Token 累计用量 | `input = 26,346`、`output = 31,743`、`reasoning = 209`、`billableOutput = 31,952`、`total = 58,298` |
+| 费用状态 | `costBudgetMode = "target_only"`、`actualCostUsd = null`、`costStatus = "unknown"`（`unknownPricingCalls = 2`，不伪造 `0`） |
+| `runReport.status` / `technicalPassed` | `status = "degraded"`（原因仅限显式实验限制：`["job disableRetries=true: planning/implementing maxAttempts=1, technical repair disabled", "job maxCalls capped at 2"]`）；`technicalPassed = true` |
+
+#### 逐阶段报告（`stageReports`）
+1. **Planning（Attempt 1）**：`status="planning_succeeded"`、`plannedOutputTokens=12288`、`inputTokens=4348`、`outputTokens=9500`、`reasoningTokens=56`、`billableOutputTokens=9556`、`totalTokens=13904`、`durationMs=63957`、`finishReason="STOP"`、`truncated=false`
+2. **Implementing（Attempt 1，含 Gemini `inlineData` 样稿附件）**：`status="succeeded"`、`plannedOutputTokens=24576`、`inputTokens=21998`、`outputTokens=22243`、`reasoningTokens=153`、`billableOutputTokens=22396`、`totalTokens=44394`、`durationMs=136589`、`finishReason="STOP"`、`truncated=false`
+
+### 1.2 样稿真实复用与 Gemini 原生多模态附件核验
+
+| 核验项 | 实际记录值 |
+| --- | --- |
+| 复用原样稿 Asset ID | `ast_f5b2b56d-3698-4559-bc2b-fa368884227f`（`usageClass="reference_only"`、`originKind="ai_generated"`、`authorizedForProduction=false`） |
+| 原图尺寸 / SHA-256 | `1672×941`（`1.78:1`，`aspectRatioMatched=true`）/ `e9cf4677e381a367cde114b5dfb2e0c82b625575c361e7aafbfbffc289ac7f82` |
+| 派生附件规格 / SHA-256 | `1280×720` `image/jpeg`、`145,235 B`（`persistedInDb=false`）/ `48907447afee11e556332ec609a3b80cf87c88cbd2a92a70843d2735d2d4e636` |
+| 复用与发送证据链 | `reusedExistingStyleframe=true`、`imageApiCalled=false`、`imageGenerated=false`、`reuseRefPinned=true`（DB 持久化引用 `aref_9db0c011-6406-4e87-bc97-8a2f02e1509a` -> `owner_id="qrun-4cce70e9-6bee-4995-b15f-3f3b7741a7a8"`）、`gatePassed=true`、`frozenInArtDirection=true`、`attachmentPrepared=true`、`sentToTextModel=true`、`providerResponded=true`、`attachedToTextModel=true`、`attachedProtocol="gemini.generate"`、`attachedImageCount=1`、`attachedBytes=145236`、`finalCandidateSource="implementing"` |
+| `reference_only` 防偷渡核验 | **PASS**：`assetManifestAudit = {passed: true, authorizedCount: 0}`；`motion.html`（`34,776 B`）中不包含样稿 Asset ID、`data:image/` 或 `/api/v1/assets/` |
+
+### 1.3 成片、Runtime、确定性 Seek 与 FFmpeg MP4 验收
+
+| 核验项 | 实际记录值 |
+| --- | --- |
+| MotionSpec 2.0 与对象绑定 | `schemaVersion = "2.0"`、4 个场景（`s01`～`s04`）、`16 / 16` 声明对象唯一匹配 DOM（`effectiveBindingCoverage = 1.0`、`editableObjectCount = 16`） |
+| 沙盒与安全隔离 | `sandbox="allow-scripts"`，StrictCSP 未放宽 |
+| 关键帧与运动变化 | 6 个关键帧（`0.0s` / `1.6s` / `3.2s` / `4.8s` / `6.4s` / `7.9s`），全帧非黑屏/非纯白，帧间差异 `[10.38, 19.47, 23.84, 15.83, 5.82]`（`maxInterFrameDiff = 23.84`） |
+| 确定性重复 Seek（`3.2s`） | **`repeatSeekDiffAt3_2s = 0.0`**（`kf_02_3.2s.png` 与 `kf_repeat_3.2s.png` 均为 `72,583 B` 像素级一致） |
+| FFmpeg MP4 导出与 FFprobe | `960×540`、`24 fps`、`8.000 s`（`192` 帧）、`h264`、`267,595 B`、`decodeOk = true`、`valid = true`、`mp4_sha256 = cc088200e0ec0e3737c02a3ee23398293216f16ad297904f9e8d9143488974e6` |
+
+### 1.4 第二次补证本地证据路径（供维护者人工审片，`.gitignore` 覆盖）
+- 原始样稿：`data/motion-quality/q7-s03-reuse-smoke-s03-reuse-verify-02/S03/assets/0_ast_f5b2b56d-3698-4559-bc2b-fa368884227f_reference_only.png`
+- 最终成片 MP4：`data/motion-quality/q7-s03-reuse-smoke-s03-reuse-verify-02/S03/export.mp4`
+- 关键帧（6 帧 + `3.2s` 重复 seek 帧）：`data/motion-quality/q7-s03-reuse-smoke-s03-reuse-verify-02/S03/keyframes/`
+- 运行清单、账本与完整性报告：`data/motion-quality/q7-s03-reuse-smoke-s03-reuse-verify-02/run-manifest.json`、`budget-ledger.json`、`render-integrity.json`
+
+---
+
+## 第二部分：第一次补证（`s03-reuse-verify-01`，保留历史 `FAIL` 记录与零付费整改档案）
 
 - **执行日期**：2026-12-20
 - **批次 ID**：`s03-reuse-verify-01`
-- **研发分支 / Draft PR**：`antigravity/motion-q7-multimodal-assets` / PR #50（保持 `DRAFT`）
 - **实测执行基线 HEAD**：`abb9e0c6eee97e7162ac23f172377aef53830508`（CI Run `50591483516` 五项全绿）
-- **最终实验结论**：**`FAIL`**（上游 `gemini.generate` `:streamGenerateContent?alt=sse` 接口在 Planning 阶段两次均在约 `5.0s` 时返回 `EOF`，导致 HTTP `502`、`planning_failed`，未到达 Implementing 多模态附件发送阶段）
-- **重试口径修正说明**：**本次未重新执行整个 S03 批次，也未切换模型或重新生图；但 Orchestrator 内部发生一次 Planning 自动重试，两次调用均返回 `EOF`**（总文本调用 `2/2`，未满足阶段级禁止自动重试约束，现已通过 **P0-16** 零付费整改关闭）。
-- **人工质量评价**：`humanQualityImproved = "not_evaluated"`（本轮无成片输出）
-- **版本与保护基线**：`VERSION=0.5.0`、`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`、`Static Compatibility`（Q3～Q7 实验开关默认关闭）、8 个 M8 示例与首轮/本轮冻结证据零修改。
+- **该轮实验结论**：**`FAIL`**（上游 `gemini.generate` `:streamGenerateContent?alt=sse` 接口在 Planning 阶段两次均在约 `5.0s` 时返回 `EOF`，导致 HTTP `502`、`planning_failed`，未到达 Implementing 多模态附件发送阶段）
+- **重试口径修正说明**：**该轮未重新执行整个 S03 批次，也未切换模型或重新生图；但 Orchestrator 内部发生一次 Planning 自动重试，两次调用均返回 `EOF`**（总文本调用 `2/2`，未满足阶段级禁止自动重试约束，现已通过 **P0-16** 零付费整改关闭并在第二次补证中通过验证）。
 
 ---
 
@@ -78,7 +144,7 @@
 
 1. **Base URL 与通道配置核验（一致，未漂移）**：
    - `data/canvloom.db` 中 `prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d`（`name="api-zeno"`，`updated_at="2026-12-14T10:35:09Z"`）下的 `chan_17e16c63-2729-4742-bbf6-e0ffc77a6962`（`gemini.generate`）配置为：`base_url_override=""`、`base_url_mode="root"`、`has_credential_override=false`、`headers_json="{}"`、`timeout_ms=360000`、`updated_at="2026-12-14T10:35:09Z"`。
-   - **交叉印证**：该 `prov_0bbca7e1` 的 Base URL 与凭据，与 Q6 `B02-01`（`2026-12-18T06:54:17Z`，同一 `chan_17e16c63` 成功产出完整 MP4）以及首轮 Q7 S03 `gpt-image-2`（`2026-12-19T09:42:16Z` = **北京时间 `2026-12-19 17:42:16`**，与维护者后台最新成功记录 `2026-12-19 17:42:14` 误差在 2 秒内）**完全一致**，且自 `2026-12-14` 后未修改过。本地虽存在另一条较早的 `prov_84a6b2df`（`2026-12-13`），但 Q6 与 Q7 均未使用。
+   - **交叉印证（已按维护者后台日志修正模型与时间戳对应关系）**：该 `prov_0bbca7e1` 的 Base URL 与凭据，与 Q6 `B02-01`（`2026-12-18T06:54:17Z`，同一 `chan_17e16c63` 成功产出完整 MP4）以及首轮 Q7 S03（`gpt-image-2` 起始于 `2026-12-19T09:41:43Z` = 北京时间 `17:41:43`，对应后台 `17:41:40`；`gemini-4-neon` Planning 起始于 `2026-12-19T09:42:16Z` = 北京时间 `17:42:16`，对应后台最新成功记录 `17:42:14`）**完全一致**，且自 `2026-12-14` 后未修改过。本地虽存在另一条较早的 `prov_84a6b2df`（`2026-12-13`），但 Q6 与 Q7 均未使用。
 2. **两次请求是否真正抵达 `api-zeno` 网关（未证实）**：
    - 两次尝试均在 Go `http.Client.Do` 等待 HTTP 状态行/响应头阶段于 `~5.0s` 收到 `EOF`，且 `api-zeno` 应用后台无记录；**当前不能证实请求已抵达 `api-zeno` 应用层**，亦不足以归责供应商。
 3. **SSRF 防护 / Safe HTTP Client / `DialContext` / `Transport` 影响核验（无影响）**：
@@ -91,7 +157,7 @@
    - Windows **WinHTTP**：`Direct access (no proxy server)`。
    - **进程环境变量**：仅存在 `GOPROXY=https://goproxy.cn,direct`；**`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 均未设置**。
    - `scripts/run_q7_live_smoke.py` 启动 `canvloom-server.exe` 时继承 `os.environ`（仅剔除 `CANVLOOM_*`），而 Go `http.DefaultTransport` 仅通过 `http.ProxyFromEnvironment` 读取环境变量，**不会读取 Windows WinINET 注册表代理 `127.0.0.1:7900`**。
-   - **结论**：实验进程实际绕过了本地系统代理 `127.0.0.1:7900` 直接出网。若本地直连链路（本地网络/防火墙/中间链路/边缘入口）在当时窗口发生约 5 秒 TCP/TLS 断连，请求将无法进入 `api-zeno` 应用层并直接在客户端表现为 `~5.0s EOF`；此为当前最需要优先排查的本地网络路径差异。
+   - **结论**：本机同时存在 `Mihomo` (`Meta Tunnel`, `198.18.0.2`, `RouteMetric=0`) 透明 TUN 接管，且本地代理在 Q6 与 Q7 首轮成功测试期间同样长期开启；后续零付费 Go 标准 `http.Client` 根路径实测（`GET /`，0 推理）以 `694 ms` 正常完成 DNS (`15 ms`) + TCP (`0 ms`) + TLS 1.3 (`454 ms`) + `HTTP/2.0 404`。因此**不将本地代理或未设置 `HTTP_PROXY` 认定为历史 EOF 根因**，历史 `s03-reuse-verify-01` 约 5 秒 `EOF` 根因如实保持 `unconfirmed`。
 6. **后台日志时区、筛选条件与未完成请求落库核验**：
    - 由 `2026-12-19T09:42:16Z` ↔ `2026-12-19 17:42:14` 可确认 `api-zeno` 后台使用 **`UTC+08:00`（北京时间）**，故本次两次尝试对应后台查询窗口应为 **`2026-12-20 18:32:40` ～ `18:32:55` (UTC+8)**（而非 `10:32` 或 `02:32`）。
    - 同时需注意：首轮 S03 在 `2026-12-19 17:43:25 (UTC+8)` 的 `openai.chat` 401 失败同样未体现为“最新成功记录”；若后台默认筛选成功记录，或网关对未返回 HTTP 状态头的提前 `EOF` 连接不生成应用调用日志，也会表现为后台无记录（需结合失败日志与边缘/Nginx/CDN 访问日志才能彻底区分）。
