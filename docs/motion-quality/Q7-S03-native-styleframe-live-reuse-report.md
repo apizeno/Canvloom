@@ -46,20 +46,29 @@
 
 ---
 
-## C. 零付费供应商通道诊断（严格区分已确认事实与假设）
+## C. 零付费历史回归对比与通道诊断（Q6 `B02-01` vs Q7 `S03`，0 远程探测）
 
-### 已确认事实（基于本地源码、`data/canvloom.db` 与本次原始日志，0 远程探测）
-1. **Base URL 与端点拼接**：`base_url_mode="root"` + `protocol.GeminiStreamEndpoint` 拼接为 `<provider-base-url>/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse`，与历史 Q5 `final-g1` 及 Q6 `round1`/`round2` 在同一供应商（`prov_0bbca7e1`）同一通道（`chan_17e16c63`）上成功调用的端点完全一致。
-2. **模型与通道绑定**：`gemini-4-neon` 已启用并唯一绑定 `chan_17e16c63`（`gemini.generate`，`timeout_ms=360000`）。
-3. **HTTP Client 与超时配置**：`internal/api/handlers.go:92` 使用 `gemini.NewGenerateAdapter(nil)`（Go 默认 `&http.Client{}`，无 5s 客户端硬超时；单次请求上下文超时为 `cfg.TimeoutMs=360s`；默认 `Transport` `TLSHandshakeTimeout=10s`、`IdleConnTimeout=90s`、`ProxyFromEnvironment`，本地未设置 `HTTP_PROXY`/`HTTPS_PROXY`）。
-4. **两次请求上下文与时间**：位于 `2026-12-20T02:32:42`–`02:32:52`（UTC `10:32:42Z`–`10:32:52Z`），均为 Planning 纯文本请求（**尚未携带图像附件**），携带 `generationConfig: { maxOutputTokens: 12288, responseMimeType: "application/json", thinkingConfig: { thinkingLevel: "MEDIUM" } }`、`Accept: text/event-stream`、`x-goog-api-key: <redacted>`；两次均在 `a.client.Do(httpReq)` 收到 HTTP 响应头之前约 **`5.0s`**（`5,019 ms` / `5,011 ms`）收到连接 `EOF`。
+### C.1 Q6 `B02-01` 成功实验与 Q7 `S03` 逐项代码及配置对比
 
-### 待核实假设（上游具体故障层尚未完全定位）
-1. **假设 1（最可能）**：上游供应商代理网关或边缘节点在当时对 `:streamGenerateContent?alt=sse` 路由存在 `~5s` 上游建连/反代超时或瞬时故障，直接断开 TCP 连接返回 `EOF`。
-2. **假设 2**：上游代理近期变更了 Gemini 原生 SSE 路由可用性、HTTP/2 流处理或鉴权异常行为（静默断连替代 HTTP 4xx/5xx）。
-3. **假设 3**：本地网络链路在当时发生偶发连接中断。
+| 对比维度 | Q6 `B02-01`（成功产出完整 MP4） | Q7 `S03`（`s03-reuse-verify-01`，两次 `~5.0s` EOF） | 差异结论 |
+| --- | --- | --- | --- |
+| 原始证据与 Git SHA | `data/motion-quality/q6-round2-b02-smoke-verify/`；SHA `444eead546f4249510c9cab1cedf5cecc1f7cefa`（合并 `main` `7560980f`） | `data/motion-quality/q7-s03-reuse-smoke-s03-reuse-verify-01/`；SHA `abb9e0c6`（当前整改 `17ee5841`） | 已定位原始证据 |
+| `internal/protocol/adapters/gemini/` & `url.go` | `gemini.GenerateAdapter` + `GeminiStreamEndpoint` | `git diff 7560980f..HEAD`：**`0` 行变更** | **完全一致（无回归）** |
+| HTTP Client / Transport | `handlers.go:92`：`gemini.NewGenerateAdapter(nil)`（Go 默认 `&http.Client{}` 与 `http.DefaultTransport`） | `handlers.go:92`：`gemini.NewGenerateAdapter(nil)`（**未改动**；`safenet.go` 改动仅作用于 `fal`/`images`/`asset` 客户端，不作用于 `gemini`） | **完全一致（无回归）** |
+| 是否新增 5s 超时或网络限制 | 无（实测 Planning 72.6s / 49.8s、Implementing 120.5s 均正常） | 全量 `git diff 7560980f..HEAD -- internal/` 检索确认：**零新增** `5s`/`5000ms` 超时、`ResponseHeaderTimeout` 或新网络/代理限制 | **无 Canvloom 引入的网络回归** |
+| Provider / Channel / Model / Timeout | `prov_0bbca7e1` / `chan_17e16c63`（`gemini.generate`，`base_url_mode="root"`，`timeout_ms=360000`）/ `gemini-4-neon` | 完全相同的 `prov_0bbca7e1` / `chan_17e16c63`（`gemini.generate`，`base_url_mode="root"`，`timeout_ms=360000`）/ `gemini-4-neon` | **完全一致** |
+| 流式端点与请求头 | `POST <provider-base-url>/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse`；`x-goog-api-key`、`Accept: text/event-stream`、`Content-Type: application/json` | 完全一致 | **完全一致** |
+| Planning `BudgetPlan` 与 `ReasoningConfig` | `maxOutputTokens=12288`、`reasoning={mode:"level", level:"MEDIUM"}`、`reasoningHeadroomTokens=4096`、`responseMimeType="application/json"` | **逐字段完全一致**（且 Planning 为纯文本，未携带图像附件） | **完全一致** |
 
-- **最小探测建议（未执行，等待维护者确认与单独授权）**：建议先由维护者在供应商后台确认 `gemini.generate` 通道状态；如确需最小探测，可在已启用 **P0-16 `disableRetries=true`** 的条件下执行单次 `--s03-reuse-only --max-text-calls 2`（遇错最多仅消耗 **1 次** Planning 请求，图像调用固定 **`0` 次**）。
+- **Canvloom 自身回归判断**：基于 `git diff 7560980f..HEAD` 与原始产物逐项比对，**未发现 Canvloom 在 Q7 引入任何影响 `gemini.generate` 建连、超时、Transport、路由或请求载荷的网络回归**。
+- **故障归因边界**：在未获得上游网关日志或授权探测前，**不武断归责于供应商通道永久故障或 Gemini 协议不兼容**；仅客观记录“相同代码与配置在当时窗口于 `5,019 ms` / `5,011 ms` 收到 `EOF`”，具体故障层（本地网络/代理链路 vs 边缘节点 vs 网关后端）待核查网关日志确认。
+
+### C.2 供维护者核查 `api-zeno` 网关日志的脱敏请求上下文
+- **UTC 时间窗口**：`2026-12-20T10:32:40Z` ～ `2026-12-20T10:32:55Z`（PST `02:32:40` ～ `02:32:55`）
+- **端点与模型**：`POST /v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse`（`x-goog-api-key: <redacted>`；注：`gemini.GenerateAdapter` 当前不发送自定义 `X-Request-ID` 请求头）
+- **失败请求 1**：约 `2026-12-20T10:32:42Z` → `10:32:47Z`（`durationMs=5019`，Planning Attempt 1，纯文本约 `2,587` est. input tokens，`maxOutputTokens=12288`，`thinkingLevel="MEDIUM"`，响应头前 `EOF`）
+- **失败请求 2**：约 `2026-12-20T10:32:47Z` → `10:32:52Z`（`durationMs=5011`，Planning Attempt 2，同上载荷，响应头前 `EOF`）
+- **最小探测建议（未执行，等待维护者确认与单独授权）**：待维护者核查上述时间窗口网关日志后，如确认通道恢复且授权复测，可在已启用 **P0-16 `disableRetries=true`** 的条件下执行单次 `--s03-reuse-only --max-text-calls 2`（遇错最多仅消耗 **1 次** Planning 请求，图像调用固定 **`0` 次**）。
 
 ---
 
