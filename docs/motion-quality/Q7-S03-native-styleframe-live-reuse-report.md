@@ -2,7 +2,7 @@
 
 - **研发分支 / Draft PR**：`antigravity/motion-q7-multimodal-assets` / PR #50（保持 `DRAFT`）
 - **版本与保护基线**：`VERSION=0.5.0`、`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`、`Static Compatibility`（Q3～Q7 实验开关默认关闭）、8 个 M8 示例与全部三轮冻结证据零篡改。
-- **人工质量评价**：`humanQualityImproved = "not_evaluated"`（`s03-reuse-verify-02` 已产出完整 MP4 与关键帧，等待维护者与独立技术顾问人工审片评分）。
+- **人工质量评价（已归档维护者实测评分）**：`humanQualityImproved = "no_gain"`（还原度 `1/5`、视觉 `1/5`、动效 `1/5`、整体 `1/5`；**技术闭环 `PASS` 与艺术质量目标 `NOT ACHIEVED` 严格区分记录**，完整原始评价、源码根因与修订方案见 `docs/motion-quality/Q7-post-human-review-quality-improvement-plan.md`）。
 
 ---
 
