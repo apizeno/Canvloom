@@ -413,6 +413,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		DegradedReasons:       make([]string, 0),
 		RetrievalTrace:        retrievalTrace,
 		Q6Flags:               &q6Flags,
+		Q7Flags:               in.Q7EffectiveFlags,
+		Q7Report:              in.Q7Report,
 	}
 	if plan.CapabilityConstrained || len(plan.ConstraintNotes) > 0 {
 		report.DegradedReasons = appendUnique(report.DegradedReasons, plan.ConstraintNotes...)
@@ -754,6 +756,16 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				reason = fmt.Sprintf("planning degraded after %d attempt(s): %s", maxPlanAttempts, lastPlanErr)
 			} else if motionSpec != nil && q6Flags.MotionSpecV2 && !motionSpec.IsV2() {
 				reason = "planning returned non-v2 MotionSpec while MotionSpecV2 was requested"
+			}
+			// P0-16 Strict No-Retry Gate: any Planning failure stops immediately before Implementing.
+			if motionSpec == nil && in.Budget != nil && in.Budget.DisableRetries {
+				report.PlanningStatus = "planning_failed"
+				out.PlanningStatus = "planning_failed"
+				report.DegradedReasons = appendUnique(report.DegradedReasons, reason)
+				finalizeRunReport(report, tracker, false, false, true)
+				out.Status = report.Status
+				out.RunReport = report
+				return out, fmt.Errorf("motion planning failed with disableRetries=true; stopped before implementing: %s", reason)
 			}
 			// P1 Strict V2 eval gate: do NOT waste Implementing calls generating unbound HTML when V2 planning failed.
 			if in.StrictMotionSpecV2 && q6Flags.MotionSpecV2 {

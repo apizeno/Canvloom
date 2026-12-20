@@ -560,3 +560,174 @@ func TestQ7Stabilization_P011_ReconcileRejectsUnsafeCasesAndRealS02Offline(t *te
 		}
 	}
 }
+
+func TestQ7Stabilization_P016_DisableRetriesAndFailureQ7Evidence(t *testing.T) {
+	t.Setenv("CANVLOOM_MOTION_Q7_NATIVE_STYLEFRAME", "true")
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	dataDir := t.TempDir()
+	creds, err := credential.NewStore(db, dataDir, "")
+	if err != nil {
+		t.Fatalf("creds: %v", err)
+	}
+
+	assetSvc := asset.NewService(db, dataDir+"/assets")
+	sfAsset, err := assetSvc.SaveFromBytes(ctx, makeValidQ7PNG(t, 256, 144), "p016-sf.png", "image/png", "motion_q7_styleframe")
+	if err != nil {
+		t.Fatalf("save sf: %v", err)
+	}
+	if err := assetSvc.SetGovernance(ctx, asset.AssetGovernance{
+		AssetID: sfAsset.ID, OriginKind: asset.OriginAIGenerated, UsageClass: asset.UsageReferenceOnly, Verified: true,
+	}); err != nil {
+		t.Fatalf("gov sf: %v", err)
+	}
+
+	validSpec := `{"schemaVersion":"2.0","title":"Brand","intent":{"type":"brand","objective":"story"},"canvas":{"width":960,"height":540,"fps":24,"duration":8},"seed":7,"artDirection":{"concept":"minimal","palette":["#0f172a","#38bdf8"],"typography":"sans","composition":"geometric","motionLanguage":"crisp"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"brand","visual":"morph","objects":[{"id":"obj-title","label":"Title","role":"headline","renderKind":"html","lifecycle":[0,8],"copyText":"Brand"}]}]}`
+	validHTML := `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;background:#0f172a;overflow:hidden;}</style></head><body><div data-cv-scene="s01"><div id="t" data-cv-obj="obj-title" style="position:absolute;left:100px;top:200px;color:#38bdf8;font-size:40px;">Brand</div></div><script>const tl=gsap.timeline({paused:true});tl.fromTo('#t',{opacity:0},{opacity:1,duration:8});CanvloomMotion.registerTimeline(tl,8);</script></body></html>`
+
+	scenario := ""
+	textCalls := 0
+	imageCalls := 0
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/images/generations") {
+			imageCalls++
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		textCalls++
+		writeGemini := func(txt string) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			chunk, _ := json.Marshal(map[string]any{
+				"modelVersion": "gemini-4-neon",
+				"candidates":   []map[string]any{{"content": map[string]any{"role": "model", "parts": []map[string]any{{"text": txt}}}, "finishReason": "STOP"}},
+				"usageMetadata": map[string]any{
+					"promptTokenCount": 80, "candidatesTokenCount": 120, "totalTokenCount": 200,
+				},
+			})
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
+		}
+
+		switch scenario {
+		case "plan_eof":
+			hj, ok := w.(http.Hijacker)
+			if ok {
+				conn, _, _ := hj.Hijack()
+				if conn != nil {
+					_ = conn.Close()
+				}
+				return
+			}
+			w.WriteHeader(http.StatusBadGateway)
+		case "plan_invalid_json":
+			writeGemini("{not valid json at all")
+		case "impl_broken_html":
+			if textCalls == 1 {
+				writeGemini(validSpec)
+			} else {
+				writeGemini("<div>broken incomplete html without closing tags or gsap</div>")
+			}
+		case "ok":
+			if textCalls == 1 {
+				writeGemini(validSpec)
+			} else {
+				writeGemini(validHTML)
+			}
+		case "default_retry_plan":
+			if textCalls == 1 {
+				writeGemini("{broken json on first attempt")
+			} else if textCalls == 2 {
+				writeGemini(validSpec)
+			} else {
+				writeGemini(validHTML)
+			}
+		}
+	}))
+	defer mockUpstream.Close()
+
+	provSvc := provider.NewService(db, creds)
+	prov, _ := provSvc.Create(ctx, provider.ProviderInput{
+		Name: "P016 Mock Gemini", BaseURL: mockUpstream.URL, APIKey: "k",
+		Channels: []provider.ChannelInput{
+			{ProtocolType: gemini.ProtocolGenerate, BaseURLMode: "root", TimeoutMs: 10000},
+		},
+	})
+	routerEng := NewRouter(config.Config{DataDir: dataDir, AssetsDir: dataDir + "/assets"}, db, creds, nil)
+	postGen := func(disableRetries bool) *httptest.ResponseRecorder {
+		payload := map[string]any{
+			"prompt": "把品牌故事画成极简几何叙事动画", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9",
+			"routeMode": "manual", "providerId": prov.ID, "channelId": prov.Channels[0].ID, "model": "gemini-4-neon",
+			"disableQualityLoop": true, "enableMotionSpecV2": true, "enableLocalPatchEdit": true,
+			"enableNativeStyleframe": true, "styleframeAssetId": sfAsset.ID, "strictStyleframeReuse": true,
+			"budget": map[string]any{
+				"maxCalls": 4, "disableQualityLoop": true, "disableRetries": disableRetries,
+			},
+		}
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/motion/generate", bytes.NewReader(raw))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routerEng.ServeHTTP(w, req)
+		return w
+	}
+
+	// 1. Planning EOF with disableRetries=true: MUST make exactly 1 text call, 0 image calls, and preserve q7Report!
+	scenario = "plan_eof"
+	textCalls, imageCalls = 0, 0
+	w1 := postGen(true)
+	if w1.Code != http.StatusBadGateway || textCalls != 1 || imageCalls != 0 {
+		t.Fatalf("P0-16 plan_eof: expected 502 with textCalls=1 imgCalls=0, got code=%d text=%d img=%d body=%s", w1.Code, textCalls, imageCalls, w1.Body.String())
+	}
+	var eofResp struct {
+		Q7Report  *motionagent.Q7MultimodalReport `json:"q7Report"`
+		RunReport struct {
+			Q7Report *motionagent.Q7MultimodalReport `json:"q7Report"`
+		} `json:"runReport"`
+	}
+	_ = json.Unmarshal(w1.Body.Bytes(), &eofResp)
+	if eofResp.Q7Report == nil || eofResp.RunReport.Q7Report == nil || eofResp.RunReport.Q7Report.StyleframeEvidence == nil {
+		t.Fatalf("Failure-state q7Report missing on Planning EOF: %s", w1.Body.String())
+	}
+	sfEv := eofResp.RunReport.Q7Report.StyleframeEvidence
+	if !sfEv.ReusedExistingStyleframe || !sfEv.ReuseRefPinned || !sfEv.GatePassed || sfEv.AttachmentPrepared || sfEv.SentToTextModel || sfEv.AttachedToTextModel {
+		t.Fatalf("Failure-state q7Report evidence inaccurate: %+v", sfEv)
+	}
+
+	// 2. Planning invalid JSON with disableRetries=true: MUST make exactly 1 text call (no second Planning attempt).
+	scenario = "plan_invalid_json"
+	textCalls, imageCalls = 0, 0
+	w2 := postGen(true)
+	if w2.Code != http.StatusBadGateway || textCalls != 1 || imageCalls != 0 {
+		t.Fatalf("P0-16 plan_invalid_json: expected 502 with textCalls=1 imgCalls=0, got code=%d text=%d img=%d", w2.Code, textCalls, imageCalls)
+	}
+
+	// 3. Planning succeeds, Implementing returns broken HTML with disableRetries=true: MUST make <=2 text calls (NO technical repair!).
+	scenario = "impl_broken_html"
+	textCalls, imageCalls = 0, 0
+	w3 := postGen(true)
+	if w3.Code != http.StatusBadGateway || textCalls != 2 || imageCalls != 0 {
+		t.Fatalf("P0-16 impl_broken_html: expected 502 with textCalls=2 (no repair) imgCalls=0, got code=%d text=%d img=%d", w3.Code, textCalls, imageCalls)
+	}
+
+	// 4. Normal success path with disableRetries=true: Planning 1 + Implementing 1 = 2 calls, HTTP 200.
+	scenario = "ok"
+	textCalls, imageCalls = 0, 0
+	w4 := postGen(true)
+	if w4.Code != http.StatusOK || textCalls != 2 || imageCalls != 0 {
+		t.Fatalf("P0-16 ok: expected 200 with textCalls=2 imgCalls=0, got code=%d text=%d img=%d", w4.Code, textCalls, imageCalls)
+	}
+
+	// 5. Default non-strict mode (disableRetries=false): Planning retries once on invalid JSON and succeeds (3 calls).
+	scenario = "default_retry_plan"
+	textCalls, imageCalls = 0, 0
+	w5 := postGen(false)
+	if w5.Code != http.StatusOK || textCalls != 3 || imageCalls != 0 {
+		t.Fatalf("P0-16 default_retry_plan: expected 200 with textCalls=3 imgCalls=0, got code=%d text=%d img=%d", w5.Code, textCalls, imageCalls)
+	}
+}

@@ -132,6 +132,7 @@ type motionBudgetReq struct {
 	OutputPricePerMillionUSD *float64 `json:"outputPricePerMillionUsd,omitempty"`
 	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
 	DisableQualityLoop       bool     `json:"disableQualityLoop,omitempty"`
+	DisableRetries           bool     `json:"disableRetries,omitempty"`
 	EnableTaskRouting        bool     `json:"enableTaskRouting,omitempty"`
 	DisableTaskRouting       bool     `json:"disableTaskRouting,omitempty"`
 }
@@ -279,6 +280,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			OutputPricePerMillionUSD: outP,
 			DisableDynamicBudget:     body.Budget.DisableDynamicBudget,
 			DisableQualityLoop:       disableQL,
+			DisableRetries:           body.Budget.DisableRetries,
 		}
 	} else if genInPrice != nil && genOutPrice != nil {
 		budgetReq = &motionagent.BudgetRequest{
@@ -352,6 +354,9 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		}
 		if budgetReq.DisableQualityLoop {
 			unifiedBudgetReq.DisableQualityLoop = true
+		}
+		if budgetReq.DisableRetries {
+			unifiedBudgetReq.DisableRetries = true
 		}
 	}
 	genCapsForBudget := motionagent.ResolveModelCapabilities(decision.ProviderModelID, decision.ProtocolType, capOverride)
@@ -935,6 +940,9 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			"resolvedProviderId":   decision.ProviderID,
 			"resolvedChannelId":    decision.ChannelID,
 			"resolvedProtocolType": decision.ProtocolType,
+		}
+		if q7Report != nil {
+			errBody["q7Report"] = q7Report
 		}
 		if orchOut != nil {
 			usageIn.PromptTokens = orchOut.PromptTokens

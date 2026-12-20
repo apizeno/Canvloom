@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 engineering PASS; Q7 Live Smoke Stabilization PASS; authorized single-sample S03 live reuse run `s03-reuse-verify-01` executed on 2026-12-20 with Verdict=`FAIL` due to upstream `gemini.generate` `:streamGenerateContent?alt=sse` 5.0s `EOF` during Planning, 2/2 text calls, 0/0 image calls; awaiting independent advisor & maintainer review on Draft PR #50)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 engineering PASS; S03 live reuse `s03-reuse-verify-01` Verdict=`FAIL` on upstream `gemini.generate` 5.0s `EOF` with 1 internal Planning retry; zero-paid P0-16 `disableRetries`, failure-state `q7Report` preservation & channel diagnosis completed; awaiting maintainer provider check & independent advisor review on Draft PR #50)
 - Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7-A S03 Live Reuse Verification Executed (`Verdict=FAIL`, Upstream Gemini SSE EOF)** (routing `gemini.generate` & strict styleframe reuse gate & post-failure ref cleanup verified, but upstream gateway closed `:streamGenerateContent?alt=sse` with `EOF` at ~5.0s on both Planning attempts before Implementing was reached; 0 image calls; `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 S03 LIVE REUSE EXECUTED · AWAITING REVIEW (DRAFT PR #50)**
-- Status: S03 live reuse report published (`docs/motion-quality/Q7-S03-native-styleframe-live-reuse-report.md`); all paid calls stopped; original first-round live smoke & blind-review artifacts preserved untouched under `data/motion-quality/q7-live-smoke-20261219/`
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 S03 Post-Failure Zero-Paid Closeout (P0-16 `disableRetries` + Failure `q7Report` + Channel Diagnosis)** (`s03-reuse-verify-01` remains `Verdict=FAIL`, `textCalls=2/2` with 1 internal Planning retry now closed by `budget.disableRetries=true`, `imageCalls=0/0`, `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 P0-16 CLOSEOUT READY FOR REVIEW (DRAFT PR #50)**
+- Status: Updated S03 post-mortem & P0-16 closeout report (`docs/motion-quality/Q7-S03-native-styleframe-live-reuse-report.md`); 0 paid calls in this round; all frozen evidence preserved untouched
 - Last verified at: 2026-12-20 America/Los_Angeles
 
 ## Baselines and protected history

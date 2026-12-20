@@ -1416,6 +1416,7 @@ def main() -> int:
                 if s03_reuse_only:
                     payload["styleframeAssetId"] = reuse_sf_id
                     payload["strictStyleframeReuse"] = True
+                    payload["budget"]["disableRetries"] = True
                 if auth_img:
                     payload["imageRouteMode"] = "manual"
                     payload["imageProviderId"] = prov_id

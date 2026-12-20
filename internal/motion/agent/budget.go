@@ -32,6 +32,7 @@ type BudgetRequest struct {
 	AllowedModalities        []string `json:"allowedModalities,omitempty"`
 	DisableDynamicBudget     bool     `json:"disableDynamicBudget,omitempty"`
 	DisableQualityLoop       bool     `json:"disableQualityLoop,omitempty"`
+	DisableRetries           bool     `json:"disableRetries,omitempty"`
 	NarrativeDirectorEnabled bool     `json:"narrativeDirectorEnabled,omitempty"`
 	MotionSpecV2Enabled      bool     `json:"motionSpecV2Enabled,omitempty"`
 	StrictMotionSpecV2       bool     `json:"strictMotionSpecV2,omitempty"`
@@ -117,6 +118,17 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 			plan.Planning = StageBudget{MaxOutputTokens: minInt(2048, modelCap), MaxAttempts: 1, MaxCandidates: 1}
 			plan.Implementing = StageBudget{MaxOutputTokens: minInt(8192, modelCap), MaxAttempts: 1, MaxCandidates: 1}
 			plan.Repair = StageBudget{MaxOutputTokens: minInt(8192, modelCap), MaxAttempts: 1, MaxCandidates: 1}
+		}
+		if req.DisableRetries {
+			if plan.Planning.MaxAttempts > 1 {
+				plan.Planning.MaxAttempts = 1
+			}
+			if plan.Implementing.MaxAttempts > 1 {
+				plan.Implementing.MaxAttempts = 1
+			}
+			plan.Repair.MaxAttempts = 0
+			plan.Critique.MaxAttempts = 0
+			plan.ConstraintNotes = append(plan.ConstraintNotes, "job disableRetries=true: planning/implementing maxAttempts=1, technical repair disabled")
 		}
 		if req.MaxCalls > 0 && req.MaxCalls < plan.MaxCalls {
 			plan.MaxCalls = req.MaxCalls
@@ -287,6 +299,15 @@ func (BudgetPlanner) Resolve(req BudgetRequest, caps ModelCapabilities) BudgetPl
 		}
 	}
 
+	if req.DisableRetries {
+		if planAttempts > 1 {
+			planAttempts = 1
+		}
+		repairAttempts = 0
+		critiqueAttempts = 0
+		constrained = true
+		notes = append(notes, "job disableRetries=true: planning/implementing maxAttempts=1, technical repair disabled")
+	}
 	if req.MaxCalls > 0 && req.MaxCalls < maxCalls {
 		maxCalls = req.MaxCalls
 		if planAttempts > maxCalls {
