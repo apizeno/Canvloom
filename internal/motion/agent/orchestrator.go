@@ -482,6 +482,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			planSys += q6PlanBlock
 		}
 		basePlanUser := fmt.Sprintf("Creative Brief: %s", strings.TrimSpace(in.Prompt))
+		if planAssetBlock := BuildPlanningAuthorizedAssetManifestBlock(in.AuthorizedAssets); planAssetBlock != "" {
+			basePlanUser += "\n\n" + planAssetBlock
+		}
 
 		maxPlanAttempts := plan.Planning.MaxAttempts
 		if maxPlanAttempts < 1 {
@@ -1140,6 +1143,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		if out.Spec != nil && len(out.AssetManifest) > 0 {
 			out.Spec.AssetManifest = out.AssetManifest
 		}
+		var reconcileRes ProductionAssetReconcileResult
+		if motionSpec != nil && len(in.AuthorizedAssets) > 0 && assetAudit.Passed {
+			reconcileRes = ReconcileProductionAssetObjects(motionSpec, out.HTML, in.AuthorizedAssets)
+			for _, mm := range reconcileRes.Mismatches {
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "production asset spec reconciliation: "+mm)
+			}
+		}
 		if in.Q7EffectiveFlags != nil {
 			q7Copy := *in.Q7EffectiveFlags
 			if q7Copy.ActiveInRun == nil {
@@ -1183,6 +1193,11 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				in.Q7Report.ProductionAssetEvidence.UnusedGeneratedAssetIDs = unusedGen
 				in.Q7Report.ProductionAssetEvidence.BoundUserAssetIDs = boundUser
 				in.Q7Report.ProductionAssetEvidence.BoundInHTML = assetAudit.Passed && len(boundGen) > 0
+				in.Q7Report.ProductionAssetEvidence.PlannedInSpec = reconcileRes.PlannedInSpec
+				in.Q7Report.ProductionAssetEvidence.ReconciledIntoSpec = reconcileRes.ReconciledIntoSpec
+				if len(reconcileRes.Mismatches) > 0 {
+					in.Q7Report.ProductionAssetEvidence.SpecMismatches = append([]string(nil), reconcileRes.Mismatches...)
+				}
 			}
 			out.Q7Report = in.Q7Report
 			report.Q7Report = in.Q7Report
@@ -1210,6 +1225,23 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		bindingRep := critic.AuditHTMLObjectBindings(out.HTML, motionSpec)
 		out.ObjectBindingReport = bindingRep
 		report.ObjectBindingReport = bindingRep
+		if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+			editableImgReady := false
+			for _, item := range bindingRep.Items {
+				if item.RenderKind == "image_layer" && item.Status == "unique_bound" {
+					for _, capItem := range item.VerifiedCapabilities {
+						if capItem.Property == "replace_asset" && capItem.Verified {
+							editableImgReady = true
+							break
+						}
+					}
+				}
+				if editableImgReady {
+					break
+				}
+			}
+			in.Q7Report.ProductionAssetEvidence.EditableImageLayerReady = editableImgReady
+		}
 		// Re-resolve Q6 effective flags with actual verified editable binding count.
 		updatedQ6 := ResolveQ6Flags(in.Q6Flags, bindingRep.EditableObjectCount)
 		q6Flags = updatedQ6

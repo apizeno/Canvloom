@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 engineering acceptance PASS at `6127129e`; Q7 first-round live smoke executed on 2026-12-19 with 8/16 text calls & 2/2 image calls, awaiting maintainer blind review & independent advisor review on Draft PR #50)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 engineering PASS at `6127129e`; Q7 first-round live smoke executed on 2026-12-19 with 8/16 text calls & 2/2 image calls; zero-paid Live Smoke Stabilization P0-10~P0-12 & P1-20~P1-21 completed, awaiting maintainer blind review & independent advisor review on Draft PR #50)
 - Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 First-Round Live Capability Smoke Executed** (`S04 PASS` skip=0 img, `S01 PASS`, `S02 PASS` real `gpt-image-2` asset bound & exported / M4 exposed Planning-vs-Spec `image_layer` registration gap, `S03 PARTIAL/FAIL` `gpt-image-2` `reference_only` styleframe generated but Implementing failed 401 on `openai.chat` due to omitted `channelId`; `humanQualityImproved=not_evaluated`; Q3–Q7 experimental flags default OFF under `Static Compatibility`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 M1–M4 ENGINEERING PASS · LIVE SMOKE EXECUTED (DRAFT PR #50)**
-- Status: Q7 first-round live smoke completed (`docs/motion-quality/Q7-live-smoke-execution-report.md`); anonymous blind-review pack (`Clip_Alpha.mp4`, `Clip_Beta.mp4`) saved under `data/motion-quality/q7-live-smoke-20261219/blind-review/`; awaiting maintainer human scoring and independent advisor review
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 Live Smoke Stabilization Completed (0 Paid Calls)** (P0-10 model-registry channel routing, P0-11 Planning↔AssetManifest contract & conservative reconciliation, P0-12 runner preflight/atomic ledger/overwrite guards, P1-20 `reasoningTokens` & 7/8 call reconciliation, P1-21 conditional stdlib JPEG downsampling & `styleframeAssetId` reuse; `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / **Q7 LIVE SMOKE STABILIZATION COMPLETE (DRAFT PR #50)**
+- Status: Q7 Live Smoke Stabilization completed (`docs/motion-quality/Q7-live-smoke-stabilization-report.md`); original live smoke artifacts preserved untouched under `data/motion-quality/q7-live-smoke-20261219/`; awaiting maintainer blind review and independent technical advisor review
 - Last verified at: 2026-12-19 America/Los_Angeles
 
 ## Baselines and protected history

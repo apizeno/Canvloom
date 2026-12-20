@@ -652,27 +652,168 @@ def render_and_export_in_browser(
     }
 
 
-def extract_call_counts(resp: dict[str, Any]) -> tuple[int, int, dict[str, Any]]:
-    run_report = resp.get("runReport") or {}
+def atomic_write_json(path: Path, data: Any) -> None:
+    """Atomically write JSON via temp file + os.replace so partial writes never corrupt ledgers."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def ensure_clean_output_dir(out_dir: Path) -> None:
+    """P0-12: Refuse to overwrite or reuse an output directory that already contains run evidence."""
+    if not out_dir.exists():
+        out_dir.mkdir(parents=True, exist_ok=True)
+        return
+    protected_markers = {
+        "budget-ledger.json",
+        "run-manifest.json",
+        "render-integrity.json",
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "M4-edit",
+        "blind-review",
+    }
+    existing = {p.name for p in out_dir.iterdir()}
+    overlap = sorted(existing & protected_markers)
+    if overlap:
+        raise RuntimeError(
+            f"Refusing to reuse non-empty output directory {out_dir} containing existing artifacts: {overlap}. "
+            "Use a new unique batch directory."
+        )
+
+
+def verify_live_route_config(
+    base_url: str,
+    provider_id: str,
+    text_channel_id: str,
+    image_channel_id: str,
+    expected_text_proto: str,
+    expected_image_proto: str,
+    text_model: str,
+    image_model: str,
+) -> dict[str, Any]:
+    """P0-12: Zero-paid pre-flight verification of provider, channels, protocols, and registered models."""
+    if not provider_id or not text_channel_id or not image_channel_id:
+        raise RuntimeError(
+            "Live mode requires explicit --provider-id, --channel-id, and --image-channel-id (no hardcoded local defaults)"
+        )
+    st_p, p_data = http_json(f"{base_url}/api/v1/providers", timeout=15)
+    if st_p != 200 or not isinstance(p_data, dict):
+        raise RuntimeError(f"Pre-flight /api/v1/providers failed ({st_p}): {p_data}")
+    providers = p_data.get("providers") or []
+    prov = next((p for p in providers if p.get("id") == provider_id), None)
+    if not prov or not prov.get("enabled"):
+        raise RuntimeError(f"Pre-flight failed: provider {provider_id!r} not found or disabled")
+    channels = {ch.get("id"): ch for ch in (prov.get("channels") or [])}
+    t_ch = channels.get(text_channel_id)
+    if not t_ch or not t_ch.get("enabled"):
+        raise RuntimeError(f"Pre-flight failed: text channel {text_channel_id!r} not found/enabled under {provider_id}")
+    if t_ch.get("protocolType") != expected_text_proto:
+        raise RuntimeError(
+            f"Pre-flight protocol mismatch: text channel {text_channel_id} is {t_ch.get('protocolType')!r}, expected {expected_text_proto!r}"
+        )
+    i_ch = channels.get(image_channel_id)
+    if not i_ch or not i_ch.get("enabled"):
+        raise RuntimeError(f"Pre-flight failed: image channel {image_channel_id!r} not found/enabled under {provider_id}")
+    if i_ch.get("protocolType") != expected_image_proto:
+        raise RuntimeError(
+            f"Pre-flight protocol mismatch: image channel {image_channel_id} is {i_ch.get('protocolType')!r}, expected {expected_image_proto!r}"
+        )
+    st_m, m_data = http_json(f"{base_url}/api/v1/models", timeout=15)
+    if st_m != 200 or not isinstance(m_data, dict):
+        raise RuntimeError(f"Pre-flight /api/v1/models failed ({st_m}): {m_data}")
+    models = m_data.get("models") or []
+    has_text = any(
+        m.get("enabled") and m.get("providerId") == provider_id and m.get("providerModelId") == text_model
+        for m in models
+    )
+    has_img = any(
+        m.get("enabled") and m.get("providerId") == provider_id and m.get("providerModelId") == image_model
+        for m in models
+    )
+    if not has_text or not has_img:
+        raise RuntimeError(
+            f"Pre-flight model registry check failed: textModel({text_model})={has_text}, imageModel({image_model})={has_img}"
+        )
+    return {
+        "providerId": provider_id,
+        "textChannelId": text_channel_id,
+        "textProtocol": t_ch.get("protocolType"),
+        "imageChannelId": image_channel_id,
+        "imageProtocol": i_ch.get("protocolType"),
+        "textModel": text_model,
+        "imageModel": image_model,
+    }
+
+
+def extract_call_counts(resp: dict[str, Any]) -> tuple[int, int, dict[str, Any], bool]:
+    """P1-20: Extract text/image call counts and honest token breakdown (mapping reasoningTokens without double-counting)."""
+    run_report = resp.get("runReport")
+    if not isinstance(run_report, dict):
+        return 0, 0, {"inputTokens": 0, "outputTokens": 0, "reasoningTokens": 0, "billableOutputTokens": 0, "totalTokens": 0}, False
     text_calls = int(run_report.get("textCalls") or 0)
-    if text_calls == 0:
-        stages = run_report.get("stageReports") or []
+    stages = run_report.get("stageReports") or []
+    if text_calls == 0 and stages:
         text_calls = sum(int(s.get("calls") or 1) for s in stages if isinstance(s, dict) and s.get("stage"))
     image_ledger = resp.get("imageLedger") or run_report.get("imageLedger") or []
     image_calls = int(run_report.get("imageCalls") or len(image_ledger) or 0)
-    thinking_tokens = sum(
-        int(s.get("thinkingTokens") or 0)
-        for s in (run_report.get("stageReports") or [])
+    reasoning_tokens = sum(
+        int(s.get("reasoningTokens") or 0)
+        for s in stages
         if isinstance(s, dict)
     )
     tokens = {
         "inputTokens": int(run_report.get("totalInputTokens") or 0),
         "outputTokens": int(run_report.get("totalOutputTokens") or 0),
+        "reasoningTokens": reasoning_tokens,
         "billableOutputTokens": int(run_report.get("totalBillableOutputTokens") or 0),
-        "thinkingTokens": thinking_tokens,
         "totalTokens": int(run_report.get("totalTokens") or 0),
     }
-    return text_calls, image_calls, tokens
+    return text_calls, image_calls, tokens, True
+
+
+def reserve_sample_in_ledger(
+    ledger: dict[str, Any],
+    ledger_path: Path,
+    sample_id: str,
+    reserved_text_calls: int,
+    reserved_image_calls: int,
+) -> None:
+    """P0-12: Durably persist pre-call reservation before sending any upstream request."""
+    ledger["inFlightSample"] = {
+        "sampleId": sample_id,
+        "startedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "reservedTextCalls": reserved_text_calls,
+        "reservedImageCalls": reserved_image_calls,
+        "status": "in_flight",
+    }
+    atomic_write_json(ledger_path, ledger)
+
+
+def reconcile_uncertain_sample_in_ledger(
+    ledger: dict[str, Any],
+    ledger_path: Path,
+    sample_id: str,
+    reserved_text_calls: int,
+    reserved_image_calls: int,
+    reason: str,
+) -> None:
+    """P0-12: Conservatively consume reserved quota and abort when outcome/usage is uncertain."""
+    ledger["cumulativeTextCalls"] += reserved_text_calls
+    ledger["cumulativeImageCalls"] += reserved_image_calls
+    ledger["inFlightSample"] = None
+    ledger["aborted"] = True
+    ledger["abortReason"] = reason
+    ledger["samples"][sample_id] = {
+        "status": "uncertain_or_failed",
+        "conservativelyChargedTextCalls": reserved_text_calls,
+        "conservativelyChargedImageCalls": reserved_image_calls,
+        "error": reason,
+    }
+    atomic_write_json(ledger_path, ledger)
 
 
 def run_m4_edit_on_s02(
@@ -897,21 +1038,31 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["mock", "live"], required=True)
     parser.add_argument("--out-dir", type=str, default="")
-    parser.add_argument("--provider-id", type=str, default="prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d")
+    parser.add_argument("--batch-id", type=str, default="")
+    parser.add_argument("--provider-id", type=str, default="")
     parser.add_argument("--channel-id", type=str, default="")
     parser.add_argument("--image-channel-id", type=str, default="")
+    parser.add_argument("--expected-text-protocol", type=str, default="gemini.generate")
+    parser.add_argument("--expected-image-protocol", type=str, default="openai.images.generate")
     parser.add_argument("--text-model", type=str, default="gemini-4-neon")
     parser.add_argument("--image-model", type=str, default="gpt-image-2")
     args = parser.parse_args()
 
-    date_tag = dt.datetime.now().strftime("%Y%m%d")
+    batch_id = args.batch_id.strip() or dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     if args.out_dir:
         out_dir = Path(args.out_dir).resolve()
     elif args.mode == "live":
-        out_dir = ROOT / "data" / "motion-quality" / f"q7-live-smoke-{date_tag}"
+        out_dir = ROOT / "data" / "motion-quality" / f"q7-live-smoke-{batch_id}"
     else:
         out_dir = Path(tempfile.mkdtemp(prefix="canvloom-q7-smoke-mock-"))
-    out_dir.mkdir(parents=True, exist_ok=True)
+    ensure_clean_output_dir(out_dir)
+
+    if args.mode == "live":
+        if not args.provider_id.strip() or not args.channel_id.strip() or not args.image_channel_id.strip():
+            raise RuntimeError(
+                "P0-12: --mode live requires explicit --provider-id, --channel-id, and --image-channel-id "
+                "(no hardcoded local defaults)"
+            )
 
     tmp_work = Path(tempfile.mkdtemp(prefix="canvloom-q7-smoke-build-"))
     bin_path = tmp_work / ("canvloom-server.exe" if os.name == "nt" else "canvloom-server")
@@ -925,6 +1076,7 @@ def main() -> int:
     mock_state: dict[str, Any] = {}
     server_proc = None
     server_log = None
+    ledger_path = out_dir / "budget-ledger.json"
 
     try:
         if args.mode == "mock":
@@ -949,20 +1101,45 @@ def main() -> int:
             )
             assert st in (200, 201), f"mock provider create failed: {st} {prov}"
             prov_id = prov["id"]
+            text_ch_id = next(c["id"] for c in prov["channels"] if c["protocolType"] == "gemini.generate")
+            img_ch_id = next(c["id"] for c in prov["channels"] if c["protocolType"] == "openai.images.generate")
             text_model = "gemini-4-neon"
             image_model = "gpt-image-2"
+            preflight_route = {
+                "providerId": prov_id,
+                "textChannelId": text_ch_id,
+                "textProtocol": "gemini.generate",
+                "imageChannelId": img_ch_id,
+                "imageProtocol": "openai.images.generate",
+                "textModel": text_model,
+                "imageModel": image_model,
+            }
         else:
             data_dir = ROOT / "data"
             server_proc, server_log, base_url = start_canvloom_server(
                 bin_path, data_dir, harness_dist, out_dir / "server.log", enable_q7_env=True
             )
-            prov_id = args.provider_id
+            prov_id = args.provider_id.strip()
+            text_ch_id = args.channel_id.strip()
+            img_ch_id = args.image_channel_id.strip()
             text_model = args.text_model
             image_model = args.image_model
+            preflight_route = verify_live_route_config(
+                base_url,
+                prov_id,
+                text_ch_id,
+                img_ch_id,
+                args.expected_text_protocol,
+                args.expected_image_protocol,
+                text_model,
+                image_model,
+            )
 
         ledger: dict[str, Any] = {
+            "batchId": batch_id,
             "mode": args.mode,
             "startedAt": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "preflightRoute": preflight_route,
             "costBudgetMode": "target_only",
             "targetBudgetUsd": TARGET_BUDGET_USD,
             "hardCaps": {
@@ -976,14 +1153,17 @@ def main() -> int:
             "cumulativeImageCalls": 0,
             "cumulativeInputTokens": 0,
             "cumulativeOutputTokens": 0,
-            "cumulativeThinkingTokens": 0,
+            "cumulativeReasoningTokens": 0,
+            "cumulativeBillableOutputTokens": 0,
             "cumulativeTotalTokens": 0,
             "actualCostUsd": None,
             "costStatus": "unknown",
+            "inFlightSample": None,
             "aborted": False,
             "abortReason": "",
             "samples": {},
         }
+        atomic_write_json(ledger_path, ledger)
         render_integrity: dict[str, Any] = {}
         sample_responses: dict[str, dict[str, Any]] = {}
 
@@ -1003,6 +1183,7 @@ def main() -> int:
                 if rem_text <= 0:
                     ledger["aborted"] = True
                     ledger["abortReason"] = "cumulative text call cap (16) reached"
+                    atomic_write_json(ledger_path, ledger)
                     break
 
                 req_text_cap = min(PER_TASK_MAX_TEXT_CALLS, rem_text)
@@ -1018,6 +1199,7 @@ def main() -> int:
                 if auth_img and img_cap <= 0:
                     ledger["aborted"] = True
                     ledger["abortReason"] = f"cumulative image call cap ({MAX_TOTAL_IMAGE_CALLS}) exhausted before {sample_id}"
+                    atomic_write_json(ledger_path, ledger)
                     break
 
                 sample_dir = out_dir / sample_id
@@ -1031,6 +1213,7 @@ def main() -> int:
                     "mode": "standard",
                     "routeMode": "manual",
                     "providerId": prov_id,
+                    "channelId": text_ch_id,
                     "model": text_model,
                     "disableQualityLoop": True,
                     "enableMotionSpecV2": True,
@@ -1045,43 +1228,80 @@ def main() -> int:
                         "disableQualityLoop": True,
                     },
                 }
-                if args.mode == "live" and args.channel_id:
-                    payload["channelId"] = args.channel_id
                 if auth_img:
                     payload["imageRouteMode"] = "manual"
                     payload["imageProviderId"] = prov_id
-                    if args.mode == "live" and args.image_channel_id:
-                        payload["imageChannelId"] = args.image_channel_id
+                    payload["imageChannelId"] = img_ch_id
                     payload["imageModel"] = image_model
                     if img_size:
                         payload["imageSize"] = img_size
 
-                (sample_dir / "request.json").write_text(
-                    json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-                )
+                atomic_write_json(sample_dir / "request.json", payload)
+                # P0-12: Durably persist reservation BEFORE issuing upstream request
+                reserve_sample_in_ledger(ledger, ledger_path, sample_id, req_text_cap, img_cap if auth_img else 0)
 
                 print(f"[Q7-Smoke:{args.mode}] Running {sample_id} (Q7-A={q7a}, Q7-B={q7b}, imgCap={img_cap}, imgSize={img_size or 'N/A'})...")
                 t0 = time.time()
-                st, resp = http_json(f"{base_url}/api/v1/motion/generate", method="POST", payload=payload, timeout=PER_TASK_DEADLINE_SEC + 30)
+                try:
+                    st, resp = http_json(
+                        f"{base_url}/api/v1/motion/generate",
+                        method="POST",
+                        payload=payload,
+                        timeout=PER_TASK_DEADLINE_SEC + 30,
+                    )
+                except Exception as exc:
+                    reconcile_uncertain_sample_in_ledger(
+                        ledger,
+                        ledger_path,
+                        sample_id,
+                        req_text_cap,
+                        img_cap if auth_img else 0,
+                        f"{sample_id} request exception/timeout: {exc}",
+                    )
+                    render_integrity[sample_id] = {"renderStatus": "REQUEST_EXCEPTION", "error": str(exc)}
+                    break
                 wall_ms = int((time.time() - t0) * 1000)
 
-                (sample_dir / "response.json").write_text(
-                    json.dumps(resp, ensure_ascii=False, indent=2), encoding="utf-8"
-                )
+                atomic_write_json(sample_dir / "response.json", resp)
 
                 if not isinstance(resp, dict):
-                    ledger["samples"][sample_id] = {"httpStatus": st, "wallMs": wall_ms, "error": str(resp)}
-                    ledger["aborted"] = True
-                    ledger["abortReason"] = f"{sample_id} non-JSON HTTP {st}"
+                    reconcile_uncertain_sample_in_ledger(
+                        ledger,
+                        ledger_path,
+                        sample_id,
+                        req_text_cap,
+                        img_cap if auth_img else 0,
+                        f"{sample_id} non-JSON HTTP {st}",
+                    )
+                    render_integrity[sample_id] = {"renderStatus": "NON_JSON_RESPONSE", "httpStatus": st}
                     break
 
-                t_calls, i_calls, tok = extract_call_counts(resp)
+                t_calls, i_calls, tok, has_report = extract_call_counts(resp)
+                if not has_report:
+                    reconcile_uncertain_sample_in_ledger(
+                        ledger,
+                        ledger_path,
+                        sample_id,
+                        req_text_cap,
+                        img_cap if auth_img else 0,
+                        f"{sample_id} missing runReport (HTTP {st}); conservatively charged reserved quota",
+                    )
+                    render_integrity[sample_id] = {"renderStatus": "MISSING_RUN_REPORT", "httpStatus": st}
+                    break
+
                 ledger["cumulativeTextCalls"] += t_calls
                 ledger["cumulativeImageCalls"] += i_calls
                 ledger["cumulativeInputTokens"] += tok["inputTokens"]
                 ledger["cumulativeOutputTokens"] += tok["outputTokens"]
-                ledger["cumulativeThinkingTokens"] += tok["thinkingTokens"]
+                ledger["cumulativeReasoningTokens"] += tok["reasoningTokens"]
+                ledger["cumulativeBillableOutputTokens"] += tok["billableOutputTokens"]
                 ledger["cumulativeTotalTokens"] += tok["totalTokens"]
+                ledger["inFlightSample"] = None
+
+                rr = resp.get("runReport") or {}
+                resolved_proto = resp.get("resolvedProtocolType") or (rr.get("capabilities") or {}).get("protocolType") or ""
+                resolved_ch = resp.get("resolvedChannelId") or ""
+                resolved_prov = resp.get("resolvedProviderId") or prov_id
 
                 sample_entry = {
                     "httpStatus": st,
@@ -1089,7 +1309,11 @@ def main() -> int:
                     "textCalls": t_calls,
                     "imageCalls": i_calls,
                     "tokens": tok,
-                    "model": resp.get("model"),
+                    "requestedModel": text_model,
+                    "returnedModel": resp.get("providerReturnedModel") or rr.get("providerReturnedModel"),
+                    "resolvedProviderId": resolved_prov,
+                    "resolvedChannelId": resolved_ch,
+                    "resolvedProtocolType": resolved_proto,
                     "runId": resp.get("runId"),
                     "revisionId": resp.get("revisionId"),
                     "q7Report": resp.get("q7Report"),
@@ -1098,15 +1322,16 @@ def main() -> int:
                 }
                 ledger["samples"][sample_id] = sample_entry
                 sample_responses[sample_id] = resp
+                atomic_write_json(ledger_path, ledger)
 
                 # Save HTML, Spec, AssetManifest, and copy any generated/referenced assets
                 html_str = resp.get("html") or ""
                 if html_str:
                     (sample_dir / "motion.html").write_text(html_str, encoding="utf-8")
                 if resp.get("spec"):
-                    (sample_dir / "spec.json").write_text(json.dumps(resp["spec"], ensure_ascii=False, indent=2), encoding="utf-8")
+                    atomic_write_json(sample_dir / "spec.json", resp["spec"])
                 manifest = resp.get("assetManifest") or []
-                (sample_dir / "asset_manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+                atomic_write_json(sample_dir / "asset_manifest.json", manifest)
 
                 # Download persisted assets for evidence archival
                 assets_out = sample_dir / "assets"
@@ -1122,10 +1347,21 @@ def main() -> int:
                         except Exception:
                             pass
 
+                # P0-12: Hard stop if resolved text protocol disagrees with expected protocol
+                if resolved_proto and resolved_proto != args.expected_text_protocol:
+                    ledger["aborted"] = True
+                    ledger["abortReason"] = (
+                        f"{sample_id} resolved protocol {resolved_proto!r} != expected {args.expected_text_protocol!r}"
+                    )
+                    atomic_write_json(ledger_path, ledger)
+                    print(f"[Q7-Smoke:{args.mode}] HARD STOP: {ledger['abortReason']}")
+                    break
+
                 # Hard stop check for S04 unexpected image call
                 if sample_id == "S04" and i_calls > 0:
                     ledger["aborted"] = True
                     ledger["abortReason"] = f"S04 unexpectedly invoked image generation ({i_calls} calls)"
+                    atomic_write_json(ledger_path, ledger)
                     print(f"[Q7-Smoke:{args.mode}] HARD STOP: {ledger['abortReason']}")
                     break
 
@@ -1137,7 +1373,7 @@ def main() -> int:
                     )
                     render_integrity[sample_id] = r_info
                     print(
-                        f"[Q7-Smoke:{args.mode}] {sample_id}: HTTP={st}, textCalls={t_calls}, imgCalls={i_calls}, "
+                        f"[Q7-Smoke:{args.mode}] {sample_id}: HTTP={st}, proto={resolved_proto}, textCalls={t_calls}, imgCalls={i_calls}, "
                         f"render={r_info['renderStatus']}, mp4Valid={r_info['mp4'].get('valid')}, "
                         f"repeatSeekDiff={r_info['repeatSeekDiffAt3_2s']}"
                     )
@@ -1149,9 +1385,7 @@ def main() -> int:
                 if sample_id == "S02" and st == 200 and html_str:
                     print(f"[Q7-Smoke:{args.mode}] Running M4 zero-LLM edit verification on real S02 work...")
                     m4_res = run_m4_edit_on_s02(base_url, page, resp, sample_dir, out_dir / "M4-edit")
-                    (out_dir / "M4-edit" / "m4_summary.json").write_text(
-                        json.dumps(m4_res, ensure_ascii=False, indent=2), encoding="utf-8"
-                    )
+                    atomic_write_json(out_dir / "M4-edit" / "m4_summary.json", m4_res)
                     render_integrity["M4-edit"] = m4_res
                     print(
                         f"[Q7-Smoke:{args.mode}] M4-edit status={m4_res.get('status')}, "
@@ -1161,12 +1395,14 @@ def main() -> int:
 
             browser.close()
 
-        # Build anonymous blind-review pack for S01 vs S02 (keep unblinding map secret in file)
-        s01_mp4 = out_dir / "S01" / "export.mp4"
-        s02_mp4 = out_dir / "S02" / "export.mp4"
+        # Build anonymous blind-review pack ONLY from fresh VALID S01 & S02 outputs produced in THIS batch
         blind_dir = out_dir / "blind-review"
         blind_dir.mkdir(exist_ok=True)
-        if s01_mp4.is_file() and s02_mp4.is_file():
+        s01_ok = "S01" in sample_responses and (render_integrity.get("S01") or {}).get("renderStatus") == "VALID"
+        s02_ok = "S02" in sample_responses and (render_integrity.get("S02") or {}).get("renderStatus") == "VALID"
+        s01_mp4 = out_dir / "S01" / "export.mp4"
+        s02_mp4 = out_dir / "S02" / "export.mp4"
+        if s01_ok and s02_ok and s01_mp4.is_file() and s02_mp4.is_file():
             pair = [("S01", s01_mp4), ("S02", s02_mp4)]
             rng = random.SystemRandom()
             rng.shuffle(pair)
@@ -1175,10 +1411,8 @@ def main() -> int:
             for lbl, (sid, src_mp4) in zip(labels, pair):
                 dst = blind_dir / f"{lbl}.mp4"
                 shutil.copy2(src_mp4, dst)
-                unblind_map[lbl] = {"sampleId": sid, "sha256": sha256_file(dst)}
-            (blind_dir / "unblinding-map.json").write_text(
-                json.dumps(unblind_map, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+                unblind_map[lbl] = {"sampleId": sid, "batchId": batch_id, "sha256": sha256_file(dst)}
+            atomic_write_json(blind_dir / "unblinding-map.json", unblind_map)
 
         ledger["finishedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
         if args.mode == "mock":
@@ -1190,25 +1424,24 @@ def main() -> int:
                 "geminiInlineDataShas": mock_state["gemini_inline_shas"],
             }
 
-        (out_dir / "budget-ledger.json").write_text(json.dumps(ledger, ensure_ascii=False, indent=2), encoding="utf-8")
-        (out_dir / "render-integrity.json").write_text(json.dumps(render_integrity, ensure_ascii=False, indent=2), encoding="utf-8")
-        (out_dir / "run-manifest.json").write_text(
-            json.dumps(
-                {
-                    "mode": args.mode,
-                    "outDir": str(out_dir),
-                    "textModel": text_model,
-                    "imageModel": image_model,
-                    "executionOrder": EXECUTION_ORDER,
-                    "costBudgetMode": "target_only",
-                    "targetBudgetUsd": TARGET_BUDGET_USD,
-                    "aborted": ledger["aborted"],
-                    "abortReason": ledger["abortReason"],
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
+        atomic_write_json(ledger_path, ledger)
+        atomic_write_json(out_dir / "render-integrity.json", render_integrity)
+        atomic_write_json(
+            out_dir / "run-manifest.json",
+            {
+                "batchId": batch_id,
+                "mode": args.mode,
+                "outDir": str(out_dir),
+                "textModel": text_model,
+                "imageModel": image_model,
+                "expectedTextProtocol": args.expected_text_protocol,
+                "expectedImageProtocol": args.expected_image_protocol,
+                "executionOrder": EXECUTION_ORDER,
+                "costBudgetMode": "target_only",
+                "targetBudgetUsd": TARGET_BUDGET_USD,
+                "aborted": ledger["aborted"],
+                "abortReason": ledger["abortReason"],
+            },
         )
 
         print(f"\n[Q7-Smoke:{args.mode}] Complete. Evidence saved to: {out_dir}")

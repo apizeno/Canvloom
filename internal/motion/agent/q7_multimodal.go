@@ -1,43 +1,58 @@
 package agent
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	_ "image/png"
 	"math"
 	"strings"
 	"unicode"
 
 	"github.com/apizeno/Canvloom/internal/motion/spec"
+	xnethtml "golang.org/x/net/html"
 )
 
 // Q7AStyleframeEvidence records the honest, step-by-step execution evidence chain for Q7-A Native Styleframe.
 // Every boolean reflects an actual production stage outcome, never a mocked claim.
 type Q7AStyleframeEvidence struct {
-	Planned               bool   `json:"planned"`
-	ImageAPICalled        bool   `json:"imageApiCalled"`
-	ImageGenerated        bool   `json:"imageGenerated"`
-	GatePassed            bool   `json:"gatePassed"`
-	FrozenInArtDirection  bool   `json:"frozenInArtDirection"`
-	AttachmentPrepared    bool   `json:"attachmentPrepared"`
-	SentToTextModel       bool   `json:"sentToTextModel"`
-	ProviderResponded     bool   `json:"providerResponded"`
-	AttachedToTextModel   bool   `json:"attachedToTextModel"`
-	FinalCandidateSource  string `json:"finalCandidateSource,omitempty"` // implementing | technical_recovery_without_styleframe | failed
-	AttachedImageCount    int    `json:"attachedImageCount"`
-	AttachedProtocol      string `json:"attachedProtocol,omitempty"`
-	AttachedBytes         int    `json:"attachedBytes,omitempty"`
-	AssetID               string `json:"assetId,omitempty"`
-	AssetSHA256           string `json:"assetSha256,omitempty"`
-	UsageClass            string `json:"usageClass,omitempty"` // always reference_only
-	TargetAspectRatio     string `json:"targetAspectRatio,omitempty"`
-	RequestedSize         string `json:"requestedSize,omitempty"`
-	ActualWidth           int    `json:"actualWidth,omitempty"`
-	ActualHeight          int    `json:"actualHeight,omitempty"`
-	ActualAspectRatio     string `json:"actualAspectRatio,omitempty"`
-	AspectRatioMatched    bool   `json:"aspectRatioMatched"`
-	AspectDegradationNote string `json:"aspectDegradationNote,omitempty"`
-	ArtDirectionHash      string `json:"artDirectionHash,omitempty"`
-	DegradedReason        string `json:"degradedReason,omitempty"`
-	HumanQualityImproved  string `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4
+	Planned                  bool   `json:"planned"`
+	ImageAPICalled           bool   `json:"imageApiCalled"`
+	ImageGenerated           bool   `json:"imageGenerated"`
+	GatePassed               bool   `json:"gatePassed"`
+	FrozenInArtDirection     bool   `json:"frozenInArtDirection"`
+	AttachmentPrepared       bool   `json:"attachmentPrepared"`
+	SentToTextModel          bool   `json:"sentToTextModel"`
+	ProviderResponded        bool   `json:"providerResponded"`
+	AttachedToTextModel      bool   `json:"attachedToTextModel"`
+	FinalCandidateSource     string `json:"finalCandidateSource,omitempty"` // implementing | technical_recovery_without_styleframe | failed
+	AttachedImageCount       int    `json:"attachedImageCount"`
+	AttachedProtocol         string `json:"attachedProtocol,omitempty"`
+	AttachedBytes            int    `json:"attachedBytes,omitempty"`
+	ReusedExistingStyleframe bool   `json:"reusedExistingStyleframe,omitempty"`
+	DerivedAttachmentUsed    bool   `json:"derivedAttachmentUsed,omitempty"`
+	DerivedAttachmentSHA256  string `json:"derivedAttachmentSha256,omitempty"`
+	DerivedAttachmentMime    string `json:"derivedAttachmentMime,omitempty"`
+	DerivedAttachmentWidth   int    `json:"derivedAttachmentWidth,omitempty"`
+	DerivedAttachmentHeight  int    `json:"derivedAttachmentHeight,omitempty"`
+	DerivedAttachmentBytes   int    `json:"derivedAttachmentBytes,omitempty"`
+	AssetID                  string `json:"assetId,omitempty"`
+	AssetSHA256              string `json:"assetSha256,omitempty"`
+	UsageClass               string `json:"usageClass,omitempty"` // always reference_only
+	TargetAspectRatio        string `json:"targetAspectRatio,omitempty"`
+	RequestedSize            string `json:"requestedSize,omitempty"`
+	ActualWidth              int    `json:"actualWidth,omitempty"`
+	ActualHeight             int    `json:"actualHeight,omitempty"`
+	ActualAspectRatio        string `json:"actualAspectRatio,omitempty"`
+	AspectRatioMatched       bool   `json:"aspectRatioMatched"`
+	AspectDegradationNote    string `json:"aspectDegradationNote,omitempty"`
+	ArtDirectionHash         string `json:"artDirectionHash,omitempty"`
+	DegradedReason           string `json:"degradedReason,omitempty"`
+	HumanQualityImproved     string `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4
 }
 
 // Q7BProductionAssetEvidence records the honest execution evidence chain for Q7-B Production Assets,
@@ -52,10 +67,20 @@ type Q7BProductionAssetEvidence struct {
 	GatePassed                 bool     `json:"gatePassed"`
 	PersistedAndPinned         bool     `json:"persistedAndPinned"`
 	AuthorizedInAssetManifest  bool     `json:"authorizedInAssetManifest"`
+	PlannedInSpec              bool     `json:"plannedInSpec"`
+	ReconciledIntoSpec         bool     `json:"reconciledIntoSpec"`
 	BoundInHTML                bool     `json:"boundInHtml"`                // true ONLY if THIS run's newly generated Q7-B asset is statically bound in HTML
+	EditableImageLayerReady    bool     `json:"editableImageLayerReady"`    // true ONLY if an authorized production image_layer is uniquely bound in BOTH MotionSpec 2.0 and HTML
 	MaterializedInSandbox      string   `json:"materializedInSandbox"`      // filled by browser E2E; "not_evaluated_backend" on server
 	LoadedAndAnimatedInRuntime string   `json:"loadedAndAnimatedInRuntime"` // filled by browser E2E; "not_evaluated_backend" on server
 	ExportedInMP4              string   `json:"exportedInMp4"`              // filled by browser E2E; "not_evaluated_backend" on server
+	ModelReturned              string   `json:"modelReturned,omitempty"`
+	RequestedSize              string   `json:"requestedSize,omitempty"`
+	ActualWidth                int      `json:"actualWidth,omitempty"`
+	ActualHeight               int      `json:"actualHeight,omitempty"`
+	MimeType                   string   `json:"mimeType,omitempty"`
+	SizeBytes                  int64    `json:"sizeBytes,omitempty"`
+	SpecMismatches             []string `json:"specMismatches,omitempty"`
 	AssetIDs                   []string `json:"assetIds,omitempty"`
 	GeneratedAssetIDs          []string `json:"generatedAssetIds,omitempty"`
 	UserProvidedAssetIDs       []string `json:"userProvidedAssetIds,omitempty"`
@@ -409,4 +434,304 @@ func BuildQ7NativeStyleframeArtifact(
 	}
 	frozen.Hash = frozen.ComputeHash()
 	return art, frozen
+}
+
+// BuildPlanningAuthorizedAssetManifestBlock formats the server-authoritative production asset
+// contract for the Planning prompt (P0-11) so the Planner explicitly registers image_layer objects
+// with matching Object IDs, Asset IDs, lifecycles, and editable capabilities in MotionSpec 2.0.
+// Strictly filters out reference_only and non-authorized entries.
+func BuildPlanningAuthorizedAssetManifestBlock(manifest []spec.MotionAssetManifestEntry) string {
+	var lines []string
+	for _, entry := range manifest {
+		if !entry.AuthorizedForProduction || entry.UsageClass != "production_asset" {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf(
+			"- objectId=%q assetId=%q usageClass=%q originKind=%q mime=%q actualSize=%dx%d hasAlpha=%v sha256=%q label=%q",
+			entry.ObjectID, entry.AssetID, entry.UsageClass, entry.OriginKind, entry.MimeType,
+			entry.Width, entry.Height, entry.HasAlpha, entry.SHA256, entry.Label,
+		))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "AUTHORIZED PRODUCTION ASSETS FOR PLANNING (SERVER-AUTHORITATIVE CONTRACT):\n" +
+		"When using any authorized production asset below, you MUST declare it in the target scene's `objects[]` array with:\n" +
+		"  - `id`: exact `objectId` from the manifest (never invent or rename it)\n" +
+		"  - `renderKind`: \"image_layer\"\n" +
+		"  - `lifecycle`: [scene.start, scene.end] (or valid sub-range within the scene)\n" +
+		"  - `editableProps`: [\"position\", \"scale\", \"visibility\", \"zIndex\", \"replace_asset\", \"set_image_frame\"]\n" +
+		"  - `assetBinding`: { \"assetId\": \"<assetId>\", \"usageClass\": \"production_asset\", \"originKind\": \"<originKind>\", \"sha256\": \"<sha256>\", \"width\": <W>, \"height\": <H>, \"internalPixelsEditable\": false }\n" +
+		"Rules: NEVER reference `reference_only` assets as production objects, NEVER invent unauthorized asset IDs, and keep all typography/charts/labels procedural HTML/SVG.\n" +
+		strings.Join(lines, "\n")
+}
+
+// ProductionAssetReconcileResult captures deterministic reconciliation between MotionSpec 2.0,
+// the server-authoritative AssetManifest, and actual bound HTML <img> elements (P0-11).
+type ProductionAssetReconcileResult struct {
+	PlannedInSpec             bool
+	ReconciledIntoSpec        bool
+	DeclaredByPlannerAssetIDs []string
+	ReconciledAssetIDs        []string
+	ReconciledObjectIDs       []string
+	Mismatches                []string
+}
+
+// ReconcileProductionAssetObjects validates MotionSpec 2.0 image_layer bindings against the
+// server-authoritative AssetManifest and conservatively reconciles an omitted production asset
+// ONLY when all trusted-contract invariants hold (authorized production_asset, explicit ObjectID,
+// unique HTML <img> matching data-cv-obj + data-cv-asset-id + src inside a declared data-cv-scene).
+// Never promotes reference_only assets and never fabricates objects from arbitrary <img> tags.
+func ReconcileProductionAssetObjects(s *spec.MotionSpec, htmlStr string, manifest []spec.MotionAssetManifestEntry) ProductionAssetReconcileResult {
+	var res ProductionAssetReconcileResult
+	if s == nil || len(manifest) == 0 {
+		return res
+	}
+
+	authByAssetID := make(map[string]spec.MotionAssetManifestEntry)
+	manifestByAssetID := make(map[string]spec.MotionAssetManifestEntry)
+	for _, entry := range manifest {
+		if entry.AssetID != "" {
+			manifestByAssetID[entry.AssetID] = entry
+		}
+		if entry.AuthorizedForProduction && entry.UsageClass == "production_asset" {
+			authByAssetID[entry.AssetID] = entry
+		}
+	}
+
+	declaredObjIDs := make(map[string]int)
+	declaredAssetSet := make(map[string]bool)
+	sceneByID := make(map[string]int, len(s.Scenes))
+	for si := range s.Scenes {
+		sceneByID[s.Scenes[si].ID] = si
+		for oi := range s.Scenes[si].Objects {
+			obj := &s.Scenes[si].Objects[oi]
+			if obj.ID != "" {
+				declaredObjIDs[obj.ID]++
+				if declaredObjIDs[obj.ID] > 1 {
+					res.Mismatches = append(res.Mismatches, fmt.Sprintf("duplicate objectId %q declared in MotionSpec", obj.ID))
+				}
+			}
+			if obj.AssetBinding != nil && strings.TrimSpace(obj.AssetBinding.AssetID) != "" {
+				aid := strings.TrimSpace(obj.AssetBinding.AssetID)
+				authEntry, ok := authByAssetID[aid]
+				if !ok {
+					if mEntry, exists := manifestByAssetID[aid]; exists && mEntry.UsageClass == "reference_only" {
+						res.Mismatches = append(res.Mismatches, fmt.Sprintf("object %q references reference_only asset %q; production promotion forbidden", obj.ID, aid))
+					} else {
+						res.Mismatches = append(res.Mismatches, fmt.Sprintf("object %q references unauthorized asset %q", obj.ID, aid))
+					}
+					continue
+				}
+				if authEntry.ObjectID != "" && obj.ID != authEntry.ObjectID {
+					res.Mismatches = append(res.Mismatches, fmt.Sprintf("object %q binds asset %q whose authoritative objectId is %q", obj.ID, aid, authEntry.ObjectID))
+				}
+				if strings.EqualFold(obj.RenderKind, "image_layer") {
+					if !declaredAssetSet[aid] {
+						declaredAssetSet[aid] = true
+						res.DeclaredByPlannerAssetIDs = append(res.DeclaredByPlannerAssetIDs, aid)
+					}
+				}
+			}
+		}
+	}
+	res.PlannedInSpec = len(res.DeclaredByPlannerAssetIDs) > 0
+
+	// Parse HTML DOM to verify exact bindings for any authorized production asset omitted by Planner.
+	doc, parseErr := xnethtml.Parse(strings.NewReader(htmlStr))
+	if parseErr != nil {
+		return res
+	}
+	type imgBinding struct {
+		objID   string
+		assetID string
+		src     string
+		sceneID string
+	}
+	var htmlImgs []imgBinding
+	var walk func(n *xnethtml.Node, currentScene string)
+	walk = func(n *xnethtml.Node, currentScene string) {
+		if n == nil {
+			return
+		}
+		nextScene := currentScene
+		if n.Type == xnethtml.ElementNode {
+			var objAttr, assetAttr, srcAttr, sceneAttr string
+			for _, a := range n.Attr {
+				switch a.Key {
+				case "data-cv-scene":
+					sceneAttr = strings.TrimSpace(a.Val)
+				case "data-cv-obj":
+					objAttr = strings.TrimSpace(a.Val)
+				case "data-cv-asset-id":
+					assetAttr = strings.TrimSpace(a.Val)
+				case "src":
+					srcAttr = strings.TrimSpace(a.Val)
+				}
+			}
+			if sceneAttr != "" {
+				nextScene = sceneAttr
+			}
+			if strings.EqualFold(n.Data, "img") && (objAttr != "" || assetAttr != "") {
+				htmlImgs = append(htmlImgs, imgBinding{
+					objID:   objAttr,
+					assetID: assetAttr,
+					src:     srcAttr,
+					sceneID: nextScene,
+				})
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c, nextScene)
+		}
+	}
+	walk(doc, "")
+
+	for _, entry := range manifest {
+		if !entry.AuthorizedForProduction || entry.UsageClass != "production_asset" {
+			continue
+		}
+		if declaredAssetSet[entry.AssetID] {
+			continue
+		}
+		if entry.ObjectID == "" {
+			res.Mismatches = append(res.Mismatches, fmt.Sprintf("production asset %q has no authoritative objectId; skipped reconciliation", entry.AssetID))
+			continue
+		}
+		if declaredObjIDs[entry.ObjectID] > 0 {
+			res.Mismatches = append(res.Mismatches, fmt.Sprintf("objectId %q already declared in Spec without binding to asset %q", entry.ObjectID, entry.AssetID))
+			continue
+		}
+		// Find exact unique matching <img> in HTML.
+		var matched []imgBinding
+		for _, im := range htmlImgs {
+			if im.objID == entry.ObjectID && im.assetID == entry.AssetID && im.src == entry.URL {
+				matched = append(matched, im)
+			}
+		}
+		if len(matched) == 0 {
+			continue // asset unused or bound inconsistently
+		}
+		if len(matched) > 1 {
+			res.Mismatches = append(res.Mismatches, fmt.Sprintf("multiple <img> nodes (%d) match objectId %q / assetId %q; ambiguous reconciliation refused", len(matched), entry.ObjectID, entry.AssetID))
+			continue
+		}
+		targetSceneID := matched[0].sceneID
+		si, sceneExists := sceneByID[targetSceneID]
+		if !sceneExists {
+			res.Mismatches = append(res.Mismatches, fmt.Sprintf("bound <img> %q resides in undeclared scene %q; reconciliation refused", entry.ObjectID, targetSceneID))
+			continue
+		}
+		sc := &s.Scenes[si]
+		if sc.End <= sc.Start {
+			res.Mismatches = append(res.Mismatches, fmt.Sprintf("scene %q has invalid lifecycle [%.2f, %.2f]; reconciliation refused", sc.ID, sc.Start, sc.End))
+			continue
+		}
+		label := strings.TrimSpace(entry.Label)
+		if label == "" {
+			label = "Authorized Production Asset"
+		}
+		sc.Objects = append(sc.Objects, spec.SceneObject{
+			ID:             entry.ObjectID,
+			Label:          label,
+			Role:           "hero_subject",
+			RenderKind:     "image_layer",
+			CapabilityTier: "image_layer",
+			Lifecycle:      [2]float64{sc.Start, sc.End},
+			EditableProps:  []string{"position", "scale", "visibility", "zIndex", "replace_asset", "set_image_frame"},
+			AssetBinding: &spec.ObjectAssetBinding{
+				AssetID:                entry.AssetID,
+				AssetSHA256:            entry.SHA256,
+				URL:                    entry.URL,
+				MimeType:               entry.MimeType,
+				UsageClass:             entry.UsageClass,
+				OriginKind:             entry.OriginKind,
+				LayerKind:              "html_img",
+				Width:                  entry.Width,
+				Height:                 entry.Height,
+				HasAlpha:               entry.HasAlpha,
+				InternalPixelsEditable: false,
+			},
+		})
+		declaredObjIDs[entry.ObjectID] = 1
+		declaredAssetSet[entry.AssetID] = true
+		res.ReconciledIntoSpec = true
+		res.ReconciledAssetIDs = append(res.ReconciledAssetIDs, entry.AssetID)
+		res.ReconciledObjectIDs = append(res.ReconciledObjectIDs, entry.ObjectID)
+	}
+	return res
+}
+
+const (
+	// StyleframeMaxDirectBytes triggers conditional high-quality JPEG downsampling only for oversized
+	// raw styleframe attachments (>1.2 MiB) so small/crisp images remain untouched.
+	StyleframeMaxDirectBytes = 1200 * 1024
+	// StyleframeMaxEdgePx bounds the longest dimension of derived vision attachments while preserving
+	// layout, lighting, color, and readable details.
+	StyleframeMaxEdgePx = 1280
+)
+
+// PrepareStyleframeAttachment conditionally downsamples an oversized reference_only styleframe
+// using Go stdlib only (zero external dependencies) while preserving the original persisted file.
+// Returns the bytes to attach, MIME, dimensions, whether a derived copy was produced, and SHA-256.
+func PrepareStyleframeAttachment(rawBytes []byte, mimeType string) (outBytes []byte, outMime string, outW, outH int, derived bool, outSHA string) {
+	origSum := sha256.Sum256(rawBytes)
+	origSHA := hex.EncodeToString(origSum[:])
+	img, _, decErr := image.Decode(bytes.NewReader(rawBytes))
+	if decErr != nil {
+		return rawBytes, mimeType, 0, 0, false, origSHA
+	}
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if len(rawBytes) <= StyleframeMaxDirectBytes && w <= StyleframeMaxEdgePx && h <= StyleframeMaxEdgePx {
+		return rawBytes, mimeType, w, h, false, origSHA
+	}
+
+	targetW, targetH := w, h
+	if w > StyleframeMaxEdgePx || h > StyleframeMaxEdgePx {
+		if w >= h {
+			targetW = StyleframeMaxEdgePx
+			targetH = int(math.Round(float64(h) * float64(StyleframeMaxEdgePx) / float64(w)))
+		} else {
+			targetH = StyleframeMaxEdgePx
+			targetW = int(math.Round(float64(w) * float64(StyleframeMaxEdgePx) / float64(h)))
+		}
+		if targetW < 1 {
+			targetW = 1
+		}
+		if targetH < 1 {
+			targetH = 1
+		}
+	}
+
+	dst := image.NewRGBA(image.Rect(0, 0, targetW, targetH))
+	for dy := 0; dy < targetH; dy++ {
+		sy := b.Min.Y + int(float64(dy)*float64(h)/float64(targetH))
+		if sy >= b.Max.Y {
+			sy = b.Max.Y - 1
+		}
+		for dx := 0; dx < targetW; dx++ {
+			sx := b.Min.X + int(float64(dx)*float64(w)/float64(targetW))
+			if sx >= b.Max.X {
+				sx = b.Max.X - 1
+			}
+			r, g, bl, a := img.At(sx, sy).RGBA()
+			// Composite against dark neutral studio canvas if alpha < opaque.
+			if a < 0xffff {
+				alpha := float64(a) / 65535.0
+				r = uint32(float64(r)*alpha + 15.0*257.0*(1.0-alpha))
+				g = uint32(float64(g)*alpha + 23.0*257.0*(1.0-alpha))
+				bl = uint32(float64(bl)*alpha + 42.0*257.0*(1.0-alpha))
+			}
+			dst.SetRGBA(dx, dy, color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(bl >> 8), A: 255})
+		}
+	}
+
+	var buf bytes.Buffer
+	if encErr := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 90}); encErr != nil || buf.Len() >= len(rawBytes) {
+		return rawBytes, mimeType, w, h, false, origSHA
+	}
+	derivedBytes := buf.Bytes()
+	dSum := sha256.Sum256(derivedBytes)
+	return derivedBytes, "image/jpeg", targetW, targetH, true, hex.EncodeToString(dSum[:])
 }

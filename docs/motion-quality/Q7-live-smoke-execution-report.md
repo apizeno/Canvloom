@@ -67,7 +67,7 @@
 严格区分以下五个维度，不合并为单一 `PASS`：
 
 1. **工程测试通过**：**PASS**（Go 全量测试/竞态/构建、前端 typecheck/构建、Q0/Q5/工程文档/版本检查、零付费 Mock 冒烟 E2E 全部通过）。
-2. **真实供应商调用成功**：**PARTIAL**（`gpt-image-2` 2/2 次调用成功；`gemini-4-neon` 6/8 次文本调用成功，S03 Implementing 因误路由 `openai.chat` 携带大图返回 `401` 失败）。
+2. **真实供应商调用成功**：**PARTIAL**（`gpt-image-2` 2/2 次调用成功；`gemini-4-neon` **7/8** 次文本调用成功，S03 Planning `planning_succeeded` 而 Implementing 因误路由 `openai.chat` 携带大图返回 `401` 失败；注：首轮 4 样本实际路由为 `openai.chat` 而非 `gemini.generate`）。
 3. **生产能力实际激活**：**PARTIAL**（S04 主动跳过 `PASS`、S02 真实生产素材生成→持久化→绑定→沙盒内联→MP4 导出 `PASS`、S03 原生样稿生成 `PASS`；M4 真实作品因 Planning 未声明 `image_layer` 未激活、S03 `gemini.generate` 附件因 `channelId` 省略未激活）。
 4. **人工艺术质量收益**：**`NOT_EVALUATED`**（等待维护者对 `blind-review/Clip_Alpha.mp4` 与 `blind-review/Clip_Beta.mp4` 评分，解盲映射保存于本地 `blind-review/unblinding-map.json` 未公开）。
 5. **成本收益**：**`NOT_EVALUATED`**（`actualCostUsd = null`，`costBudgetMode = "target_only"`）。

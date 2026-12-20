@@ -177,6 +177,7 @@ type motionGenerateReq struct {
 	ImageModel               string                         `json:"imageModel,omitempty"`
 	ImageSize                string                         `json:"imageSize,omitempty"`
 	ImagePrompt              string                         `json:"imagePrompt,omitempty"`
+	StyleframeAssetID        string                         `json:"styleframeAssetId,omitempty"`
 	AuthorizedAssetIDs       []string                       `json:"authorizedAssetIds,omitempty"`
 	Budget                   *motionBudgetReq               `json:"budget,omitempty"`
 }
@@ -316,7 +317,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		EnableMultimodalAssets:  body.EnableMultimodalAssets,
 		DisableMultimodalAssets: body.DisableMultimodalAssets,
 	}
-	imageSvcAvail := h.imageGen != nil && (strings.TrimSpace(body.ImageProviderID) != "" || strings.EqualFold(strings.TrimSpace(body.ImageRouteMode), "auto"))
+	imageSvcAvail := (h.imageGen != nil && (strings.TrimSpace(body.ImageProviderID) != "" || strings.EqualFold(strings.TrimSpace(body.ImageRouteMode), "auto"))) ||
+		(strings.TrimSpace(body.StyleframeAssetID) != "" && h.assets != nil)
 	q7EffFlags := motionagent.ResolveQ7Flags(q7ReqFlags, imageSvcAvail)
 
 	// Single unified BudgetPlan & BudgetTracker shared across image generation AND Orchestrator text stages.
@@ -420,7 +422,101 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				HumanQualityImproved: "not_evaluated",
 			}
 			q7Report.StyleframeEvidence = sfEv
-			if blockReason != "" {
+
+			attachPersistedStyleframe := func(a *asset.Asset, reused bool) {
+				sfEv.ImageGenerated = true
+				sfEv.GatePassed = true
+				sfEv.ReusedExistingStyleframe = reused
+				sfEv.AssetID = a.ID
+				sfEv.AssetSHA256 = a.SHA256
+				sfEv.ActualWidth = a.Width
+				sfEv.ActualHeight = a.Height
+				actualRatioStr, ratioMatched, ratioNote := motionagent.EvaluateAspectRatioMatch(ratio, a.Width, a.Height)
+				sfEv.ActualAspectRatio = actualRatioStr
+				sfEv.AspectRatioMatched = ratioMatched
+				sfEv.AspectDegradationNote = ratioNote
+				styleframeAssetID = a.ID
+
+				// Register original asset in AssetManifest explicitly as reference_only (AuthorizedForProduction=false)
+				// so both AssetManifestAudit and sandboxMaterializer strictly forbid production <img> embedding.
+				authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+					AssetID:                 a.ID,
+					URL:                     a.URL,
+					MimeType:                a.MimeType,
+					Width:                   a.Width,
+					Height:                  a.Height,
+					SHA256:                  a.SHA256,
+					HasAlpha:                a.HasAlpha,
+					UsageClass:              asset.UsageReferenceOnly,
+					OriginKind:              asset.OriginAIGenerated,
+					AuthorizedForProduction: false,
+					Label:                   "Q7-A Native Visual Styleframe (reference_only)",
+				})
+
+				art, frozen := motionagent.BuildQ7NativeStyleframeArtifact(prompt, ratio, a.ID, a.URL, a.SHA256, a.Width, a.Height, int(a.SizeBytes))
+				nativeStyleframeArtifact = &art
+				nativeStyleframeArtDir = &frozen
+				sfEv.FrozenInArtDirection = true
+				sfEv.ArtDirectionHash = frozen.Hash
+
+				// Read persisted bytes from local asset store and conditionally downsample oversized styleframes (P1-21)
+				// while preserving original persisted bytes and enforcing reference_only SHA-256 guard on derived bytes too.
+				if diskPath, pathErr := h.assets.FilePath(a); pathErr == nil {
+					if rawBytes, readErr := os.ReadFile(diskPath); readErr == nil && len(rawBytes) > 0 {
+						attBytes, attMime, attW, attH, derived, attSHA := motionagent.PrepareStyleframeAttachment(rawBytes, a.MimeType)
+						fileName := "q7-native-styleframe.png"
+						if attMime == "image/jpeg" {
+							fileName = "q7-native-styleframe-derived.jpg"
+						}
+						if derived {
+							sfEv.DerivedAttachmentUsed = true
+							sfEv.DerivedAttachmentSHA256 = attSHA
+							sfEv.DerivedAttachmentMime = attMime
+							sfEv.DerivedAttachmentWidth = attW
+							sfEv.DerivedAttachmentHeight = attH
+							sfEv.DerivedAttachmentBytes = len(attBytes)
+							// Also register derived bytes SHA-256 as reference_only guard so inline copying derived bytes is blocked.
+							authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+								AssetID:                 a.ID + "-derived-ref",
+								URL:                     a.URL,
+								MimeType:                attMime,
+								Width:                   attW,
+								Height:                  attH,
+								SHA256:                  attSHA,
+								UsageClass:              asset.UsageReferenceOnly,
+								OriginKind:              asset.OriginAIGenerated,
+								AuthorizedForProduction: false,
+								Label:                   "Q7-A Derived Styleframe Attachment (reference_only guard)",
+							})
+						}
+						nativeStyleframeImages = append(nativeStyleframeImages, protocol.ImageInput{
+							MimeType: attMime,
+							Base64:   base64.StdEncoding.EncodeToString(attBytes),
+							FileName: fileName,
+						})
+					} else {
+						sfEv.DegradedReason = "failed to read persisted styleframe bytes for vision attachment"
+						q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+					}
+				}
+			}
+
+			if reuseID := strings.TrimSpace(body.StyleframeAssetID); reuseID != "" {
+				// P1-21 / Section 7: Safe zero-image-call reuse of an already persisted, verified reference_only styleframe.
+				if h.assets == nil {
+					sfEv.DegradedReason = "asset service unavailable for styleframeAssetId reuse"
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+				} else if existingAsset, getErr := h.assets.Get(runCtx, reuseID); getErr != nil || existingAsset == nil {
+					sfEv.DegradedReason = fmt.Sprintf("reused styleframeAssetId %q not found", reuseID)
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+				} else if gov, govErr := h.assets.GetGovernance(runCtx, reuseID); govErr != nil || gov == nil || gov.UsageClass != asset.UsageReferenceOnly || !gov.Verified {
+					sfEv.DegradedReason = fmt.Sprintf("reused styleframeAssetId %q is not a verified reference_only asset", reuseID)
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+				} else {
+					sfEv.RequestedSize = fmt.Sprintf("reused(%dx%d)", existingAsset.Width, existingAsset.Height)
+					attachPersistedStyleframe(existingAsset, true)
+				}
+			} else if blockReason != "" {
 				sfEv.DegradedReason = "nativeStyleframe image generation blocked: " + blockReason
 				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
 				q7EffFlags.Available["nativeStyleframe"] = false
@@ -501,55 +597,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 						}
 					}
 					unifiedTracker.ReconcileImageCall(entry)
-
-					a := sfOut.Asset
-					sfEv.ImageGenerated = true
-					sfEv.GatePassed = true
-					sfEv.AssetID = a.ID
-					sfEv.AssetSHA256 = a.SHA256
-					sfEv.ActualWidth = a.Width
-					sfEv.ActualHeight = a.Height
-					actualRatioStr, ratioMatched, ratioNote := motionagent.EvaluateAspectRatioMatch(ratio, a.Width, a.Height)
-					sfEv.ActualAspectRatio = actualRatioStr
-					sfEv.AspectRatioMatched = ratioMatched
-					sfEv.AspectDegradationNote = ratioNote
-					styleframeAssetID = a.ID
-
-					// Register in AssetManifest explicitly as reference_only (AuthorizedForProduction=false)
-					// so both AssetManifestAudit and sandboxMaterializer strictly forbid production <img> embedding.
-					authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
-						AssetID:                 a.ID,
-						URL:                     a.URL,
-						MimeType:                a.MimeType,
-						Width:                   a.Width,
-						Height:                  a.Height,
-						SHA256:                  a.SHA256,
-						HasAlpha:                a.HasAlpha,
-						UsageClass:              asset.UsageReferenceOnly,
-						OriginKind:              asset.OriginAIGenerated,
-						AuthorizedForProduction: false,
-						Label:                   "Q7-A Native Visual Styleframe (reference_only)",
-					})
-
-					art, frozen := motionagent.BuildQ7NativeStyleframeArtifact(prompt, ratio, a.ID, a.URL, a.SHA256, a.Width, a.Height, int(a.SizeBytes))
-					nativeStyleframeArtifact = &art
-					nativeStyleframeArtDir = &frozen
-					sfEv.FrozenInArtDirection = true
-					sfEv.ArtDirectionHash = frozen.Hash
-
-					// Read persisted bytes from local asset store for multimodal attachment to vision-capable Implementer.
-					if diskPath, pathErr := h.assets.FilePath(a); pathErr == nil {
-						if rawBytes, readErr := os.ReadFile(diskPath); readErr == nil && len(rawBytes) > 0 {
-							nativeStyleframeImages = append(nativeStyleframeImages, protocol.ImageInput{
-								MimeType: a.MimeType,
-								Base64:   base64.StdEncoding.EncodeToString(rawBytes),
-								FileName: "q7-native-styleframe.png",
-							})
-						} else {
-							sfEv.DegradedReason = "failed to read persisted styleframe bytes for vision attachment"
-							q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
-						}
-					}
+					attachPersistedStyleframe(sfOut.Asset, false)
 				}
 			}
 		}
@@ -667,6 +715,12 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					prodEv.GatePassed = true
 					prodEv.PersistedAndPinned = true
 					prodEv.AuthorizedInAssetManifest = true
+					prodEv.ModelReturned = imgOut.ModelReturned
+					prodEv.RequestedSize = prodReqSize
+					prodEv.ActualWidth = a.Width
+					prodEv.ActualHeight = a.Height
+					prodEv.MimeType = a.MimeType
+					prodEv.SizeBytes = a.SizeBytes
 					prodEv.AssetIDs = append(prodEv.AssetIDs, a.ID)
 					prodEv.GeneratedAssetIDs = append(prodEv.GeneratedAssetIDs, a.ID)
 
@@ -794,10 +848,13 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			Status: motionagent.RunStatusFailed, DurationMs: durationMs,
 		}
 		errBody := gin.H{
-			"status":      motionagent.RunStatusFailed,
-			"error":       err.Error(),
-			"durationMs":  durationMs,
-			"imageLedger": unifiedTracker.ImageLedger(),
+			"status":               motionagent.RunStatusFailed,
+			"error":                err.Error(),
+			"durationMs":           durationMs,
+			"imageLedger":          unifiedTracker.ImageLedger(),
+			"resolvedProviderId":   decision.ProviderID,
+			"resolvedChannelId":    decision.ChannelID,
+			"resolvedProtocolType": decision.ProtocolType,
 		}
 		if orchOut != nil {
 			usageIn.PromptTokens = orchOut.PromptTokens
@@ -995,6 +1052,9 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"model":                 decision.ProviderModelID,
 		"providerReturnedModel": orchOut.ProviderReturnedModel,
 		"routeMode":             decision.RouteMode,
+		"resolvedProviderId":    decision.ProviderID,
+		"resolvedChannelId":     decision.ChannelID,
+		"resolvedProtocolType":  decision.ProtocolType,
 		"sourceKind":            "ai",
 		"durationMs":            durationMs,
 		"finishReason":          orchOut.FinishReason,
