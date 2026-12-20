@@ -64,11 +64,48 @@
 - **故障归因边界**：在未获得上游网关日志或授权探测前，**不武断归责于供应商通道永久故障或 Gemini 协议不兼容**；仅客观记录“相同代码与配置在当时窗口于 `5,019 ms` / `5,011 ms` 收到 `EOF`”，具体故障层（本地网络/代理链路 vs 边缘节点 vs 网关后端）待核查网关日志确认。
 
 ### C.2 供维护者核查 `api-zeno` 网关日志的脱敏请求上下文
-- **UTC 时间窗口**：`2026-12-20T10:32:40Z` ～ `2026-12-20T10:32:55Z`（PST `02:32:40` ～ `02:32:55`）
+- **时间窗口对照**：
+  - **UTC**：`2026-12-20T10:32:40Z` ～ `2026-12-20T10:32:55Z`
+  - **北京时间 (`UTC+08:00`，与后台时区一致)**：**`2026-12-20 18:32:40` ～ `2026-12-20 18:32:55`**
+  - **本机系统时区 (`PST / UTC-08:00`)**：`2026-12-20 02:32:40` ～ `2026-12-20 02:32:55`
 - **端点与模型**：`POST /v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse`（`x-goog-api-key: <redacted>`；注：`gemini.GenerateAdapter` 当前不发送自定义 `X-Request-ID` 请求头）
-- **失败请求 1**：约 `2026-12-20T10:32:42Z` → `10:32:47Z`（`durationMs=5019`，Planning Attempt 1，纯文本约 `2,587` est. input tokens，`maxOutputTokens=12288`，`thinkingLevel="MEDIUM"`，响应头前 `EOF`）
-- **失败请求 2**：约 `2026-12-20T10:32:47Z` → `10:32:52Z`（`durationMs=5011`，Planning Attempt 2，同上载荷，响应头前 `EOF`）
-- **最小探测建议（未执行，等待维护者确认与单独授权）**：待维护者核查上述时间窗口网关日志后，如确认通道恢复且授权复测，可在已启用 **P0-16 `disableRetries=true`** 的条件下执行单次 `--s03-reuse-only --max-text-calls 2`（遇错最多仅消耗 **1 次** Planning 请求，图像调用固定 **`0` 次**）。
+- **失败请求 1**：`2026-12-20T10:32:42Z` → `10:32:47Z`（北京时间 `18:32:42` → `18:32:47`，`durationMs=5019`，Planning Attempt 1，纯文本约 `2,587` est. input tokens，`maxOutputTokens=12288`，`thinkingLevel="MEDIUM"`，响应头前 `EOF`）
+- **失败请求 2**：`2026-12-20T10:32:47Z` → `10:32:52Z`（北京时间 `18:32:47` → `18:32:52`，`durationMs=5011`，Planning Attempt 2，同上载荷，响应头前 `EOF`）
+
+### C.3 维护者后台无调用记录专项取证（6 项零付费核查 + 四态矩阵）
+
+维护者已核查 `api-zeno` 后台调用日志：最新成功记录停留在 **`2026-12-19 17:42:14`**，未见 `2026-12-20` 两次 S03 Gemini 请求记录。经零付费本地取证，逐项核实如下：
+
+1. **Base URL 与通道配置核验（一致，未漂移）**：
+   - `data/canvloom.db` 中 `prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d`（`name="api-zeno"`，`updated_at="2026-12-14T10:35:09Z"`）下的 `chan_17e16c63-2729-4742-bbf6-e0ffc77a6962`（`gemini.generate`）配置为：`base_url_override=""`、`base_url_mode="root"`、`has_credential_override=false`、`headers_json="{}"`、`timeout_ms=360000`、`updated_at="2026-12-14T10:35:09Z"`。
+   - **交叉印证**：该 `prov_0bbca7e1` 的 Base URL 与凭据，与 Q6 `B02-01`（`2026-12-18T06:54:17Z`，同一 `chan_17e16c63` 成功产出完整 MP4）以及首轮 Q7 S03 `gpt-image-2`（`2026-12-19T09:42:16Z` = **北京时间 `2026-12-19 17:42:16`**，与维护者后台最新成功记录 `2026-12-19 17:42:14` 误差在 2 秒内）**完全一致**，且自 `2026-12-14` 后未修改过。本地虽存在另一条较早的 `prov_84a6b2df`（`2026-12-13`），但 Q6 与 Q7 均未使用。
+2. **两次请求是否真正抵达 `api-zeno` 网关（未证实）**：
+   - 两次尝试均在 Go `http.Client.Do` 等待 HTTP 状态行/响应头阶段于 `~5.0s` 收到 `EOF`，且 `api-zeno` 应用后台无记录；**当前不能证实请求已抵达 `api-zeno` 应用层**，亦不足以归责供应商。
+3. **SSRF 防护 / Safe HTTP Client / `DialContext` / `Transport` 影响核验（无影响）**：
+   - `internal/api/handlers.go:92` 仍为 `gemini.NewGenerateAdapter(nil)`（使用 Go 标准 `&http.Client{}` 与 `http.DefaultTransport`），**未经过** `protocol.NewSafeHTTPClient`、`NewSafeAssetHTTPClient` 或 `safenet.go` 的 `DialContext`。
+   - `git diff 7560980f..HEAD -- internal/protocol/adapters/gemini/ internal/protocol/url.go` 为 **`0` 行变更**。
+4. **Q6 vs Q7 网络调用链与 5 秒超时排查（无 5 秒限制）**：
+   - 全量检索 `internal/**/*.go` 确认：**代码库中无任何 `5s`/`5000ms` 连接、TLS、首响应头或请求超时**；`chan_17e16c63` `timeout_ms=360000`、`motion.go` 下限 `180000ms`，Go `http.DefaultTransport` 默认 `DialTimeout=30s`、`TLSHandshakeTimeout=10s`、`IdleConnTimeout=90s`、`ResponseHeaderTimeout=0`。
+5. **本地系统代理与进程环境变量核验（关键本地网络线索）**：
+   - Windows **WinINET 注册表**（`HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings`）：**`ProxyEnable = 1`**、**`ProxyServer = 127.0.0.1:7900`**。
+   - Windows **WinHTTP**：`Direct access (no proxy server)`。
+   - **进程环境变量**：仅存在 `GOPROXY=https://goproxy.cn,direct`；**`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 均未设置**。
+   - `scripts/run_q7_live_smoke.py` 启动 `canvloom-server.exe` 时继承 `os.environ`（仅剔除 `CANVLOOM_*`），而 Go `http.DefaultTransport` 仅通过 `http.ProxyFromEnvironment` 读取环境变量，**不会读取 Windows WinINET 注册表代理 `127.0.0.1:7900`**。
+   - **结论**：实验进程实际绕过了本地系统代理 `127.0.0.1:7900` 直接出网。若本地直连链路（本地网络/防火墙/中间链路/边缘入口）在当时窗口发生约 5 秒 TCP/TLS 断连，请求将无法进入 `api-zeno` 应用层并直接在客户端表现为 `~5.0s EOF`；此为当前最需要优先排查的本地网络路径差异。
+6. **后台日志时区、筛选条件与未完成请求落库核验**：
+   - 由 `2026-12-19T09:42:16Z` ↔ `2026-12-19 17:42:14` 可确认 `api-zeno` 后台使用 **`UTC+08:00`（北京时间）**，故本次两次尝试对应后台查询窗口应为 **`2026-12-20 18:32:40` ～ `18:32:55` (UTC+8)**（而非 `10:32` 或 `02:32`）。
+   - 同时需注意：首轮 S03 在 `2026-12-19 17:43:25 (UTC+8)` 的 `openai.chat` 401 失败同样未体现为“最新成功记录”；若后台默认筛选成功记录，或网关对未返回 HTTP 状态头的提前 `EOF` 连接不生成应用调用日志，也会表现为后台无记录（需结合失败日志与边缘/Nginx/CDN 访问日志才能彻底区分）。
+
+#### 四态严格区分矩阵（禁止混同）
+
+| 状态维度 | 当前核实结果 | 客观证据 |
+| --- | --- | --- |
+| **1. 本地调用尝试** | **已确认 2 次**（Planning Attempt 1 & 2） | `server.log`、`usage_records` (`usg_27214d82`, `10,123 ms`)、`stageReports`（`5,019 ms` + `5,011 ms`）；Implementing `0` 次、图像 `0` 次 |
+| **2. 供应商实际收到请求** | **未确认 / 应用后台无记录** | 维护者核查 `api-zeno` 后台无 `2026-12-20` 对应记录（最新成功记录为 `2026-12-19 17:42:14 UTC+8`）；边缘/失败日志未核查 |
+| **3. 模型实际推理** | **无推理证据** | 未收到 HTTP 状态行、SSE 块或 `finishReason`，本地记录 `0` token，后台无调用记录 |
+| **4. 实际费用** | **`unknown`（后台未见对应成功扣费记录）** | 本地账本保持 `actualCostUsd = null` / `costStatus = "unknown"`（绝不伪造 `0`），同时如实记录供应商后台未见对应成功记录 |
+
+- **最小探测建议（未执行，等待维护者确认与单独授权）**：建议先由维护者确认本机是否应经由 `127.0.0.1:7900` 代理出网（或核查 `2026-12-20 18:32:40~18:32:55 UTC+8` 的边缘/失败日志）；待确认网络链路并获单独授权后，再在已启用 **P0-16 `disableRetries=true`** 的条件下执行单次 `--s03-reuse-only --max-text-calls 2`（遇错最多仅消耗 **1 次** Planning 尝试，图像调用固定 **`0` 次**）。
 
 ---
 
