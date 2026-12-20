@@ -161,12 +161,20 @@ def test_atomic_reservation_and_uncertain_reconciliation() -> None:
 
 
 def test_extract_call_counts_reasoning_tokens_and_missing_report() -> None:
-    # Missing runReport must return has_report=False (never silently treated as 0 calls)
-    t_c, i_c, _, has_rep = smoke.extract_call_counts({"error": "502 bad gateway"})
-    assert has_rep is False and t_c == 0 and i_c == 0
+    # Missing, blank, negative, or contradictory runReport must return has_report=False (never valid 0 calls)
+    for bad in [
+        {"error": "502 bad gateway"},
+        {"runReport": {}},
+        {"runReport": {"textCalls": -1}},
+        {"runReport": {"textCalls": 0, "stageReports": [{"stage": "planning"}]}},
+        {"runReport": {"textCalls": 2, "imageCalls": 0}, "imageLedger": [{"status": "succeeded"}]},
+        {"runReport": {"textCalls": 2, "totalInputTokens": -5}},
+    ]:
+        _, _, _, has_rep, err = smoke.extract_call_counts(bad)
+        assert has_rep is False and err != "", f"Expected invalid runReport to be rejected: {bad}"
 
     # reasoningTokens properly mapped without double-counting billableOutputTokens
-    t_c, i_c, tok, has_rep = smoke.extract_call_counts(
+    t_c, i_c, tok, has_rep, err = smoke.extract_call_counts(
         {
             "runReport": {
                 "textCalls": 2,
@@ -182,10 +190,67 @@ def test_extract_call_counts_reasoning_tokens_and_missing_report() -> None:
             }
         }
     )
-    assert has_rep is True and t_c == 2 and i_c == 1
+    assert has_rep is True and err == "" and t_c == 2 and i_c == 1
     assert tok["reasoningTokens"] == 500
     assert tok["billableOutputTokens"] == 2500
     assert tok["totalTokens"] == 3500
+
+
+def test_gate2_route_caps_and_s03_verdict_guards() -> None:
+    # Missing resolved route fields -> fail
+    ok, err, _ = smoke.validate_resolved_route_and_caps(
+        {"resolvedProviderId": "p1"}, "p1", "c1", "gemini.generate", 2, 2, 0, 0
+    )
+    assert ok is False and "missing resolved route" in err
+
+    # Wrong resolved channel -> fail
+    ok, err, _ = smoke.validate_resolved_route_and_caps(
+        {"resolvedProviderId": "p1", "resolvedChannelId": "c_wrong", "resolvedProtocolType": "gemini.generate"},
+        "p1", "c1", "gemini.generate", 2, 2, 0, 0,
+    )
+    assert ok is False and "resolvedChannelId" in err
+
+    # Over-cap text calls -> fail
+    ok, err, _ = smoke.validate_resolved_route_and_caps(
+        {"resolvedProviderId": "p1", "resolvedChannelId": "c1", "resolvedProtocolType": "gemini.generate"},
+        "p1", "c1", "gemini.generate", 3, 2, 0, 0,
+    )
+    assert ok is False and "exceeded cap" in err
+
+    # S03 verdict must FAIL if styleframe was NOT actually sent to Gemini even if render is VALID
+    verdict, reasons = smoke.evaluate_s03_reuse_verdict(
+        200,
+        {"q7Report": {"styleframeEvidence": {"reusedExistingStyleframe": True, "reusedFromAssetId": "ast_1", "sentToTextModel": False}}},
+        "ast_1",
+        "gemini.generate",
+        {"renderStatus": "VALID"},
+    )
+    assert verdict == "FAIL" and any("sentToTextModel" in r for r in reasons), (verdict, reasons)
+
+    # S03 verdict PASSES only when full reuse + Gemini attachment + VALID render hold
+    verdict_ok, reasons_ok = smoke.evaluate_s03_reuse_verdict(
+        200,
+        {
+            "q7Report": {
+                "styleframeEvidence": {
+                    "reusedExistingStyleframe": True,
+                    "reusedFromAssetId": "ast_1",
+                    "imageApiCalled": False,
+                    "imageGenerated": False,
+                    "reuseRefPinned": True,
+                    "attachmentPrepared": True,
+                    "sentToTextModel": True,
+                    "providerResponded": True,
+                    "attachedToTextModel": True,
+                    "attachedProtocol": "gemini.generate",
+                }
+            }
+        },
+        "ast_1",
+        "gemini.generate",
+        {"renderStatus": "VALID"},
+    )
+    assert verdict_ok == "PASS" and not reasons_ok, (verdict_ok, reasons_ok)
 
 
 def main() -> int:
@@ -194,7 +259,8 @@ def main() -> int:
     test_verify_live_route_config_fault_injection()
     test_atomic_reservation_and_uncertain_reconciliation()
     test_extract_call_counts_reasoning_tokens_and_missing_report()
-    print("PASS: All Q7 live smoke P0-12 & P1-20 fault-injection guard tests passed (0 paid calls).")
+    test_gate2_route_caps_and_s03_verdict_guards()
+    print("PASS: All Q7 live smoke P0-12/P0-15/P1-20/Gate2 fault-injection guard tests passed (0 paid calls).")
     return 0
 
 

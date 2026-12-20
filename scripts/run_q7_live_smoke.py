@@ -782,22 +782,56 @@ def verify_live_route_config(
     }
 
 
-def extract_call_counts(resp: dict[str, Any]) -> tuple[int, int, dict[str, Any], bool]:
-    """P1-20: Extract text/image call counts and honest token breakdown (mapping reasoningTokens without double-counting)."""
+def extract_call_counts(resp: dict[str, Any]) -> tuple[int, int, dict[str, Any], bool, str]:
+    """P1-20 & Gate 2: Extract text/image call counts and honest token breakdown.
+    Rejects blank, incomplete, negative, or contradictory RunReports (never parses them as valid 0 calls).
+    """
+    empty_tok = {"inputTokens": 0, "outputTokens": 0, "reasoningTokens": 0, "billableOutputTokens": 0, "totalTokens": 0}
     run_report = resp.get("runReport")
-    if not isinstance(run_report, dict):
-        return 0, 0, {"inputTokens": 0, "outputTokens": 0, "reasoningTokens": 0, "billableOutputTokens": 0, "totalTokens": 0}, False
-    text_calls = int(run_report.get("textCalls") or 0)
-    stages = run_report.get("stageReports") or []
-    if text_calls == 0 and stages:
-        text_calls = sum(int(s.get("calls") or 1) for s in stages if isinstance(s, dict) and s.get("stage"))
-    image_ledger = resp.get("imageLedger") or run_report.get("imageLedger") or []
-    image_calls = int(run_report.get("imageCalls") or len(image_ledger) or 0)
-    reasoning_tokens = sum(
-        int(s.get("reasoningTokens") or 0)
-        for s in stages
-        if isinstance(s, dict)
-    )
+    if not isinstance(run_report, dict) or not run_report:
+        return 0, 0, empty_tok, False, "missing or empty runReport"
+
+    raw_text_calls = run_report.get("textCalls")
+    raw_total_calls = run_report.get("totalCalls")
+    stages = run_report.get("stageReports")
+    if stages is None:
+        stages = []
+    if not isinstance(stages, list):
+        return 0, 0, empty_tok, False, "malformed runReport.stageReports"
+
+    if raw_text_calls is None and raw_total_calls is None and len(stages) == 0:
+        return 0, 0, empty_tok, False, "runReport contains neither textCalls nor stageReports"
+
+    try:
+        text_calls = int(raw_text_calls) if raw_text_calls is not None else 0
+    except (TypeError, ValueError):
+        return 0, 0, empty_tok, False, f"invalid textCalls: {raw_text_calls!r}"
+    if text_calls < 0:
+        return 0, 0, empty_tok, False, f"negative textCalls: {text_calls}"
+
+    stage_call_count = sum(1 for s in stages if isinstance(s, dict) and s.get("stage"))
+    if stage_call_count > 0 and text_calls == 0:
+        return 0, 0, empty_tok, False, f"contradictory runReport: textCalls=0 but {stage_call_count} stageReports recorded"
+    if stage_call_count > 0 and text_calls < stage_call_count:
+        return 0, 0, empty_tok, False, f"contradictory runReport: textCalls={text_calls} < stageReports={stage_call_count}"
+
+    image_ledger = resp.get("imageLedger")
+    if image_ledger is None:
+        image_ledger = run_report.get("imageLedger") or []
+    if not isinstance(image_ledger, list):
+        return 0, 0, empty_tok, False, "malformed imageLedger"
+
+    raw_img_calls = run_report.get("imageCalls")
+    try:
+        image_calls = int(raw_img_calls) if raw_img_calls is not None else len(image_ledger)
+    except (TypeError, ValueError):
+        return 0, 0, empty_tok, False, f"invalid imageCalls: {raw_img_calls!r}"
+    if image_calls < 0:
+        return 0, 0, empty_tok, False, f"negative imageCalls: {image_calls}"
+    if len(image_ledger) > image_calls:
+        return 0, 0, empty_tok, False, f"contradictory imageCalls={image_calls} < len(imageLedger)={len(image_ledger)}"
+
+    reasoning_tokens = sum(int(s.get("reasoningTokens") or 0) for s in stages if isinstance(s, dict))
     tokens = {
         "inputTokens": int(run_report.get("totalInputTokens") or 0),
         "outputTokens": int(run_report.get("totalOutputTokens") or 0),
@@ -805,7 +839,82 @@ def extract_call_counts(resp: dict[str, Any]) -> tuple[int, int, dict[str, Any],
         "billableOutputTokens": int(run_report.get("totalBillableOutputTokens") or 0),
         "totalTokens": int(run_report.get("totalTokens") or 0),
     }
-    return text_calls, image_calls, tokens, True
+    if any(v < 0 for v in tokens.values()):
+        return 0, 0, empty_tok, False, f"negative token counts in runReport: {tokens}"
+    return text_calls, image_calls, tokens, True, ""
+
+
+def validate_resolved_route_and_caps(
+    resp: dict[str, Any],
+    expected_provider_id: str,
+    expected_channel_id: str,
+    expected_protocol: str,
+    actual_text_calls: int,
+    max_text_calls: int,
+    actual_image_calls: int,
+    max_image_calls: int,
+) -> tuple[bool, str, dict[str, str]]:
+    """Gate 2: Require explicit non-empty resolvedProviderId/resolvedChannelId/resolvedProtocolType matching expected config,
+    and verify actual calls did not exceed reserved caps."""
+    r_prov = str(resp.get("resolvedProviderId") or "").strip()
+    r_ch = str(resp.get("resolvedChannelId") or "").strip()
+    r_proto = str(resp.get("resolvedProtocolType") or "").strip()
+    route = {"resolvedProviderId": r_prov, "resolvedChannelId": r_ch, "resolvedProtocolType": r_proto}
+    if not r_prov or not r_ch or not r_proto:
+        return False, f"missing resolved route fields in response: {route}", route
+    if r_prov != expected_provider_id:
+        return False, f"resolvedProviderId {r_prov!r} != expected {expected_provider_id!r}", route
+    if r_ch != expected_channel_id:
+        return False, f"resolvedChannelId {r_ch!r} != expected {expected_channel_id!r}", route
+    if r_proto != expected_protocol:
+        return False, f"resolvedProtocolType {r_proto!r} != expected {expected_protocol!r}", route
+    if actual_text_calls > max_text_calls:
+        return False, f"actual textCalls ({actual_text_calls}) exceeded cap ({max_text_calls})", route
+    if actual_image_calls > max_image_calls:
+        return False, f"actual imageCalls ({actual_image_calls}) exceeded cap ({max_image_calls})", route
+    return True, "", route
+
+
+def evaluate_s03_reuse_verdict(
+    http_status: int,
+    resp: dict[str, Any],
+    expected_sf_id: str,
+    expected_proto: str,
+    render_info: dict[str, Any] | None,
+) -> tuple[str, list[str]]:
+    """Gate 2: Evaluate explicit PASS / PARTIAL / FAIL verdict for S03 zero-image styleframe reuse.
+    Never passes solely because the image exists or video rendered; requires real Gemini attachment evidence."""
+    reasons: list[str] = []
+    if http_status != 200:
+        return "FAIL", [f"HTTP status {http_status} != 200"]
+    q7 = resp.get("q7Report") or {}
+    sf = q7.get("styleframeEvidence") or {}
+    if not sf.get("reusedExistingStyleframe"):
+        reasons.append("reusedExistingStyleframe is not true")
+    if sf.get("reusedFromAssetId") != expected_sf_id:
+        reasons.append(f"reusedFromAssetId {sf.get('reusedFromAssetId')!r} != expected {expected_sf_id!r}")
+    if sf.get("imageApiCalled") or sf.get("imageGenerated"):
+        reasons.append("imageApiCalled or imageGenerated must be false for zero-image reuse")
+    if not sf.get("reuseRefPinned"):
+        reasons.append("reuseRefPinned is not true")
+    if not sf.get("attachmentPrepared"):
+        reasons.append("attachmentPrepared is not true")
+    if not sf.get("sentToTextModel"):
+        reasons.append("sentToTextModel is not true")
+    if not sf.get("providerResponded"):
+        reasons.append("providerResponded is not true")
+    if not sf.get("attachedToTextModel"):
+        reasons.append("attachedToTextModel is not true")
+    if sf.get("attachedProtocol") != expected_proto:
+        reasons.append(f"attachedProtocol {sf.get('attachedProtocol')!r} != expected {expected_proto!r}")
+    if render_info is None or render_info.get("renderStatus") != "VALID":
+        reasons.append(f"renderStatus is {None if render_info is None else render_info.get('renderStatus')!r} (expected VALID)")
+    if not reasons:
+        return "PASS", []
+    # Distinguish PARTIAL (styleframe attached & sent, but render failed) from FAIL
+    if sf.get("sentToTextModel") and sf.get("attachedToTextModel") and (render_info is None or render_info.get("renderStatus") != "VALID"):
+        return "PARTIAL", reasons
+    return "FAIL", reasons
 
 
 def reserve_sample_in_ledger(
@@ -1074,6 +1183,7 @@ def main() -> int:
     parser.add_argument("--mode", choices=["mock", "live"], required=True)
     parser.add_argument("--s03-reuse-only", action="store_true", help="P0-15: Run ONLY S03 reusing an existing reference_only styleframeAssetId with 0 image calls.")
     parser.add_argument("--styleframe-asset-id", type=str, default="ast_f5b2b56d-3698-4559-bc2b-fa368884227f")
+    parser.add_argument("--max-text-calls", type=int, default=0, help="Explicit max text calls override (defaults to 2 in --s03-reuse-only, 16 in full 4-sample mode).")
     parser.add_argument("--out-dir", type=str, default="")
     parser.add_argument("--batch-id", type=str, default="")
     parser.add_argument("--provider-id", type=str, default="")
@@ -1088,7 +1198,11 @@ def main() -> int:
     s03_reuse_only = bool(args.s03_reuse_only)
     active_order = ["S03"] if s03_reuse_only else EXECUTION_ORDER
     max_total_img_calls = 0 if s03_reuse_only else MAX_TOTAL_IMAGE_CALLS
-    max_total_txt_calls = PER_TASK_MAX_TEXT_CALLS if s03_reuse_only else MAX_TOTAL_TEXT_CALLS
+    if args.max_text_calls > 0:
+        max_total_txt_calls = args.max_text_calls
+    else:
+        max_total_txt_calls = 2 if s03_reuse_only else MAX_TOTAL_TEXT_CALLS
+    per_task_txt_cap = min(PER_TASK_MAX_TEXT_CALLS, max_total_txt_calls) if s03_reuse_only else PER_TASK_MAX_TEXT_CALLS
 
     batch_id = args.batch_id.strip() or dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     if args.out_dir:
@@ -1214,7 +1328,7 @@ def main() -> int:
             "hardCaps": {
                 "maxTotalTextCalls": max_total_txt_calls,
                 "maxTotalImageCalls": max_total_img_calls,
-                "perTaskMaxTextCalls": PER_TASK_MAX_TEXT_CALLS,
+                "perTaskMaxTextCalls": per_task_txt_cap,
                 "perTaskDeadlineSec": PER_TASK_DEADLINE_SEC,
                 "m4EditModelCalls": 0,
             },
@@ -1255,7 +1369,7 @@ def main() -> int:
                     atomic_write_json(ledger_path, ledger)
                     break
 
-                req_text_cap = min(PER_TASK_MAX_TEXT_CALLS, rem_text)
+                req_text_cap = min(per_task_txt_cap, rem_text)
                 if s03_reuse_only:
                     q7a, q7b, auth_img, img_cap, img_size = True, False, False, 0, ""
                 elif sample_id == "S04":
@@ -1301,6 +1415,7 @@ def main() -> int:
                 }
                 if s03_reuse_only:
                     payload["styleframeAssetId"] = reuse_sf_id
+                    payload["strictStyleframeReuse"] = True
                 if auth_img:
                     payload["imageRouteMode"] = "manual"
                     payload["imageProviderId"] = prov_id
@@ -1349,7 +1464,7 @@ def main() -> int:
                     render_integrity[sample_id] = {"renderStatus": "NON_JSON_RESPONSE", "httpStatus": st}
                     break
 
-                t_calls, i_calls, tok, has_report = extract_call_counts(resp)
+                t_calls, i_calls, tok, has_report, report_err = extract_call_counts(resp)
                 if not has_report:
                     reconcile_uncertain_sample_in_ledger(
                         ledger,
@@ -1357,10 +1472,21 @@ def main() -> int:
                         sample_id,
                         req_text_cap,
                         img_cap if auth_img else 0,
-                        f"{sample_id} missing runReport (HTTP {st}); conservatively charged reserved quota",
+                        f"{sample_id} invalid/missing runReport (HTTP {st}, {report_err}); conservatively charged reserved quota",
                     )
-                    render_integrity[sample_id] = {"renderStatus": "MISSING_RUN_REPORT", "httpStatus": st}
+                    render_integrity[sample_id] = {"renderStatus": "INVALID_RUN_REPORT", "httpStatus": st, "error": report_err}
                     break
+
+                route_ok, route_err, resolved_route = validate_resolved_route_and_caps(
+                    resp,
+                    prov_id,
+                    text_ch_id,
+                    args.expected_text_protocol,
+                    t_calls,
+                    req_text_cap,
+                    i_calls,
+                    img_cap if auth_img else 0,
+                )
 
                 ledger["cumulativeTextCalls"] += t_calls
                 ledger["cumulativeImageCalls"] += i_calls
@@ -1372,9 +1498,9 @@ def main() -> int:
                 ledger["inFlightSample"] = None
 
                 rr = resp.get("runReport") or {}
-                resolved_proto = resp.get("resolvedProtocolType") or (rr.get("capabilities") or {}).get("protocolType") or ""
-                resolved_ch = resp.get("resolvedChannelId") or ""
-                resolved_prov = resp.get("resolvedProviderId") or prov_id
+                resolved_proto = resolved_route["resolvedProtocolType"]
+                resolved_ch = resolved_route["resolvedChannelId"]
+                resolved_prov = resolved_route["resolvedProviderId"]
 
                 sample_entry = {
                     "httpStatus": st,
@@ -1420,12 +1546,10 @@ def main() -> int:
                         except Exception:
                             pass
 
-                # P0-12: Hard stop if resolved text protocol disagrees with expected protocol
-                if resolved_proto and resolved_proto != args.expected_text_protocol:
+                # Gate 2 / P0-12: Hard stop if resolved route is missing/drifted or actual calls exceeded reserved cap
+                if not route_ok:
                     ledger["aborted"] = True
-                    ledger["abortReason"] = (
-                        f"{sample_id} resolved protocol {resolved_proto!r} != expected {args.expected_text_protocol!r}"
-                    )
+                    ledger["abortReason"] = f"{sample_id} route/cap guard triggered: {route_err}"
                     atomic_write_json(ledger_path, ledger)
                     print(f"[Q7-Smoke:{args.mode}] HARD STOP: {ledger['abortReason']}")
                     break
@@ -1487,6 +1611,29 @@ def main() -> int:
                 unblind_map[lbl] = {"sampleId": sid, "batchId": batch_id, "sha256": sha256_file(dst)}
             atomic_write_json(blind_dir / "unblinding-map.json", unblind_map)
 
+        # Compute explicit final verdict (PASS / PARTIAL / FAIL)
+        verdict = "PASS"
+        verdict_reasons: list[str] = []
+        if ledger["aborted"]:
+            verdict = "FAIL"
+            verdict_reasons.append(ledger["abortReason"])
+        elif s03_reuse_only:
+            s03_resp = sample_responses.get("S03") or {}
+            s03_st = int((ledger["samples"].get("S03") or {}).get("httpStatus") or 0)
+            verdict, verdict_reasons = evaluate_s03_reuse_verdict(
+                s03_st, s03_resp, reuse_sf_id, args.expected_text_protocol, render_integrity.get("S03")
+            )
+        else:
+            all_valid = all(
+                (render_integrity.get(sid) or {}).get("renderStatus") == "VALID"
+                for sid in active_order
+            )
+            if not all_valid:
+                verdict = "PARTIAL" if any((render_integrity.get(sid) or {}).get("renderStatus") == "VALID" for sid in active_order) else "FAIL"
+                verdict_reasons.append("one or more samples did not reach VALID renderStatus")
+
+        ledger["verdict"] = verdict
+        ledger["verdictReasons"] = verdict_reasons
         ledger["finishedAt"] = dt.datetime.now(dt.timezone.utc).isoformat()
         if args.mode == "mock":
             ledger["mockUpstreamAudit"] = {
@@ -1504,29 +1651,36 @@ def main() -> int:
             {
                 "batchId": batch_id,
                 "mode": args.mode,
+                "s03ReuseOnly": s03_reuse_only,
+                "styleframeAssetId": reuse_sf_id if s03_reuse_only else "",
                 "outDir": str(out_dir),
                 "textModel": text_model,
-                "imageModel": image_model,
+                "imageModel": "" if s03_reuse_only else image_model,
                 "expectedTextProtocol": args.expected_text_protocol,
-                "expectedImageProtocol": args.expected_image_protocol,
-                "executionOrder": EXECUTION_ORDER,
+                "expectedImageProtocol": "" if s03_reuse_only else args.expected_image_protocol,
+                "executionOrder": active_order,
+                "hardCaps": ledger["hardCaps"],
                 "costBudgetMode": "target_only",
                 "targetBudgetUsd": TARGET_BUDGET_USD,
+                "verdict": verdict,
+                "verdictReasons": verdict_reasons,
                 "aborted": ledger["aborted"],
                 "abortReason": ledger["abortReason"],
             },
         )
 
-        print(f"\n[Q7-Smoke:{args.mode}] Complete. Evidence saved to: {out_dir}")
+        print(f"\n[Q7-Smoke:{args.mode}] Complete. Verdict={verdict}, Evidence saved to: {out_dir}")
         print(
-            f"[Q7-Smoke:{args.mode}] Cumulative textCalls={ledger['cumulativeTextCalls']}/{MAX_TOTAL_TEXT_CALLS}, "
-            f"imageCalls={ledger['cumulativeImageCalls']}/{MAX_TOTAL_IMAGE_CALLS}, aborted={ledger['aborted']}"
+            f"[Q7-Smoke:{args.mode}] Cumulative textCalls={ledger['cumulativeTextCalls']}/{max_total_txt_calls}, "
+            f"imageCalls={ledger['cumulativeImageCalls']}/{max_total_img_calls}, aborted={ledger['aborted']}"
         )
 
         if args.mode == "mock":
             assert not ledger["aborted"], f"Mock smoke aborted: {ledger['abortReason']}"
+            assert verdict == "PASS", f"Mock smoke verdict={verdict}: {verdict_reasons}"
             if s03_reuse_only:
                 assert list(ledger["samples"].keys()) == ["S03"], f"P0-15: expected ONLY S03, got {list(ledger['samples'].keys())}"
+                assert ledger["cumulativeTextCalls"] <= max_total_txt_calls, f"Expected <= {max_total_txt_calls} text calls"
                 assert ledger["cumulativeImageCalls"] == 0 and mock_state["image_calls"] == 0, "P0-15: S03 reuse must make 0 image calls"
                 assert len(mock_state["gemini_inline_shas"]) == 1, "P0-15: S03 reuse must attach real Gemini inlineData"
                 assert render_integrity["S03"]["renderStatus"] == "VALID", f"S03 render invalid: {render_integrity['S03']}"
@@ -1543,7 +1697,8 @@ def main() -> int:
                 for sid in EXECUTION_ORDER:
                     assert render_integrity[sid]["renderStatus"] == "VALID", f"{sid} render invalid: {render_integrity[sid]}"
                 print("[Q7-Smoke:mock] ALL ZERO-PAID MOCK ASSERTIONS PASSED!")
-        return 0
+            return 0
+        return 0 if verdict == "PASS" else 1
     finally:
         if server_proc is not None:
             server_proc.terminate()

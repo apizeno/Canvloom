@@ -304,6 +304,33 @@ func TestQ7Stabilization_P010_MultiChannelRoutingAndGeminiInlineData(t *testing.
 	if len(geminiInlineBytes) != 0 {
 		t.Fatalf("P1-23: corrupt styleframe bytes MUST NEVER be sent as attachment")
 	}
+
+	// Gate 1 (Strict Styleframe Reuse): with strictStyleframeReuse=true, corrupt/missing/ref-fail
+	// MUST abort with HTTP 422 BEFORE any text or image model call (0 text calls, 0 image calls)!
+	textBeforeStrict := geminiCalls
+	imgBeforeStrict := imageCalls
+	wStrictCorrupt := postGen(map[string]any{
+		"prompt": "把品牌故事画成极简几何叙事动画", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "gemini-4-neon", "disableQualityLoop": true,
+		"enableMotionSpecV2": true, "enableLocalPatchEdit": true,
+		"enableNativeStyleframe": true, "styleframeAssetId": corruptAsset.ID, "strictStyleframeReuse": true,
+	})
+	if wStrictCorrupt.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("Gate 1: expected 422 on strictStyleframeReuse with corrupt asset, got %d: %s", wStrictCorrupt.Code, wStrictCorrupt.Body.String())
+	}
+	wStrictMissing := postGen(map[string]any{
+		"prompt": "把品牌故事画成极简几何叙事动画", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "gemini-4-neon", "disableQualityLoop": true,
+		"enableMotionSpecV2": true, "enableLocalPatchEdit": true,
+		"enableNativeStyleframe": true, "styleframeAssetId": "ast_does_not_exist", "strictStyleframeReuse": true,
+	})
+	if wStrictMissing.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("Gate 1: expected 422 on strictStyleframeReuse with missing asset, got %d: %s", wStrictMissing.Code, wStrictMissing.Body.String())
+	}
+	if geminiCalls != textBeforeStrict || imageCalls != imgBeforeStrict {
+		t.Fatalf("Gate 1 violation: strictStyleframeReuse failure must invoke 0 text and 0 image calls, got deltaText=%d deltaImg=%d",
+			geminiCalls-textBeforeStrict, imageCalls-imgBeforeStrict)
+	}
 }
 
 func TestQ7Stabilization_P011_PlanningContractReconciliationAndM4(t *testing.T) {
@@ -496,6 +523,19 @@ func TestQ7Stabilization_P011_ReconcileRejectsUnsafeCasesAndRealS02Offline(t *te
 	// P1-23: PrepareStyleframeAttachment must reject corrupt/undecodable bytes.
 	if _, _, _, _, _, _, attErr := motionagent.PrepareStyleframeAttachment([]byte("corrupt-bytes"), "image/png"); attErr == nil {
 		t.Fatalf("P1-23: expected PrepareStyleframeAttachment to reject corrupt bytes")
+	}
+
+	// Zero-paid pre-flight check of the real S03 styleframe file if present locally (read-only).
+	if s03Raw, errS03 := os.ReadFile("../../data/assets/e9/e9cf4677e381a367cde114b5dfb2e0c82b625575c361e7aafbfbffc289ac7f82.png"); errS03 == nil {
+		outB, outMime, outW, outH, derived, outSHA, attErr := motionagent.PrepareStyleframeAttachment(s03Raw, "image/png")
+		if attErr != nil {
+			t.Fatalf("real S03 styleframe PrepareStyleframeAttachment failed: %v", attErr)
+		}
+		t.Logf("REAL_S03_STYLEFRAME_PREFLIGHT: origBytes=%d derived=%v outMime=%s outDims=%dx%d outBytes=%d outSha256=%s",
+			len(s03Raw), derived, outMime, outW, outH, len(outB), outSHA)
+		if !derived || outMime != "image/jpeg" || len(outB) >= len(s03Raw) || outW != 1280 || outH != 720 {
+			t.Fatalf("unexpected real S03 derived attachment: derived=%v mime=%s %dx%d bytes=%d", derived, outMime, outW, outH, len(outB))
+		}
 	}
 
 	// 2. Section 7 Offline Regression on REAL S02 artifact if present locally (read-only copy in memory).

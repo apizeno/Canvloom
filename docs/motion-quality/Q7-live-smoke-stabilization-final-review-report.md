@@ -46,10 +46,22 @@
   - 证据保存目录：`data/motion-quality/q7-real-s02-offline-m4-evidence/`（`real_s02_offline_m4_summary.json`）。
 
 ### 2.4 未来待执行的真实 S03 零生图补证命令（本轮未执行，等待维护者授权）
+
+#### 真实 S03 样稿离线预检证据（0 付费，只读核验）
+- **Asset ID**：`ast_f5b2b56d-3698-4559-bc2b-fa368884227f`
+- **原图规格**：`1672×941`、`image/png`、`1,827,384` bytes（`1.74 MiB`），磁盘 SHA-256 = `e9cf4677e381a367cde114b5dfb2e0c82b625575c361e7aafbfbffc289ac7f82`（与数据库记录一致）；治理状态 `origin_kind="ai_generated"`、`usage_class="reference_only"`、`verified=true`；当前现有引用数为 `0`（复用时由 P0-13 建立独立临时引用并随成功提交转正）。
+- **Go `PrepareStyleframeAttachment` 派生附件预检**：`derived=true`、`1280×720`、`image/jpeg`（`q=90`）、`145,235` bytes（体积缩减 `92.1%`）、派生 SHA-256 = `48907447afee11e556332ec609a3b80cf87c88cbd2a92a70843d2735d2d4e636`（非持久化，通过 `DerivedAttachmentSHA256s` 阻断内联偷渡）。
+
+#### 两项 S03 前置执行门禁收尾（已通过零付费测试）
+1. **严格样稿复用失败即停门禁（`internal/api/motion.go`）**：新增可选请求字段 `strictStyleframeReuse`（普通产品创作默认 `false` 不受影响）；开启 `strictStyleframeReuse=true` 后，若样稿缺失、治理不符、磁盘 SHA-256 缺失/不一致、解码失败、临时引用建立失败或无法构造附件，在首次文本模型调用前直接返回 `HTTP 422`（`textCallsUsed=0, imageCallsUsed=0`，`TestQ7Stabilization_P010_MultiChannelRoutingAndGeminiInlineData` 实测 **PASS**）。
+2. **S03 单样本执行器最终门禁（`scripts/run_q7_live_smoke.py`）**：默认 `--max-text-calls=2`、`maxTotalImageCalls=0`、`strictStyleframeReuse=true`；`extract_call_counts` 拒绝空白/不完整/负数/矛盾 `RunReport`；`validate_resolved_route_and_caps` 强制核验非空 `resolvedProviderId`/`resolvedChannelId`/`resolvedProtocolType` 及调用上限；`evaluate_s03_reuse_verdict` 必须验证样稿真实复用并送达 Gemini 多模态请求后才输出 `Verdict=PASS`；`run-manifest.json` 仅记录 `["S03"]` 与实际单样本上限（`test_q7_live_smoke_guards.py` 与 `--mode mock --s03-reuse-only` 全部 **PASS**：`Verdict=PASS, Cumulative textCalls=2/2, imageCalls=0/0`）。
+
+#### 最终可执行命令（等待维护者另行授权付费）
 ```powershell
 python -u scripts/run_q7_live_smoke.py `
   --mode live `
   --s03-reuse-only `
+  --max-text-calls 2 `
   --provider-id "<MAINTAINER_PROVIDER_ID>" `
   --channel-id "<MAINTAINER_GEMINI_GENERATE_CHANNEL_ID>" `
   --expected-text-protocol "gemini.generate" `
@@ -57,10 +69,10 @@ python -u scripts/run_q7_live_smoke.py `
   --styleframe-asset-id "ast_f5b2b56d-3698-4559-bc2b-fa368884227f" `
   --batch-id "s03-reuse-verify-01"
 ```
-- **预算与限制参数（P1-23 明确说明）**：
+- **预算与调用链参数**：
   - 图像调用硬上限：**`0`**（`authorizeImageGeneration=false`，`maxImageCalls=0`）；
-  - 文本调用硬上限：**`4`**（Standard 无 QL，预期实际 `2` 次：Planning 1 + Implementing 1）；
-  - 阶段输出 Token 上限（不修改产品默认值，由 `BudgetPlanner` 在 `MotionSpecV2 + gemini-4-* SharedReasoningOutputCap` 下确定）：Planning `12,288`（含 `4,096` 思考预留，`ReasoningConfig{mode:"level", level:"MEDIUM"}`）、Implementing `24,576`（medium 复杂度，含 `6,144` 思考预留）；
+  - 文本调用硬上限：**`2`**（预期调用链：Planning `1` 次 + Implementing `1` 次，关闭 QualityLoop 与自动重试）；
+  - 阶段输出 Token 上限（保持产品默认值，由 `BudgetPlanner` 在 `MotionSpecV2 + gemini-4-* SharedReasoningOutputCap` 下计算）：Planning `12,288`（含 `4,096` 思考预留，`ReasoningConfig{mode:"level", level:"MEDIUM"}`）、Implementing `24,576`（medium 复杂度，含 `6,144` 思考预留）；
   - 单任务绝对截止时间：**`360s`**；
   - 费用口径：`costBudgetMode="target_only"`，未知单价诚实记为 `unknown`/`null`。
 

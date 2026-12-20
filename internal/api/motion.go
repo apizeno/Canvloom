@@ -180,6 +180,7 @@ type motionGenerateReq struct {
 	ImageSize                string                         `json:"imageSize,omitempty"`
 	ImagePrompt              string                         `json:"imagePrompt,omitempty"`
 	StyleframeAssetID        string                         `json:"styleframeAssetId,omitempty"`
+	StrictStyleframeReuse    bool                           `json:"strictStyleframeReuse,omitempty"`
 	AuthorizedAssetIDs       []string                       `json:"authorizedAssetIds,omitempty"`
 	Budget                   *motionBudgetReq               `json:"budget,omitempty"`
 }
@@ -383,6 +384,18 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 	var styleframeAssetID string
 
 	var q7Report *motionagent.Q7MultimodalReport
+	if body.StrictStyleframeReuse && !q7EffFlags.NativeStyleframe {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"status":               motionagent.RunStatusFailed,
+			"error":                "strictStyleframeReuse=true requires enableNativeStyleframe to be enabled and available",
+			"resolvedProviderId":   decision.ProviderID,
+			"resolvedChannelId":    decision.ChannelID,
+			"resolvedProtocolType": decision.ProtocolType,
+			"textCallsUsed":        0,
+			"imageCallsUsed":       0,
+		})
+		return
+	}
 	if q7EffFlags.NativeStyleframe || q7EffFlags.MultimodalAssets {
 		// Pre-gate mode, authorization, and hard maxCostUsd unknown-pricing constraints before planning/arbitration.
 		effectiveImageCap := unifiedPlan.ImageCallsCap
@@ -441,8 +454,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				}
 				diskSum := sha256.Sum256(rawBytes)
 				diskSHA := hex.EncodeToString(diskSum[:])
-				if strings.TrimSpace(a.SHA256) != "" && !strings.EqualFold(diskSHA, strings.TrimSpace(a.SHA256)) {
-					sfEv.DegradedReason = fmt.Sprintf("styleframe file integrity mismatch: disk sha256 %s != recorded %s", diskSHA, a.SHA256)
+				if strings.TrimSpace(a.SHA256) == "" || !strings.EqualFold(diskSHA, strings.TrimSpace(a.SHA256)) {
+					sfEv.DegradedReason = fmt.Sprintf("styleframe file integrity mismatch or missing recorded sha256: disk=%s recorded=%q", diskSHA, a.SHA256)
 					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
 					return false
 				}
@@ -540,8 +553,11 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			}
 
 			if reuseID := strings.TrimSpace(body.StyleframeAssetID); reuseID != "" {
-				// P0-13: Safe zero-image-call reuse of an already persisted, verified reference_only styleframe.
-				// Failures here NEVER fall back to generating a new image.
+				// P0-13 & Strict Styleframe Reuse Gate:
+				// Safe zero-image-call reuse of an already persisted, verified reference_only styleframe.
+				// Failures here NEVER fall back to generating a new image; when strictStyleframeReuse=true,
+				// abort BEFORE any text model invocation (0 text calls, 0 image calls).
+				reuseOK := false
 				if h.assets == nil {
 					sfEv.DegradedReason = "asset service unavailable for styleframeAssetId reuse"
 					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
@@ -553,8 +569,33 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
 				} else {
 					sfEv.RequestedSize = fmt.Sprintf("reused(%dx%d)", existingAsset.Width, existingAsset.Height)
-					_ = attachPersistedStyleframe(existingAsset, true)
+					reuseOK = attachPersistedStyleframe(existingAsset, true) && len(nativeStyleframeImages) > 0
 				}
+				if body.StrictStyleframeReuse && !reuseOK {
+					c.JSON(http.StatusUnprocessableEntity, gin.H{
+						"status":               motionagent.RunStatusFailed,
+						"error":                "strict styleframe reuse failed before text generation: " + sfEv.DegradedReason,
+						"resolvedProviderId":   decision.ProviderID,
+						"resolvedChannelId":    decision.ChannelID,
+						"resolvedProtocolType": decision.ProtocolType,
+						"q7Report":             q7Report,
+						"imageLedger":          unifiedTracker.ImageLedger(),
+						"textCallsUsed":        0,
+						"imageCallsUsed":       0,
+					})
+					return
+				}
+			} else if body.StrictStyleframeReuse {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"status":               motionagent.RunStatusFailed,
+					"error":                "strictStyleframeReuse=true requires a non-empty styleframeAssetId",
+					"resolvedProviderId":   decision.ProviderID,
+					"resolvedChannelId":    decision.ChannelID,
+					"resolvedProtocolType": decision.ProtocolType,
+					"textCallsUsed":        0,
+					"imageCallsUsed":       0,
+				})
+				return
 			} else if blockReason != "" {
 				sfEv.DegradedReason = "nativeStyleframe image generation blocked: " + blockReason
 				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
