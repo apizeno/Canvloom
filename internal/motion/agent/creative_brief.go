@@ -226,44 +226,52 @@ type DesignRevisionEvent struct {
 // FrozenArtDirection is the immutable, hashed artistic contract passed to
 // MotionSpec, Implementer, QualityRun, VisualCritic, and RepairPlanner (Q4-09).
 type FrozenArtDirection struct {
-	Version               int                  `json:"version"`
-	FrozenAt              string               `json:"frozenAt"`
-	Hash                  string               `json:"hash"`
-	SourceCandidateID     string               `json:"sourceCandidateId"`
-	VisualGoal            string               `json:"visualGoal"`
-	SubjectAppearance     []SubjectContract    `json:"subjectAppearance"`
-	Palette               []PaletteRole        `json:"palette"`
-	Typography            TypographyRules      `json:"typography"`
-	Composition           CompositionPlan      `json:"composition"`
-	LayoutRules           []string             `json:"layoutRules"`
-	Materials             string               `json:"materials"`
-	CameraAndMotionRules  []string             `json:"cameraAndMotionRules"`
-	Avoid                 []string             `json:"avoid"`
-	StyleframeEvidence    []spec.StyleframeRef `json:"styleframeEvidence,omitempty"`
-	StyleframeLayoutNotes []string             `json:"styleframeLayoutNotes,omitempty"`
-	DegradedWithoutVisual bool                 `json:"degradedWithoutVisual,omitempty"`
-	DegradationReason     string               `json:"degradationReason,omitempty"`
+	Version                 int                       `json:"version"`
+	FrozenAt                string                    `json:"frozenAt"`
+	Hash                    string                    `json:"hash"`
+	SourceCandidateID       string                    `json:"sourceCandidateId"`
+	VisualGoal              string                    `json:"visualGoal"`
+	SubjectAppearance       []SubjectContract         `json:"subjectAppearance"`
+	Palette                 []PaletteRole             `json:"palette"`
+	Typography              TypographyRules           `json:"typography"`
+	Composition             CompositionPlan           `json:"composition"`
+	LayoutRules             []string                  `json:"layoutRules"`
+	Materials               string                    `json:"materials"`
+	CameraAndMotionRules    []string                  `json:"cameraAndMotionRules"`
+	Avoid                   []string                  `json:"avoid"`
+	StyleframeEvidence      []spec.StyleframeRef      `json:"styleframeEvidence,omitempty"`
+	StyleframeLayoutNotes   []string                  `json:"styleframeLayoutNotes,omitempty"`
+	VisualStyleContract     *spec.VisualStyleContract `json:"visualStyleContract,omitempty"`
+	SourceStyleframeAssetID string                    `json:"sourceStyleframeAssetId,omitempty"`
+	SourceStyleframeSHA256  string                    `json:"sourceStyleframeSha256,omitempty"`
+	RevisionID              string                    `json:"revisionId,omitempty"`
+	DegradedWithoutVisual   bool                      `json:"degradedWithoutVisual,omitempty"`
+	DegradationReason       string                    `json:"degradationReason,omitempty"`
 }
 
 // canonicalArtDirectionPayload defines the exact deterministic subset of fields
 // hashed for FrozenArtDirection.Hash: excludes Hash itself and non-design
 // metadata such as FrozenAt timestamp.
 type canonicalArtDirectionPayload struct {
-	Version               int                  `json:"version"`
-	SourceCandidateID     string               `json:"sourceCandidateId"`
-	VisualGoal            string               `json:"visualGoal"`
-	SubjectAppearance     []SubjectContract    `json:"subjectAppearance"`
-	Palette               []PaletteRole        `json:"palette"`
-	Typography            TypographyRules      `json:"typography"`
-	Composition           CompositionPlan      `json:"composition"`
-	LayoutRules           []string             `json:"layoutRules"`
-	Materials             string               `json:"materials"`
-	CameraAndMotionRules  []string             `json:"cameraAndMotionRules"`
-	Avoid                 []string             `json:"avoid"`
-	StyleframeEvidence    []spec.StyleframeRef `json:"styleframeEvidence,omitempty"`
-	StyleframeLayoutNotes []string             `json:"styleframeLayoutNotes,omitempty"`
-	DegradedWithoutVisual bool                 `json:"degradedWithoutVisual,omitempty"`
-	DegradationReason     string               `json:"degradationReason,omitempty"`
+	Version                 int                       `json:"version"`
+	SourceCandidateID       string                    `json:"sourceCandidateId"`
+	VisualGoal              string                    `json:"visualGoal"`
+	SubjectAppearance       []SubjectContract         `json:"subjectAppearance"`
+	Palette                 []PaletteRole             `json:"palette"`
+	Typography              TypographyRules           `json:"typography"`
+	Composition             CompositionPlan           `json:"composition"`
+	LayoutRules             []string                  `json:"layoutRules"`
+	Materials               string                    `json:"materials"`
+	CameraAndMotionRules    []string                  `json:"cameraAndMotionRules"`
+	Avoid                   []string                  `json:"avoid"`
+	StyleframeEvidence      []spec.StyleframeRef      `json:"styleframeEvidence,omitempty"`
+	StyleframeLayoutNotes   []string                  `json:"styleframeLayoutNotes,omitempty"`
+	VisualStyleContract     *spec.VisualStyleContract `json:"visualStyleContract,omitempty"`
+	SourceStyleframeAssetID string                    `json:"sourceStyleframeAssetId,omitempty"`
+	SourceStyleframeSHA256  string                    `json:"sourceStyleframeSha256,omitempty"`
+	RevisionID              string                    `json:"revisionId,omitempty"`
+	DegradedWithoutVisual   bool                      `json:"degradedWithoutVisual,omitempty"`
+	DegradationReason       string                    `json:"degradationReason,omitempty"`
 }
 
 // ComputeHash deterministically computes the SHA-256 digest of FrozenArtDirection
@@ -280,21 +288,25 @@ func (f *FrozenArtDirection) ComputeHash() string {
 		return sfCopy[i].TargetTimeSec < sfCopy[j].TargetTimeSec
 	})
 	payload := canonicalArtDirectionPayload{
-		Version:               f.Version,
-		SourceCandidateID:     strings.TrimSpace(f.SourceCandidateID),
-		VisualGoal:            strings.TrimSpace(f.VisualGoal),
-		SubjectAppearance:     f.SubjectAppearance,
-		Palette:               f.Palette,
-		Typography:            f.Typography,
-		Composition:           f.Composition,
-		LayoutRules:           f.LayoutRules,
-		Materials:             strings.TrimSpace(f.Materials),
-		CameraAndMotionRules:  f.CameraAndMotionRules,
-		Avoid:                 f.Avoid,
-		StyleframeEvidence:    sfCopy,
-		StyleframeLayoutNotes: f.StyleframeLayoutNotes,
-		DegradedWithoutVisual: f.DegradedWithoutVisual,
-		DegradationReason:     strings.TrimSpace(f.DegradationReason),
+		Version:                 f.Version,
+		SourceCandidateID:       strings.TrimSpace(f.SourceCandidateID),
+		VisualGoal:              strings.TrimSpace(f.VisualGoal),
+		SubjectAppearance:       f.SubjectAppearance,
+		Palette:                 f.Palette,
+		Typography:              f.Typography,
+		Composition:             f.Composition,
+		LayoutRules:             f.LayoutRules,
+		Materials:               strings.TrimSpace(f.Materials),
+		CameraAndMotionRules:    f.CameraAndMotionRules,
+		Avoid:                   f.Avoid,
+		StyleframeEvidence:      sfCopy,
+		StyleframeLayoutNotes:   f.StyleframeLayoutNotes,
+		VisualStyleContract:     f.VisualStyleContract,
+		SourceStyleframeAssetID: strings.TrimSpace(f.SourceStyleframeAssetID),
+		SourceStyleframeSHA256:  strings.TrimSpace(f.SourceStyleframeSHA256),
+		RevisionID:              strings.TrimSpace(f.RevisionID),
+		DegradedWithoutVisual:   f.DegradedWithoutVisual,
+		DegradationReason:       strings.TrimSpace(f.DegradationReason),
 	}
 	b, _ := json.Marshal(payload)
 	sum := sha256.Sum256(b)

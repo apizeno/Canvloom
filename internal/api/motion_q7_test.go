@@ -863,8 +863,13 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 	if lastImageReqSize != "1792x1024" {
 		t.Fatalf("P1-13: expected 16:9 styleframe request size=1792x1024, got %q", lastImageReqSize)
 	}
-	if chatHTTPImagePartsTotal != 1 || len(chatHTTPDecodedImageSHAs) != 1 || chatHTTPDecodedImageSHAs[0] != sfExpectedSHA {
-		t.Fatalf("P1-14: expected 1 decoded HTTP image_url with SHA-256=%s, got parts=%d shas=%v", sfExpectedSHA, chatHTTPImagePartsTotal, chatHTTPDecodedImageSHAs)
+	if chatHTTPImagePartsTotal < 2 || len(chatHTTPDecodedImageSHAs) < 2 {
+		t.Fatalf("M4.5-A / P1-14: expected >=2 decoded HTTP image_url parts (Planning + Implementing) with SHA-256=%s, got parts=%d shas=%v", sfExpectedSHA, chatHTTPImagePartsTotal, chatHTTPDecodedImageSHAs)
+	}
+	for i, gotSHA := range chatHTTPDecodedImageSHAs {
+		if gotSHA != sfExpectedSHA {
+			t.Fatalf("M4.5-A / P1-14: decoded HTTP image_url[%d] SHA mismatch: got=%s want=%s", i, gotSHA, sfExpectedSHA)
+		}
 	}
 	var respA struct {
 		Q7Flags struct {
@@ -953,8 +958,8 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 		"enableNativeStyleframe": true, "enableMultimodalAssets": true, "authorizeImageGeneration": true,
 		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
 	})
-	if wDualPro.Code != http.StatusOK || imageCalls != 4 || chatHTTPImagePartsTotal != 1 {
-		t.Fatalf("M3 dual-switch pro (cap=2) must run both Q7-A & Q7-B: code=%d imageCalls=%d httpImgParts=%d body=%s", wDualPro.Code, imageCalls, chatHTTPImagePartsTotal, wDualPro.Body.String())
+	if wDualPro.Code != http.StatusOK || imageCalls != 4 || chatHTTPImagePartsTotal < 2 {
+		t.Fatalf("M3 dual-switch pro (cap=2) must run both Q7-A & Q7-B (Planning + Implementing styleframe attached): code=%d imageCalls=%d httpImgParts=%d body=%s", wDualPro.Code, imageCalls, chatHTTPImagePartsTotal, wDualPro.Body.String())
 	}
 	var respDualPro struct {
 		ImageLedger []map[string]any `json:"imageLedger"`

@@ -541,6 +541,46 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				}
 			}
 
+			// M4.5-A Vision-Aware Planning: attach verified reference_only native styleframe directly
+			// to the existing Planning call (zero extra model calls, zero standalone VLM calls),
+			// keeping semantic roles distinct from historical visual references and authorized production assets.
+			planImages := append([]protocol.ImageInput(nil), planVisRef.ProtocolImages...)
+			planImageBytes := planVisRef.TotalImageBytes
+			q7PlanStyleframePrepared := false
+			q7PlanStyleframeBytes := 0
+			if len(in.NativeStyleframeImages) > 0 {
+				if caps.SupportsVision {
+					for _, sfImg := range in.NativeStyleframeImages {
+						planImages = append(planImages, sfImg)
+						q7PlanStyleframeBytes += len(sfImg.Base64) * 3 / 4
+					}
+					planImageBytes += q7PlanStyleframeBytes
+					q7PlanStyleframePrepared = true
+					roleClarification := "\n\nNATIVE VISUAL STYLEFRAME FOR PLANNING (reference_only — DO NOT embed as <img> or data-cv-asset-id):\n" +
+						"- Semantic role separation: The attached native styleframe is the authoritative visual direction reference for THIS piece (distinct from any historical reference library examples or authorized production assets).\n" +
+						"- Derive and output an optional, concise `styleframeContract` object inside MotionSpec JSON with:\n" +
+						"  * `palette`: 2..6 objects `[{\"hex\":\"#RRGGBB\",\"role\":\"background|primary_surface|hero_accent|ink_text\"}]` directly observed from the styleframe,\n" +
+						"  * `composition`: <=200 chars describing focal framing & balance,\n" +
+						"  * `negativeSpace`: <=160 chars describing breathing room & safe text zone,\n" +
+						"  * `primaryMotifs`: 1..5 concise visual motifs observed in the styleframe,\n" +
+						"  * `typographyHierarchy`: <=180 chars describing display/subtitle/label hierarchy,\n" +
+						"  * `sceneMappings`: array mapping each `sceneId` (and optional `objectIds`) to `motifRef` and `motionIntent`.\n" +
+						"- Priority rule: `styleframeContract` MUST harmonize with user hard constraints, server-authoritative AssetManifest, and StrictCSP; NEVER override them or embed the reference_only styleframe image."
+					planUser += roleClarification
+					if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+						in.Q7Report.StyleframeEvidence.PlanningAttachmentPrepared = true
+						in.Q7Report.StyleframeEvidence.PlanningAttachedProtocol = in.ProtocolType
+						in.Q7Report.StyleframeEvidence.PlanningAttachedBytes = q7PlanStyleframeBytes
+					}
+				} else if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+					in.Q7Report.StyleframeEvidence.PlanningAttachmentPrepared = false
+					in.Q7Report.StyleframeEvidence.AttachedToPlanningModel = false
+					if in.Q7Report.StyleframeEvidence.DegradedReason == "" {
+						in.Q7Report.StyleframeEvidence.DegradedReason = "text model does not support vision input; native styleframe not attached to planning or implementing"
+					}
+				}
+			}
+
 			if attempt == 1 {
 				retrievalTrace.Stages[planTraceIdx] = BuildStageTrace("planning", planSkRes, planResSel, true)
 				if len(planVisRef.AttachedImages) > 0 {
@@ -552,8 +592,8 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 					UserChars:                len(planUser),
 					EstimatedResourceTokens:  planSkRes.BudgetUsed + planResSel.ResourcesTokens + planVisRef.EstimatedTextTokens,
 					EstimatedTotalInputToken: resources.EstimateTokens(planSys) + resources.EstimateTokens(planUser),
-					VisualRefImagesAttached:  len(planVisRef.ProtocolImages),
-					ImageAttachmentBytes:     planVisRef.TotalImageBytes,
+					VisualRefImagesAttached:  len(planImages),
+					ImageAttachmentBytes:     planImageBytes,
 					AttachedVisualReferences: planVisRef.AttachedImages,
 				})
 			}
@@ -564,12 +604,17 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				Reasoning: currentPlanReason,
 				Messages: []protocol.ChatMessage{
 					{Role: "system", Content: planSys},
-					{Role: "user", Content: planUser, Images: planVisRef.ProtocolImages},
+					{Role: "user", Content: planUser, Images: planImages},
 				},
 			})
 			elapsed := time.Since(planStart).Milliseconds()
 
 			if err != nil {
+				if q7PlanStyleframePrepared && in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+					in.Q7Report.StyleframeEvidence.SentToPlanningModel = false
+					in.Q7Report.StyleframeEvidence.PlanningProviderResponded = false
+					in.Q7Report.StyleframeEvidence.AttachedToPlanningModel = false
+				}
 				tracker.Reconcile(resv, nil, nil)
 				out.Stages = append(out.Stages, StageTrace{
 					Stage: "planning", DurationMs: elapsed,
@@ -593,6 +638,11 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				continue
 			}
 
+			if q7PlanStyleframePrepared && in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.SentToPlanningModel = true
+				in.Q7Report.StyleframeEvidence.PlanningProviderResponded = true
+				in.Q7Report.StyleframeEvidence.AttachedToPlanningModel = true
+			}
 			tracker.Reconcile(resv, planRes.Usage, nil)
 			accumulateUsage(out, planRes.Usage)
 			recordReturnedModel(out, report, planRes.Model)
@@ -805,6 +855,44 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 	}
 
+	// M4.5-A: Validate optional VisualStyleContract produced by vision-aware Planning and freeze
+	// into FrozenArtDirection with original styleframe provenance + Revision ID linkage.
+	var activeVisualContract *spec.VisualStyleContract
+	activeArtDirection := in.NativeStyleframeArtDirection
+	if motionSpec != nil && motionSpec.StyleframeContract != nil {
+		var sfAssetID, sfSHA string
+		if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+			sfAssetID = in.Q7Report.StyleframeEvidence.AssetID
+			sfSHA = in.Q7Report.StyleframeEvidence.AssetSHA256
+		}
+		if sfAssetID != "" {
+			motionSpec.StyleframeContract.SourceStyleframeAssetID = sfAssetID
+		}
+		if sfSHA != "" {
+			motionSpec.StyleframeContract.SourceStyleframeSHA256 = sfSHA
+		}
+		contractErrs := spec.ValidateVisualStyleContract(motionSpec)
+		if len(contractErrs) == 0 {
+			activeVisualContract = motionSpec.StyleframeContract
+			activeArtDirection = MergeVisualStyleContractIntoArtDirection(activeArtDirection, activeVisualContract, sfAssetID, sfSHA, "rev-000")
+			motionSpec.ArtDirectionHash = activeArtDirection.Hash
+			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.StyleframeContractValid = true
+				in.Q7Report.StyleframeEvidence.FrozenInArtDirection = true
+				in.Q7Report.StyleframeEvidence.ArtDirectionHash = activeArtDirection.Hash
+			}
+		} else {
+			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.StyleframeContractValid = false
+				in.Q7Report.StyleframeEvidence.StyleframeContractErrors = contractErrs
+			}
+			report.DegradedReasons = appendUnique(report.DegradedReasons, "styleframeContract validation failed; falling back to base art direction")
+		}
+	} else if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil && in.Q7Report.StyleframeEvidence.AttachedToPlanningModel {
+		in.Q7Report.StyleframeEvidence.StyleframeContractValid = false
+		in.Q7Report.StyleframeEvidence.StyleframeContractErrors = []string{"planner omitted optional styleframeContract"}
+	}
+
 	// Stage 2: Implementing (compile MotionSpec + task-routed skills + resources into deterministic GSAP 3 HTML)
 	implStageBudget := StageBudgetTokens(mode, "implementing")
 	var implSkRes skills.SkillSelectionResult
@@ -941,14 +1029,20 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				in.Q7Report.StyleframeEvidence.AttachedToTextModel = false
 				in.Q7Report.StyleframeEvidence.DegradedReason = "text model does not support vision input; native styleframe not attached"
 			}
-			if in.NativeStyleframeArtDirection != nil {
-				in.NativeStyleframeArtDirection.DegradedWithoutVisual = true
-				in.NativeStyleframeArtDirection.DegradationReason = "text model does not support vision input"
+			if activeArtDirection != nil {
+				activeArtDirection.DegradedWithoutVisual = true
+				activeArtDirection.DegradationReason = "text model does not support vision input"
 			}
 		}
 	}
-	if in.NativeStyleframeArtDirection != nil {
-		report.FrozenArtDirection = in.NativeStyleframeArtDirection
+	if activeVisualContract != nil {
+		implUser += spec.FormatVisualStyleContractForPrompt(activeVisualContract)
+		if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+			in.Q7Report.StyleframeEvidence.StyleframeContractInjectedIntoImplementing = true
+		}
+	}
+	if activeArtDirection != nil {
+		report.FrozenArtDirection = activeArtDirection
 	}
 	if in.NativeStyleframeArtifact != nil {
 		report.Styleframes = append(report.Styleframes, *in.NativeStyleframeArtifact)
@@ -1028,6 +1122,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		return out, fmt.Errorf("model returned empty motion HTML")
 	}
 	out.HTML = html
+	if activeVisualContract != nil && in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+		matched, total, note := EvaluateStyleframeStaticConsistency(out.HTML, activeVisualContract)
+		in.Q7Report.StyleframeEvidence.StaticConsistencyChecked = true
+		in.Q7Report.StyleframeEvidence.StaticPaletteMatchedCount = matched
+		in.Q7Report.StyleframeEvidence.StaticPaletteTotalCount = total
+		in.Q7Report.StyleframeEvidence.StaticConsistencyNote = note
+	}
 
 	tech := critic.RunTechnicalCheck(out.HTML, motionSpec)
 	if implTruncated {

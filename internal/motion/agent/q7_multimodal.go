@@ -35,42 +35,59 @@ type StyleframeDerivedAttachmentEvidence struct {
 // Q7AStyleframeEvidence records the honest, step-by-step execution evidence chain for Q7-A Native Styleframe.
 // Every boolean reflects an actual production stage outcome, never a mocked claim.
 type Q7AStyleframeEvidence struct {
-	Planned                  bool                                 `json:"planned"`
-	ImageAPICalled           bool                                 `json:"imageApiCalled"`
-	ImageGenerated           bool                                 `json:"imageGenerated"`
-	GatePassed               bool                                 `json:"gatePassed"`
-	FrozenInArtDirection     bool                                 `json:"frozenInArtDirection"`
-	AttachmentPrepared       bool                                 `json:"attachmentPrepared"`
-	SentToTextModel          bool                                 `json:"sentToTextModel"`
-	ProviderResponded        bool                                 `json:"providerResponded"`
-	AttachedToTextModel      bool                                 `json:"attachedToTextModel"`
-	FinalCandidateSource     string                               `json:"finalCandidateSource,omitempty"` // implementing | technical_recovery_without_styleframe | failed
-	AttachedImageCount       int                                  `json:"attachedImageCount"`
-	AttachedProtocol         string                               `json:"attachedProtocol,omitempty"`
-	AttachedBytes            int                                  `json:"attachedBytes,omitempty"`
-	ReusedExistingStyleframe bool                                 `json:"reusedExistingStyleframe,omitempty"`
-	ReusedFromAssetID        string                               `json:"reusedFromAssetId,omitempty"`
-	ReuseRefPinned           bool                                 `json:"reuseRefPinned,omitempty"`
-	DerivedAttachmentUsed    bool                                 `json:"derivedAttachmentUsed,omitempty"`
-	DerivedAttachmentSHA256  string                               `json:"derivedAttachmentSha256,omitempty"`
-	DerivedAttachmentMime    string                               `json:"derivedAttachmentMime,omitempty"`
-	DerivedAttachmentWidth   int                                  `json:"derivedAttachmentWidth,omitempty"`
-	DerivedAttachmentHeight  int                                  `json:"derivedAttachmentHeight,omitempty"`
-	DerivedAttachmentBytes   int                                  `json:"derivedAttachmentBytes,omitempty"`
-	DerivedAttachment        *StyleframeDerivedAttachmentEvidence `json:"derivedAttachment,omitempty"`
-	AssetID                  string                               `json:"assetId,omitempty"`
-	AssetSHA256              string                               `json:"assetSha256,omitempty"`
-	UsageClass               string                               `json:"usageClass,omitempty"` // always reference_only
-	TargetAspectRatio        string                               `json:"targetAspectRatio,omitempty"`
-	RequestedSize            string                               `json:"requestedSize,omitempty"`
-	ActualWidth              int                                  `json:"actualWidth,omitempty"`
-	ActualHeight             int                                  `json:"actualHeight,omitempty"`
-	ActualAspectRatio        string                               `json:"actualAspectRatio,omitempty"`
-	AspectRatioMatched       bool                                 `json:"aspectRatioMatched"`
-	AspectDegradationNote    string                               `json:"aspectDegradationNote,omitempty"`
-	ArtDirectionHash         string                               `json:"artDirectionHash,omitempty"`
-	DegradedReason           string                               `json:"degradedReason,omitempty"`
-	HumanQualityImproved     string                               `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4
+	Planned              bool `json:"planned"`
+	ImageAPICalled       bool `json:"imageApiCalled"`
+	ImageGenerated       bool `json:"imageGenerated"`
+	GatePassed           bool `json:"gatePassed"`
+	FrozenInArtDirection bool `json:"frozenInArtDirection"`
+	// Layer 1a: Planning multimodal attachment delivery (M4.5-A)
+	PlanningAttachmentPrepared bool   `json:"planningAttachmentPrepared,omitempty"`
+	SentToPlanningModel        bool   `json:"sentToPlanningModel,omitempty"`
+	PlanningProviderResponded  bool   `json:"planningProviderResponded,omitempty"`
+	AttachedToPlanningModel    bool   `json:"attachedToPlanningModel,omitempty"`
+	PlanningAttachedProtocol   string `json:"planningAttachedProtocol,omitempty"`
+	PlanningAttachedBytes      int    `json:"planningAttachedBytes,omitempty"`
+	// Layer 1b: Implementing multimodal attachment delivery
+	AttachmentPrepared   bool   `json:"attachmentPrepared"`
+	SentToTextModel      bool   `json:"sentToTextModel"`
+	ProviderResponded    bool   `json:"providerResponded"`
+	AttachedToTextModel  bool   `json:"attachedToTextModel"`
+	FinalCandidateSource string `json:"finalCandidateSource,omitempty"` // implementing | technical_recovery_without_styleframe | failed
+	AttachedImageCount   int    `json:"attachedImageCount"`
+	AttachedProtocol     string `json:"attachedProtocol,omitempty"`
+	AttachedBytes        int    `json:"attachedBytes,omitempty"`
+	// Layer 2: Structured VisualStyleContract validity & consumption in Implementing (M4.5-A)
+	StyleframeContractValid                    bool     `json:"styleframeContractValid,omitempty"`
+	StyleframeContractInjectedIntoImplementing bool     `json:"styleframeContractInjectedIntoImplementing,omitempty"`
+	StyleframeContractErrors                   []string `json:"styleframeContractErrors,omitempty"`
+	// Layer 3: Static consistency check ONLY (explicitly NOT perceptual fidelity or art quality)
+	StaticConsistencyChecked  bool                                 `json:"staticConsistencyChecked,omitempty"`
+	StaticPaletteMatchedCount int                                  `json:"staticPaletteMatchedCount,omitempty"`
+	StaticPaletteTotalCount   int                                  `json:"staticPaletteTotalCount,omitempty"`
+	StaticConsistencyNote     string                               `json:"staticConsistencyNote,omitempty"`
+	ReusedExistingStyleframe  bool                                 `json:"reusedExistingStyleframe,omitempty"`
+	ReusedFromAssetID         string                               `json:"reusedFromAssetId,omitempty"`
+	ReuseRefPinned            bool                                 `json:"reuseRefPinned,omitempty"`
+	DerivedAttachmentUsed     bool                                 `json:"derivedAttachmentUsed,omitempty"`
+	DerivedAttachmentSHA256   string                               `json:"derivedAttachmentSha256,omitempty"`
+	DerivedAttachmentMime     string                               `json:"derivedAttachmentMime,omitempty"`
+	DerivedAttachmentWidth    int                                  `json:"derivedAttachmentWidth,omitempty"`
+	DerivedAttachmentHeight   int                                  `json:"derivedAttachmentHeight,omitempty"`
+	DerivedAttachmentBytes    int                                  `json:"derivedAttachmentBytes,omitempty"`
+	DerivedAttachment         *StyleframeDerivedAttachmentEvidence `json:"derivedAttachment,omitempty"`
+	AssetID                   string                               `json:"assetId,omitempty"`
+	AssetSHA256               string                               `json:"assetSha256,omitempty"`
+	UsageClass                string                               `json:"usageClass,omitempty"` // always reference_only
+	TargetAspectRatio         string                               `json:"targetAspectRatio,omitempty"`
+	RequestedSize             string                               `json:"requestedSize,omitempty"`
+	ActualWidth               int                                  `json:"actualWidth,omitempty"`
+	ActualHeight              int                                  `json:"actualHeight,omitempty"`
+	ActualAspectRatio         string                               `json:"actualAspectRatio,omitempty"`
+	AspectRatioMatched        bool                                 `json:"aspectRatioMatched"`
+	AspectDegradationNote     string                               `json:"aspectDegradationNote,omitempty"`
+	ArtDirectionHash          string                               `json:"artDirectionHash,omitempty"`
+	DegradedReason            string                               `json:"degradedReason,omitempty"`
+	HumanQualityImproved      string                               `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4
 }
 
 // Q7BProductionAssetEvidence records the honest execution evidence chain for Q7-B Production Assets,
@@ -798,4 +815,88 @@ func PrepareStyleframeAttachment(rawBytes []byte, _ string) (outBytes []byte, ou
 	}
 	dSum := sha256.Sum256(derivedBytes)
 	return derivedBytes, "image/jpeg", targetW, targetH, true, hex.EncodeToString(dSum[:]), nil
+}
+
+// MergeVisualStyleContractIntoArtDirection freezes a validated Planner-derived VisualStyleContract
+// into FrozenArtDirection, linking the original styleframe Asset ID, SHA-256, and Revision ID.
+// Returns a new FrozenArtDirection copy with recomputed deterministic Hash.
+func MergeVisualStyleContractIntoArtDirection(
+	base *FrozenArtDirection,
+	contract *spec.VisualStyleContract,
+	assetID string,
+	sha256Hex string,
+	revisionID string,
+) *FrozenArtDirection {
+	var merged FrozenArtDirection
+	if base != nil {
+		merged = *base
+	} else {
+		merged = FrozenArtDirection{
+			Version:           1,
+			SourceCandidateID: "q7-native-styleframe",
+		}
+	}
+	if contract != nil {
+		cp := *contract
+		if assetID != "" {
+			cp.SourceStyleframeAssetID = assetID
+		}
+		if sha256Hex != "" {
+			cp.SourceStyleframeSHA256 = sha256Hex
+		}
+		merged.VisualStyleContract = &cp
+		if len(cp.Palette) > 0 {
+			roles := make([]PaletteRole, 0, len(cp.Palette))
+			for _, p := range cp.Palette {
+				roles = append(roles, PaletteRole{
+					Role: strings.TrimSpace(p.Role),
+					Hex:  strings.TrimSpace(p.Hex),
+				})
+			}
+			merged.Palette = roles
+		}
+		if strings.TrimSpace(cp.Composition) != "" {
+			merged.Composition.FocalZone = strings.TrimSpace(cp.Composition)
+		}
+		if strings.TrimSpace(cp.NegativeSpace) != "" {
+			merged.Composition.TextAndLabelZones = strings.TrimSpace(cp.NegativeSpace)
+		}
+		if strings.TrimSpace(cp.TypographyHierarchy) != "" {
+			merged.Typography.ScaleHierarchy = strings.TrimSpace(cp.TypographyHierarchy)
+		}
+	}
+	if assetID != "" {
+		merged.SourceStyleframeAssetID = assetID
+	}
+	if sha256Hex != "" {
+		merged.SourceStyleframeSHA256 = sha256Hex
+	}
+	if revisionID != "" {
+		merged.RevisionID = revisionID
+	}
+	merged.Hash = merged.ComputeHash()
+	return &merged
+}
+
+// EvaluateStyleframeStaticConsistency performs a lightweight static hex overlap check between
+// generated HTML and a validated VisualStyleContract (Layer 3 evidence ONLY).
+// Explicitly notes that static hex matching is NOT perceptual fidelity or human art quality.
+func EvaluateStyleframeStaticConsistency(html string, contract *spec.VisualStyleContract) (matched, total int, note string) {
+	if contract == nil || len(contract.Palette) == 0 {
+		return 0, 0, "no_valid_styleframe_contract"
+	}
+	lowerHTML := strings.ToLower(html)
+	seen := make(map[string]bool, len(contract.Palette))
+	for _, p := range contract.Palette {
+		hex := strings.ToLower(strings.TrimSpace(p.Hex))
+		if hex == "" || seen[hex] {
+			continue
+		}
+		seen[hex] = true
+		total++
+		if strings.Contains(lowerHTML, hex) {
+			matched++
+		}
+	}
+	return matched, total, "static_hex_overlap_only_not_perceptual_fidelity"
 }

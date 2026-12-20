@@ -112,6 +112,34 @@ type ObjectAssetBinding struct {
 	InternalPixelsEditable bool              `json:"internalPixelsEditable"` // always false for raster layers
 }
 
+// VisualStylePaletteEntry maps a color hex from the visual styleframe to its intended design role.
+type VisualStylePaletteEntry struct {
+	Hex  string `json:"hex"`
+	Role string `json:"role"` // e.g. background | primary_surface | hero_accent | secondary_accent | ink_text
+}
+
+// VisualStyleSceneMapping maps styleframe visual motifs and motion intent to concrete MotionSpec scenes and objects.
+type VisualStyleSceneMapping struct {
+	SceneID      string   `json:"sceneId"`
+	ObjectIDs    []string `json:"objectIds,omitempty"`
+	MotifRef     string   `json:"motifRef"`
+	MotionIntent string   `json:"motionIntent"`
+}
+
+// VisualStyleContract is the lightweight, optional, version-compatible visual design contract
+// extracted by a vision-aware Planner from a reference_only native styleframe (Q7 M4.5-A).
+// It NEVER overrides user hard constraints, authorized AssetManifest, or CSP/security rules.
+type VisualStyleContract struct {
+	SourceStyleframeAssetID string                    `json:"sourceStyleframeAssetId,omitempty"`
+	SourceStyleframeSHA256  string                    `json:"sourceStyleframeSha256,omitempty"`
+	Palette                 []VisualStylePaletteEntry `json:"palette"`
+	Composition             string                    `json:"composition"`
+	NegativeSpace           string                    `json:"negativeSpace"`
+	PrimaryMotifs           []string                  `json:"primaryMotifs"`
+	TypographyHierarchy     string                    `json:"typographyHierarchy"`
+	SceneMappings           []VisualStyleSceneMapping `json:"sceneMappings"`
+}
+
 // MotionSpec is the versioned intermediate protocol connecting creative direction,
 // deterministic code implementation, visual critique, and localized scene refinement.
 type MotionSpec struct {
@@ -126,6 +154,7 @@ type MotionSpec struct {
 	ArtDirectionHash     string                     `json:"artDirectionHash,omitempty"`
 	CreativeBriefVersion int                        `json:"creativeBriefVersion,omitempty"`
 	StyleframeRefs       []StyleframeRef            `json:"styleframeRefs,omitempty"`
+	StyleframeContract   *VisualStyleContract       `json:"styleframeContract,omitempty"`
 	AssetManifest        []MotionAssetManifestEntry `json:"assetManifest,omitempty"`
 	Scenes               []Scene                    `json:"scenes"`
 	QualityRequirements  []string                   `json:"qualityRequirements,omitempty"`
