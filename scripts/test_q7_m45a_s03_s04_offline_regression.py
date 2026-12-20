@@ -20,7 +20,6 @@ import tempfile
 import threading
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -125,11 +124,22 @@ def classify_object_bounds(samples: list[dict], viewport_w: float, viewport_h: f
 
 
 def mean_png_diff(png_a: bytes, png_b: bytes) -> float:
-    im_a = Image.open(io.BytesIO(png_a)).convert("RGB")
-    im_b = Image.open(io.BytesIO(png_b)).convert("RGB")
-    diff = ImageChops.difference(im_a, im_b)
-    means = ImageStat.Stat(diff).mean
-    return sum(means) / len(means)
+    if png_a == png_b:
+        return 0.0
+    def decode_rgb24(png_bytes: bytes) -> bytes:
+        res = subprocess.run(
+            ["ffmpeg", "-v", "error", "-f", "image2pipe", "-vcodec", "png", "-i", "pipe:0", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"],
+            input=png_bytes,
+            capture_output=True,
+            check=True,
+        )
+        return res.stdout
+    raw_a = decode_rgb24(png_a)
+    raw_b = decode_rgb24(png_b)
+    if len(raw_a) != len(raw_b) or len(raw_a) == 0:
+        return 255.0
+    total = sum(abs(a - b) for a, b in zip(raw_a, raw_b))
+    return total / float(len(raw_a))
 
 
 def seek_and_settle(page, t: float):
