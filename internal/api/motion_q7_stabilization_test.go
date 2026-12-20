@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/apizeno/Canvloom/internal/asset"
@@ -592,16 +593,35 @@ func TestQ7Stabilization_P016_DisableRetriesAndFailureQ7Evidence(t *testing.T) {
 	validSpec := `{"schemaVersion":"2.0","title":"Brand","intent":{"type":"brand","objective":"story"},"canvas":{"width":960,"height":540,"fps":24,"duration":8},"seed":7,"artDirection":{"concept":"minimal","palette":["#0f172a","#38bdf8"],"typography":"sans","composition":"geometric","motionLanguage":"crisp"},"scenes":[{"id":"s01","start":0,"end":8,"purpose":"brand","visual":"morph","objects":[{"id":"obj-title","label":"Title","role":"headline","renderKind":"html","lifecycle":[0,8],"copyText":"Brand"}]}]}`
 	validHTML := `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;background:#0f172a;overflow:hidden;}</style></head><body><div data-cv-scene="s01"><div id="t" data-cv-obj="obj-title" style="position:absolute;left:100px;top:200px;color:#38bdf8;font-size:40px;">Brand</div></div><script>const tl=gsap.timeline({paused:true});tl.fromTo('#t',{opacity:0},{opacity:1,duration:8});CanvloomMotion.registerTimeline(tl,8);</script></body></html>`
 
+	var mu sync.Mutex
 	scenario := ""
 	textCalls := 0
 	imageCalls := 0
+	setScenario := func(s string) {
+		mu.Lock()
+		scenario = s
+		textCalls = 0
+		imageCalls = 0
+		mu.Unlock()
+	}
+	getCounts := func() (int, int) {
+		mu.Lock()
+		defer mu.Unlock()
+		return textCalls, imageCalls
+	}
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/images/generations") {
+			mu.Lock()
 			imageCalls++
+			mu.Unlock()
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
+		mu.Lock()
 		textCalls++
+		curCall := textCalls
+		curScenario := scenario
+		mu.Unlock()
 		writeGemini := func(txt string) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			chunk, _ := json.Marshal(map[string]any{
@@ -614,7 +634,7 @@ func TestQ7Stabilization_P016_DisableRetriesAndFailureQ7Evidence(t *testing.T) {
 			_, _ = fmt.Fprintf(w, "data: %s\n\n", chunk)
 		}
 
-		switch scenario {
+		switch curScenario {
 		case "plan_eof":
 			hj, ok := w.(http.Hijacker)
 			if ok {
@@ -628,21 +648,21 @@ func TestQ7Stabilization_P016_DisableRetriesAndFailureQ7Evidence(t *testing.T) {
 		case "plan_invalid_json":
 			writeGemini("{not valid json at all")
 		case "impl_broken_html":
-			if textCalls == 1 {
+			if curCall == 1 {
 				writeGemini(validSpec)
 			} else {
 				writeGemini("<div>broken incomplete html without closing tags or gsap</div>")
 			}
 		case "ok":
-			if textCalls == 1 {
+			if curCall == 1 {
 				writeGemini(validSpec)
 			} else {
 				writeGemini(validHTML)
 			}
 		case "default_retry_plan":
-			if textCalls == 1 {
+			if curCall == 1 {
 				writeGemini("{broken json on first attempt")
-			} else if textCalls == 2 {
+			} else if curCall == 2 {
 				writeGemini(validSpec)
 			} else {
 				writeGemini(validHTML)
@@ -678,11 +698,11 @@ func TestQ7Stabilization_P016_DisableRetriesAndFailureQ7Evidence(t *testing.T) {
 	}
 
 	// 1. Planning EOF with disableRetries=true: MUST make exactly 1 text call, 0 image calls, and preserve q7Report!
-	scenario = "plan_eof"
-	textCalls, imageCalls = 0, 0
+	setScenario("plan_eof")
 	w1 := postGen(true)
-	if w1.Code != http.StatusBadGateway || textCalls != 1 || imageCalls != 0 {
-		t.Fatalf("P0-16 plan_eof: expected 502 with textCalls=1 imgCalls=0, got code=%d text=%d img=%d body=%s", w1.Code, textCalls, imageCalls, w1.Body.String())
+	tc1, ic1 := getCounts()
+	if w1.Code != http.StatusBadGateway || tc1 != 1 || ic1 != 0 {
+		t.Fatalf("P0-16 plan_eof: expected 502 with textCalls=1 imgCalls=0, got code=%d text=%d img=%d body=%s", w1.Code, tc1, ic1, w1.Body.String())
 	}
 	var eofResp struct {
 		Q7Report  *motionagent.Q7MultimodalReport `json:"q7Report"`
@@ -700,34 +720,34 @@ func TestQ7Stabilization_P016_DisableRetriesAndFailureQ7Evidence(t *testing.T) {
 	}
 
 	// 2. Planning invalid JSON with disableRetries=true: MUST make exactly 1 text call (no second Planning attempt).
-	scenario = "plan_invalid_json"
-	textCalls, imageCalls = 0, 0
+	setScenario("plan_invalid_json")
 	w2 := postGen(true)
-	if w2.Code != http.StatusBadGateway || textCalls != 1 || imageCalls != 0 {
-		t.Fatalf("P0-16 plan_invalid_json: expected 502 with textCalls=1 imgCalls=0, got code=%d text=%d img=%d", w2.Code, textCalls, imageCalls)
+	tc2, ic2 := getCounts()
+	if w2.Code != http.StatusBadGateway || tc2 != 1 || ic2 != 0 {
+		t.Fatalf("P0-16 plan_invalid_json: expected 502 with textCalls=1 imgCalls=0, got code=%d text=%d img=%d", w2.Code, tc2, ic2)
 	}
 
 	// 3. Planning succeeds, Implementing returns broken HTML with disableRetries=true: MUST make <=2 text calls (NO technical repair!).
-	scenario = "impl_broken_html"
-	textCalls, imageCalls = 0, 0
+	setScenario("impl_broken_html")
 	w3 := postGen(true)
-	if w3.Code != http.StatusBadGateway || textCalls != 2 || imageCalls != 0 {
-		t.Fatalf("P0-16 impl_broken_html: expected 502 with textCalls=2 (no repair) imgCalls=0, got code=%d text=%d img=%d", w3.Code, textCalls, imageCalls)
+	tc3, ic3 := getCounts()
+	if w3.Code != http.StatusBadGateway || tc3 != 2 || ic3 != 0 {
+		t.Fatalf("P0-16 impl_broken_html: expected 502 with textCalls=2 (no repair) imgCalls=0, got code=%d text=%d img=%d", w3.Code, tc3, ic3)
 	}
 
 	// 4. Normal success path with disableRetries=true: Planning 1 + Implementing 1 = 2 calls, HTTP 200.
-	scenario = "ok"
-	textCalls, imageCalls = 0, 0
+	setScenario("ok")
 	w4 := postGen(true)
-	if w4.Code != http.StatusOK || textCalls != 2 || imageCalls != 0 {
-		t.Fatalf("P0-16 ok: expected 200 with textCalls=2 imgCalls=0, got code=%d text=%d img=%d", w4.Code, textCalls, imageCalls)
+	tc4, ic4 := getCounts()
+	if w4.Code != http.StatusOK || tc4 != 2 || ic4 != 0 {
+		t.Fatalf("P0-16 ok: expected 200 with textCalls=2 imgCalls=0, got code=%d text=%d img=%d", w4.Code, tc4, ic4)
 	}
 
 	// 5. Default non-strict mode (disableRetries=false): Planning retries once on invalid JSON and succeeds (3 calls).
-	scenario = "default_retry_plan"
-	textCalls, imageCalls = 0, 0
+	setScenario("default_retry_plan")
 	w5 := postGen(false)
-	if w5.Code != http.StatusOK || textCalls != 3 || imageCalls != 0 {
-		t.Fatalf("P0-16 default_retry_plan: expected 200 with textCalls=3 imgCalls=0, got code=%d text=%d img=%d", w5.Code, textCalls, imageCalls)
+	tc5, ic5 := getCounts()
+	if w5.Code != http.StatusOK || tc5 != 3 || ic5 != 0 {
+		t.Fatalf("P0-16 default_retry_plan: expected 200 with textCalls=3 imgCalls=0, got code=%d text=%d img=%d", w5.Code, tc5, ic5)
 	}
 }
