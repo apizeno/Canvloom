@@ -38,7 +38,7 @@ def test_live_mode_requires_explicit_ids() -> None:
     )
     assert res.returncode != 0, "Expected live mode without explicit provider/channel IDs to fail"
     combined = res.stdout + res.stderr
-    assert "requires explicit --provider-id, --channel-id, and --image-channel-id" in combined, combined
+    assert "requires explicit --provider-id" in combined, combined
 
 
 def test_verify_live_route_config_fault_injection() -> None:
@@ -58,8 +58,9 @@ def test_verify_live_route_config_fault_injection() -> None:
     }
     models_payload = {
         "models": [
-            {"providerId": "prov_test", "providerModelId": "gemini-4-neon", "enabled": True},
-            {"providerId": "prov_test", "providerModelId": "gpt-image-2", "enabled": True},
+            {"providerId": "prov_test", "channelId": "ch_gemini", "providerModelId": "gemini-4-neon", "enabled": True},
+            {"providerId": "prov_test", "channelId": "ch_img", "providerModelId": "gpt-image-2", "enabled": True},
+            {"providerId": "prov_test", "channelId": "ch_gemini", "providerModelId": "no-vision-model", "enabled": True, "capabilities": {"supportsVision": False}},
         ]
     }
 
@@ -112,6 +113,21 @@ def test_verify_live_route_config_fault_injection() -> None:
             raise AssertionError("Expected missing model error")
         except RuntimeError as exc:
             assert "model registry check failed" in str(exc)
+
+        # 5. P0-15: S03 reuse-only mode passes WITHOUT image_channel_id when gemini-4-neon is bound to ch_gemini
+        ok_s03 = smoke.verify_live_route_config(
+            base, "prov_test", "ch_gemini", "", "gemini.generate", "openai.images.generate", "gemini-4-neon", "", s03_reuse_only=True
+        )
+        assert ok_s03["s03ReuseOnly"] is True and ok_s03["visionVerified"] is True
+
+        # 6. P0-15: Non-vision model rejected in S03 reuse-only mode
+        try:
+            smoke.verify_live_route_config(
+                base, "prov_test", "ch_gemini", "", "gemini.generate", "openai.images.generate", "no-vision-model", "", s03_reuse_only=True
+            )
+            raise AssertionError("Expected vision check failure")
+        except RuntimeError as exc:
+            assert "vision check failed" in str(exc)
     finally:
         srv.shutdown()
         srv.server_close()

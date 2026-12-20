@@ -725,7 +725,7 @@ func snapshotNonTargetSubtrees(doc *html.Node, targetSet map[string]bool) map[st
 		if n.Type == html.ElementNode {
 			if oid := strings.TrimSpace(getAttr(n, "data-cv-obj")); oid != "" && !targetSet[oid] {
 				var buf bytes.Buffer
-				_ = html.Render(&buf, n)
+				renderSubtreeMaskingTargets(&buf, n, targetSet)
 				out[oid] = hashBytes(buf.Bytes())
 			}
 		}
@@ -735,6 +735,49 @@ func snapshotNonTargetSubtrees(doc *html.Node, targetSet map[string]bool) map[st
 	}
 	walk(doc)
 	return out
+}
+
+// renderSubtreeMaskingTargets deterministically serializes a non-target subtree while replacing
+// any nested descendant whose data-cv-obj is explicitly in targetSet with a stable placeholder.
+// This ensures editing a child object (e.g. an <img> nested inside a parent stage wrapper)
+// still strictly protects the wrapper's own attributes, text, and non-target siblings without
+// falsely flagging the wrapper as mutated.
+func renderSubtreeMaskingTargets(buf *bytes.Buffer, n *html.Node, targetSet map[string]bool) {
+	if n == nil {
+		return
+	}
+	if n.Type == html.ElementNode {
+		if oid := strings.TrimSpace(getAttr(n, "data-cv-obj")); oid != "" && targetSet[oid] {
+			buf.WriteString("<cv-target-placeholder data-cv-obj=\"")
+			buf.WriteString(oid)
+			buf.WriteString("\"/>")
+			return
+		}
+		buf.WriteByte('<')
+		buf.WriteString(n.Data)
+		for _, a := range n.Attr {
+			buf.WriteByte(' ')
+			if a.Namespace != "" {
+				buf.WriteString(a.Namespace)
+				buf.WriteByte(':')
+			}
+			buf.WriteString(a.Key)
+			buf.WriteString(`="`)
+			buf.WriteString(a.Val)
+			buf.WriteByte('"')
+		}
+		buf.WriteByte('>')
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			renderSubtreeMaskingTargets(buf, c, targetSet)
+		}
+		buf.WriteString("</")
+		buf.WriteString(n.Data)
+		buf.WriteByte('>')
+		return
+	}
+	if n.Type == html.TextNode {
+		buf.WriteString(n.Data)
+	}
 }
 
 func collectNonTargetElementIDs(doc, excludeSubtree *html.Node) map[string]bool {

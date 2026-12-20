@@ -240,6 +240,66 @@ func TestManualRoutingHonorsModelRegistryChannelAndBoundaries(t *testing.T) {
 	}); !errors.Is(err, ErrAmbiguousRoute) {
 		t.Fatalf("expected ErrAmbiguousRoute for equal-priority dual-protocol model, got %v", err)
 	}
+
+	// 7. P1-22: Registered model with disabled model row must fail closed (no silent fallback to openai.chat).
+	disabledModel, err := modelSvc.Create(ctx, model.ModelInput{
+		DisplayName:     "disabled-gemini",
+		ProviderID:      prov.ID,
+		ChannelID:       chGemini,
+		ProviderModelID: "disabled-gemini",
+		Modality:        "text",
+		Priority:        50,
+		Enabled:         boolPtr(false),
+	})
+	if err != nil {
+		t.Fatalf("create disabled model: %v", err)
+	}
+	if _, err := eng.Resolve(ctx, Request{
+		Modality:   "text",
+		RouteMode:  "manual",
+		ProviderID: prov.ID,
+		ModelID:    disabledModel.ProviderModelID,
+	}); err == nil {
+		t.Fatalf("P1-22: expected error when registered model is disabled, refusing silent fallback")
+	}
+
+	// 8. P1-22: Registered model whose bound channel is disabled must fail closed (no silent fallback to openai.chat).
+	if _, err := db.ExecContext(ctx, `UPDATE provider_channels SET enabled = 0 WHERE id = ?`, chGemini); err != nil {
+		t.Fatalf("disable gemini channel: %v", err)
+	}
+	if _, err := eng.Resolve(ctx, Request{
+		Modality:   "text",
+		RouteMode:  "manual",
+		ProviderID: prov.ID,
+		ModelID:    "gemini-4-neon",
+	}); err == nil {
+		t.Fatalf("P1-22: expected error when registered model's bound channel is disabled, refusing silent fallback")
+	}
+
+	// 9. P1-22: Explicit channelId still works for enabled openai.chat channel even when gemini channel is disabled.
+	decExplicitStillWorks, err := eng.Resolve(ctx, Request{
+		Modality:   "text",
+		RouteMode:  "manual",
+		ProviderID: prov.ID,
+		ChannelID:  chOpenAI,
+		ModelID:    "gemini-4-neon",
+	})
+	if err != nil || decExplicitStillWorks.ChannelID != chOpenAI || decExplicitStillWorks.ProtocolType != "openai.chat" {
+		t.Fatalf("P1-22: expected explicit enabled channelId to succeed, got dec=%+v err=%v", decExplicitStillWorks, err)
+	}
+
+	// 10. P1-22: Registry read failure must fail closed rather than silently switching protocols.
+	if _, err := db.ExecContext(ctx, `DROP TABLE models`); err != nil {
+		t.Fatalf("drop models table for fault injection: %v", err)
+	}
+	if _, err := eng.Resolve(ctx, Request{
+		Modality:   "text",
+		RouteMode:  "manual",
+		ProviderID: prov.ID,
+		ModelID:    "gemini-4-neon",
+	}); err == nil {
+		t.Fatalf("P1-22: expected error on model registry read failure, refusing silent fallback")
+	}
 }
 
 func boolPtr(b bool) *bool { return &b }

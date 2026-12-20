@@ -694,11 +694,16 @@ def verify_live_route_config(
     expected_image_proto: str,
     text_model: str,
     image_model: str,
+    s03_reuse_only: bool = False,
 ) -> dict[str, Any]:
-    """P0-12: Zero-paid pre-flight verification of provider, channels, protocols, and registered models."""
-    if not provider_id or not text_channel_id or not image_channel_id:
+    """P0-12 & P0-15: Zero-paid pre-flight verification of provider, channel bindings, protocols, models, and vision support."""
+    if not provider_id or not text_channel_id:
         raise RuntimeError(
-            "Live mode requires explicit --provider-id, --channel-id, and --image-channel-id (no hardcoded local defaults)"
+            "Live mode requires explicit --provider-id and --channel-id (no hardcoded local defaults)"
+        )
+    if not s03_reuse_only and not image_channel_id:
+        raise RuntimeError(
+            "Full 4-sample live mode requires explicit --image-channel-id (use --s03-reuse-only for 0-image S03 reuse)"
         )
     st_p, p_data = http_json(f"{base_url}/api/v1/providers", timeout=15)
     if st_p != 200 or not isinstance(p_data, dict):
@@ -715,37 +720,65 @@ def verify_live_route_config(
         raise RuntimeError(
             f"Pre-flight protocol mismatch: text channel {text_channel_id} is {t_ch.get('protocolType')!r}, expected {expected_text_proto!r}"
         )
-    i_ch = channels.get(image_channel_id)
-    if not i_ch or not i_ch.get("enabled"):
-        raise RuntimeError(f"Pre-flight failed: image channel {image_channel_id!r} not found/enabled under {provider_id}")
-    if i_ch.get("protocolType") != expected_image_proto:
-        raise RuntimeError(
-            f"Pre-flight protocol mismatch: image channel {image_channel_id} is {i_ch.get('protocolType')!r}, expected {expected_image_proto!r}"
-        )
+    i_proto = None
+    if not s03_reuse_only:
+        i_ch = channels.get(image_channel_id)
+        if not i_ch or not i_ch.get("enabled"):
+            raise RuntimeError(f"Pre-flight failed: image channel {image_channel_id!r} not found/enabled under {provider_id}")
+        if i_ch.get("protocolType") != expected_image_proto:
+            raise RuntimeError(
+                f"Pre-flight protocol mismatch: image channel {image_channel_id} is {i_ch.get('protocolType')!r}, expected {expected_image_proto!r}"
+            )
+        i_proto = i_ch.get("protocolType")
     st_m, m_data = http_json(f"{base_url}/api/v1/models", timeout=15)
     if st_m != 200 or not isinstance(m_data, dict):
         raise RuntimeError(f"Pre-flight /api/v1/models failed ({st_m}): {m_data}")
     models = m_data.get("models") or []
-    has_text = any(
-        m.get("enabled") and m.get("providerId") == provider_id and m.get("providerModelId") == text_model
-        for m in models
+    text_m = next(
+        (
+            m
+            for m in models
+            if m.get("enabled")
+            and m.get("providerId") == provider_id
+            and m.get("providerModelId") == text_model
+            and m.get("channelId") == text_channel_id
+        ),
+        None,
     )
-    has_img = any(
-        m.get("enabled") and m.get("providerId") == provider_id and m.get("providerModelId") == image_model
-        for m in models
-    )
-    if not has_text or not has_img:
+    if not text_m:
         raise RuntimeError(
-            f"Pre-flight model registry check failed: textModel({text_model})={has_text}, imageModel({image_model})={has_img}"
+            f"Pre-flight model registry check failed: enabled textModel={text_model!r} bound to channelId={text_channel_id!r} not found"
         )
+    # P0-15: Verify vision capability for multimodal styleframe attachment (not explicitly disabled).
+    caps = text_m.get("capabilities") or {}
+    if isinstance(caps, dict) and caps.get("supportsVision") is False:
+        raise RuntimeError(f"Pre-flight vision check failed: model {text_model!r} has supportsVision=false")
+    if s03_reuse_only and not any(k in text_model.lower() for k in ("gemini", "gpt-4", "gpt-5", "gpt-6", "claude")):
+        if not (isinstance(caps, dict) and caps.get("supportsVision") is True):
+            raise RuntimeError(f"Pre-flight vision check failed: cannot confirm vision support for {text_model!r}")
+
+    if not s03_reuse_only:
+        has_img = any(
+            m.get("enabled")
+            and m.get("providerId") == provider_id
+            and m.get("providerModelId") == image_model
+            and (not m.get("channelId") or m.get("channelId") == image_channel_id)
+            for m in models
+        )
+        if not has_img:
+            raise RuntimeError(
+                f"Pre-flight model registry check failed: enabled imageModel={image_model!r} under provider={provider_id!r} not found"
+            )
     return {
         "providerId": provider_id,
         "textChannelId": text_channel_id,
         "textProtocol": t_ch.get("protocolType"),
-        "imageChannelId": image_channel_id,
-        "imageProtocol": i_ch.get("protocolType"),
+        "imageChannelId": image_channel_id if not s03_reuse_only else "",
+        "imageProtocol": i_proto,
         "textModel": text_model,
-        "imageModel": image_model,
+        "imageModel": image_model if not s03_reuse_only else "",
+        "s03ReuseOnly": s03_reuse_only,
+        "visionVerified": True,
     }
 
 
@@ -822,6 +855,8 @@ def run_m4_edit_on_s02(
     s02_resp: dict[str, Any],
     s02_dir: Path,
     m4_dir: Path,
+    frame_zoom: float = 1.12,
+    probe_times: list[float] | None = None,
 ) -> dict[str, Any]:
     """Execute full zero-LLM M4 edit cycle on S02's REAL generated image_layer."""
     m4_dir.mkdir(parents=True, exist_ok=True)
@@ -878,7 +913,7 @@ def run_m4_edit_on_s02(
                 "op": "set_image_frame",
                 "objectId": target_obj_id,
                 "fit": "cover",
-                "zoom": 1.12,
+                "zoom": frame_zoom,
                 "posX": 55,
                 "posY": 45,
             },
@@ -896,7 +931,7 @@ def run_m4_edit_on_s02(
     patched_spec_sha = p_resp.get("specSha256") or ""
     (m4_dir / "patched.html").write_text(patched_html, encoding="utf-8")
 
-    probe_times = [0.8, 3.2, 6.4]
+    probe_times = probe_times or [0.8, 3.2, 6.4]
 
     def collect_probes_and_frames(html_in: str, manifest_in: list[dict], prefix: str) -> tuple[list[dict], list[str]]:
         page.evaluate(
@@ -1037,6 +1072,8 @@ def run_m4_edit_on_s02(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["mock", "live"], required=True)
+    parser.add_argument("--s03-reuse-only", action="store_true", help="P0-15: Run ONLY S03 reusing an existing reference_only styleframeAssetId with 0 image calls.")
+    parser.add_argument("--styleframe-asset-id", type=str, default="ast_f5b2b56d-3698-4559-bc2b-fa368884227f")
     parser.add_argument("--out-dir", type=str, default="")
     parser.add_argument("--batch-id", type=str, default="")
     parser.add_argument("--provider-id", type=str, default="")
@@ -1048,21 +1085,33 @@ def main() -> int:
     parser.add_argument("--image-model", type=str, default="gpt-image-2")
     args = parser.parse_args()
 
+    s03_reuse_only = bool(args.s03_reuse_only)
+    active_order = ["S03"] if s03_reuse_only else EXECUTION_ORDER
+    max_total_img_calls = 0 if s03_reuse_only else MAX_TOTAL_IMAGE_CALLS
+    max_total_txt_calls = PER_TASK_MAX_TEXT_CALLS if s03_reuse_only else MAX_TOTAL_TEXT_CALLS
+
     batch_id = args.batch_id.strip() or dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     if args.out_dir:
         out_dir = Path(args.out_dir).resolve()
     elif args.mode == "live":
-        out_dir = ROOT / "data" / "motion-quality" / f"q7-live-smoke-{batch_id}"
+        prefix = "q7-s03-reuse-smoke" if s03_reuse_only else "q7-live-smoke"
+        out_dir = ROOT / "data" / "motion-quality" / f"{prefix}-{batch_id}"
     else:
         out_dir = Path(tempfile.mkdtemp(prefix="canvloom-q7-smoke-mock-"))
     ensure_clean_output_dir(out_dir)
 
     if args.mode == "live":
-        if not args.provider_id.strip() or not args.channel_id.strip() or not args.image_channel_id.strip():
+        if not args.provider_id.strip() or not args.channel_id.strip():
+            raise RuntimeError(
+                "P0-12/P0-15: --mode live requires explicit --provider-id and --channel-id (no hardcoded local defaults)"
+            )
+        if not s03_reuse_only and not args.image_channel_id.strip():
             raise RuntimeError(
                 "P0-12: --mode live requires explicit --provider-id, --channel-id, and --image-channel-id "
                 "(no hardcoded local defaults)"
             )
+        if s03_reuse_only and not args.styleframe_asset_id.strip():
+            raise RuntimeError("P0-15: --s03-reuse-only requires a non-empty --styleframe-asset-id")
 
     tmp_work = Path(tempfile.mkdtemp(prefix="canvloom-q7-smoke-build-"))
     bin_path = tmp_work / ("canvloom-server.exe" if os.name == "nt" else "canvloom-server")
@@ -1105,14 +1154,32 @@ def main() -> int:
             img_ch_id = next(c["id"] for c in prov["channels"] if c["protocolType"] == "openai.images.generate")
             text_model = "gemini-4-neon"
             image_model = "gpt-image-2"
+            reuse_sf_id = ""
+            if s03_reuse_only:
+                # Seed an isolated persisted reference_only styleframe in mock SQLite (0 image API calls)
+                import sqlite3
+                up_st, up_sf = http_upload_png(
+                    f"{base_url}/api/v1/assets", make_png_bytes(384, 256, variant=3), "mock-reused-sf.png"
+                )
+                assert up_st in (200, 201), f"seed mock styleframe failed: {up_st} {up_sf}"
+                reuse_sf_id = up_sf["id"]
+                conn = sqlite3.connect(str(data_dir / "canvloom.db"))
+                conn.execute(
+                    "INSERT OR REPLACE INTO asset_governance (asset_id, origin_kind, usage_class, license, has_alpha, pixel_count, verified, provenance_json, updated_at) VALUES (?, 'ai_generated', 'reference_only', 'provider_generated_terms', 1, 98304, 1, '{}', datetime('now'))",
+                    (reuse_sf_id,),
+                )
+                conn.commit()
+                conn.close()
             preflight_route = {
                 "providerId": prov_id,
                 "textChannelId": text_ch_id,
                 "textProtocol": "gemini.generate",
-                "imageChannelId": img_ch_id,
-                "imageProtocol": "openai.images.generate",
+                "imageChannelId": "" if s03_reuse_only else img_ch_id,
+                "imageProtocol": None if s03_reuse_only else "openai.images.generate",
                 "textModel": text_model,
-                "imageModel": image_model,
+                "imageModel": "" if s03_reuse_only else image_model,
+                "s03ReuseOnly": s03_reuse_only,
+                "styleframeAssetId": reuse_sf_id,
             }
         else:
             data_dir = ROOT / "data"
@@ -1124,6 +1191,7 @@ def main() -> int:
             img_ch_id = args.image_channel_id.strip()
             text_model = args.text_model
             image_model = args.image_model
+            reuse_sf_id = args.styleframe_asset_id.strip() if s03_reuse_only else ""
             preflight_route = verify_live_route_config(
                 base_url,
                 prov_id,
@@ -1133,6 +1201,7 @@ def main() -> int:
                 args.expected_image_protocol,
                 text_model,
                 image_model,
+                s03_reuse_only=s03_reuse_only,
             )
 
         ledger: dict[str, Any] = {
@@ -1143,8 +1212,8 @@ def main() -> int:
             "costBudgetMode": "target_only",
             "targetBudgetUsd": TARGET_BUDGET_USD,
             "hardCaps": {
-                "maxTotalTextCalls": MAX_TOTAL_TEXT_CALLS,
-                "maxTotalImageCalls": MAX_TOTAL_IMAGE_CALLS,
+                "maxTotalTextCalls": max_total_txt_calls,
+                "maxTotalImageCalls": max_total_img_calls,
                 "perTaskMaxTextCalls": PER_TASK_MAX_TEXT_CALLS,
                 "perTaskDeadlineSec": PER_TASK_DEADLINE_SEC,
                 "m4EditModelCalls": 0,
@@ -1173,21 +1242,23 @@ def main() -> int:
             page.goto(f"{base_url}/?__q7_harness=1", wait_until="domcontentloaded")
             page.wait_for_function("() => Boolean(window.__Q7_PROD_HARNESS__)", timeout=20000)
 
-            for sample_id in EXECUTION_ORDER:
+            for sample_id in active_order:
                 if ledger["aborted"]:
                     break
 
                 # Enforce hard cumulative caps BEFORE sending request
-                rem_text = MAX_TOTAL_TEXT_CALLS - ledger["cumulativeTextCalls"]
-                rem_img = MAX_TOTAL_IMAGE_CALLS - ledger["cumulativeImageCalls"]
+                rem_text = max_total_txt_calls - ledger["cumulativeTextCalls"]
+                rem_img = max_total_img_calls - ledger["cumulativeImageCalls"]
                 if rem_text <= 0:
                     ledger["aborted"] = True
-                    ledger["abortReason"] = "cumulative text call cap (16) reached"
+                    ledger["abortReason"] = f"cumulative text call cap ({max_total_txt_calls}) reached"
                     atomic_write_json(ledger_path, ledger)
                     break
 
                 req_text_cap = min(PER_TASK_MAX_TEXT_CALLS, rem_text)
-                if sample_id == "S04":
+                if s03_reuse_only:
+                    q7a, q7b, auth_img, img_cap, img_size = True, False, False, 0, ""
+                elif sample_id == "S04":
                     q7a, q7b, auth_img, img_cap, img_size = False, True, True, min(1, rem_img), "1024x1024"
                 elif sample_id == "S01":
                     q7a, q7b, auth_img, img_cap, img_size = False, False, False, 0, ""
@@ -1198,7 +1269,7 @@ def main() -> int:
 
                 if auth_img and img_cap <= 0:
                     ledger["aborted"] = True
-                    ledger["abortReason"] = f"cumulative image call cap ({MAX_TOTAL_IMAGE_CALLS}) exhausted before {sample_id}"
+                    ledger["abortReason"] = f"cumulative image call cap ({max_total_img_calls}) exhausted before {sample_id}"
                     atomic_write_json(ledger_path, ledger)
                     break
 
@@ -1228,6 +1299,8 @@ def main() -> int:
                         "disableQualityLoop": True,
                     },
                 }
+                if s03_reuse_only:
+                    payload["styleframeAssetId"] = reuse_sf_id
                 if auth_img:
                     payload["imageRouteMode"] = "manual"
                     payload["imageProviderId"] = prov_id
@@ -1452,17 +1525,24 @@ def main() -> int:
 
         if args.mode == "mock":
             assert not ledger["aborted"], f"Mock smoke aborted: {ledger['abortReason']}"
-            assert ledger["samples"]["S04"]["imageCalls"] == 0, "S04 must skip image generation"
-            assert ledger["samples"]["S01"]["imageCalls"] == 0, "S01 must have 0 image calls"
-            assert ledger["samples"]["S02"]["imageCalls"] == 1, "S02 must have 1 image call"
-            assert ledger["samples"]["S03"]["imageCalls"] == 1, "S03 must have 1 image call"
-            assert mock_state["image_calls"] == 2, f"Expected 2 total mock image calls, got {mock_state['image_calls']}"
-            assert any(r["size"] == "1536x1024" for r in mock_state["image_requests"]), "S03 must request 1536x1024"
-            assert len(mock_state["gemini_inline_shas"]) == 1, "S03 must send real Gemini inlineData attachment"
-            assert render_integrity["M4-edit"]["status"] == "PASS", f"M4 mock failed: {render_integrity['M4-edit']}"
-            for sid in EXECUTION_ORDER:
-                assert render_integrity[sid]["renderStatus"] == "VALID", f"{sid} render invalid: {render_integrity[sid]}"
-            print("[Q7-Smoke:mock] ALL ZERO-PAID MOCK ASSERTIONS PASSED!")
+            if s03_reuse_only:
+                assert list(ledger["samples"].keys()) == ["S03"], f"P0-15: expected ONLY S03, got {list(ledger['samples'].keys())}"
+                assert ledger["cumulativeImageCalls"] == 0 and mock_state["image_calls"] == 0, "P0-15: S03 reuse must make 0 image calls"
+                assert len(mock_state["gemini_inline_shas"]) == 1, "P0-15: S03 reuse must attach real Gemini inlineData"
+                assert render_integrity["S03"]["renderStatus"] == "VALID", f"S03 render invalid: {render_integrity['S03']}"
+                print("[Q7-Smoke:mock:s03-reuse-only] ALL ZERO-IMAGE S03 REUSE ASSERTIONS PASSED!")
+            else:
+                assert ledger["samples"]["S04"]["imageCalls"] == 0, "S04 must skip image generation"
+                assert ledger["samples"]["S01"]["imageCalls"] == 0, "S01 must have 0 image calls"
+                assert ledger["samples"]["S02"]["imageCalls"] == 1, "S02 must have 1 image call"
+                assert ledger["samples"]["S03"]["imageCalls"] == 1, "S03 must have 1 image call"
+                assert mock_state["image_calls"] == 2, f"Expected 2 total mock image calls, got {mock_state['image_calls']}"
+                assert any(r["size"] == "1536x1024" for r in mock_state["image_requests"]), "S03 must request 1536x1024"
+                assert len(mock_state["gemini_inline_shas"]) == 1, "S03 must send real Gemini inlineData attachment"
+                assert render_integrity["M4-edit"]["status"] == "PASS", f"M4 mock failed: {render_integrity['M4-edit']}"
+                for sid in EXECUTION_ORDER:
+                    assert render_integrity[sid]["renderStatus"] == "VALID", f"{sid} render invalid: {render_integrity[sid]}"
+                print("[Q7-Smoke:mock] ALL ZERO-PAID MOCK ASSERTIONS PASSED!")
         return 0
     finally:
         if server_proc is not None:

@@ -1195,6 +1195,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				in.Q7Report.ProductionAssetEvidence.BoundInHTML = assetAudit.Passed && len(boundGen) > 0
 				in.Q7Report.ProductionAssetEvidence.PlannedInSpec = reconcileRes.PlannedInSpec
 				in.Q7Report.ProductionAssetEvidence.ReconciledIntoSpec = reconcileRes.ReconciledIntoSpec
+				if len(reconcileRes.DegradedNotes) > 0 {
+					in.Q7Report.ProductionAssetEvidence.ReconciliationDegradedNote = strings.Join(reconcileRes.DegradedNotes, "; ")
+				}
 				if len(reconcileRes.Mismatches) > 0 {
 					in.Q7Report.ProductionAssetEvidence.SpecMismatches = append([]string(nil), reconcileRes.Mismatches...)
 				}
@@ -1226,14 +1229,45 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		out.ObjectBindingReport = bindingRep
 		report.ObjectBindingReport = bindingRep
 		if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
-			editableImgReady := false
-			for _, item := range bindingRep.Items {
-				if item.RenderKind == "image_layer" && item.Status == "unique_bound" {
-					for _, capItem := range item.VerifiedCapabilities {
-						if capItem.Property == "replace_asset" && capItem.Verified {
-							editableImgReady = true
-							break
+			// P0-14: EditableImageLayerReady MUST be scoped strictly to THIS run's corresponding production asset(s),
+			// never passing because an unrelated <img> object happens to be editable.
+			targetAssetIDs := make(map[string]bool)
+			for _, gid := range in.Q7Report.ProductionAssetEvidence.GeneratedAssetIDs {
+				targetAssetIDs[gid] = true
+			}
+			if len(targetAssetIDs) == 0 {
+				for _, entry := range in.AuthorizedAssets {
+					if entry.AuthorizedForProduction && entry.UsageClass == "production_asset" && entry.AssetID != "" {
+						targetAssetIDs[entry.AssetID] = true
+					}
+				}
+			}
+			// Build map of objectId -> bound assetId from MotionSpec 2.0
+			specObjToAsset := make(map[string]string)
+			if motionSpec != nil {
+				for _, sc := range motionSpec.Scenes {
+					for _, obj := range sc.Objects {
+						if obj.AssetBinding != nil && obj.AssetBinding.AssetID != "" {
+							specObjToAsset[obj.ID] = obj.AssetBinding.AssetID
 						}
+					}
+				}
+			}
+			editableImgReady := false
+			editableObjID := ""
+			for _, item := range bindingRep.Items {
+				if item.RenderKind != "image_layer" || item.Status != "unique_bound" {
+					continue
+				}
+				boundAssetID := specObjToAsset[item.ObjectID]
+				if !targetAssetIDs[boundAssetID] {
+					continue
+				}
+				for _, capItem := range item.VerifiedCapabilities {
+					if capItem.Property == "replace_asset" && capItem.Verified {
+						editableImgReady = true
+						editableObjID = item.ObjectID
+						break
 					}
 				}
 				if editableImgReady {
@@ -1241,6 +1275,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				}
 			}
 			in.Q7Report.ProductionAssetEvidence.EditableImageLayerReady = editableImgReady
+			in.Q7Report.ProductionAssetEvidence.EditableImageLayerObjectID = editableObjID
 		}
 		// Re-resolve Q6 effective flags with actual verified editable binding count.
 		updatedQ6 := ResolveQ6Flags(in.Q6Flags, bindingRep.EditableObjectCount)

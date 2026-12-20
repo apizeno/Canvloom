@@ -62,8 +62,15 @@ func AuditHTMLAssetManifest(htmlSrc string, manifest []spec.MotionAssetManifestE
 		if entry.AuthorizedForProduction && entry.UsageClass == "production_asset" {
 			rep.AuthorizedCount++
 		}
-		if entry.UsageClass == "reference_only" && strings.TrimSpace(entry.SHA256) != "" {
-			refOnlyBySHA[strings.ToLower(strings.TrimSpace(entry.SHA256))] = id
+		if entry.UsageClass == "reference_only" {
+			if strings.TrimSpace(entry.SHA256) != "" {
+				refOnlyBySHA[strings.ToLower(strings.TrimSpace(entry.SHA256))] = id
+			}
+			for _, dSHA := range entry.DerivedAttachmentSHA256s {
+				if clean := strings.ToLower(strings.TrimSpace(dSHA)); clean != "" {
+					refOnlyBySHA[clean] = id
+				}
+			}
 		}
 	}
 

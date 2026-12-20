@@ -69,18 +69,19 @@ type StyleframeRef struct {
 // (or explicitly restricted, e.g., reference_only) for a specific motion run/artifact (Q7 M2).
 // Models and generated HTML MUST NEVER self-authorize asset references.
 type MotionAssetManifestEntry struct {
-	AssetID                 string `json:"assetId"`
-	URL                     string `json:"url"`
-	MimeType                string `json:"mimeType"`
-	Width                   int    `json:"width,omitempty"`
-	Height                  int    `json:"height,omitempty"`
-	SHA256                  string `json:"sha256,omitempty"`
-	HasAlpha                bool   `json:"hasAlpha,omitempty"`
-	UsageClass              string `json:"usageClass"`              // production_asset | reference_only | subject_anchor
-	OriginKind              string `json:"originKind"`              // ai_generated | user_upload | subject_library
-	AuthorizedForProduction bool   `json:"authorizedForProduction"` // true ONLY when explicitly authorized by trusted server
-	ObjectID                string `json:"objectId,omitempty"`
-	Label                   string `json:"label,omitempty"`
+	AssetID                  string   `json:"assetId"`
+	URL                      string   `json:"url"`
+	MimeType                 string   `json:"mimeType"`
+	Width                    int      `json:"width,omitempty"`
+	Height                   int      `json:"height,omitempty"`
+	SHA256                   string   `json:"sha256,omitempty"`
+	DerivedAttachmentSHA256s []string `json:"derivedAttachmentSha256s,omitempty"`
+	HasAlpha                 bool     `json:"hasAlpha,omitempty"`
+	UsageClass               string   `json:"usageClass"`              // production_asset | reference_only | subject_anchor
+	OriginKind               string   `json:"originKind"`              // ai_generated | user_upload | subject_library
+	AuthorizedForProduction  bool     `json:"authorizedForProduction"` // true ONLY when explicitly authorized by trusted server
+	ObjectID                 string   `json:"objectId,omitempty"`
+	Label                    string   `json:"label,omitempty"`
 }
 
 // ObjectAssetBinding binds a MotionSpec 2.0 SceneObject to a persisted local asset ID.

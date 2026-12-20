@@ -119,44 +119,84 @@ func (e *Engine) Resolve(ctx context.Context, req Request) (*Decision, error) {
 		}, nil
 	}
 
-	// 2. P0-10: When channelId is omitted, prefer enabled registered models matching (providerId, modality, model)
-	// so models bound to non-default channels (e.g. gemini.generate, anthropic.messages) route to their actual channel.
+	// 2. P0-10 & P1-22: When channelId is omitted, prefer enabled registered models matching (providerId, modality, model)
+	// so models bound to non-default channels route to their actual channel.
+	// If the model registry lookup fails, or if the model IS registered under this provider/modality but disabled or
+	// bound to a disabled/unavailable channel, fail closed instead of silently switching protocols.
 	if e.models != nil {
 		candidates, listErr := e.models.List(ctx, modality)
-		if listErr == nil {
-			type resolvedMatch struct {
-				model        model.Model
-				resolvedChID string
-				protoType    string
-				cfg          protocol.ChannelConfig
+		if listErr != nil {
+			return nil, fmt.Errorf("model registry lookup failed: %w", listErr)
+		}
+		type resolvedMatch struct {
+			model        model.Model
+			resolvedChID string
+			protoType    string
+			cfg          protocol.ChannelConfig
+		}
+		var matches []resolvedMatch
+		seenCh := map[string]bool{}
+		registeredMatched := 0
+		var lastRegisteredErr error
+		for _, m := range candidates {
+			if m.ProviderID != provID {
+				continue
 			}
-			var matches []resolvedMatch
-			seenCh := map[string]bool{}
-			for _, m := range candidates {
-				if !m.Enabled || m.ProviderID != provID {
-					continue
-				}
-				if !strings.EqualFold(strings.TrimSpace(m.ProviderModelID), modelID) &&
-					m.ID != modelID &&
-					!strings.EqualFold(strings.TrimSpace(m.DisplayName), modelID) {
-					continue
-				}
-				resolvedChID, cfg, protoType, chErr := e.providers.ResolveChannelWithID(ctx, provID, m.ChannelID, wantedProto)
-				if chErr != nil || !isProtocolCompatibleWithModality(protoType, modality) {
-					continue
-				}
-				if seenCh[resolvedChID] {
-					continue
-				}
-				seenCh[resolvedChID] = true
-				matches = append(matches, resolvedMatch{
-					model:        m,
-					resolvedChID: resolvedChID,
-					protoType:    protoType,
-					cfg:          cfg,
-				})
+			if !strings.EqualFold(strings.TrimSpace(m.ProviderModelID), modelID) &&
+				m.ID != modelID &&
+				!strings.EqualFold(strings.TrimSpace(m.DisplayName), modelID) {
+				continue
 			}
-			if len(matches) == 1 {
+			registeredMatched++
+			if !m.Enabled {
+				lastRegisteredErr = fmt.Errorf("registered model %q is disabled", m.ProviderModelID)
+				continue
+			}
+			resolvedChID, cfg, protoType, chErr := e.providers.ResolveChannelWithID(ctx, provID, m.ChannelID, wantedProto)
+			if chErr != nil {
+				lastRegisteredErr = chErr
+				continue
+			}
+			if !isProtocolCompatibleWithModality(protoType, modality) {
+				lastRegisteredErr = fmt.Errorf("channel %s protocol %q is incompatible with modality %q", resolvedChID, protoType, modality)
+				continue
+			}
+			if seenCh[resolvedChID] {
+				continue
+			}
+			seenCh[resolvedChID] = true
+			matches = append(matches, resolvedMatch{
+				model:        m,
+				resolvedChID: resolvedChID,
+				protoType:    protoType,
+				cfg:          cfg,
+			})
+		}
+		if len(matches) == 1 {
+			hit := matches[0]
+			return &Decision{
+				RouteMode:       "manual",
+				ProviderID:      provID,
+				ChannelID:       hit.resolvedChID,
+				ProviderModelID: hit.model.ProviderModelID,
+				LogicalModelID:  hit.model.ID,
+				ProtocolType:    hit.protoType,
+				ChannelConfig:   hit.cfg,
+			}, nil
+		}
+		if len(matches) > 1 {
+			// Candidates are ordered by priority ASC; if the top match has strictly higher priority
+			// (smaller priority number), pick it deterministically; if tied across distinct protocols, fail closed.
+			topPriority := matches[0].model.Priority
+			tiedProtos := map[string]bool{matches[0].protoType: true}
+			tiedCount := 1
+			for _, m := range matches[1:] {
+				if m.model.Priority == topPriority {
+					tiedCount++
+					tiedProtos[m.protoType] = true
+				}
+			}
+			if tiedCount == 1 || len(tiedProtos) == 1 {
 				hit := matches[0]
 				return &Decision{
 					RouteMode:       "manual",
@@ -168,32 +208,13 @@ func (e *Engine) Resolve(ctx context.Context, req Request) (*Decision, error) {
 					ChannelConfig:   hit.cfg,
 				}, nil
 			}
-			if len(matches) > 1 {
-				// Candidates are ordered by priority ASC; if the top match has strictly higher priority
-				// (smaller priority number), pick it deterministically; if tied across distinct protocols, fail closed.
-				topPriority := matches[0].model.Priority
-				tiedProtos := map[string]bool{matches[0].protoType: true}
-				tiedCount := 1
-				for _, m := range matches[1:] {
-					if m.model.Priority == topPriority {
-						tiedCount++
-						tiedProtos[m.protoType] = true
-					}
-				}
-				if tiedCount == 1 || len(tiedProtos) == 1 {
-					hit := matches[0]
-					return &Decision{
-						RouteMode:       "manual",
-						ProviderID:      provID,
-						ChannelID:       hit.resolvedChID,
-						ProviderModelID: hit.model.ProviderModelID,
-						LogicalModelID:  hit.model.ID,
-						ProtocolType:    hit.protoType,
-						ChannelConfig:   hit.cfg,
-					}, nil
-				}
-				return nil, fmt.Errorf("%w for provider %s model %q across protocols (specify channelId explicitly)", ErrAmbiguousRoute, provID, modelID)
+			return nil, fmt.Errorf("%w for provider %s model %q across protocols (specify channelId explicitly)", ErrAmbiguousRoute, provID, modelID)
+		}
+		if registeredMatched > 0 {
+			if lastRegisteredErr == nil {
+				lastRegisteredErr = ErrNoRouteAvailable
 			}
+			return nil, fmt.Errorf("registered model %q cannot route to its bound channel (refusing silent protocol fallback): %w", modelID, lastRegisteredErr)
 		}
 	}
 

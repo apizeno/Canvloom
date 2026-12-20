@@ -22,6 +22,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/credential"
 	"github.com/apizeno/Canvloom/internal/model"
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
+	"github.com/apizeno/Canvloom/internal/motion/critic"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
 	"github.com/apizeno/Canvloom/internal/protocol/adapters/gemini"
 	"github.com/apizeno/Canvloom/internal/protocol/adapters/openai"
@@ -213,22 +214,95 @@ func TestQ7Stabilization_P010_MultiChannelRoutingAndGeminiInlineData(t *testing.
 	}
 
 	// Section 7 S03 reuse: reuse the existing persisted reference_only styleframeAssetId with 0 new image calls!
+	// First verify P1-23: derived attachment is NOT a fake DB asset in AssetManifest, and derived bytes are still blocked from inline smuggling!
+	var resp1Full struct {
+		AssetManifest []spec.MotionAssetManifestEntry `json:"assetManifest"`
+	}
+	_ = json.Unmarshal(w1.Body.Bytes(), &resp1Full)
+	for _, me := range resp1Full.AssetManifest {
+		if strings.HasSuffix(me.AssetID, "-derived-ref") {
+			t.Fatalf("P1-23 violation: fake derived asset ID %q leaked into AssetManifest", me.AssetID)
+		}
+	}
+	if sf.DerivedAttachment == nil || sf.DerivedAttachment.PersistedInDB || sf.DerivedAttachment.SourceAssetID != sf.AssetID {
+		t.Fatalf("P1-23: expected dedicated non-persisted DerivedAttachment evidence, got %+v", sf.DerivedAttachment)
+	}
+	smuggledHTML := fmt.Sprintf(`<img src="data:image/jpeg;base64,%s"/>`, base64.StdEncoding.EncodeToString(geminiInlineBytes))
+	smuggleAudit := critic.AuditHTMLAssetManifest(smuggledHTML, resp1Full.AssetManifest)
+	if smuggleAudit.Passed {
+		t.Fatalf("P1-23 violation: inline copy of derived styleframe JPEG bytes was not blocked by AuditHTMLAssetManifest")
+	}
+
+	// Simulate orphaned historical failed-run styleframe (0 existing refs before reuse).
+	assetSvc := asset.NewService(db, dataDir+"/assets")
+	orphanPNG := makeValidQ7PNG(t, 256, 144)
+	orphanAsset, err := assetSvc.SaveFromBytes(ctx, orphanPNG, "orphan-sf.png", "image/png", "motion_q7_styleframe")
+	if err != nil {
+		t.Fatalf("save orphan sf: %v", err)
+	}
+	if err := assetSvc.SetGovernance(ctx, asset.AssetGovernance{
+		AssetID: orphanAsset.ID, OriginKind: asset.OriginAIGenerated, UsageClass: asset.UsageReferenceOnly, Verified: true,
+	}); err != nil {
+		t.Fatalf("set orphan gov: %v", err)
+	}
+
 	prevImageCalls := imageCalls
 	geminiInlineBytes = nil
 	wReuse := postGen(map[string]any{
 		"prompt": "把品牌故事画成极简几何叙事动画", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9",
 		"routeMode": "manual", "providerId": prov.ID, "model": "gemini-4-neon", "disableQualityLoop": true,
 		"enableMotionSpecV2": true, "enableLocalPatchEdit": true,
-		"enableNativeStyleframe": true, "styleframeAssetId": sf.AssetID,
+		"enableNativeStyleframe": true, "styleframeAssetId": orphanAsset.ID,
 	})
 	if wReuse.Code != http.StatusOK {
-		t.Fatalf("S03 styleframe reuse failed (%d): %s", wReuse.Code, wReuse.Body.String())
+		t.Fatalf("P0-13 orphan styleframe reuse failed (%d): %s", wReuse.Code, wReuse.Body.String())
 	}
 	if imageCalls != prevImageCalls {
-		t.Fatalf("expected 0 new image calls when reusing styleframeAssetId, got delta=%d", imageCalls-prevImageCalls)
+		t.Fatalf("P0-13: expected 0 new image calls when reusing styleframeAssetId, got delta=%d", imageCalls-prevImageCalls)
 	}
 	if len(geminiInlineBytes) == 0 {
-		t.Fatalf("expected reused styleframe to attach real Gemini inlineData")
+		t.Fatalf("P0-13: expected reused styleframe to attach real Gemini inlineData")
+	}
+	var reuseResp struct {
+		Q7Report struct {
+			StyleframeEvidence motionagent.Q7AStyleframeEvidence `json:"styleframeEvidence"`
+		} `json:"q7Report"`
+	}
+	_ = json.Unmarshal(wReuse.Body.Bytes(), &reuseResp)
+	rsf := reuseResp.Q7Report.StyleframeEvidence
+	if rsf.ImageAPICalled || rsf.ImageGenerated || !rsf.ReusedExistingStyleframe || !rsf.ReuseRefPinned || rsf.ReusedFromAssetID != orphanAsset.ID {
+		t.Fatalf("P0-13: reuse evidence must distinguish reuse from new generation and pin ref, got %+v", rsf)
+	}
+	// Verify committed run now protects orphanAsset from deletion (409 Conflict).
+	wDel := httptest.NewRecorder()
+	routerEng.ServeHTTP(wDel, httptest.NewRequest(http.MethodDelete, "/api/v1/assets/"+orphanAsset.ID, nil))
+	if wDel.Code != http.StatusConflict {
+		t.Fatalf("P0-13: reused styleframe must be 409-protected by committed run ref, got %d", wDel.Code)
+	}
+
+	// P0-13 & P1-23 negative: corrupt disk file (SHA mismatch / undecodable) must be rejected with 0 new image calls!
+	corruptAsset, _ := assetSvc.SaveFromBytes(ctx, makeValidQ7PNG(t, 64, 64), "corrupt-sf.png", "image/png", "motion_q7_styleframe")
+	_ = assetSvc.SetGovernance(ctx, asset.AssetGovernance{
+		AssetID: corruptAsset.ID, OriginKind: asset.OriginAIGenerated, UsageClass: asset.UsageReferenceOnly, Verified: true,
+	})
+	if dp, dpErr := assetSvc.FilePath(corruptAsset); dpErr == nil {
+		_ = os.WriteFile(dp, []byte("not-a-valid-png-corrupted"), 0o600)
+	}
+	geminiInlineBytes = nil
+	wCorrupt := postGen(map[string]any{
+		"prompt": "把品牌故事画成极简几何叙事动画", "mode": "standard", "durationSec": 8, "aspectRatio": "16:9",
+		"routeMode": "manual", "providerId": prov.ID, "model": "gemini-4-neon", "disableQualityLoop": true,
+		"enableMotionSpecV2": true, "enableLocalPatchEdit": true,
+		"enableNativeStyleframe": true, "styleframeAssetId": corruptAsset.ID,
+	})
+	if wCorrupt.Code != http.StatusOK {
+		t.Fatalf("expected graceful degradation on corrupt reused styleframe, got %d: %s", wCorrupt.Code, wCorrupt.Body.String())
+	}
+	if imageCalls != prevImageCalls {
+		t.Fatalf("P0-13: corrupt reuse MUST NEVER fall back to generating a new image")
+	}
+	if len(geminiInlineBytes) != 0 {
+		t.Fatalf("P1-23: corrupt styleframe bytes MUST NEVER be sent as attachment")
 	}
 }
 
@@ -400,6 +474,28 @@ func TestQ7Stabilization_P011_ReconcileRejectsUnsafeCasesAndRealS02Offline(t *te
 	res := motionagent.ReconcileProductionAssetObjects(badSpec, badHTML, manifest)
 	if res.PlannedInSpec || res.ReconciledIntoSpec || len(res.Mismatches) < 3 {
 		t.Fatalf("expected reconciliation refusal & >=3 mismatches, got %+v", res)
+	}
+
+	// P0-14: Declared image_layer in Spec that is NOT actually bound in HTML must NOT mark PlannedInSpec=true.
+	specOnly := &spec.MotionSpec{
+		SchemaVersion: "2.0",
+		Scenes: []spec.Scene{
+			{
+				ID: "s01", Start: 0, End: 8,
+				Objects: []spec.SceneObject{
+					{ID: "obj-prod", RenderKind: "image_layer", AssetBinding: &spec.ObjectAssetBinding{AssetID: "ast_prod"}},
+				},
+			},
+		},
+	}
+	resSpecOnly := motionagent.ReconcileProductionAssetObjects(specOnly, `<div data-cv-scene="s01">no image here</div>`, manifest)
+	if resSpecOnly.PlannedInSpec || len(resSpecOnly.Mismatches) == 0 {
+		t.Fatalf("P0-14: Spec-only image_layer without actual DOM binding must fail PlannedInSpec, got %+v", resSpecOnly)
+	}
+
+	// P1-23: PrepareStyleframeAttachment must reject corrupt/undecodable bytes.
+	if _, _, _, _, _, _, attErr := motionagent.PrepareStyleframeAttachment([]byte("corrupt-bytes"), "image/png"); attErr == nil {
+		t.Fatalf("P1-23: expected PrepareStyleframeAttachment to reject corrupt bytes")
 	}
 
 	// 2. Section 7 Offline Regression on REAL S02 artifact if present locally (read-only copy in memory).

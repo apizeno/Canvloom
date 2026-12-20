@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -423,12 +425,57 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			}
 			q7Report.StyleframeEvidence = sfEv
 
-			attachPersistedStyleframe := func(a *asset.Asset, reused bool) {
-				sfEv.ImageGenerated = true
+			attachPersistedStyleframe := func(a *asset.Asset, reused bool) bool {
+				// Read and strictly verify persisted file bytes + SHA-256 + image decode BEFORE freezing or attaching (P0-13/P1-23).
+				diskPath, pathErr := h.assets.FilePath(a)
+				if pathErr != nil {
+					sfEv.DegradedReason = "failed to resolve persisted styleframe file path: " + pathErr.Error()
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+					return false
+				}
+				rawBytes, readErr := os.ReadFile(diskPath)
+				if readErr != nil || len(rawBytes) == 0 {
+					sfEv.DegradedReason = "failed to read persisted styleframe bytes for vision attachment"
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+					return false
+				}
+				diskSum := sha256.Sum256(rawBytes)
+				diskSHA := hex.EncodeToString(diskSum[:])
+				if strings.TrimSpace(a.SHA256) != "" && !strings.EqualFold(diskSHA, strings.TrimSpace(a.SHA256)) {
+					sfEv.DegradedReason = fmt.Sprintf("styleframe file integrity mismatch: disk sha256 %s != recorded %s", diskSHA, a.SHA256)
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+					return false
+				}
+				attBytes, attMime, attW, attH, derived, attSHA, attErr := motionagent.PrepareStyleframeAttachment(rawBytes, a.MimeType)
+				if attErr != nil {
+					sfEv.DegradedReason = "styleframe attachment rejected: " + attErr.Error()
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+					return false
+				}
+
+				if reused {
+					// P0-13: Pin an independent provisional reference for THIS run before sending the attachment.
+					if _, refErr := h.assets.AddRef(runCtx, asset.AssetRef{
+						AssetID:    a.ID,
+						RefType:    "motion_run",
+						OwnerID:    pendingRunOwnerID,
+						UsageClass: asset.UsageReferenceOnly,
+					}); refErr != nil {
+						sfEv.DegradedReason = "failed to pin provisional reference for reused styleframe: " + refErr.Error()
+						q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+						return false
+					}
+					sfEv.ReuseRefPinned = true
+					sfEv.ReusedFromAssetID = a.ID
+					sfEv.ImageAPICalled = false
+					sfEv.ImageGenerated = false
+				} else {
+					sfEv.ImageGenerated = true
+				}
 				sfEv.GatePassed = true
 				sfEv.ReusedExistingStyleframe = reused
 				sfEv.AssetID = a.ID
-				sfEv.AssetSHA256 = a.SHA256
+				sfEv.AssetSHA256 = diskSHA
 				sfEv.ActualWidth = a.Width
 				sfEv.ActualHeight = a.Height
 				actualRatioStr, ratioMatched, ratioNote := motionagent.EvaluateAspectRatioMatch(ratio, a.Width, a.Height)
@@ -437,72 +484,64 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				sfEv.AspectDegradationNote = ratioNote
 				styleframeAssetID = a.ID
 
-				// Register original asset in AssetManifest explicitly as reference_only (AuthorizedForProduction=false)
-				// so both AssetManifestAudit and sandboxMaterializer strictly forbid production <img> embedding.
-				authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+				// Register original persisted asset in AssetManifest explicitly as reference_only (AuthorizedForProduction=false).
+				// P1-23: Derived attachment SHA-256 is attached to this real asset's anti-smuggling list (never a fake DB asset).
+				manifestEntry := spec.MotionAssetManifestEntry{
 					AssetID:                 a.ID,
 					URL:                     a.URL,
 					MimeType:                a.MimeType,
 					Width:                   a.Width,
 					Height:                  a.Height,
-					SHA256:                  a.SHA256,
+					SHA256:                  diskSHA,
 					HasAlpha:                a.HasAlpha,
 					UsageClass:              asset.UsageReferenceOnly,
 					OriginKind:              asset.OriginAIGenerated,
 					AuthorizedForProduction: false,
 					Label:                   "Q7-A Native Visual Styleframe (reference_only)",
-				})
+				}
+				fileName := "q7-native-styleframe.png"
+				if attMime == "image/jpeg" {
+					fileName = "q7-native-styleframe-derived.jpg"
+				}
+				if derived {
+					sfEv.DerivedAttachmentUsed = true
+					sfEv.DerivedAttachmentSHA256 = attSHA
+					sfEv.DerivedAttachmentMime = attMime
+					sfEv.DerivedAttachmentWidth = attW
+					sfEv.DerivedAttachmentHeight = attH
+					sfEv.DerivedAttachmentBytes = len(attBytes)
+					sfEv.DerivedAttachment = &motionagent.StyleframeDerivedAttachmentEvidence{
+						SourceAssetID:  a.ID,
+						OriginalSHA256: diskSHA,
+						DerivedSHA256:  attSHA,
+						MimeType:       attMime,
+						Width:          attW,
+						Height:         attH,
+						SizeBytes:      len(attBytes),
+						UsageClass:     asset.UsageReferenceOnly,
+						PersistedInDB:  false,
+					}
+					manifestEntry.DerivedAttachmentSHA256s = []string{attSHA}
+				}
+				authorizedManifest = append(authorizedManifest, manifestEntry)
 
-				art, frozen := motionagent.BuildQ7NativeStyleframeArtifact(prompt, ratio, a.ID, a.URL, a.SHA256, a.Width, a.Height, int(a.SizeBytes))
+				art, frozen := motionagent.BuildQ7NativeStyleframeArtifact(prompt, ratio, a.ID, a.URL, diskSHA, a.Width, a.Height, int(a.SizeBytes))
 				nativeStyleframeArtifact = &art
 				nativeStyleframeArtDir = &frozen
 				sfEv.FrozenInArtDirection = true
 				sfEv.ArtDirectionHash = frozen.Hash
 
-				// Read persisted bytes from local asset store and conditionally downsample oversized styleframes (P1-21)
-				// while preserving original persisted bytes and enforcing reference_only SHA-256 guard on derived bytes too.
-				if diskPath, pathErr := h.assets.FilePath(a); pathErr == nil {
-					if rawBytes, readErr := os.ReadFile(diskPath); readErr == nil && len(rawBytes) > 0 {
-						attBytes, attMime, attW, attH, derived, attSHA := motionagent.PrepareStyleframeAttachment(rawBytes, a.MimeType)
-						fileName := "q7-native-styleframe.png"
-						if attMime == "image/jpeg" {
-							fileName = "q7-native-styleframe-derived.jpg"
-						}
-						if derived {
-							sfEv.DerivedAttachmentUsed = true
-							sfEv.DerivedAttachmentSHA256 = attSHA
-							sfEv.DerivedAttachmentMime = attMime
-							sfEv.DerivedAttachmentWidth = attW
-							sfEv.DerivedAttachmentHeight = attH
-							sfEv.DerivedAttachmentBytes = len(attBytes)
-							// Also register derived bytes SHA-256 as reference_only guard so inline copying derived bytes is blocked.
-							authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
-								AssetID:                 a.ID + "-derived-ref",
-								URL:                     a.URL,
-								MimeType:                attMime,
-								Width:                   attW,
-								Height:                  attH,
-								SHA256:                  attSHA,
-								UsageClass:              asset.UsageReferenceOnly,
-								OriginKind:              asset.OriginAIGenerated,
-								AuthorizedForProduction: false,
-								Label:                   "Q7-A Derived Styleframe Attachment (reference_only guard)",
-							})
-						}
-						nativeStyleframeImages = append(nativeStyleframeImages, protocol.ImageInput{
-							MimeType: attMime,
-							Base64:   base64.StdEncoding.EncodeToString(attBytes),
-							FileName: fileName,
-						})
-					} else {
-						sfEv.DegradedReason = "failed to read persisted styleframe bytes for vision attachment"
-						q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
-					}
-				}
+				nativeStyleframeImages = append(nativeStyleframeImages, protocol.ImageInput{
+					MimeType: attMime,
+					Base64:   base64.StdEncoding.EncodeToString(attBytes),
+					FileName: fileName,
+				})
+				return true
 			}
 
 			if reuseID := strings.TrimSpace(body.StyleframeAssetID); reuseID != "" {
-				// P1-21 / Section 7: Safe zero-image-call reuse of an already persisted, verified reference_only styleframe.
+				// P0-13: Safe zero-image-call reuse of an already persisted, verified reference_only styleframe.
+				// Failures here NEVER fall back to generating a new image.
 				if h.assets == nil {
 					sfEv.DegradedReason = "asset service unavailable for styleframeAssetId reuse"
 					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
@@ -514,7 +553,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
 				} else {
 					sfEv.RequestedSize = fmt.Sprintf("reused(%dx%d)", existingAsset.Width, existingAsset.Height)
-					attachPersistedStyleframe(existingAsset, true)
+					_ = attachPersistedStyleframe(existingAsset, true)
 				}
 			} else if blockReason != "" {
 				sfEv.DegradedReason = "nativeStyleframe image generation blocked: " + blockReason
