@@ -61,33 +61,37 @@ type Q7AStyleframeEvidence struct {
 	StyleframeContractInjectedIntoImplementing bool     `json:"styleframeContractInjectedIntoImplementing,omitempty"`
 	StyleframeContractErrors                   []string `json:"styleframeContractErrors,omitempty"`
 	// Layer 3: Static consistency check ONLY (explicitly NOT perceptual fidelity or art quality)
-	StaticConsistencyChecked  bool                                 `json:"staticConsistencyChecked,omitempty"`
-	StaticPaletteMatchedCount int                                  `json:"staticPaletteMatchedCount,omitempty"`
-	StaticPaletteTotalCount   int                                  `json:"staticPaletteTotalCount,omitempty"`
-	StaticConsistencyNote     string                               `json:"staticConsistencyNote,omitempty"`
-	ReusedExistingStyleframe  bool                                 `json:"reusedExistingStyleframe,omitempty"`
-	ReusedFromAssetID         string                               `json:"reusedFromAssetId,omitempty"`
-	ReuseRefPinned            bool                                 `json:"reuseRefPinned,omitempty"`
-	DerivedAttachmentUsed     bool                                 `json:"derivedAttachmentUsed,omitempty"`
-	DerivedAttachmentSHA256   string                               `json:"derivedAttachmentSha256,omitempty"`
-	DerivedAttachmentMime     string                               `json:"derivedAttachmentMime,omitempty"`
-	DerivedAttachmentWidth    int                                  `json:"derivedAttachmentWidth,omitempty"`
-	DerivedAttachmentHeight   int                                  `json:"derivedAttachmentHeight,omitempty"`
-	DerivedAttachmentBytes    int                                  `json:"derivedAttachmentBytes,omitempty"`
-	DerivedAttachment         *StyleframeDerivedAttachmentEvidence `json:"derivedAttachment,omitempty"`
-	AssetID                   string                               `json:"assetId,omitempty"`
-	AssetSHA256               string                               `json:"assetSha256,omitempty"`
-	UsageClass                string                               `json:"usageClass,omitempty"` // always reference_only
-	TargetAspectRatio         string                               `json:"targetAspectRatio,omitempty"`
-	RequestedSize             string                               `json:"requestedSize,omitempty"`
-	ActualWidth               int                                  `json:"actualWidth,omitempty"`
-	ActualHeight              int                                  `json:"actualHeight,omitempty"`
-	ActualAspectRatio         string                               `json:"actualAspectRatio,omitempty"`
-	AspectRatioMatched        bool                                 `json:"aspectRatioMatched"`
-	AspectDegradationNote     string                               `json:"aspectDegradationNote,omitempty"`
-	ArtDirectionHash          string                               `json:"artDirectionHash,omitempty"`
-	DegradedReason            string                               `json:"degradedReason,omitempty"`
-	HumanQualityImproved      string                               `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4
+	// Always reflects the FINAL selected candidate HTML; InitialDraftPaletteMatchedCount preserves
+	// the discarded Implementing draft count when Technical Recovery replaces the candidate (P1-24).
+	StaticConsistencyChecked         bool                                 `json:"staticConsistencyChecked,omitempty"`
+	StaticConsistencyCandidateSource string                               `json:"staticConsistencyCandidateSource,omitempty"` // implementing | technical_recovery_without_styleframe
+	StaticPaletteMatchedCount        int                                  `json:"staticPaletteMatchedCount,omitempty"`
+	StaticPaletteTotalCount          int                                  `json:"staticPaletteTotalCount,omitempty"`
+	InitialDraftPaletteMatchedCount  *int                                 `json:"initialDraftPaletteMatchedCount,omitempty"`
+	StaticConsistencyNote            string                               `json:"staticConsistencyNote,omitempty"`
+	ReusedExistingStyleframe         bool                                 `json:"reusedExistingStyleframe,omitempty"`
+	ReusedFromAssetID                string                               `json:"reusedFromAssetId,omitempty"`
+	ReuseRefPinned                   bool                                 `json:"reuseRefPinned,omitempty"`
+	DerivedAttachmentUsed            bool                                 `json:"derivedAttachmentUsed,omitempty"`
+	DerivedAttachmentSHA256          string                               `json:"derivedAttachmentSha256,omitempty"`
+	DerivedAttachmentMime            string                               `json:"derivedAttachmentMime,omitempty"`
+	DerivedAttachmentWidth           int                                  `json:"derivedAttachmentWidth,omitempty"`
+	DerivedAttachmentHeight          int                                  `json:"derivedAttachmentHeight,omitempty"`
+	DerivedAttachmentBytes           int                                  `json:"derivedAttachmentBytes,omitempty"`
+	DerivedAttachment                *StyleframeDerivedAttachmentEvidence `json:"derivedAttachment,omitempty"`
+	AssetID                          string                               `json:"assetId,omitempty"`
+	AssetSHA256                      string                               `json:"assetSha256,omitempty"`
+	UsageClass                       string                               `json:"usageClass,omitempty"` // always reference_only
+	TargetAspectRatio                string                               `json:"targetAspectRatio,omitempty"`
+	RequestedSize                    string                               `json:"requestedSize,omitempty"`
+	ActualWidth                      int                                  `json:"actualWidth,omitempty"`
+	ActualHeight                     int                                  `json:"actualHeight,omitempty"`
+	ActualAspectRatio                string                               `json:"actualAspectRatio,omitempty"`
+	AspectRatioMatched               bool                                 `json:"aspectRatioMatched"`
+	AspectDegradationNote            string                               `json:"aspectDegradationNote,omitempty"`
+	ArtDirectionHash                 string                               `json:"artDirectionHash,omitempty"`
+	DegradedReason                   string                               `json:"degradedReason,omitempty"`
+	HumanQualityImproved             string                               `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4
 }
 
 // Q7BProductionAssetEvidence records the honest execution evidence chain for Q7-B Production Assets,

@@ -421,6 +421,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	var motionSpec *spec.MotionSpec
+	acceptedPlanHadStyleframe := false
 
 	// Stage 1: Planning (standard & pro tiers produce a validated MotionSpec storyboard with bounded retries)
 	if mode == "fast" {
@@ -782,6 +783,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			}
 			motionSpec = parsed
 			out.Spec = parsed
+			acceptedPlanHadStyleframe = q7PlanStyleframePrepared
 
 			if attempt == 1 {
 				report.PlanningStatus = "planning_succeeded"
@@ -855,40 +857,59 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 	}
 
-	// M4.5-A: Validate optional VisualStyleContract produced by vision-aware Planning and freeze
-	// into FrozenArtDirection with original styleframe provenance + Revision ID linkage.
+	// P0-17 & P0-18: Strict 5-condition activation gate for VisualStyleContract.
+	// Accept ONLY when:
+	//  (1) Q7-A effective flag enabled,
+	//  (2) text model supports vision,
+	//  (3) verified server-governed reference_only styleframe exists for this run,
+	//  (4) the accepted Planning attempt actually attached that styleframe, and
+	//  (5) ValidateVisualStyleContract passes.
+	// Otherwise, strip motionSpec.StyleframeContract = nil BEFORE buildImplementingUserPrompt
+	// so neither Implementing HTTP bodies nor returned MotionSpec ever retain unauthorized/invalid contracts.
 	var activeVisualContract *spec.VisualStyleContract
 	activeArtDirection := in.NativeStyleframeArtDirection
+	q7AEnabled := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.NativeStyleframe
+	hasVerifiedServerStyleframe := len(in.NativeStyleframeImages) > 0 &&
+		in.Q7Report != nil &&
+		in.Q7Report.StyleframeEvidence != nil &&
+		in.Q7Report.StyleframeEvidence.GatePassed &&
+		strings.TrimSpace(in.Q7Report.StyleframeEvidence.AssetID) != "" &&
+		strings.TrimSpace(in.Q7Report.StyleframeEvidence.AssetSHA256) != "" &&
+		in.Q7Report.StyleframeEvidence.UsageClass == "reference_only"
 	if motionSpec != nil && motionSpec.StyleframeContract != nil {
-		var sfAssetID, sfSHA string
-		if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
-			sfAssetID = in.Q7Report.StyleframeEvidence.AssetID
-			sfSHA = in.Q7Report.StyleframeEvidence.AssetSHA256
-		}
-		if sfAssetID != "" {
-			motionSpec.StyleframeContract.SourceStyleframeAssetID = sfAssetID
-		}
-		if sfSHA != "" {
-			motionSpec.StyleframeContract.SourceStyleframeSHA256 = sfSHA
-		}
-		contractErrs := spec.ValidateVisualStyleContract(motionSpec)
-		if len(contractErrs) == 0 {
-			activeVisualContract = motionSpec.StyleframeContract
-			activeArtDirection = MergeVisualStyleContractIntoArtDirection(activeArtDirection, activeVisualContract, sfAssetID, sfSHA, "rev-000")
-			motionSpec.ArtDirectionHash = activeArtDirection.Hash
+		if !q7AEnabled || !caps.SupportsVision || !hasVerifiedServerStyleframe || !acceptedPlanHadStyleframe {
+			// P0-17: Discard unauthorized or model-fabricated styleframeContract completely.
+			motionSpec.StyleframeContract = nil
 			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				in.Q7Report.StyleframeEvidence.StyleframeContractValid = false
+				in.Q7Report.StyleframeEvidence.StyleframeContractInjectedIntoImplementing = false
+				in.Q7Report.StyleframeEvidence.StyleframeContractErrors = []string{"styleframeContract discarded: activation gate not satisfied (requires Q7-A enabled, vision model, verified server reference_only styleframe, and attached Planning attempt)"}
+			}
+		} else {
+			// P0-17: Never trust model-authored assetId/sha256; unconditionally overwrite with server-authoritative values.
+			sfAssetID := strings.TrimSpace(in.Q7Report.StyleframeEvidence.AssetID)
+			sfSHA := strings.TrimSpace(in.Q7Report.StyleframeEvidence.AssetSHA256)
+			motionSpec.StyleframeContract.SourceStyleframeAssetID = sfAssetID
+			motionSpec.StyleframeContract.SourceStyleframeSHA256 = sfSHA
+			contractErrs := spec.ValidateVisualStyleContract(motionSpec)
+			if len(contractErrs) == 0 {
+				activeVisualContract = motionSpec.StyleframeContract
+				activeArtDirection = MergeVisualStyleContractIntoArtDirection(activeArtDirection, activeVisualContract, sfAssetID, sfSHA, "rev-000")
+				motionSpec.ArtDirectionHash = activeArtDirection.Hash
 				in.Q7Report.StyleframeEvidence.StyleframeContractValid = true
 				in.Q7Report.StyleframeEvidence.FrozenInArtDirection = true
 				in.Q7Report.StyleframeEvidence.ArtDirectionHash = activeArtDirection.Hash
-			}
-		} else {
-			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+			} else {
+				// P0-18: Completely remove invalid styleframeContract before Implementing prompt serialization
+				// and before returning out.Spec; keep errors ONLY in diagnostic evidence.
+				motionSpec.StyleframeContract = nil
 				in.Q7Report.StyleframeEvidence.StyleframeContractValid = false
+				in.Q7Report.StyleframeEvidence.StyleframeContractInjectedIntoImplementing = false
 				in.Q7Report.StyleframeEvidence.StyleframeContractErrors = contractErrs
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "styleframeContract validation failed; stripped invalid contract and fell back to base art direction")
 			}
-			report.DegradedReasons = appendUnique(report.DegradedReasons, "styleframeContract validation failed; falling back to base art direction")
 		}
-	} else if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil && in.Q7Report.StyleframeEvidence.AttachedToPlanningModel {
+	} else if q7AEnabled && caps.SupportsVision && hasVerifiedServerStyleframe && acceptedPlanHadStyleframe {
 		in.Q7Report.StyleframeEvidence.StyleframeContractValid = false
 		in.Q7Report.StyleframeEvidence.StyleframeContractErrors = []string{"planner omitted optional styleframeContract"}
 	}
@@ -1122,9 +1143,14 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		return out, fmt.Errorf("model returned empty motion HTML")
 	}
 	out.HTML = html
+	var initialDraftStaticMatched int
+	initialDraftStaticChecked := false
 	if activeVisualContract != nil && in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
 		matched, total, note := EvaluateStyleframeStaticConsistency(out.HTML, activeVisualContract)
+		initialDraftStaticMatched = matched
+		initialDraftStaticChecked = true
 		in.Q7Report.StyleframeEvidence.StaticConsistencyChecked = true
+		in.Q7Report.StyleframeEvidence.StaticConsistencyCandidateSource = "implementing"
 		in.Q7Report.StyleframeEvidence.StaticPaletteMatchedCount = matched
 		in.Q7Report.StyleframeEvidence.StaticPaletteTotalCount = total
 		in.Q7Report.StyleframeEvidence.StaticConsistencyNote = note
@@ -1156,6 +1182,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	finalTruncated := implTruncated
 	finalTech := tech
 	maxRepairAttempts := plan.Repair.MaxAttempts
+	replacedByTechRepair := false
 
 	for repairAttempt := 1; mode != "fast" && repairAttempt <= maxRepairAttempts && (!finalTech.Passed || finalTruncated); repairAttempt++ {
 		if jobCtx.Err() != nil {
@@ -1218,6 +1245,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			out.FinishReason = repRes.FinishReason
 			finalTruncated = repTruncated
 			finalTech = repTech
+			replacedByTechRepair = true
 			repStageRep.Status = "succeeded"
 			out.Stages = append(out.Stages, StageTrace{
 				Stage: "tech-repair", DurationMs: repElapsed,
@@ -1275,10 +1303,27 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 		if in.Q7Report != nil {
 			if in.Q7Report.StyleframeEvidence != nil && q7StyleframeAttached {
-				// P1-14: If technical recovery stage produced the final HTML without re-attaching styleframe, record honestly.
+				// P1-14 & P1-24: Match both "tech-repair" and legacy "repair" stage names AND recompute
+				// static visual consistency against the actual FINAL HTML candidate when Technical Recovery replaced the draft.
+				techRepairSucceeded := replacedByTechRepair
 				for _, st := range out.Stages {
-					if st.Stage == "repair" && st.Status == "succeeded" {
-						in.Q7Report.StyleframeEvidence.FinalCandidateSource = "technical_recovery_without_styleframe"
+					if (st.Stage == "tech-repair" || st.Stage == "repair") && st.Status == "succeeded" {
+						techRepairSucceeded = true
+					}
+				}
+				if techRepairSucceeded {
+					in.Q7Report.StyleframeEvidence.FinalCandidateSource = "technical_recovery_without_styleframe"
+					if activeVisualContract != nil {
+						finalMatched, finalTotal, finalNote := EvaluateStyleframeStaticConsistency(out.HTML, activeVisualContract)
+						in.Q7Report.StyleframeEvidence.StaticConsistencyChecked = true
+						in.Q7Report.StyleframeEvidence.StaticConsistencyCandidateSource = "technical_recovery_without_styleframe"
+						in.Q7Report.StyleframeEvidence.StaticPaletteMatchedCount = finalMatched
+						in.Q7Report.StyleframeEvidence.StaticPaletteTotalCount = finalTotal
+						in.Q7Report.StyleframeEvidence.StaticConsistencyNote = finalNote
+						if initialDraftStaticChecked {
+							draftCount := initialDraftStaticMatched
+							in.Q7Report.StyleframeEvidence.InitialDraftPaletteMatchedCount = &draftCount
+						}
 					}
 				}
 			}

@@ -303,9 +303,9 @@ def patch_s04_isolated_copy(html: str) -> str:
     return patched
 
 
-def run_regression(export_videos: bool = True) -> dict:
-    has_real_s03 = FROZEN_S03_HTML.exists()
-    has_real_s04 = FROZEN_S04_HTML.exists()
+def run_regression(export_videos: bool = True, synthetic_only: bool = False) -> dict:
+    has_real_s03 = (not synthetic_only) and FROZEN_S03_HTML.exists()
+    has_real_s04 = (not synthetic_only) and FROZEN_S04_HTML.exists()
 
     s03_orig_html = FROZEN_S03_HTML.read_text(encoding="utf-8") if has_real_s03 else make_synthetic_s03_html()
     s04_orig_html = FROZEN_S04_HTML.read_text(encoding="utf-8") if has_real_s04 else make_synthetic_s04_html()
@@ -313,11 +313,15 @@ def run_regression(export_videos: bool = True) -> dict:
     s04_fixed_html = patch_s04_isolated_copy(s04_orig_html)
 
     report = {
-        "schemaVersion": "1.0",
+        "schemaVersion": "1.1",
+        "mode": "synthetic_ci" if (synthetic_only or not (has_real_s03 and has_real_s04)) else "real_frozen_local",
         "realFrozenS03Used": has_real_s03,
         "realFrozenS04Used": has_real_s04,
+        "syntheticRegressionStatus": "PASS" if (synthetic_only or not (has_real_s03 and has_real_s04)) else "NOT_RUN",
+        "realFrozenArtifactStatus": "PASS" if (has_real_s03 and has_real_s04) else "ABSENT_NOT_EVALUATED",
         "s03": {},
         "s04": {},
+        "htmlLegacyCompat": {},
         "verdict": "PASS",
     }
 
@@ -412,31 +416,60 @@ def run_regression(export_videos: bool = True) -> dict:
                     page.screenshot(path=str(EVIDENCE_DIR / "s04_before_1.85s.png"))
                     s04_before_mp4 = export_mp4_from_page(page, EVIDENCE_DIR / "s04_before.mp4")
 
-                # --- S04 AFTER (Verify Q5 CanvloomPrimitives.barChartGrow across forward, out-of-order, repeat seek, & 3 resolutions) ---
+                # --- S04 AFTER (P1-26: Verify Q5 CanvloomPrimitives.barChartGrow with strict sample count, height growth, final height, baseline lock, & 3 resolutions) ---
                 viewport_results = {}
                 axis_sel = "#x-axis, path.axis-main-line:nth-of-type(2)"
+                bar_sels = [
+                    "#bar-shape-q1 > rect:first-of-type",
+                    "#bar-shape-q2 > rect:first-of-type",
+                    "#bar-shape-q3 > rect:first-of-type",
+                    "#bar-shape-q4 > rect:first-of-type",
+                ]
                 for vw, vh in [(960, 540), (1280, 720), (1920, 1080)]:
                     page.set_viewport_size({"width": vw, "height": vh})
                     page.goto(f"{base_url}/s04_after.html", wait_until="load")
                     page.wait_for_function("() => Boolean(window.__canvloomMotion)")
                     max_drift = 0.0
                     base_y_ref = 0.0
+                    valid_samples = 0
                     # Forward playback + out-of-order seek sequence
                     for t in [1.75, 2.00, 2.30, 3.80, 1.85, 2.60, 1.85, 2.15]:
                         axis_pr = probe_svg_object_at(page, t, axis_sel)
                         axis_y = axis_pr["rect"]["top"] + axis_pr["rect"]["height"] * 0.5
                         base_y_ref = axis_y
-                        for sel in ["#bar-shape-q1 > rect:first-of-type", "#bar-shape-q2 > rect:first-of-type", "#bar-shape-q3 > rect:first-of-type", "#bar-shape-q4 > rect:first-of-type"]:
+                        for sel in bar_sels:
                             pr = probe_svg_object_at(page, t, sel)
                             if pr["rect"]["height"] > 2.0:
+                                valid_samples += 1
                                 drift = abs(pr["rect"]["bottom"] - axis_y)
                                 if drift > max_drift:
                                     max_drift = drift
+                    if valid_samples < 16:
+                        raise AssertionError(f"P1-26: insufficient visible bar samples at {vw}x{vh}: got {valid_samples}, want >=16")
                     if max_drift > 2.0:
                         raise AssertionError(f"S04 after at {vw}x{vh} drifted {max_drift:.2f}px from X-axis baseline (max allowed 2.0px)")
-                    viewport_results[f"{vw}x{vh}"] = {"baselineY": round(base_y_ref, 2), "maxBottomDriftPx": round(max_drift, 3)}
 
-                # Reset to 960x540 for repeat seek & MP4 export
+                    # Verify actual height growth (early < mid < settled) for Q1 and expected final proportional heights (Q1 < Q2 < Q3 < Q4)
+                    h_q1_early = probe_svg_object_at(page, 1.62, bar_sels[0])["rect"]["height"]
+                    h_q1_mid = probe_svg_object_at(page, 1.80, bar_sels[0])["rect"]["height"]
+                    h_q1_end = probe_svg_object_at(page, 3.80, bar_sels[0])["rect"]["height"]
+                    if not (h_q1_early < h_q1_mid < h_q1_end):
+                        raise AssertionError(f"P1-26: Q1 bar did not grow monotonically at {vw}x{vh}: early={h_q1_early:.2f}, mid={h_q1_mid:.2f}, end={h_q1_end:.2f}")
+                    final_heights = [probe_svg_object_at(page, 3.80, s)["rect"]["height"] for s in bar_sels]
+                    if not (final_heights[0] < final_heights[1] < final_heights[2] < final_heights[3]):
+                        raise AssertionError(f"P1-26: final bar heights not strictly increasing at {vw}x{vh}: {final_heights}")
+                    if final_heights[3] < vh * 0.40:
+                        raise AssertionError(f"P1-26: tallest Q4 bar height too small at {vw}x{vh}: {final_heights[3]:.2f}px (expected >= {vh*0.40:.1f}px)")
+
+                    viewport_results[f"{vw}x{vh}"] = {
+                        "baselineY": round(base_y_ref, 2),
+                        "maxBottomDriftPx": round(max_drift, 3),
+                        "validSamples": valid_samples,
+                        "q1GrowthHeightsPx": [round(h_q1_early, 2), round(h_q1_mid, 2), round(h_q1_end, 2)],
+                        "finalBarHeightsPx": [round(h, 2) for h in final_heights],
+                    }
+
+                # Reset to 960x540 for repeat seek, runtime primitive evidence check, & MP4 export
                 page.set_viewport_size({"width": 960, "height": 540})
                 page.goto(f"{base_url}/s04_after.html", wait_until="load")
                 page.wait_for_function("() => Boolean(window.__canvloomMotion)")
@@ -450,6 +483,32 @@ def run_regression(export_videos: bool = True) -> dict:
                     raise AssertionError(f"S04 after repeat seek at 1.85s drifted: meanDiff={s04_repeat_diff:.4f}")
 
                 prim_evidence = page.evaluate("() => window.CanvloomMotion.getPrimitivesEvidence()")
+                bar_ev = next((e for e in prim_evidence.get("executed", []) if e.get("id") == "barChartGrow"), None)
+                if not bar_ev or not bar_ev.get("animated") or bar_ev.get("degraded") or bar_ev.get("matchedCount", 0) < 4 or not bar_ev.get("baselineAnchored"):
+                    raise AssertionError(f"P1-26: Runtime must record valid barChartGrow execution, got {bar_ev}")
+
+                # P1-26: Verify HTML <div> bar compatibility with legacy barChartGrow(tl, sel, startAt, {duration, stagger}) signature
+                legacy_html = """<!doctype html><html><head><meta charset="utf-8">
+<script src="/motion/gsap.min.js"></script><script src="/motion/canvloom-runtime.js"></script><script src="/motion/canvloom-primitives.js"></script>
+<style>html,body{margin:0;width:100%;height:100%;background:#111;} .wrap{position:absolute;left:100px;bottom:80px;display:flex;gap:20px;align-items:flex-end;height:200px;} .hbar{width:40px;background:#38bdf8;}</style></head>
+<body><div class="wrap"><div class="hbar" style="height:100px"></div><div class="hbar" style="height:180px"></div></div><script>
+const tl=gsap.timeline({paused:true});
+window.CanvloomPrimitives.barChartGrow(tl, '.hbar', 0.2, { duration: 0.6, stagger: 0.1 });
+CanvloomMotion.registerTimeline(tl, 2);
+</script></body></html>"""
+                (tmp_dir / "legacy_html_bar.html").write_text(legacy_html, encoding="utf-8")
+                page.goto(f"{base_url}/legacy_html_bar.html", wait_until="load")
+                page.wait_for_function("() => Boolean(window.__canvloomMotion)")
+                h_early = probe_svg_object_at(page, 0.25, ".hbar:first-child")["rect"]["height"]
+                h_end = probe_svg_object_at(page, 1.2, ".hbar:first-child")["rect"]["height"]
+                if not (h_early < h_end and h_end >= 95.0):
+                    raise AssertionError(f"P1-26: HTML legacy barChartGrow failed: early={h_early}, end={h_end}")
+                report["htmlLegacyCompat"] = {"passed": True, "earlyHeightPx": round(h_early, 2), "endHeightPx": round(h_end, 2)}
+
+                # Re-load s04_after.html before optional MP4 export
+                if export_videos and has_real_s04:
+                    page.goto(f"{base_url}/s04_after.html", wait_until="load")
+                    page.wait_for_function("() => Boolean(window.__canvloomMotion)")
                 s04_after_mp4 = None
                 if export_videos and has_real_s04:
                     (EVIDENCE_DIR / "s04_after_1.85s.png").write_bytes(s4_a)
@@ -478,13 +537,18 @@ def run_regression(export_videos: bool = True) -> dict:
 
 if __name__ == "__main__":
     no_video = "--no-video" in sys.argv
-    rep = run_regression(export_videos=not no_video)
+    synthetic_only = "--synthetic-only" in sys.argv
+    rep = run_regression(export_videos=not no_video, synthetic_only=synthetic_only)
     print(json.dumps({
         "verdict": rep["verdict"],
+        "mode": rep["mode"],
+        "syntheticRegressionStatus": rep["syntheticRegressionStatus"],
+        "realFrozenArtifactStatus": rep["realFrozenArtifactStatus"],
         "realFrozenS03Used": rep["realFrozenS03Used"],
         "realFrozenS04Used": rep["realFrozenS04Used"],
         "s03BeforeSteady": rep["s03"]["beforeSteadyClass"],
         "s03AfterSteady": rep["s03"]["afterSteadyClass"],
         "s04BeforeDriftPx": rep["s04"]["beforeBottomDriftPxAt1_80s"],
         "s04AfterViewports": rep["s04"]["afterViewportResults"],
+        "htmlLegacyCompat": rep["htmlLegacyCompat"],
     }, ensure_ascii=False, indent=2))

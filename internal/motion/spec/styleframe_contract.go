@@ -90,7 +90,8 @@ func ValidateVisualStyleContract(s *MotionSpec) []string {
 			if oid == "" {
 				continue
 			}
-			if len(allObjIDs) > 0 && !allObjIDs[oid] {
+			// P0-18: Even if MotionSpec declares zero objects, referencing any non-existent objectId MUST fail.
+			if !allObjIDs[oid] {
 				errs = append(errs, fmt.Sprintf("styleframeContract.sceneMappings[%d].objectIds references unknown objectId %q", i, oid))
 			} else if len(sceneObjIDs[sid]) > 0 && !sceneObjIDs[sid][oid] {
 				// Allow persistent cross-scene objects declared in another scene, only reject unknown IDs above.
