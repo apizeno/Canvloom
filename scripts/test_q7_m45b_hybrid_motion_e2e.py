@@ -34,6 +34,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 import zlib
 from pathlib import Path
 
@@ -306,6 +307,75 @@ def start_mock_gemini_server(spec_text: str, html_text: str):
     return srv, f"http://127.0.0.1:{port}", state
 
 
+def evaluate_real_frozen_s02(
+    frozen_dir: Path,
+    script_path: Path,
+    synthetic_only: bool,
+    runner=subprocess.run,
+    work_dir: Path | None = None,
+) -> tuple[str, dict]:
+    """P0-21 strict real-frozen-artifact evidence aggregator.
+
+    NEVER infers PASS from subprocess exit code 0 alone and NEVER reads stale residual files.
+    Always passes a unique per-run --report-out path and --run-nonce, explicitly distinguishing:
+      - PASS: real isolated regression executed and returned matching runNonce + valid PASS evidence;
+      - NOT_EVALUATED: synthetic_only mode, frozen artifacts absent, or explicit SKIPPED verdict;
+      - FAIL: non-zero exit, missing/invalid/stale report, mismatched nonce, or FAIL verdict.
+    """
+    if synthetic_only:
+        return "NOT_EVALUATED", {"reason": "synthetic_only_mode"}
+
+    html_ok = (frozen_dir / "motion.html").is_file()
+    spec_ok = (frozen_dir / "spec.json").is_file()
+    man_ok = (frozen_dir / "asset_manifest.json").is_file()
+    assets_ok = (frozen_dir / "assets").is_dir() and any((frozen_dir / "assets").glob("*.png"))
+    if not (html_ok and spec_ok and man_ok and assets_ok):
+        return "NOT_EVALUATED", {"reason": "frozen_artifacts_absent_or_incomplete"}
+
+    nonce = uuid.uuid4().hex
+    with tempfile.TemporaryDirectory(dir=str(work_dir) if work_dir else None, prefix="m45b-s02-eval-") as td:
+        report_path = Path(td) / f"s02_report_{nonce}.json"
+        res = runner(
+            [sys.executable, "-u", str(script_path), "--report-out", str(report_path), "--run-nonce", nonce],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        if not report_path.is_file():
+            return "FAIL", {
+                "reason": "missing_per_run_structured_report",
+                "returncode": res.returncode,
+                "stderr": (res.stderr or "")[-400:],
+            }
+        try:
+            rep = json.loads(report_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return "FAIL", {"reason": f"invalid_report_json: {exc}", "returncode": res.returncode}
+
+        if rep.get("runNonce") != nonce:
+            return "FAIL", {
+                "reason": "stale_or_mismatched_run_nonce",
+                "expectedNonce": nonce,
+                "gotNonce": rep.get("runNonce"),
+            }
+
+        status = str(rep.get("status") or "").strip()
+        verdict = str(rep.get("verdict") or "").strip()
+        if status == "SKIPPED_LOCAL_FROZEN_ARTIFACT_ABSENT" or verdict == "NOT_EVALUATED":
+            return "NOT_EVALUATED", {"reason": rep.get("reason") or "skipped_by_runner", "status": status}
+        if res.returncode != 0 or status != "PASS" or verdict != "PASS":
+            return "FAIL", {
+                "reason": "real_frozen_s02_failed",
+                "returncode": res.returncode,
+                "status": status,
+                "verdict": verdict,
+            }
+        return "PASS", {
+            "status": status,
+            "verdict": verdict,
+            "runNonce": nonce,
+            "originalS02AssetSha256": rep.get("originalS02AssetSha256"),
+        }
+
+
 def main():
     no_video = "--no-video" in sys.argv
     synthetic_only = "--synthetic-only" in sys.argv
@@ -520,19 +590,15 @@ def main():
 
                 browser.close()
 
-            # 5. Honest realFrozenArtifactStatus (NEVER claim PASS from file existence alone!)
-            if synthetic_only:
-                real_frozen_status = "NOT_EVALUATED_SYNTHETIC_ONLY"
-            elif not (FROZEN_S02_DIR / "motion.html").exists():
-                real_frozen_status = "ABSENT_NOT_EVALUATED"
-            else:
-                s02_res = subprocess.run(
-                    [sys.executable, "-u", str(ROOT / "scripts" / "test_q7_real_s02_offline_m4_e2e.py")],
-                    cwd=ROOT, capture_output=True, text=True,
-                )
-                if s02_res.returncode != 0:
-                    raise AssertionError(f"Real frozen S02 isolated offline M4 regression FAILED:\n{s02_res.stdout}\n{s02_res.stderr}")
-                real_frozen_status = "PASS_EXECUTED_IN_ISOLATED_COPY"
+            # 5. Honest P0-21 realFrozenArtifactStatus (NEVER infer PASS from exit code 0 or file existence!)
+            real_frozen_status, real_frozen_detail = evaluate_real_frozen_s02(
+                FROZEN_S02_DIR,
+                ROOT / "scripts" / "test_q7_real_s02_offline_m4_e2e.py",
+                synthetic_only=synthetic_only,
+                work_dir=tmp_dir,
+            )
+            if real_frozen_status == "FAIL":
+                raise AssertionError(f"Real frozen S02 isolated offline M4 regression FAILED: {real_frozen_detail}")
 
             summary = {
                 "verdict": "PASS",
@@ -542,6 +608,7 @@ def main():
                 "patchChoreographySyncVerified": True,
                 "undoChoreographyRestoreVerified": True,
                 "realFrozenArtifactStatus": real_frozen_status,
+                "realFrozenArtifactDetail": real_frozen_detail,
                 "humanQualityImproved": "not_evaluated",
                 "sandbox": hud_v0["sandbox"],
                 "motionDiff0_5To2_5": round(motion_05_25, 3),

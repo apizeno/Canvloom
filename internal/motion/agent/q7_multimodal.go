@@ -33,6 +33,43 @@ type StyleframeDerivedAttachmentEvidence struct {
 	PersistedInDB  bool   `json:"persistedInDb"`
 }
 
+// VisualAttachmentPromptEntry describes one image actually attached to a multimodal LLM request
+// in exact 1-based order so the model can unambiguously map each image slot to its AssetID,
+// SemanticRole, and usageClass (P1-27).
+type VisualAttachmentPromptEntry struct {
+	OrderIndex   int
+	UsageClass   string // visual_reference | reference_only | production_asset
+	AssetID      string
+	SemanticRole string
+	Note         string
+}
+
+// FormatVisualAttachmentMapForPrompt emits a deterministic, model-readable 1-based index of all
+// images actually attached to a stage request (never listing filtered or skipped assets).
+func FormatVisualAttachmentMapForPrompt(stage string, entries []VisualAttachmentPromptEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n\nVISUAL ATTACHMENT ORDER MAP (%s — exact 1-based order of attached images):\n", strings.TrimSpace(stage))
+	for _, e := range entries {
+		role := strings.TrimSpace(e.SemanticRole)
+		if role == "" {
+			role = "unspecified"
+		}
+		aid := strings.TrimSpace(e.AssetID)
+		if aid == "" {
+			aid = "n/a"
+		}
+		fmt.Fprintf(&b, "- Attachment #%d: usageClass=%s | assetId=%s | semanticRole=%s", e.OrderIndex, e.UsageClass, aid, role)
+		if note := strings.TrimSpace(e.Note); note != "" {
+			fmt.Fprintf(&b, " | %s", note)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
 // ProductionAssetAttachmentProvenance records per-asset, per-stage vision attachment provenance (P1-27),
 // strictly separating authorized production assets from what the vision model actually received.
 type ProductionAssetAttachmentProvenance struct {

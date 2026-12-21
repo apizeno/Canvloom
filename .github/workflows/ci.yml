@@ -131,7 +131,9 @@ jobs:
       - name: Run Q7 M4.5-A S03/S04 synthetic Chromium defect regression (zero-video CI mode)
         run: python scripts/test_q7_m45a_s03_s04_offline_regression.py --no-video --synthetic-only
       - name: Run Q7 M4.5-B hybrid production asset + procedural motion + M4 patch/undo Chromium E2E
-        run: python scripts/test_q7_m45b_hybrid_motion_e2e.py --no-video --synthetic-only
+        run: |
+          python scripts/test_q7_m45b_evidence_aggregation.py
+          python scripts/test_q7_m45b_hybrid_motion_e2e.py --no-video --synthetic-only
       - name: Run simulated 0.6.0 single-source version propagation test
         run: python scripts/test_version_simulation.py
       - name: Build Docker image and run container-level smoke test (CJK, Motion Runtime, FFmpeg, Q5 refs, healthy, restart persistence)

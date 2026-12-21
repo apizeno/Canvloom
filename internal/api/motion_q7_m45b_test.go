@@ -169,13 +169,19 @@ func TestQ7M45B_VisionAwareProductionAssetChoreography(t *testing.T) {
 		t.Fatalf("M4.5-B Planning HTTP must attach [styleframe, production_asset] SHAs=[%s, %s], got %v", sfSHA, prodSHA, planSHAs)
 	}
 	if !strings.Contains(planText, "NATIVE VISUAL STYLEFRAME FOR PLANNING (reference_only") ||
-		!strings.Contains(planText, "AUTHORIZED PRODUCTION ASSETS ATTACHED FOR PLANNING (usageClass=production_asset") {
-		t.Fatalf("M4.5-B Planning prompt missing distinct semantic role separation between reference_only and production_asset")
+		!strings.Contains(planText, "AUTHORIZED PRODUCTION ASSETS ATTACHED FOR PLANNING (usageClass=production_asset") ||
+		!strings.Contains(planText, fmt.Sprintf("Attachment #1: usageClass=reference_only | assetId=%s | semanticRole=styleframe_reference", sfAsset.ID)) ||
+		!strings.Contains(planText, fmt.Sprintf("Attachment #2: usageClass=production_asset | assetId=%s | semanticRole=hero_subject", prodAsset.ID)) {
+		t.Fatalf("M4.5-B Planning prompt missing model-readable 1-based visual attachment map: %s", planText)
 	}
 
 	implSHAs, implText := extractGeminiInlineDataSHAs(t, gotBodies[1])
 	if len(implSHAs) != 2 || implSHAs[0] != sfSHA || implSHAs[1] != prodSHA {
 		t.Fatalf("M4.5-B Implementing HTTP must attach [styleframe, production_asset] SHAs=[%s, %s], got %v", sfSHA, prodSHA, implSHAs)
+	}
+	if !strings.Contains(implText, fmt.Sprintf("Attachment #1: usageClass=reference_only | assetId=%s | semanticRole=styleframe_reference", sfAsset.ID)) ||
+		!strings.Contains(implText, fmt.Sprintf("Attachment #2: usageClass=production_asset | assetId=%s | semanticRole=hero_subject", prodAsset.ID)) {
+		t.Fatalf("M4.5-B Implementing prompt missing model-readable 1-based visual attachment map: %s", implText)
 	}
 	if !strings.Contains(implText, "PRODUCTION ASSET & PROCEDURAL MOTION CHOREOGRAPHY CONTRACT (M4.5-B)") || !strings.Contains(implText, "mask_reveal_with_parallax") {
 		t.Fatalf("M4.5-B Implementing HTTP prompt did not consume validated AssetChoreographyContract")
@@ -966,9 +972,24 @@ func TestQ7M45B_P128_RealHTTPMockFaultInjectionMatrix(t *testing.T) {
 	if w5.Code != http.StatusOK || len(b5) != 2 {
 		t.Fatalf("P1-28 Case 5 failed: code=%d", w5.Code)
 	}
-	p5SHAs, _ := extractGeminiInlineDataSHAs(t, b5[0])
+	p5SHAs, p5Text := extractGeminiInlineDataSHAs(t, b5[0])
 	if len(p5SHAs) != 2 || p5SHAs[0] != sha1 || p5SHAs[1] != sha2 {
 		t.Fatalf("P1-28 Case 5 Planning expected [%s, %s], got %v", sha1, sha2, p5SHAs)
+	}
+	i5SHAs, i5Text := extractGeminiInlineDataSHAs(t, b5[1])
+	if len(i5SHAs) != 2 || i5SHAs[0] != sha1 || i5SHAs[1] != sha2 {
+		t.Fatalf("P1-28 Case 5 Implementing expected [%s, %s], got %v", sha1, sha2, i5SHAs)
+	}
+	// P1-27: Model-readable attachment order map in BOTH Planning & Implementing must reflect filtered/valid attachments ONLY!
+	for stageName, stText := range map[string]string{"planning": p5Text, "implementing": i5Text} {
+		want1 := fmt.Sprintf("Attachment #1: usageClass=production_asset | assetId=%s | semanticRole=hero_subject", valid1.ID)
+		want2 := fmt.Sprintf("Attachment #2: usageClass=production_asset | assetId=%s | semanticRole=hero_subject", valid2.ID)
+		if !strings.Contains(stText, want1) || !strings.Contains(stText, want2) {
+			t.Fatalf("P1-27 Case 5 %s missing exact filtered attachment map (%q / %q)", stageName, want1, want2)
+		}
+		if strings.Contains(stText, "Attachment #3:") || strings.Contains(stText, fmt.Sprintf("assetId=%s | semanticRole", corruptAsset.ID)) || strings.Contains(stText, fmt.Sprintf("assetId=%s | semanticRole", valid3.ID)) {
+			t.Fatalf("P1-27 Case 5 %s leaked skipped/corrupt asset into model-readable attachment map", stageName)
+		}
 	}
 	var r5 struct {
 		RunReport struct {

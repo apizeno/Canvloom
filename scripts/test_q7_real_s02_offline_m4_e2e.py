@@ -14,6 +14,7 @@ In CI where local gitignored data/ artifacts are absent, exits 0 with explicit S
 
 from __future__ import annotations
 
+import argparse
 import http.server
 import json
 import os
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -36,17 +38,33 @@ FROZEN_S02_DIR = ROOT / "data" / "motion-quality" / "q7-live-smoke-20261219" / "
 OUT_EVIDENCE_DIR = ROOT / "data" / "motion-quality" / "q7-real-s02-offline-m4-evidence"
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="P0-14 Real S02 Offline Isolated M4 E2E")
+    parser.add_argument("--report-out", default="", help="Optional per-run unique JSON report output path (P0-21)")
+    parser.add_argument("--run-nonce", default="", help="Optional per-run nonce echoed into report JSON (P0-21)")
+    args = parser.parse_args(argv)
+    run_nonce = args.run_nonce.strip() or uuid.uuid4().hex
+    report_out_path = Path(args.report_out).resolve() if args.report_out.strip() else None
+
+    def write_per_run_report(payload: dict[str, Any]) -> None:
+        if report_out_path is not None:
+            report_out_path.parent.mkdir(parents=True, exist_ok=True)
+            smoke.atomic_write_json(report_out_path, payload)
+
     html_path = FROZEN_S02_DIR / "motion.html"
     spec_path = FROZEN_S02_DIR / "spec.json"
     manifest_path = FROZEN_S02_DIR / "asset_manifest.json"
     asset_files = list((FROZEN_S02_DIR / "assets").glob("*.png")) if (FROZEN_S02_DIR / "assets").is_dir() else []
 
     if not (html_path.is_file() and spec_path.is_file() and manifest_path.is_file() and asset_files):
-        print(json.dumps({
+        skip_payload = {
             "status": "SKIPPED_LOCAL_FROZEN_ARTIFACT_ABSENT",
+            "verdict": "NOT_EVALUATED",
+            "runNonce": run_nonce,
             "reason": f"Frozen real S02 artifacts not present under {FROZEN_S02_DIR} (expected in CI)",
-        }, ensure_ascii=False))
+        }
+        write_per_run_report(skip_payload)
+        print(json.dumps(skip_payload, ensure_ascii=False))
         return 0
 
     real_html = html_path.read_text(encoding="utf-8")
@@ -218,6 +236,8 @@ def main() -> int:
 
         summary: dict[str, Any] = {
             "status": m4_res["status"],
+            "verdict": "PASS" if m4_res["status"] == "PASS" else "FAIL",
+            "runNonce": run_nonce,
             "frozenSourceDir": str(FROZEN_S02_DIR),
             "originalS02AssetSha256": smoke.sha256_bytes(real_png_bytes),
             "reconciliation": {
@@ -233,6 +253,7 @@ def main() -> int:
             "paidModelCalls": 0,
         }
         smoke.atomic_write_json(OUT_EVIDENCE_DIR / "real_s02_offline_m4_summary.json", summary)
+        write_per_run_report(summary)
         print(json.dumps({
             "status": summary["status"],
             "targetObjectId": m4_res.get("targetObjectId"),

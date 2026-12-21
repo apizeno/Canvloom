@@ -550,13 +550,38 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			// keeping semantic roles distinct from historical visual references and authorized production assets.
 			planImages := append([]protocol.ImageInput(nil), planVisRef.ProtocolImages...)
 			planImageBytes := planVisRef.TotalImageBytes
+			var planAttMap []VisualAttachmentPromptEntry
+			for idx := range planVisRef.ProtocolImages {
+				refLabel := fmt.Sprintf("visual-ref-%d", idx+1)
+				if idx < len(planVisRef.AttachedImages) {
+					refLabel = planVisRef.AttachedImages[idx].ReferenceID
+				}
+				planAttMap = append(planAttMap, VisualAttachmentPromptEntry{
+					OrderIndex:   idx + 1,
+					UsageClass:   "visual_reference",
+					AssetID:      refLabel,
+					SemanticRole: "historical_reference",
+					Note:         "historical reference library example ONLY — DO NOT embed",
+				})
+			}
 			q7PlanStyleframePrepared := false
 			q7PlanStyleframeBytes := 0
+			sfPromptAssetID := ""
+			if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+				sfPromptAssetID = strings.TrimSpace(in.Q7Report.StyleframeEvidence.AssetID)
+			}
 			if len(in.NativeStyleframeImages) > 0 {
 				if caps.SupportsVision {
 					for _, sfImg := range in.NativeStyleframeImages {
 						planImages = append(planImages, sfImg)
 						q7PlanStyleframeBytes += len(sfImg.Base64) * 3 / 4
+						planAttMap = append(planAttMap, VisualAttachmentPromptEntry{
+							OrderIndex:   len(planImages),
+							UsageClass:   "reference_only",
+							AssetID:      sfPromptAssetID,
+							SemanticRole: "styleframe_reference",
+							Note:         "art-direction reference ONLY — NEVER embed as <img> or data-cv-asset-id",
+						})
 					}
 					planImageBytes += q7PlanStyleframeBytes
 					q7PlanStyleframePrepared = true
@@ -625,6 +650,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 							OrderIndex:     orderIdx,
 							Attached:       false,
 						})
+						planAttMap = append(planAttMap, VisualAttachmentPromptEntry{
+							OrderIndex:   orderIdx,
+							UsageClass:   "production_asset",
+							AssetID:      pa.AssetID,
+							SemanticRole: pa.SemanticRole,
+							Note:         "authorized production asset — bind via data-cv-asset-id",
+						})
 					}
 					planImageBytes += q7PlanProdAssetsBytes
 					q7PlanProdAssetsPrepared = true
@@ -642,6 +674,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				} else if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
 					in.Q7Report.ProductionAssetEvidence.PlanningAssetsAttachedCount = 0
 					in.Q7Report.ProductionAssetEvidence.AttachedToPlanningModel = false
+					if len(planAttMap) > 0 && (q7PlanStyleframePrepared || q7PlanProdAssetsPrepared) {
+						planUser += FormatVisualAttachmentMapForPrompt("planning", planAttMap)
+					}
+
 					if attempt == 1 {
 						for _, pa := range prodAttsPlan {
 							in.Q7Report.ProductionAssetEvidence.AttachmentProvenance = append(in.Q7Report.ProductionAssetEvidence.AttachmentProvenance, ProductionAssetAttachmentProvenance{
@@ -661,6 +697,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 						}
 					}
 				}
+			}
+
+			if len(planAttMap) > 0 && (q7PlanStyleframePrepared || q7PlanProdAssetsPrepared) {
+				planUser += FormatVisualAttachmentMapForPrompt("planning", planAttMap)
 			}
 
 			if attempt == 1 {
@@ -885,6 +925,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			out.Spec = parsed
 			acceptedPlanHadStyleframe = q7PlanStyleframePrepared
 			acceptedPlanHadProdAssets = q7PlanProdAssetsPrepared
+
+			if len(planAttMap) > 0 && (q7PlanStyleframePrepared || q7PlanProdAssetsPrepared) {
+				planUser += FormatVisualAttachmentMapForPrompt("planning", planAttMap)
+			}
 
 			if attempt == 1 {
 				report.PlanningStatus = "planning_succeeded"
@@ -1168,14 +1212,39 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	// P1-14: Separate AttachmentPrepared (before HTTP call) from SentToTextModel / ProviderResponded (only after call succeeds).
 	implImages := append([]protocol.ImageInput(nil), implVisRef.ProtocolImages...)
 	implImageBytes := implVisRef.TotalImageBytes
+	var implAttMap []VisualAttachmentPromptEntry
+	for idx := range implVisRef.ProtocolImages {
+		refLabel := fmt.Sprintf("visual-ref-%d", idx+1)
+		if idx < len(implVisRef.AttachedImages) {
+			refLabel = implVisRef.AttachedImages[idx].ReferenceID
+		}
+		implAttMap = append(implAttMap, VisualAttachmentPromptEntry{
+			OrderIndex:   idx + 1,
+			UsageClass:   "visual_reference",
+			AssetID:      refLabel,
+			SemanticRole: "historical_reference",
+			Note:         "historical reference library example ONLY — DO NOT embed",
+		})
+	}
 	q7StyleframePrepared := false
 	q7StyleframeAttached := false
 	q7StyleframeBytes := 0
+	sfImplAssetID := ""
+	if in.Q7Report != nil && in.Q7Report.StyleframeEvidence != nil {
+		sfImplAssetID = strings.TrimSpace(in.Q7Report.StyleframeEvidence.AssetID)
+	}
 	if len(in.NativeStyleframeImages) > 0 {
 		if caps.SupportsVision {
 			for _, sfImg := range in.NativeStyleframeImages {
 				implImages = append(implImages, sfImg)
 				q7StyleframeBytes += len(sfImg.Base64) * 3 / 4
+				implAttMap = append(implAttMap, VisualAttachmentPromptEntry{
+					OrderIndex:   len(implImages),
+					UsageClass:   "reference_only",
+					AssetID:      sfImplAssetID,
+					SemanticRole: "styleframe_reference",
+					Note:         "art-direction reference ONLY — NEVER embed as <img> or data-cv-asset-id",
+				})
 			}
 			implImageBytes += q7StyleframeBytes
 			q7StyleframePrepared = true
@@ -1242,6 +1311,13 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 					OrderIndex:     orderIdx,
 					Attached:       false,
 				})
+				implAttMap = append(implAttMap, VisualAttachmentPromptEntry{
+					OrderIndex:   orderIdx,
+					UsageClass:   "production_asset",
+					AssetID:      pa.AssetID,
+					SemanticRole: pa.SemanticRole,
+					Note:         "authorized production asset — bind via data-cv-asset-id",
+				})
 			}
 			implImageBytes += q7ImplProdAssetsBytes
 			q7ImplProdAssetsPrepared = true
@@ -1269,6 +1345,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				})
 			}
 		}
+	}
+	if len(implAttMap) > 0 && (q7StyleframePrepared || q7ImplProdAssetsPrepared) {
+		implUser += FormatVisualAttachmentMapForPrompt("implementing", implAttMap)
 	}
 	if activeAssetChoreography != nil {
 		implUser += spec.FormatAssetChoreographyForPrompt(activeAssetChoreography)
