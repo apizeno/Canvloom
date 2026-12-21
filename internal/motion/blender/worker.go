@@ -80,9 +80,12 @@ type ExtensionStatus struct {
 	ExecutableSHA256    string              `json:"executableSha256,omitempty"`
 	Version             string              `json:"version,omitempty"`
 	Compatible          bool                `json:"compatible"`
+	ManagedInstall      bool                `json:"managedInstall"`
 	Source              string              `json:"source"` // env_admin | managed_ext_dir | standard_dir | path | not_installed
 	Reason              string              `json:"reason,omitempty"`
 	TrustBoundary       string              `json:"trustBoundary"`
+	Deployment          DeploymentInfo      `json:"deployment"`
+	InstallProgress     InstallProgress     `json:"installProgress"`
 	OfficialInstallSpec OfficialInstallSpec `json:"officialInstallSpec"`
 }
 
@@ -123,12 +126,14 @@ type ExportResult struct {
 //   - Untrusted arbitrary executable paths from HTTP callers are NEVER executed (not even --version).
 //   - Single-concurrency semaphore + bounded output/log sizes + hard context timeout.
 type Worker struct {
-	mu             sync.RWMutex
-	enabled        bool
-	configuredPath string
-	managedExtDir  string
-	timeout        time.Duration
-	sem            chan struct{}
+	mu              sync.RWMutex
+	enabled         bool
+	configuredPath  string
+	managedExtDir   string
+	timeout         time.Duration
+	sem             chan struct{}
+	installProgress InstallProgress
+	installCancel   context.CancelFunc
 }
 
 func NewWorker(dataDir ...string) *Worker {
@@ -139,11 +144,12 @@ func NewWorker(dataDir ...string) *Worker {
 	hostAuthorized := IsHostAdminEnabled()
 	envPath := strings.TrimSpace(os.Getenv(EnvBlenderExecutable))
 	return &Worker{
-		enabled:        hostAuthorized, // Default OFF unless explicitly authorized by host admin env!
-		configuredPath: envPath,
-		managedExtDir:  managedDir,
-		timeout:        DefaultExportTimeout,
-		sem:            make(chan struct{}, 1),
+		enabled:         hostAuthorized, // Default OFF unless explicitly authorized by host admin env!
+		configuredPath:  envPath,
+		managedExtDir:   managedDir,
+		timeout:         DefaultExportTimeout,
+		sem:             make(chan struct{}, 1),
+		installProgress: InstallProgress{Status: "idle"},
 	}
 }
 
@@ -168,16 +174,16 @@ func DefaultOfficialInstallSpec() OfficialInstallSpec {
 	diskMB := 1050
 	switch runtime.GOOS {
 	case "windows":
-		url = "https://download.blender.org/release/Blender4.2/blender-4.2.9-windows-x64.zip"
-		dlMB = 380
-		diskMB = 1100
+		url = PinnedWindowsDownloadURL
+		dlMB = 366
+		diskMB = PinnedWindowsExpectedDiskMB
 	case "darwin":
-		url = "https://download.blender.org/release/Blender4.2/blender-4.2.9-macos-arm64.dmg"
+		url = "https://download.blender.org/release/Blender4.2/blender-4.2.23-macos-arm64.dmg"
 		dlMB = 360
 		diskMB = 1050
 	}
 	return OfficialInstallSpec{
-		RecommendedVersion:         "4.2.9 LTS",
+		RecommendedVersion:         PinnedOfficialVersion,
 		License:                    "GPL-2.0-or-later / GPL-3.0 (External Optional Tool)",
 		OfficialDownloadURL:        url,
 		OfficialReleaseBaseURL:     "https://download.blender.org/release/Blender4.2/",
@@ -297,6 +303,7 @@ func (w *Worker) Detect(ctx context.Context, overridePath string) ExtensionStatu
 	enabled := w.enabled && hostAuthorized
 	cfgPath := w.configuredPath
 	managedDir := w.managedExtDir
+	installProg := w.installProgress
 	w.mu.RUnlock()
 
 	st := ExtensionStatus{
@@ -307,6 +314,8 @@ func (w *Worker) Detect(ctx context.Context, overridePath string) ExtensionStatu
 		Source:              "not_installed",
 		Reason:              "blender_not_installed",
 		TrustBoundary:       TrustBoundaryDisclosure,
+		Deployment:          DetectDeploymentInfo(),
+		InstallProgress:     installProg,
 		OfficialInstallSpec: DefaultOfficialInstallSpec(),
 	}
 
@@ -354,6 +363,7 @@ func (w *Worker) Detect(ctx context.Context, overridePath string) ExtensionStatu
 		st.ExecutableSHA256 = shaHex
 		st.Version = ver
 		st.Compatible = compat
+		st.ManagedInstall = w.IsManagedPath(realPath)
 		st.Source = cand.source
 		if !enabled {
 			st.Available = false

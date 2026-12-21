@@ -101,6 +101,69 @@ func (h *Handlers) ConfigureBlenderExtension(c *gin.Context) {
 	c.JSON(http.StatusOK, st)
 }
 
+// StartBlenderInstall triggers a host-admin-authorized, user-confirmed official Blender portable install
+// into Canvloom's managed directory with SHA-256 verification (never auto-runs; disabled on Docker/remote).
+func (h *Handlers) StartBlenderInstall(c *gin.Context) {
+	if code, msg, ok := authorizeBlenderAdmin(c); !ok {
+		c.JSON(code, gin.H{"error": msg, "reason": "host_admin_authorization_required"})
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, motionblender.MaxBlenderRequestBytes)
+	var body struct {
+		Confirmed bool `json:"confirmed"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || !body.Confirmed {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":  "explicit user confirmation (confirmed=true) is required before downloading official Blender",
+			"reason": "confirmation_required",
+		})
+		return
+	}
+	prog, err := h.blenderWorker.StartManagedInstall(c.Request.Context())
+	if err != nil {
+		code := http.StatusUnprocessableEntity
+		if errors.Is(err, motionblender.ErrBlenderDisabled) {
+			code = http.StatusForbidden
+		} else if errors.Is(err, motionblender.ErrInstallAlreadyRunning) {
+			code = http.StatusConflict
+		}
+		c.JSON(code, gin.H{"error": err.Error(), "installProgress": prog})
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{
+		"installProgress": prog,
+		"status":          h.blenderWorker.Detect(c.Request.Context(), ""),
+	})
+}
+
+// CancelBlenderInstall cancels an active managed Blender download/install.
+func (h *Handlers) CancelBlenderInstall(c *gin.Context) {
+	if code, msg, ok := authorizeBlenderAdmin(c); !ok {
+		c.JSON(code, gin.H{"error": msg, "reason": "host_admin_authorization_required"})
+		return
+	}
+	prog := h.blenderWorker.CancelInstall()
+	c.JSON(http.StatusOK, gin.H{"installProgress": prog})
+}
+
+// UninstallManagedBlender removes ONLY Canvloom-managed Blender files; refuses to delete external installations.
+func (h *Handlers) UninstallManagedBlender(c *gin.Context) {
+	if code, msg, ok := authorizeBlenderAdmin(c); !ok {
+		c.JSON(code, gin.H{"error": msg, "reason": "host_admin_authorization_required"})
+		return
+	}
+	st, err := h.blenderWorker.UninstallManaged(c.Request.Context())
+	if err != nil {
+		code := http.StatusInternalServerError
+		if errors.Is(err, motionblender.ErrCannotUninstallExternal) || errors.Is(err, motionblender.ErrBlenderDisabled) {
+			code = http.StatusForbidden
+		}
+		c.JSON(code, gin.H{"error": err.Error(), "status": st})
+		return
+	}
+	c.JSON(http.StatusOK, st)
+}
+
 // ExportBlenderAssemblyGLB executes the controlled, auditable declarative Blender assembly template
 // and persists the resulting governed GLB 3D asset. Requires host-admin authorization (P0-26).
 func (h *Handlers) ExportBlenderAssemblyGLB(c *gin.Context) {

@@ -213,4 +213,31 @@ func TestQ7M45C2_P026_P027_P028_BlenderSecurityAndGLBProductionChain(t *testing.
 	if wDel.Code != http.StatusConflict {
 		t.Fatalf("P0-27 expected 409 active-ref protection after Motion Run bound GLB, got %d", wDel.Code)
 	}
+
+	// 4. M5 Extension Install/Uninstall Permission & Confirmation Guards:
+	//    (a) Without host-admin gate -> POST /install & DELETE /install MUST return 403!
+	wInstOff := httptest.NewRecorder()
+	reqInstOff := httptest.NewRequest(http.MethodPost, "/api/v1/extensions/blender/install", strings.NewReader(`{"confirmed":true}`))
+	reqInstOff.RemoteAddr = "127.0.0.1:54321"
+	routerEng.ServeHTTP(wInstOff, reqInstOff)
+	if wInstOff.Code != http.StatusForbidden {
+		t.Fatalf("M5 expected 403 for install when host-admin gate disabled, got %d", wInstOff.Code)
+	}
+	//    (b) With host-admin gate enabled -> confirmed=false MUST return 400!
+	t.Setenv(motionblender.EnvEnableBlenderExtension, "true")
+	wNoConf := httptest.NewRecorder()
+	reqNoConf := httptest.NewRequest(http.MethodPost, "/api/v1/extensions/blender/install", strings.NewReader(`{"confirmed":false}`))
+	reqNoConf.RemoteAddr = "127.0.0.1:54321"
+	routerEng.ServeHTTP(wNoConf, reqNoConf)
+	if wNoConf.Code != http.StatusBadRequest {
+		t.Fatalf("M5 expected 400 when confirmed=false, got %d %s", wNoConf.Code, wNoConf.Body.String())
+	}
+	//    (c) Remote non-loopback caller without admin token MUST return 403!
+	wRem := httptest.NewRecorder()
+	reqRem := httptest.NewRequest(http.MethodPost, "/api/v1/extensions/blender/install", strings.NewReader(`{"confirmed":true}`))
+	reqRem.RemoteAddr = "203.0.113.10:54321"
+	routerEng.ServeHTTP(wRem, reqRem)
+	if wRem.Code != http.StatusForbidden {
+		t.Fatalf("M5 expected 403 for remote non-loopback install attempt, got %d", wRem.Code)
+	}
 }

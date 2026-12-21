@@ -79,6 +79,7 @@ import {
 import { runMotionQualityLoop, runZeroPaidIntegrityCheck } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
 import { Q6DirectorPanel } from './Q6DirectorPanel'
+import { BlenderExtensionPanel } from './BlenderExtensionPanel'
 import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
@@ -274,6 +275,10 @@ export function MotionStudio({
   const [enableMotionSpecV2, setEnableMotionSpecV2] = useState(false)
   const [enableLocalPatchEdit, setEnableLocalPatchEdit] = useState(false)
   const [enableQualityLoopV2, setEnableQualityLoopV2] = useState(false)
+  // Q7 progressive experimental opt-in flags (all default false -> Static Compatibility)
+  const [enableNativeStyleframe, setEnableNativeStyleframe] = useState(false)
+  const [enableMultimodalAssets, setEnableMultimodalAssets] = useState(false)
+  const [enableThreeHybrid, setEnableThreeHybrid] = useState(false)
   const [q6BindingReport, setQ6BindingReport] =
     useState<MotionObjectBindingReport | null>(null)
   const [q6ActiveRun, setQ6ActiveRun] = useState<{
@@ -767,9 +772,12 @@ export function MotionStudio({
           enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
           enableQ5Primitives,
           enableNarrativeDirector,
-          enableMotionSpecV2,
-          enableLocalPatchEdit,
+          enableMotionSpecV2: enableMotionSpecV2 || enableThreeHybrid,
+          enableLocalPatchEdit: enableLocalPatchEdit || enableThreeHybrid,
           enableQualityLoopV2,
+          enableNativeStyleframe,
+          enableMultimodalAssets,
+          enableThreeHybrid,
           narrativeOverride: q6PendingNarrativeOverride ?? undefined,
           referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
         },
@@ -3233,6 +3241,56 @@ export function MotionStudio({
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
+            </div>
+          </details>
+
+          {/* Progressive Q7 Multimodal & Optional 3D Experimental Switches + Blender Extension Management (M5; all OFF by default -> Static Compatibility) */}
+          <details
+            data-testid="q7-experimental-panel"
+            className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
+          >
+            <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
+              {locale === 'zh'
+                ? 'Q7 进阶创作与扩展管理（默认关闭 · 2D 零门槛不变）'
+                : 'Q7 Advanced & Extensions (Off by default · 2D unchanged)'}
+            </summary>
+            <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+              <div className="text-[9px] text-[var(--cv-text-muted)]">
+                {locale === 'zh'
+                  ? '默认使用标准二维程序化动效；按需开启以下实验能力，普通用户无需了解内部规范。'
+                  : 'Standard 2D programmatic motion is active by default. Opt in below only when needed.'}
+              </div>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '原生视觉样稿引导 (Q7-A)' : 'Native Styleframe Guide (Q7-A)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q7-styleframe-toggle"
+                  checked={enableNativeStyleframe}
+                  onChange={(e) => setEnableNativeStyleframe(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '多模态生产素材融合 (Q7-B)' : 'Multimodal Production Assets (Q7-B)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q7-assets-toggle"
+                  checked={enableMultimodalAssets}
+                  onChange={(e) => setEnableMultimodalAssets(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '实验性真三维混合动效 (Three.js)' : 'Experimental True 3D Hybrid (Three.js)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q7-three-toggle"
+                  checked={enableThreeHybrid}
+                  onChange={(e) => setEnableThreeHybrid(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <BlenderExtensionPanel />
             </div>
           </details>
         </div>

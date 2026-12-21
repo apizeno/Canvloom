@@ -1974,6 +1974,99 @@ export function checkMotionIntegrityApi(
   })
 }
 
+export interface BlenderInstallProgress {
+  status: 'idle' | 'downloading' | 'verifying' | 'extracting' | 'installed' | 'failed' | 'canceled' | string
+  progressPct: number
+  downloadedBytes: number
+  totalBytes: number
+  officialSha256?: string
+  error?: string
+}
+
+export interface BlenderDeploymentInfo {
+  mode: 'local_windows' | 'local_darwin' | 'local_linux' | 'docker_container' | 'remote_server' | string
+  onlineInstallSupported: boolean
+  adminGuidance: string
+}
+
+export interface BlenderOfficialInstallSpec {
+  recommendedVersion: string
+  license: string
+  officialDownloadUrl: string
+  officialReleaseBaseUrl: string
+  expectedDownloadMb: number
+  expectedDiskMb: number
+  sha256VerificationRequired: boolean
+  installScope: string
+  autoDownloadAllowed: boolean
+}
+
+export interface BlenderExtensionStatus {
+  id: string
+  name: string
+  installed: boolean
+  available: boolean
+  enabled: boolean
+  hostAdminAuthorized: boolean
+  executablePath?: string
+  executableSha256?: string
+  version?: string
+  compatible: boolean
+  managedInstall: boolean
+  source: string
+  reason?: string
+  trustBoundary: string
+  deployment: BlenderDeploymentInfo
+  installProgress: BlenderInstallProgress
+  officialInstallSpec: BlenderOfficialInstallSpec
+}
+
+export async function getBlenderExtensionApi(): Promise<BlenderExtensionStatus> {
+  return apiJson<BlenderExtensionStatus>('/api/v1/extensions/blender')
+}
+
+export async function detectBlenderExtensionApi(
+  executablePath?: string,
+): Promise<BlenderExtensionStatus> {
+  return apiJson<BlenderExtensionStatus>('/api/v1/extensions/blender/detect', {
+    method: 'POST',
+    body: JSON.stringify(executablePath ? { executablePath } : {}),
+  })
+}
+
+export async function configureBlenderExtensionApi(params: {
+  enabled?: boolean
+  executablePath?: string
+}): Promise<BlenderExtensionStatus> {
+  return apiJson<BlenderExtensionStatus>('/api/v1/extensions/blender/config', {
+    method: 'PUT',
+    body: JSON.stringify(params),
+  })
+}
+
+export async function startBlenderInstallApi(
+  confirmed: boolean,
+): Promise<{ installProgress: BlenderInstallProgress; status: BlenderExtensionStatus }> {
+  return apiJson('/api/v1/extensions/blender/install', {
+    method: 'POST',
+    body: JSON.stringify({ confirmed }),
+  })
+}
+
+export async function cancelBlenderInstallApi(): Promise<{
+  installProgress: BlenderInstallProgress
+}> {
+  return apiJson('/api/v1/extensions/blender/install/cancel', {
+    method: 'POST',
+  })
+}
+
+export async function uninstallManagedBlenderApi(): Promise<BlenderExtensionStatus> {
+  return apiJson<BlenderExtensionStatus>('/api/v1/extensions/blender/install', {
+    method: 'DELETE',
+  })
+}
+
 export function previewEndpointUrl(
   baseUrl: string,
   mode: URLMode,
