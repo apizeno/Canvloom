@@ -842,8 +842,15 @@ export interface MotionSceneObject {
   id: string
   label: string
   role: string
-  renderKind: 'html' | 'svg' | 'canvas-custom' | 'hybrid' | string
-  capabilityTier?: 'html_dom' | 'svg_vector' | 'canvas_custom' | 'unbound' | 'partial_bound' | string
+  renderKind: 'html' | 'svg' | 'canvas-custom' | 'hybrid' | 'three_object' | string
+  capabilityTier?: 'html_dom' | 'svg_vector' | 'canvas_custom' | 'three_object' | 'image_layer' | 'unbound' | 'partial_bound' | string
+  threeProps?: {
+    color?: string
+    scale?: number
+    rotationYDeg?: number
+    explodeScale?: number
+    visible?: boolean
+  }
   parentId?: string
   zIndex?: number
   lifecycle: [number, number]
@@ -1179,6 +1186,7 @@ export interface MotionPatchOp {
     | 'replace_object_subtree'
     | 'replace_asset'
     | 'set_image_frame'
+    | 'set_three_part'
   objectId: string
   text?: string
   dx?: number
@@ -1191,6 +1199,8 @@ export interface MotionPatchOp {
   opacity?: number
   zIndex?: number
   visible?: boolean
+  explodeScale?: number
+  rotationYDeg?: number
   startSec?: number
   endSec?: number
   replacementHtml?: string

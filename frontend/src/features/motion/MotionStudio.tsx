@@ -2362,6 +2362,9 @@ export function MotionStudio({
                   {aiSpec && (
                     <Q6DirectorPanel
                       spec={aiSpec}
+                      assetManifest={
+                        versionHistory.find((v) => v.version === aiVersion)?.assetManifest ?? []
+                      }
                       bindingReport={q6BindingReport}
                       canPatch={Boolean(q6ActiveRun && q6ActiveRun.specSha256)}
                       patching={q6Patching}
