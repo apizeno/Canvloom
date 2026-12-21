@@ -34,12 +34,20 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path) -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
     m45c2_real = root / "q7-m45c2-real-blender-6s-evidence"
+    m7_blind = root / m7_batch_id / "blind-review"
     return {
+        "m7_a_1.mp4": m7_blind / "M7_A_1.mp4",
+        "m7_a_2.mp4": m7_blind / "M7_A_2.mp4",
+        "m7_b_1.mp4": m7_blind / "M7_B_1.mp4",
+        "m7_b_2.mp4": m7_blind / "M7_B_2.mp4",
+        "m7_c_1.mp4": m7_blind / "M7_C_1.mp4",
+        "m7_c_2.mp4": m7_blind / "M7_C_2.mp4",
+        "m7_c_3.mp4": m7_blind / "M7_C_3.mp4",
         "alpha.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Alpha.mp4",
         "beta.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Beta.mp4",
         "s04.mp4": root / "q7-live-smoke-20261219" / "S04" / "export.mp4",
@@ -129,7 +137,8 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" onclick="switchTab('m4', this)">3. M4 替换撤销 & S04</button>
     <button class="tab" onclick="switchTab('m45a', this)">4. M4.5-A S03/S04 离线修正对照</button>
     <button class="tab" onclick="switchTab('m45c1', this)">5. M4.5-C1 真三维拆解 (Three.js)</button>
-    <button class="tab active" onclick="switchTab('m45c2', this)">6. M4.5-C2 真实 Blender GLB 对比</button>
+    <button class="tab" onclick="switchTab('m45c2', this)">6. M4.5-C2 真实 Blender GLB 对比</button>
+    <button class="tab active" onclick="switchTab('m7', this)">7. M7 正式盲评（A/B/C 三组）</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -231,7 +240,7 @@ HTML = r"""<!DOCTYPE html>
     </div>
   </section>
 
-  <section id="tab-m45c2" class="section active">
+  <section id="tab-m45c2" class="section">
     <div class="toolbar">
       <div class="toolbar-left">
         <button class="btn" onclick="syncPlay(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'])">▶ 真实 Blender 三路同步播放</button>
@@ -268,10 +277,241 @@ HTML = r"""<!DOCTYPE html>
       <textarea id="note-m45c2" placeholder="填写 M4.5-C2 真实 Blender GLB 切片核验评语..." oninput="state.notes.m45c2=this.value"></textarea>
     </div>
   </section>
+
+  <section id="tab-m7" class="section active">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">M7 正式盲评工作台（严格匿名 · 解盲前不显示任何实验组身份）</strong>
+        <span style="font-size:12px;color:var(--muted)">批次：q7-m7-live-20261221 · 独立保存至 q7-m7-human-blind-scores.json</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" onclick="copyM7Markdown()">复制 M7 评分汇总</button>
+        <button class="btn" onclick="exportM7Json()">导出 M7 评分 JSON</button>
+        <button class="btn primary" onclick="saveM7Scores(false)">保存 M7 盲评</button>
+      </div>
+    </div>
+
+    <div class="score-box" style="margin-top:0;margin-bottom:18px">
+      <h3>组 A：品牌极简几何叙事（B03 · 双路匿名对照）</h3>
+      <div class="toolbar" style="margin-top:10px">
+        <div class="toolbar-left">
+          <button class="btn" onclick="syncPlay(['v-m7-a1','v-m7-a2'])">▶ 同步播放 A 组</button>
+          <button class="btn" onclick="syncPause(['v-m7-a1','v-m7-a2'])">⏸ 暂停</button>
+          <button class="btn" onclick="syncReset(['v-m7-a1','v-m7-a2'])">⏮ 回到 0.0s</button>
+          <input type="range" min="0" max="8" step="0.1" value="0" oninput="syncSeek(['v-m7-a1','v-m7-a2'], this.value)" />
+          <span style="font-size:12px;color:var(--muted)">统一 8s · 16:9 · 960×540 · 24fps</span>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-head"><span>匿名样本 M7_A_1</span><span class="badge">Blind A-1</span></div><div class="media-wrap"><video id="v-m7-a1" src="/media/m7_a_1.mp4" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>匿名样本 M7_A_2</span><span class="badge">Blind A-2</span></div><div class="media-wrap"><video id="v-m7-a2" src="/media/m7_a_2.mp4" controls loop playsinline></video></div></div>
+      </div>
+      <div class="grid-2" style="margin-top:12px" id="m7-group-a-scores"></div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted)">组 A 综合偏好：</span>
+        <button class="btn m7-pref" data-group="groupA" data-val="M7_A_1" onclick="setM7Pref('groupA','M7_A_1')">偏好 M7_A_1</button>
+        <button class="btn m7-pref" data-group="groupA" data-val="M7_A_2" onclick="setM7Pref('groupA','M7_A_2')">偏好 M7_A_2</button>
+        <button class="btn m7-pref" data-group="groupA" data-val="tie" onclick="setM7Pref('groupA','tie')">平局 (Tie)</button>
+      </div>
+      <textarea id="note-m7-groupA" placeholder="填写组 A 盲评审片评语..." oninput="m7State.notes.groupA=this.value;saveM7Scores(true)"></textarea>
+    </div>
+
+    <div class="score-box" style="margin-bottom:18px">
+      <h3>组 B：高端耳机产品宣传（Q7-P01 · 双路匿名对照）</h3>
+      <div class="toolbar" style="margin-top:10px">
+        <div class="toolbar-left">
+          <button class="btn" onclick="syncPlay(['v-m7-b1','v-m7-b2'])">▶ 同步播放 B 组</button>
+          <button class="btn" onclick="syncPause(['v-m7-b1','v-m7-b2'])">⏸ 暂停</button>
+          <button class="btn" onclick="syncReset(['v-m7-b1','v-m7-b2'])">⏮ 回到 0.0s</button>
+          <input type="range" min="0" max="8" step="0.1" value="0" oninput="syncSeek(['v-m7-b1','v-m7-b2'], this.value)" />
+          <span style="font-size:12px;color:var(--muted)">统一 8s · 16:9 · 960×540 · 24fps</span>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-head"><span>匿名样本 M7_B_1</span><span class="badge">Blind B-1</span></div><div class="media-wrap"><video id="v-m7-b1" src="/media/m7_b_1.mp4" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>匿名样本 M7_B_2</span><span class="badge">Blind B-2</span></div><div class="media-wrap"><video id="v-m7-b2" src="/media/m7_b_2.mp4" controls loop playsinline></video></div></div>
+      </div>
+      <div class="grid-2" style="margin-top:12px" id="m7-group-b-scores"></div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted)">组 B 综合偏好：</span>
+        <button class="btn m7-pref" data-group="groupB" data-val="M7_B_1" onclick="setM7Pref('groupB','M7_B_1')">偏好 M7_B_1</button>
+        <button class="btn m7-pref" data-group="groupB" data-val="M7_B_2" onclick="setM7Pref('groupB','M7_B_2')">偏好 M7_B_2</button>
+        <button class="btn m7-pref" data-group="groupB" data-val="tie" onclick="setM7Pref('groupB','tie')">平局 (Tie)</button>
+      </div>
+      <textarea id="note-m7-groupB" placeholder="填写组 B 盲评审片评语..." oninput="m7State.notes.groupB=this.value;saveM7Scores(true)"></textarea>
+    </div>
+
+    <div class="score-box">
+      <h3>组 C：智能硬件结构拆解（B01 · 三路匿名对照 · 含三维专项维度）</h3>
+      <div class="toolbar" style="margin-top:10px">
+        <div class="toolbar-left">
+          <button class="btn" onclick="syncPlay(['v-m7-c1','v-m7-c2','v-m7-c3'])">▶ 三路同步播放 C 组</button>
+          <button class="btn" onclick="syncPause(['v-m7-c1','v-m7-c2','v-m7-c3'])">⏸ 暂停</button>
+          <button class="btn" onclick="syncReset(['v-m7-c1','v-m7-c2','v-m7-c3'])">⏮ 回到 0.0s</button>
+          <input type="range" min="0" max="8" step="0.1" value="0" oninput="syncSeek(['v-m7-c1','v-m7-c2','v-m7-c3'], this.value)" />
+          <span style="font-size:12px;color:var(--muted)">统一 8s · 16:9 · 960×540 · 24fps</span>
+        </div>
+      </div>
+      <div class="grid-3">
+        <div class="card"><div class="card-head"><span>匿名样本 M7_C_1</span><span class="badge">Blind C-1</span></div><div class="media-wrap"><video id="v-m7-c1" src="/media/m7_c_1.mp4" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>匿名样本 M7_C_2</span><span class="badge">Blind C-2</span></div><div class="media-wrap"><video id="v-m7-c2" src="/media/m7_c_2.mp4" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>匿名样本 M7_C_3</span><span class="badge">Blind C-3</span></div><div class="media-wrap"><video id="v-m7-c3" src="/media/m7_c_3.mp4" controls loop playsinline></video></div></div>
+      </div>
+      <div class="grid-3" style="margin-top:12px" id="m7-group-c-scores"></div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted)">组 C 综合偏好：</span>
+        <button class="btn m7-pref" data-group="groupC" data-val="M7_C_1" onclick="setM7Pref('groupC','M7_C_1')">偏好 M7_C_1</button>
+        <button class="btn m7-pref" data-group="groupC" data-val="M7_C_2" onclick="setM7Pref('groupC','M7_C_2')">偏好 M7_C_2</button>
+        <button class="btn m7-pref" data-group="groupC" data-val="M7_C_3" onclick="setM7Pref('groupC','M7_C_3')">偏好 M7_C_3</button>
+        <button class="btn m7-pref" data-group="groupC" data-val="tie" onclick="setM7Pref('groupC','tie')">平局 (Tie)</button>
+      </div>
+      <textarea id="note-m7-groupC" placeholder="填写组 C 盲评审片评语（含三维空间/拆解/镜头评价）..." oninput="m7State.notes.groupC=this.value;saveM7Scores(true)"></textarea>
+    </div>
+  </section>
 </main>
 
 <script>
 const state = { scores: {}, notes: { m45a: "", m45c1: "", m45c2: "" }, artifactMeta: {} };
+const M7_BASE_DIMS = [
+  ["visual", "视觉质感"],
+  ["motion", "动效流畅与编排"],
+  ["narrative", "叙事与节奏"],
+  ["consistency", "画面与文字一致性"],
+  ["craft", "整体工艺完成度"],
+  ["overall", "综合表现"]
+];
+const M7_3D_DIMS = [
+  ["space", "空间透视与立体感"],
+  ["teardown", "部件拆解清晰度"],
+  ["camera", "镜头运动表现"]
+];
+const M7_SAMPLES = [
+  { id: "M7_A_1", group: "A", mediaKey: "m7_a_1.mp4", dims: M7_BASE_DIMS },
+  { id: "M7_A_2", group: "A", mediaKey: "m7_a_2.mp4", dims: M7_BASE_DIMS },
+  { id: "M7_B_1", group: "B", mediaKey: "m7_b_1.mp4", dims: M7_BASE_DIMS },
+  { id: "M7_B_2", group: "B", mediaKey: "m7_b_2.mp4", dims: M7_BASE_DIMS },
+  { id: "M7_C_1", group: "C", mediaKey: "m7_c_1.mp4", dims: [...M7_BASE_DIMS, ...M7_3D_DIMS] },
+  { id: "M7_C_2", group: "C", mediaKey: "m7_c_2.mp4", dims: [...M7_BASE_DIMS, ...M7_3D_DIMS] },
+  { id: "M7_C_3", group: "C", mediaKey: "m7_c_3.mp4", dims: [...M7_BASE_DIMS, ...M7_3D_DIMS] }
+];
+const m7State = {
+  scores: {},
+  preferences: { groupA: null, groupB: null, groupC: null },
+  notes: { groupA: "", groupB: "", groupC: "" }
+};
+
+function renderM7Controls() {
+  const containers = { A: document.getElementById('m7-group-a-scores'), B: document.getElementById('m7-group-b-scores'), C: document.getElementById('m7-group-c-scores') };
+  Object.values(containers).forEach(c => { if (c) c.innerHTML = ''; });
+  M7_SAMPLES.forEach(s => {
+    const host = containers[s.group];
+    if (!host) return;
+    const panel = document.createElement('div');
+    panel.className = 'metric';
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:650;font-size:13px;margin-bottom:10px;color:#93b8ff';
+    title.textContent = s.id + ' 评分（1～5 分）';
+    panel.appendChild(title);
+    const sScores = m7State.scores[s.id] || {};
+    s.dims.forEach(([dk, label]) => {
+      const row = document.createElement('div');
+      row.style.marginBottom = '8px';
+      const lbl = document.createElement('label');
+      lbl.innerHTML = `<span>${label}</span><strong>${sScores[dk] ? sScores[dk] + ' / 5' : '-'}</strong>`;
+      row.appendChild(lbl);
+      const stars = document.createElement('div');
+      stars.className = 'stars';
+      for (let i = 1; i <= 5; i++) {
+        const b = document.createElement('button');
+        b.className = 'star-btn' + (sScores[dk] === i ? ' selected' : '');
+        b.textContent = i;
+        b.onclick = () => {
+          m7State.scores[s.id] = m7State.scores[s.id] || {};
+          m7State.scores[s.id][dk] = i;
+          renderM7Controls();
+          saveM7Scores(true);
+        };
+        stars.appendChild(b);
+      }
+      row.appendChild(stars);
+      panel.appendChild(row);
+    });
+    host.appendChild(panel);
+  });
+  document.querySelectorAll('.m7-pref').forEach(btn => {
+    const g = btn.dataset.group, v = btn.dataset.val;
+    btn.classList.toggle('primary', m7State.preferences[g] === v);
+  });
+  ['groupA', 'groupB', 'groupC'].forEach(g => {
+    const ta = document.getElementById('note-m7-' + g);
+    if (ta) ta.value = m7State.notes[g] || '';
+  });
+}
+
+function setM7Pref(group, val) {
+  m7State.preferences[group] = val;
+  renderM7Controls();
+  saveM7Scores(true);
+}
+
+function buildM7StructuredPayload() {
+  const samples = M7_SAMPLES.map(s => {
+    const dims = {};
+    s.dims.forEach(([dk]) => { dims[dk] = (m7State.scores[s.id] && m7State.scores[s.id][dk]) || null; });
+    return {
+      anonymousId: s.id,
+      group: s.group,
+      dimensions: dims,
+      artifact: { file: s.id + ".mp4", sha256: state.artifactMeta[s.mediaKey] || null }
+    };
+  });
+  const completed = samples.filter(s => Boolean(state.artifactMeta[s.mediaKey])).every(s => Boolean(s.dimensions.overall));
+  return {
+    schemaVersion: "1.0",
+    batchId: "q7-m7-live-20261221",
+    blindMode: true,
+    samples,
+    preferences: { ...m7State.preferences },
+    notes: { ...m7State.notes },
+    completed,
+    ratedAtUtc: new Date().toISOString()
+  };
+}
+
+async function saveM7Scores(silent) {
+  const res = await fetch('/api/m7-scores', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildM7StructuredPayload())
+  });
+  document.getElementById('saveStatus').textContent = res.ok
+    ? (silent ? 'M7 盲评已自动保存 ' + new Date().toLocaleTimeString() : '✅ M7 盲评已保存至 q7-m7-human-blind-scores.json')
+    : '❌ M7 盲评保存失败';
+}
+
+function exportM7Json() {
+  const blob = new Blob([JSON.stringify(buildM7StructuredPayload(), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'q7-m7-human-blind-scores.json'; a.click();
+  URL.revokeObjectURL(url);
+  document.getElementById('saveStatus').textContent = '⬇ 已导出 M7 评分 JSON';
+}
+
+function copyM7Markdown() {
+  const p = buildM7StructuredPayload();
+  const lines = ["### Q7 M7 正式人工盲评汇总（匿名 ID）"];
+  p.samples.forEach(s => {
+    const dStr = Object.entries(s.dimensions).map(([k, v]) => `${k}=${v ?? '-'}`).join(', ');
+    lines.push(`- ${s.anonymousId} (组 ${s.group}): ${dStr}`);
+  });
+  lines.push(`- 偏好：组 A=${p.preferences.groupA || '-'}，组 B=${p.preferences.groupB || '-'}，组 C=${p.preferences.groupC || '-'}`);
+  lines.push(`- 评语 A：${p.notes.groupA || '无'}`);
+  lines.push(`- 评语 B：${p.notes.groupB || '无'}`);
+  lines.push(`- 评语 C：${p.notes.groupC || '无'}`);
+  navigator.clipboard.writeText(lines.join("\n")).then(() => {
+    document.getElementById('saveStatus').textContent = '📋 已复制 M7 盲评汇总';
+  });
+}
 
 function switchTab(id, btn) {
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
@@ -355,8 +595,27 @@ async function init() {
       if (d && d.scores) Object.assign(state.scores, d.scores);
       if (d && d.notes) Object.assign(state.notes, d.notes);
     }
+    const m7Res = await fetch('/api/m7-scores');
+    if (m7Res.ok) {
+      const m7d = await m7Res.json();
+      if (m7d && Array.isArray(m7d.samples)) {
+        m7d.samples.forEach(s => { if (s.anonymousId && s.dimensions) m7State.scores[s.anonymousId] = s.dimensions; });
+      }
+      if (m7d && m7d.preferences) Object.assign(m7State.preferences, m7d.preferences);
+      if (m7d && m7d.notes) Object.assign(m7State.notes, m7d.notes);
+    }
   } catch (e) {}
   renderControls();
+  renderM7Controls();
+  M7_SAMPLES.forEach(s => {
+    if (!state.artifactMeta[s.mediaKey]) {
+      const vidMap = { "m7_a_1.mp4": "v-m7-a1", "m7_a_2.mp4": "v-m7-a2", "m7_b_1.mp4": "v-m7-b1", "m7_b_2.mp4": "v-m7-b2", "m7_c_1.mp4": "v-m7-c1", "m7_c_2.mp4": "v-m7-c2", "m7_c_3.mp4": "v-m7-c3" };
+      const vid = document.getElementById(vidMap[s.mediaKey]);
+      if (vid && vid.parentElement) {
+        vid.parentElement.innerHTML = '<div style="padding:24px;text-align:center;color:#98a2b3;font-size:13px">该匿名样本本轮未生成有效视频产物（无需评分）</div>';
+      }
+    }
+  });
 }
 
 async function saveScores(silent) {
@@ -401,9 +660,10 @@ init();
 """
 
 
-def make_handler(root: Path):
-    media_map = build_media_map(root)
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221"):
+    media_map = build_media_map(root, m7_batch_id=m7_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
+    m7_scores_file = root / "q7-m7-human-blind-scores.json"
     write_lock = threading.Lock()
 
     def atomic_write_json(target: Path, obj: dict):
@@ -438,7 +698,7 @@ def make_handler(root: Path):
                 return
 
             if parsed.path == "/api/meta":
-                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_"))}
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_"))}
                 raw = json.dumps(meta).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -447,6 +707,30 @@ def make_handler(root: Path):
                 self.wfile.write(raw)
                 return
 
+            if parsed.path == "/api/m7-scores":
+                raw = m7_scores_file.read_bytes() if m7_scores_file.exists() else b'{"samples":[],"preferences":{},"notes":{}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/m7-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(m7_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
             if parsed.path == "/api/m45a-scores":
                 raw = m45a_scores_file.read_bytes() if m45a_scores_file.exists() else b'{"scores":{},"notes":{}}'
                 self.send_response(200)
@@ -494,6 +778,21 @@ def make_handler(root: Path):
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/api/m7-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(m7_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
             if parsed.path == "/api/m45a-scores":
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
@@ -522,8 +821,9 @@ def main():
     parser = argparse.ArgumentParser(description="Canvloom Motion Local Interactive Review Workbench")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "data" / "motion-quality")
+    parser.add_argument("--m7-batch-id", default="q7-m7-live-20261221")
     args = parser.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir))
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
     srv.serve_forever()
 
