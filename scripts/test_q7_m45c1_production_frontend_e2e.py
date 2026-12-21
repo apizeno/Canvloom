@@ -22,6 +22,7 @@ import http.server
 import json
 import os
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
@@ -35,12 +36,78 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
-
-import run_q7_live_smoke as smoke  # noqa: E402
-
+FRONTEND_DIR = ROOT / "frontend"
 EVIDENCE_DIR = ROOT / "data" / "motion-quality" / "q7-m45c1-prod-6s-evidence"
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def build_harness_dist(out_dir: Path) -> Path:
+    pnpm = "pnpm.cmd" if os.name == "nt" else "pnpm"
+    env = os.environ.copy()
+    env["VITE_ENABLE_Q7_HARNESS"] = "true"
+    res = subprocess.run(
+        [pnpm, "exec", "vite", "build", "--outDir", str(out_dir), "--emptyOutDir"],
+        cwd=FRONTEND_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"harness build failed:\n{res.stdout}\n{res.stderr}")
+    return out_dir
+
+
+def start_canvloom_server(
+    bin_path: Path,
+    data_dir: Path,
+    static_dir: Path,
+    log_path: Path,
+    enable_q7_env: bool = True,
+):
+    port = find_free_port()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CANVLOOM_")}
+    env.update(
+        {
+            "CANVLOOM_ENV": "test",
+            "CANVLOOM_ADDR": f"127.0.0.1:{port}",
+            "CANVLOOM_DATA_DIR": str(data_dir),
+            "CANVLOOM_DB_PATH": str(data_dir / "canvloom.db"),
+            "CANVLOOM_ASSETS_DIR": str(data_dir / "assets"),
+            "CANVLOOM_STATIC_DIR": str(static_dir),
+            "CANVLOOM_MASTER_KEY": "q7-m45c1-prod-e2e-master-key",
+        }
+    )
+    if enable_q7_env:
+        env["CANVLOOM_MOTION_Q7_NATIVE_STYLEFRAME"] = "true"
+        env["CANVLOOM_MOTION_Q7_MULTIMODAL_ASSETS"] = "true"
+    log_file = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [str(bin_path)],
+        cwd=ROOT,
+        env=env,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    base_url = f"http://127.0.0.1:{port}"
+    for _ in range(40):
+        try:
+            st, _ = http_json(f"{base_url}/api/v1/health", timeout=2)
+            if st == 200:
+                return proc, log_file, base_url
+        except Exception:
+            pass
+        time.sleep(0.25)
+    proc.terminate()
+    log_file.close()
+    raise RuntimeError("Canvloom server failed to become healthy")
 
 
 def extract_cropped_rgb24(mp4_path: Path, t_sec: float, crop_expr: str) -> bytes:
@@ -245,13 +312,13 @@ def build_p022_b01_3d_piece() -> tuple[str, dict]:
     return html, spec_obj
 
 
-def http_json(url: str, method: str = "GET", payload: dict | None = None) -> tuple[int, dict]:
+def http_json(url: str, method: str = "GET", payload: dict | None = None, timeout: int = 30) -> tuple[int, dict]:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, method=method)
     if data is not None:
         req.add_header("Content-Type", "application/json")
     try:
-        with _NO_PROXY_OPENER.open(req, timeout=30) as resp:
+        with _NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode("utf-8") or "{}")
@@ -345,7 +412,7 @@ def main():
     tmp_work = Path(tempfile.mkdtemp(prefix="canvloom-m45c1-prod-"))
     bin_path = tmp_work / ("canvloom-server.exe" if os.name == "nt" else "canvloom-server")
     subprocess.run(["go", "build", "-o", str(bin_path), "./cmd/server"], cwd=ROOT, check=True)
-    harness_dist = smoke.build_harness_dist(tmp_work / "harness-dist")
+    harness_dist = build_harness_dist(tmp_work / "harness-dist")
 
     mock_srv = None
     server_proc = None
@@ -353,7 +420,7 @@ def main():
     try:
         data_dir = tmp_work / "iso-data"
         data_dir.mkdir(parents=True, exist_ok=True)
-        server_proc, server_log, base_url = smoke.start_canvloom_server(
+        server_proc, server_log, base_url = start_canvloom_server(
             bin_path, data_dir, harness_dist, tmp_work / "server.log", enable_q7_env=True
         )
         html_tmpl, spec_tmpl = build_p022_b01_3d_piece()
