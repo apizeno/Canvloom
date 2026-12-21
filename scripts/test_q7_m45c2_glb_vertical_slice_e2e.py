@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""Q7 M4.5-C2 GLB 3D Asset Governance + Three.js GLTFLoader Official Production Frontend E2E.
+"""Q7 M4.5-C2 Official GLB Production Chain & Real Blender CLI E2E (P0-26 / P0-27 / P0-28).
 
 Zero paid model calls. Zero PIL dependency (CI-safe).
-Tests the real M4.5-C2 production chain:
-  1. GET /api/v1/extensions/blender (real Blender detection + official install spec; never auto-downloads).
-  2. If Blender is installed locally: POST /api/v1/extensions/blender/export-assembly produces real Blender GLB.
-     If Blender is NOT installed locally: honestly records blenderCliRealExport="BLOCKED_BLENDER_NOT_INSTALLED"
-     and produces the exact same 4-part B01 binary glTF 2.0 (.glb) mesh assembly -> POST /api/v1/assets/glb.
-  3. Negative GLB governance checks: corrupted GLB -> 422, external URI GLB -> 422, active-ref delete -> 409.
-  4. Ordinary 2D work loads ZERO Three.js and ZERO GLTFLoader.
-  5. Official Q7ProductionHarness (VITE_ENABLE_Q7_HARNESS=true):
-     generateMotionApi -> sandboxMaterializer.ts (SHA-256 verified GLB + on-demand gltf-loader.min.js) ->
-     MotionPlayer.tsx -> Three.js GLTFLoader.parse() (NO hand-drawn Three.js geometries!) ->
-     4 independent named GLB nodes bound to MotionSpec 2.0 three_object IDs ->
-     GSAP deterministic seek (forward/reverse/out-of-order/repeat diff == 0.0) ->
-     zero-call set_three_part -> P0-25 verifyPatchViaOfficialFlow -> Undo ->
-     official motionExporter.ts -> /api/v1/motion/export-mp4 -> FFmpeg 6s 144-frame MP4 (2s 48f in --ci-light).
+Modes:
+  - `--require-real-blender --blender-exe <path>`:
+      STRICT real Blender CLI verification. Fails hard if Blender is missing, CLI fails,
+      or GLB governance fails (NEVER falls back to Python GLB fixture!).
+      Saves 6.0s 960x540 24fps 144-frame x3 MP4s + raw Blender GLB to:
+      data/motion-quality/q7-m45c2-real-blender-6s-evidence/
+  - `--ci-light` (GitHub Actions CI without Blender installed):
+      Uses deterministic 4-part GLB fixture uploaded through POST /api/v1/assets/glb
+      and exercises the EXACT same real server-returned AssetManifest flow (2s 48f MP4).
+
+P0-27 Invariant:
+  - ZERO hand-crafted glb_manifest_entry!
+  - Preview, Patch, Undo, and Export ALL strictly consume the real server-returned
+    `assetManifest` from `/api/v1/motion/generate`, `/patch`, and `/rollback`.
+  - Includes negative unauthorized GLB materialization check & GLB reuse verification.
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import http.server
 import json
@@ -42,7 +44,8 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT / "frontend"
-EVIDENCE_DIR = ROOT / "data" / "motion-quality" / "q7-m45c2-glb-6s-evidence"
+FIXTURE_EVIDENCE_DIR = ROOT / "data" / "motion-quality" / "q7-m45c2-glb-6s-evidence"
+REAL_BLENDER_EVIDENCE_DIR = ROOT / "data" / "motion-quality" / "q7-m45c2-real-blender-6s-evidence"
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -96,7 +99,14 @@ def build_harness_dist(out_dir: Path) -> Path:
     return out_dir
 
 
-def start_canvloom_server(bin_path: Path, data_dir: Path, static_dir: Path, log_path: Path):
+def start_canvloom_server(
+    bin_path: Path,
+    data_dir: Path,
+    static_dir: Path,
+    log_path: Path,
+    enable_blender: bool = False,
+    blender_exe: str = "",
+):
     port = find_free_port()
     env = {k: v for k, v in os.environ.items() if not k.startswith("CANVLOOM_")}
     env.update(
@@ -112,6 +122,10 @@ def start_canvloom_server(bin_path: Path, data_dir: Path, static_dir: Path, log_
             "CANVLOOM_MOTION_Q7_MULTIMODAL_ASSETS": "true",
         }
     )
+    if enable_blender:
+        env["CANVLOOM_ENABLE_BLENDER_EXTENSION"] = "true"
+        if blender_exe:
+            env["CANVLOOM_BLENDER_EXECUTABLE"] = blender_exe
     log_file = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(
         [str(bin_path)],
@@ -145,9 +159,7 @@ def make_box_mesh(dx: float, dy: float, dz: float) -> tuple[list[float], list[fl
         ((0, 1, 0), [(-hx, hy, hz), (hx, hy, hz), (hx, hy, -hz), (-hx, hy, -hz)]),
         ((0, -1, 0), [(-hx, -hy, -hz), (hx, -hy, -hz), (hx, -hy, hz), (-hx, -hy, hz)]),
     ]
-    pos: list[float] = []
-    nrm: list[float] = []
-    idx: list[int] = []
+    pos, nrm, idx = [], [], []
     vbase = 0
     for n, verts in faces:
         for v in verts:
@@ -160,21 +172,15 @@ def make_box_mesh(dx: float, dy: float, dz: float) -> tuple[list[float], list[fl
 
 def make_cylinder_mesh(radius: float, depth: float, segs: int = 24) -> tuple[list[float], list[float], list[int]]:
     hz = depth * 0.5
-    pos: list[float] = []
-    nrm: list[float] = []
-    idx: list[int] = []
+    pos, nrm, idx = [], [], []
     vbase = 0
-    # Side quads along Z axis (optical lens barrel)
     for i in range(segs):
-        a0 = 2.0 * math.pi * i / segs
-        a1 = 2.0 * math.pi * (i + 1) / segs
-        c0, s0 = math.cos(a0), math.sin(a0)
-        c1, s1 = math.cos(a1), math.sin(a1)
+        a0, a1 = 2.0 * math.pi * i / segs, 2.0 * math.pi * (i + 1) / segs
+        c0, s0, c1, s1 = math.cos(a0), math.sin(a0), math.cos(a1), math.sin(a1)
         pos.extend([c0 * radius, s0 * radius, -hz, c1 * radius, s1 * radius, -hz, c1 * radius, s1 * radius, hz, c0 * radius, s0 * radius, hz])
         nrm.extend([c0, s0, 0.0, c1, s1, 0.0, c1, s1, 0.0, c0, s0, 0.0])
         idx.extend([vbase, vbase + 1, vbase + 2, vbase, vbase + 2, vbase + 3])
         vbase += 4
-    # Front & back caps
     for zsign in (1.0, -1.0):
         center = vbase
         pos.extend([0.0, 0.0, zsign * hz])
@@ -185,19 +191,14 @@ def make_cylinder_mesh(radius: float, depth: float, segs: int = 24) -> tuple[lis
             pos.extend([math.cos(a) * radius, math.sin(a) * radius, zsign * hz])
             nrm.extend([0.0, 0.0, zsign])
         for i in range(segs):
-            v1 = center + 1 + i
-            v2 = center + 1 + ((i + 1) % segs)
-            if zsign > 0:
-                idx.extend([center, v1, v2])
-            else:
-                idx.extend([center, v2, v1])
+            v1, v2 = center + 1 + i, center + 1 + ((i + 1) % segs)
+            idx.extend([center, v1, v2] if zsign > 0 else [center, v2, v1])
         vbase += segs
     return pos, nrm, idx
 
 
-def build_b01_self_contained_glb() -> bytes:
-    """Builds a real, self-contained binary glTF 2.0 (.glb) containing 4 independent named B01 3D meshes
-    with PBR metallic/roughness materials — identical schema to Blender b01_template.py."""
+def build_b01_fixture_glb() -> bytes:
+    """CI-only fallback fixture GLB (NEVER used in --require-real-blender mode!)."""
     parts_def = [
         ("part-housing-shell", "box", (2.4, 1.45, 0.36), (0.0, 0.0, -0.25), (0.28, 0.34, 0.44, 1.0), 0.78, 0.28),
         ("part-optical-lens", "cyl", (0.58, 0.58, 0.62), (0.0, 0.12, 0.28), (0.18, 0.72, 0.96, 1.0), 0.22, 0.12),
@@ -205,11 +206,7 @@ def build_b01_self_contained_glb() -> bytes:
         ("part-battery-pack", "box", (1.65, 0.85, 0.24), (0.0, -0.22, -0.08), (0.92, 0.62, 0.14, 1.0), 0.35, 0.42),
     ]
     bin_buf = bytearray()
-    buffer_views = []
-    accessors = []
-    materials = []
-    meshes = []
-    nodes = []
+    buffer_views, accessors, materials, meshes, nodes = [], [], [], [], []
 
     def append_bytes(raw: bytes, target: int) -> int:
         while len(bin_buf) % 4 != 0:
@@ -221,65 +218,42 @@ def build_b01_self_contained_glb() -> bytes:
         return bv_idx
 
     for idx_p, (pid, kind, dims, base_pos, rgba, met, rough) in enumerate(parts_def):
-        if kind == "cyl":
-            pos, nrm, indices = make_cylinder_mesh(dims[0], dims[2])
-        else:
-            pos, nrm, indices = make_box_mesh(dims[0], dims[1], dims[2])
-        pos_raw = struct.pack(f"<{len(pos)}f", *pos)
-        nrm_raw = struct.pack(f"<{len(nrm)}f", *nrm)
-        idx_raw = struct.pack(f"<{len(indices)}H", *indices)
-
+        pos, nrm, indices = make_cylinder_mesh(dims[0], dims[2]) if kind == "cyl" else make_box_mesh(dims[0], dims[1], dims[2])
+        bv_pos = append_bytes(struct.pack(f"<{len(pos)}f", *pos), 34962)
+        bv_nrm = append_bytes(struct.pack(f"<{len(nrm)}f", *nrm), 34962)
+        bv_idx = append_bytes(struct.pack(f"<{len(indices)}H", *indices), 34963)
         xs, ys, zs = pos[0::3], pos[1::3], pos[2::3]
-        bv_pos = append_bytes(pos_raw, 34962)
-        bv_nrm = append_bytes(nrm_raw, 34962)
-        bv_idx = append_bytes(idx_raw, 34963)
-
         acc_pos = len(accessors)
-        accessors.append({
-            "bufferView": bv_pos, "componentType": 5126, "count": len(pos) // 3, "type": "VEC3",
-            "min": [min(xs), min(ys), min(zs)], "max": [max(xs), max(ys), max(zs)],
-        })
+        accessors.append({"bufferView": bv_pos, "componentType": 5126, "count": len(pos) // 3, "type": "VEC3", "min": [min(xs), min(ys), min(zs)], "max": [max(xs), max(ys), max(zs)]})
         acc_nrm = len(accessors)
         accessors.append({"bufferView": bv_nrm, "componentType": 5126, "count": len(nrm) // 3, "type": "VEC3"})
         acc_idx = len(accessors)
         accessors.append({"bufferView": bv_idx, "componentType": 5123, "count": len(indices), "type": "SCALAR"})
-
-        materials.append({
-            "name": f"mat_{pid}",
-            "pbrMetallicRoughness": {"baseColorFactor": list(rgba), "metallicFactor": met, "roughnessFactor": rough},
-        })
-        meshes.append({
-            "name": f"mesh_{pid}",
-            "primitives": [{"attributes": {"POSITION": acc_pos, "NORMAL": acc_nrm}, "indices": acc_idx, "material": idx_p}],
-        })
+        materials.append({"name": f"mat_{pid}", "pbrMetallicRoughness": {"baseColorFactor": list(rgba), "metallicFactor": met, "roughnessFactor": rough}})
+        meshes.append({"name": f"mesh_{pid}", "primitives": [{"attributes": {"POSITION": acc_pos, "NORMAL": acc_nrm}, "indices": acc_idx, "material": idx_p}]})
         nodes.append({"name": pid, "mesh": idx_p, "translation": list(base_pos)})
 
     gltf = {
-        "asset": {"version": "2.0", "generator": "Canvloom-M45C2-B01-Parametric"},
+        "asset": {"version": "2.0", "generator": "Canvloom-M45C2-CI-Fixture"},
         "scene": 0,
         "scenes": [{"name": "B01_Hardware_Assembly", "nodes": list(range(len(nodes)))}],
-        "nodes": nodes,
-        "meshes": meshes,
-        "materials": materials,
-        "accessors": accessors,
-        "bufferViews": buffer_views,
-        "buffers": [{"byteLength": len(bin_buf)}],
+        "nodes": nodes, "meshes": meshes, "materials": materials,
+        "accessors": accessors, "bufferViews": buffer_views, "buffers": [{"byteLength": len(bin_buf)}],
     }
     json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
     while len(json_bytes) % 4 != 0:
         json_bytes += b" "
     while len(bin_buf) % 4 != 0:
         bin_buf.append(0)
-
     total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_buf)
-    header = struct.pack("<III", 0x46546C67, 2, total_len)
-    jchunk = struct.pack("<II", len(json_bytes), 0x4E4F534A) + json_bytes
-    bchunk = struct.pack("<II", len(bin_buf), 0x004E4942) + bytes(bin_buf)
-    return header + jchunk + bchunk
+    return (
+        struct.pack("<III", 0x46546C67, 2, total_len)
+        + struct.pack("<II", len(json_bytes), 0x4E4F534A) + json_bytes
+        + struct.pack("<II", len(bin_buf), 0x004E4942) + bytes(bin_buf)
+    )
 
 
-def build_c2_glb_piece(glb_asset_id: str) -> tuple[str, dict]:
-    """B01 6-second 3D GLB hardware teardown — loads REAL governed GLB via Three.js GLTFLoader (ZERO hand-drawn geometries!)."""
+def build_c2_glb_piece(glb_asset_id: str, title_badge: str) -> tuple[str, dict]:
     html = f"""<!doctype html>
 <html>
 <head>
@@ -314,7 +288,7 @@ def build_c2_glb_piece(glb_asset_id: str) -> tuple[str, dict]:
     <line id="lead-bat" x1="480" y1="270" x2="700" y2="395" stroke="#f59e0b" stroke-width="1.5" stroke-dasharray="4 3"/>
     <circle id="dot-bat" cx="480" cy="270" r="4" fill="#f59e0b"/>
   </svg>
-  <div id="hud-title" data-cv-obj="obj-hud-title" data-cv-text="obj-hud-title">OPTICAL CORE X1 · GLB 3D ASSEMBLY</div>
+  <div id="hud-title" data-cv-obj="obj-hud-title" data-cv-text="obj-hud-title">{title_badge}</div>
   <div id="card-lens" class="hud-card" style="left:700px;top:96px"><strong>OPTICAL LENS (GLB)</strong>6-Element Aspheric Barrel</div>
   <div id="card-soc" class="hud-card" style="left:700px;top:232px"><strong>NEURAL ISP SOC (GLB)</strong>4nm Real-Time Signal Core</div>
   <div id="card-bat" class="hud-card" style="left:700px;top:372px"><strong>SOLID BATTERY (GLB)</strong>4800mAh High-Density Cell</div>
@@ -367,7 +341,7 @@ def build_c2_glb_piece(glb_asset_id: str) -> tuple[str, dict]:
 
     spec_obj = {
         "schemaVersion": "2.0",
-        "title": "B01 Optical Core X1 — GLB 3D Hardware Assembly",
+        "title": title_badge,
         "canvas": {"width": 960, "height": 540, "fps": 24, "duration": 6},
         "intent": {"type": "product-show", "objective": "Governed GLB 3D assembly loaded via Three.js GLTFLoader"},
         "artDirection": {"concept": "Dark studio precision 3D GLB teardown", "palette": ["#070B14", "#38BDF8", "#10B981", "#F59E0B"]},
@@ -379,7 +353,7 @@ def build_c2_glb_piece(glb_asset_id: str) -> tuple[str, dict]:
                 {"id": "part-optical-lens", "label": "Optical Lens (GLB)", "role": "hero_subject", "renderKind": "three_object", "lifecycle": [0, 6], "editableProps": ["set_three_part", "visibility"]},
                 {"id": "part-main-soc", "label": "Main SoC (GLB)", "role": "diagram_part", "renderKind": "three_object", "lifecycle": [0, 6], "editableProps": ["set_three_part", "visibility"]},
                 {"id": "part-battery-pack", "label": "Battery Pack (GLB)", "role": "diagram_part", "renderKind": "three_object", "lifecycle": [0, 6], "editableProps": ["set_three_part", "visibility"]},
-                {"id": "obj-hud-title", "label": "HUD Title", "role": "headline", "renderKind": "html", "lifecycle": [0, 6], "copyText": "OPTICAL CORE X1 · GLB 3D ASSEMBLY", "editableProps": ["text"]},
+                {"id": "obj-hud-title", "label": "HUD Title", "role": "headline", "renderKind": "html", "lifecycle": [0, 6], "copyText": title_badge, "editableProps": ["text"]},
             ],
         }],
     }
@@ -397,7 +371,7 @@ def start_mock_gemini(spec_text: str, html_text: str):
             length = int(self.headers.get("Content-Length", "0"))
             _ = self.rfile.read(length)
             state["calls"] += 1
-            text = spec_text if state["calls"] == 1 else html_text
+            text = spec_text if (state["calls"] % 2 == 1) else html_text
             evt = {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 50, "candidatesTokenCount": 100, "totalTokenCount": 150}}
             payload = f"data: {json.dumps(evt)}\n\n".encode("utf-8")
             self.send_response(200)
@@ -480,9 +454,17 @@ def verify_mp4_3d_motion(mp4_path: Path, expected_frames: int, expected_dur: flo
 
 
 def main():
-    ci_light = "--ci-light" in sys.argv
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ci-light", action="store_true", help="Fast 2s 48f CI mode using fixture GLB (no Blender required)")
+    parser.add_argument("--require-real-blender", action="store_true", help="STRICT real Blender CLI verification (fails hard if Blender missing or fails)")
+    parser.add_argument("--blender-exe", default="", help="Host-admin authorized Blender executable path")
+    args = parser.parse_args()
+
+    ci_light = args.ci_light
+    require_real_blender = args.require_real_blender
     export_dur = 2 if ci_light else 6
     expected_frames = 48 if ci_light else 144
+    evidence_dir = REAL_BLENDER_EVIDENCE_DIR if require_real_blender else FIXTURE_EVIDENCE_DIR
 
     tmp_work = Path(tempfile.mkdtemp(prefix="canvloom-m45c2-glb-"))
     bin_path = tmp_work / ("canvloom-server.exe" if os.name == "nt" else "canvloom-server")
@@ -495,21 +477,24 @@ def main():
     try:
         data_dir = tmp_work / "iso-data"
         data_dir.mkdir(parents=True, exist_ok=True)
-        server_proc, server_log, base_url = start_canvloom_server(bin_path, data_dir, harness_dist, tmp_work / "server.log")
+        server_proc, server_log, base_url = start_canvloom_server(
+            bin_path, data_dir, harness_dist, tmp_work / "server.log",
+            enable_blender=require_real_blender,
+            blender_exe=args.blender_exe,
+        )
 
-        # 1. Check real Blender extension status (never auto-downloads!)
         st_ext, ext_status = http_json(f"{base_url}/api/v1/extensions/blender", "GET")
         if st_ext != 200 or ext_status.get("id") != "blender":
             raise RuntimeError(f"GET /api/v1/extensions/blender failed: {st_ext} {ext_status}")
 
-        blender_cli_status = "BLOCKED_BLENDER_NOT_INSTALLED"
-        blender_cold_start_ms: int | str = "not_evaluated_blender_not_installed"
+        blender_cli_status = "SKIPPED_CI_FIXTURE"
+        blender_cold_start_ms: int | str = "not_evaluated_ci_fixture"
+        blender_invocations = 0
         glb_asset = None
         glb_insp = None
 
         b01_spec_req = {
-            "fileName": "b01_optical_core_x1.glb",
-            "ownerId": "m45c2-e2e-run",
+            "fileName": "b01_optical_core_x1_blender.glb",
             "spec": {
                 "templateId": "b01_smart_hardware_assembly",
                 "parts": [
@@ -520,22 +505,29 @@ def main():
                 ],
             },
         }
-        if ext_status.get("available"):
-            st_be, be_resp = http_json(f"{base_url}/api/v1/extensions/blender/export-assembly", "POST", b01_spec_req, timeout=90)
+        if require_real_blender:
+            if not ext_status.get("available"):
+                raise RuntimeError(f"--require-real-blender FAILED: Blender is not available: {ext_status}")
+            st_be, be_resp = http_json(f"{base_url}/api/v1/extensions/blender/export-assembly", "POST", b01_spec_req, timeout=120)
             if st_be != 201:
-                raise RuntimeError(f"Real Blender CLI export failed: {st_be} {be_resp}")
+                raise RuntimeError(f"--require-real-blender FAILED: real Blender CLI export returned {st_be}: {be_resp}")
+            blender_invocations = 1
             glb_asset = be_resp["asset"]
             glb_insp = be_resp["inspection"]
             blender_cli_status = "PASS"
             blender_cold_start_ms = be_resp["coldStartAndExportMs"]
+            # Save copy of the real Blender-exported GLB into evidence directory for independent audit!
+            evidence_dir.mkdir(parents=True, exist_ok=True)
+            real_glb_bytes = _NO_PROXY_OPENER.open(f"{base_url}{glb_asset['url']}", timeout=30).read()
+            (evidence_dir / "b01_real_blender.glb").write_bytes(real_glb_bytes)
         else:
-            # Verify honest 503 degradation when Blender is absent, then persist identical 4-part B01 GLB via governance API.
+            # Verify P0-26 default-off returns 403 when host admin gate is disabled
             st_be, be_resp = http_json(f"{base_url}/api/v1/extensions/blender/export-assembly", "POST", b01_spec_req)
-            if st_be != 503 or be_resp.get("reason") != "blender_not_installed":
-                raise AssertionError(f"Expected honest 503 blender_not_installed, got {st_be} {be_resp}")
-            glb_raw = build_b01_self_contained_glb()
+            if st_be != 403:
+                raise AssertionError(f"P0-26 expected 403 when Blender host-admin gate is disabled, got {st_be} {be_resp}")
+            glb_raw = build_b01_fixture_glb()
             st_up, up_resp = http_req(
-                f"{base_url}/api/v1/assets/glb?fileName=b01_optical_core_x1.glb&ownerId=m45c2-e2e-run&source=m45c2_parametric_glb",
+                f"{base_url}/api/v1/assets/glb?fileName=b01_ci_fixture.glb&source=m45c2_ci_fixture",
                 method="POST", body=glb_raw, content_type="model/gltf-binary",
             )
             if st_up != 201:
@@ -543,13 +535,8 @@ def main():
             glb_asset = up_resp["asset"]
             glb_insp = up_resp["inspection"]
 
-        # Verify active-ref delete protection on GLB asset -> 409 Conflict
-        st_del, _ = http_json(f"{base_url}/api/v1/assets/{glb_asset['id']}", "DELETE")
-        if st_del != 409:
-            raise AssertionError(f"Expected 409 active-ref protection on GLB asset, got {st_del}")
-
-        # 2. Setup mock Gemini returning the GLB-loading HTML/Spec
-        html_tmpl, spec_tmpl = build_c2_glb_piece(glb_asset["id"])
+        title_badge = "OPTICAL CORE X1 · BLENDER 4.2 LTS GLB" if require_real_blender else "OPTICAL CORE X1 · GLB 3D ASSEMBLY"
+        html_tmpl, spec_tmpl = build_c2_glb_piece(glb_asset["id"], title_badge)
         mock_srv, mock_url, _ = start_mock_gemini(json.dumps(spec_tmpl), html_tmpl)
         st_pr, prov_resp = http_json(f"{base_url}/api/v1/providers", "POST", {
             "name": "M45C2 GLB Mock", "baseUrl": mock_url, "apiKey": "offline-only",
@@ -557,19 +544,7 @@ def main():
         })
         if st_pr not in (200, 201):
             raise RuntimeError(f"create provider failed: {st_pr} {prov_resp}")
-        prov_id = prov_resp["id"]
-        chan_id = prov_resp["channels"][0]["id"]
-
-        glb_manifest_entry = {
-            "assetId": glb_asset["id"],
-            "url": glb_asset["url"],
-            "mimeType": "model/gltf-binary",
-            "sha256": glb_asset["sha256"],
-            "usageClass": "production_asset",
-            "originKind": "external_3d_glb",
-            "authorizedForProduction": True,
-            "label": glb_asset["fileName"],
-        }
+        prov_id, chan_id = prov_resp["id"], prov_resp["channels"][0]["id"]
 
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True, args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
@@ -577,7 +552,7 @@ def main():
             page = ctx.new_page()
             page.goto(f"{base_url}/?__q7_harness=1", wait_until="networkidle")
 
-            # Verify ordinary 2D work loads ZERO Three.js and ZERO GLTFLoader!
+            # Negative check 1: Ordinary 2D work loads ZERO Three.js and ZERO GLTFLoader.
             mat_2d = page.evaluate("""async () => {
                 const res = await window.__Q7_PROD_HARNESS__.materialize(
                     '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="stage">2D</div></body></html>',
@@ -588,27 +563,46 @@ def main():
             if mat_2d["hasThree"] or mat_2d["hasGltf"]:
                 raise AssertionError(f"Ordinary 2D work leaked Three.js/GLTFLoader: {mat_2d}")
 
-            # Generate via real generateMotionApi
+            # Negative check 2 (P0-27): Unauthorized GLB asset ID MUST be rejected by sandboxMaterializer!
+            mat_unauth = page.evaluate("""async () => {
+                const res = await window.__Q7_PROD_HARNESS__.materialize(
+                    '<!doctype html><html><head><meta charset="utf-8"></head><body><script>stage.loadGLBFromDataUrl("/api/v1/assets/ast_forged_unauth/content", {});</script></body></html>',
+                    { assetManifest: [] }
+                );
+                return res.errors;
+            }""")
+            if not any(e.get("code") == "unauthorized_asset_reference" for e in mat_unauth):
+                raise AssertionError(f"P0-27 unauthorized GLB reference was not blocked: {mat_unauth}")
+
+            # P0-27 Positive: Official generateMotionApi with authorizedAssetIds=[glb_asset["id"]]
+            # MUST return real server-authoritative AssetManifest (NO hand-crafted glb_manifest_entry!).
             gen_res = page.evaluate(
                 """async (args) => await window.__Q7_PROD_HARNESS__.generate({
                     routeMode: 'manual', providerId: args.provId, channelId: args.chanId, model: 'gemini-4-neon',
                     prompt: 'B01 智能硬件 GLB 爆炸拆解', mode: 'standard', durationSec: 6, aspectRatio: '16:9',
                     visionEnabled: true, disableQualityLoop: true, enableMotionSpecV2: true, enableLocalPatchEdit: true,
                     enableThreeHybrid: true,
+                    authorizedAssetIds: [args.glbId],
                     budget: { maxCalls: 2, disableQualityLoop: true, disableRetries: true }
                 })""",
-                {"provId": prov_id, "chanId": chan_id},
+                {"provId": prov_id, "chanId": chan_id, "glbId": glb_asset["id"]},
             )
-            if not gen_res.get("runId") or "gltf-loader.min.js" not in gen_res.get("html", ""):
-                raise AssertionError(f"generateMotionApi did not return GLB 3D work: {gen_res.keys()}")
+            server_manifest = gen_res.get("assetManifest") or []
+            if not any(e.get("assetId") == glb_asset["id"] and e.get("authorizedForProduction") and e.get("mimeType") == "model/gltf-binary" for e in server_manifest):
+                raise AssertionError(f"P0-27 /motion/generate did not return real server GLB AssetManifest: {server_manifest}")
 
-            # Mount in real MotionPlayer with authoritative GLB AssetManifest
+            # Verify active-ref delete protection bound by /motion/generate -> 409 Conflict!
+            st_del, _ = http_json(f"{base_url}/api/v1/assets/{glb_asset['id']}", "DELETE")
+            if st_del != 409:
+                raise AssertionError(f"P0-27 expected 409 active-ref protection after generate bound GLB, got {st_del}")
+
+            # Mount in real MotionPlayer consuming ONLY real server_manifest!
             t_load0 = time.perf_counter()
             page.evaluate(
                 """(args) => window.__Q7_PROD_HARNESS__.setPlayerPayload({
-                    html: args.html, assetManifest: [args.glbEntry], durationSec: 6
+                    html: args.html, assetManifest: args.manifest, durationSec: 6
                 })""",
-                {"html": gen_res["html"], "glbEntry": glb_manifest_entry},
+                {"html": gen_res["html"], "manifest": server_manifest},
             )
             page.wait_for_selector("iframe[sandbox='allow-scripts']", timeout=15000)
             child = None
@@ -629,15 +623,10 @@ def main():
             if sorted(glb_status.get("partIds") or []) != ["part-battery-pack", "part-housing-shell", "part-main-soc", "part-optical-lens"]:
                 raise AssertionError(f"Expected 4 bound GLB parts, got {glb_status}")
 
-            # Deterministic forward/reverse/out-of-order/repeat seek verification on same instance
             seek_hashes = child.evaluate("""() => {
                 const canvas = document.querySelector('canvas[data-cv-three-canvas="true"]');
                 const snap = (t) => { window.__canvloomMotion.seek(t); return canvas.toDataURL('image/png'); };
-                const f05 = snap(0.5);
-                const f24 = snap(2.4);
-                const f54 = snap(5.4);
-                const r24 = snap(2.4);
-                const r05 = snap(0.5);
+                const f05 = snap(0.5), f24 = snap(2.4), f54 = snap(5.4), r24 = snap(2.4), r05 = snap(0.5);
                 return { f05EqR05: f05 === r05, f24EqR24: f24 === r24, f05NeqF24: f05 !== f24 };
             }""")
             if not (seek_hashes["f05EqR05"] and seek_hashes["f24EqR24"] and seek_hashes["f05NeqF24"]):
@@ -648,36 +637,38 @@ def main():
                 return await window.__Q7_PROD_HARNESS__.probe(iframe, { runSessionId: "m45c2-glb", timeSec: 2.2 });
             }""")
 
-            # Export original GLB MP4 via official motionExporter.ts
+            # Export original MP4 consuming ONLY real server_manifest!
             t_exp0 = time.perf_counter()
             exp_orig = page.evaluate(
                 """async (args) => await window.__Q7_PROD_HARNESS__.exportVideo({
-                    html: args.html, assetManifest: [args.glbEntry], durationSec: args.dur, title: "m45c2_glb_orig"
+                    html: args.html, assetManifest: args.manifest, durationSec: args.dur, title: "m45c2_glb_orig"
                 })""",
-                {"html": gen_res["html"], "glbEntry": glb_manifest_entry, "dur": export_dur},
+                {"html": gen_res["html"], "manifest": server_manifest, "dur": export_dur},
             )
             orig_bytes = _NO_PROXY_OPENER.open(f"{base_url}{exp_orig['downloadUrl']}", timeout=30).read()
-            orig_path = (EVIDENCE_DIR / "m45c2_glb_6s_original.mp4") if not ci_light else (tmp_work / "m45c2_ci_orig.mp4")
+            orig_name = "m45c2_real_blender_6s_original.mp4" if require_real_blender else "m45c2_glb_6s_original.mp4"
+            orig_path = (evidence_dir / orig_name) if not ci_light else (tmp_work / "m45c2_ci_orig.mp4")
             orig_path.parent.mkdir(parents=True, exist_ok=True)
             orig_path.write_bytes(orig_bytes)
             orig_ev = verify_mp4_3d_motion(orig_path, expected_frames, float(export_dur))
             orig_ev["exportDurationSec"] = round(time.perf_counter() - t_exp0, 2)
 
-            # Zero-call set_three_part + P0-25 official verifyPatchViaOfficialFlow
+            # Zero-call set_three_part -> MUST inherit real server patch_resp["assetManifest"]!
             st_p, patch_resp = http_json(f"{base_url}/api/v1/motion/runs/{gen_res['runId']}/patch", "POST", {
                 "baseRevisionId": gen_res["revisionId"],
                 "baseHtmlSha256": gen_res["htmlSha256"],
                 "baseSpecSha256": gen_res["specSha256"],
                 "ops": [{"op": "set_three_part", "objectId": "part-main-soc", "color": "#FF2E63", "explodeScale": 1.65, "rotationYDeg": 45}],
             })
-            if st_p != 200:
-                raise RuntimeError(f"M4.5-C2 set_three_part failed: {st_p} {patch_resp}")
+            if st_p != 200 or not patch_resp.get("assetManifest"):
+                raise RuntimeError(f"M4.5-C2 set_three_part failed or missing server assetManifest: {st_p} {patch_resp}")
+            patch_manifest = patch_resp["assetManifest"]
 
             page.evaluate(
                 """(args) => window.__Q7_PROD_HARNESS__.setPlayerPayload({
-                    html: args.html, assetManifest: [args.glbEntry], durationSec: 6
+                    html: args.html, assetManifest: args.manifest, durationSec: 6
                 })""",
-                {"html": patch_resp["html"], "glbEntry": glb_manifest_entry},
+                {"html": patch_resp["html"], "manifest": patch_manifest},
             )
             time.sleep(0.5)
             child_p = page.frames[1]
@@ -714,51 +705,75 @@ def main():
                 t_ep0 = time.perf_counter()
                 exp_p = page.evaluate(
                     """async (args) => await window.__Q7_PROD_HARNESS__.exportVideo({
-                        html: args.html, assetManifest: [args.glbEntry], durationSec: 6, title: "m45c2_glb_patched"
+                        html: args.html, assetManifest: args.manifest, durationSec: 6, title: "m45c2_glb_patched"
                     })""",
-                    {"html": patch_resp["html"], "glbEntry": glb_manifest_entry},
+                    {"html": patch_resp["html"], "manifest": patch_manifest},
                 )
-                p_path = EVIDENCE_DIR / "m45c2_glb_6s_patched.mp4"
+                p_name = "m45c2_real_blender_6s_patched.mp4" if require_real_blender else "m45c2_glb_6s_patched.mp4"
+                p_path = evidence_dir / p_name
                 p_path.write_bytes(_NO_PROXY_OPENER.open(f"{base_url}{exp_p['downloadUrl']}", timeout=30).read())
                 patched_ev = verify_mp4_3d_motion(p_path, 144, 6.0)
                 patched_ev["exportDurationSec"] = round(time.perf_counter() - t_ep0, 2)
 
-            # Undo rollback back to rev-000
+            # Undo rollback back to rev-000 -> MUST return real server undo_resp["assetManifest"]!
             st_u, undo_resp = http_json(f"{base_url}/api/v1/motion/runs/{gen_res['runId']}/rollback", "POST", {
                 "action": "select_revision", "targetRevisionId": gen_res["revisionId"],
             })
-            if st_u != 200 or "cv-three-overrides" in undo_resp.get("html", ""):
-                raise AssertionError(f"M4.5-C2 undo failed: {st_u} {undo_resp}")
+            if st_u != 200 or "cv-three-overrides" in undo_resp.get("html", "") or not undo_resp.get("assetManifest"):
+                raise AssertionError(f"M4.5-C2 undo failed or missing server assetManifest: {st_u} {undo_resp}")
+            undo_manifest = undo_resp["assetManifest"]
 
             if not ci_light:
                 t_eu0 = time.perf_counter()
                 exp_u = page.evaluate(
                     """async (args) => await window.__Q7_PROD_HARNESS__.exportVideo({
-                        html: args.html, assetManifest: [args.glbEntry], durationSec: 6, title: "m45c2_glb_undo"
+                        html: args.html, assetManifest: args.manifest, durationSec: 6, title: "m45c2_glb_undo"
                     })""",
-                    {"html": undo_resp["html"], "glbEntry": glb_manifest_entry},
+                    {"html": undo_resp["html"], "manifest": undo_manifest},
                 )
-                u_path = EVIDENCE_DIR / "m45c2_glb_6s_undo.mp4"
+                u_name = "m45c2_real_blender_6s_undo.mp4" if require_real_blender else "m45c2_glb_6s_undo.mp4"
+                u_path = evidence_dir / u_name
                 u_path.write_bytes(_NO_PROXY_OPENER.open(f"{base_url}{exp_u['downloadUrl']}", timeout=30).read())
                 undo_ev = verify_mp4_3d_motion(u_path, 144, 6.0)
                 undo_ev["exportDurationSec"] = round(time.perf_counter() - t_eu0, 2)
                 if undo_ev["sha256"] != orig_ev["sha256"]:
                     raise AssertionError("M4.5-C2 Undo MP4 SHA-256 differs from Original GLB MP4!")
 
+            # Section VII: Reuse the exact same persisted GLB in a second run with ZERO extra Blender invocations!
+            gen_reuse = page.evaluate(
+                """async (args) => await window.__Q7_PROD_HARNESS__.generate({
+                    routeMode: 'manual', providerId: args.provId, channelId: args.chanId, model: 'gemini-4-neon',
+                    prompt: 'B01 GLB 复用验证', mode: 'standard', durationSec: 6, aspectRatio: '16:9',
+                    visionEnabled: true, disableQualityLoop: true, enableMotionSpecV2: true, enableLocalPatchEdit: true,
+                    enableThreeHybrid: true,
+                    authorizedAssetIds: [args.glbId],
+                    budget: { maxCalls: 2, disableQualityLoop: true, disableRetries: true }
+                })""",
+                {"provId": prov_id, "chanId": chan_id, "glbId": glb_asset["id"]},
+            )
+            reuse_manifest = gen_reuse.get("assetManifest") or []
+            glb_reuse_verified = any(e.get("assetId") == glb_asset["id"] and e.get("sha256") == glb_asset["sha256"] for e in reuse_manifest)
+            if not glb_reuse_verified:
+                raise AssertionError(f"GLB reuse check failed: {reuse_manifest}")
+
             browser.close()
 
         summary = {
             "verdict": "PASS",
             "milestone": "Q7 M4.5-C2",
-            "mode": "ci_light_2s_48f" if ci_light else "full_local_6s_144f",
+            "mode": "real_blender_6s_144f" if require_real_blender else ("ci_light_2s_48f" if ci_light else "fixture_6s_144f"),
             "blenderDetection": ext_status,
             "blenderCliRealExport": blender_cli_status,
+            "blenderInvocationsTotal": blender_invocations,
             "blenderColdStartAndExportMs": blender_cold_start_ms,
             "glbAssetId": glb_asset["id"],
             "glbSizeBytes": glb_asset["sizeBytes"],
             "glbSha256": glb_asset["sha256"],
             "glbInspection": glb_insp,
             "glbLoadInfo": glb_status.get("glbLoadInfo"),
+            "glbReuseVerifiedZeroExtraBlenderCalls": glb_reuse_verified,
+            "serverAuthoritativeManifestUsedEndToEnd": True,
+            "unauthorizedGLBBlocked": True,
             "officialMotionPlayerLoadMs": player_load_ms,
             "firstThreeRenderMs": glb_status.get("firstRenderMs"),
             "deterministicSeekVerified": True,
@@ -773,7 +788,8 @@ def main():
             "mp4Undo": undo_ev,
         }
         if not ci_light:
-            (EVIDENCE_DIR / "m45c2_glb_6s_report.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+            rep_name = "m45c2_real_blender_6s_report.json" if require_real_blender else "m45c2_glb_6s_report.json"
+            (evidence_dir / rep_name).write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
         print(json.dumps(summary, indent=2, ensure_ascii=False))
     finally:
         if mock_srv:

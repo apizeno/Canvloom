@@ -38,6 +38,7 @@ def build_media_map(root: Path) -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
+    m45c2_real = root / "q7-m45c2-real-blender-6s-evidence"
     return {
         "alpha.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Alpha.mp4",
         "beta.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Beta.mp4",
@@ -56,6 +57,9 @@ def build_media_map(root: Path) -> dict[str, Path]:
         "m45c2_orig.mp4": m45c2 / "m45c2_glb_6s_original.mp4",
         "m45c2_patched.mp4": m45c2 / "m45c2_glb_6s_patched.mp4",
         "m45c2_undo.mp4": m45c2 / "m45c2_glb_6s_undo.mp4",
+        "m45c2_real_orig.mp4": m45c2_real / "m45c2_real_blender_6s_original.mp4",
+        "m45c2_real_patched.mp4": m45c2_real / "m45c2_real_blender_6s_patched.mp4",
+        "m45c2_real_undo.mp4": m45c2_real / "m45c2_real_blender_6s_undo.mp4",
         "m45a_s03_after_kf.png": m45a / "s03_after_5.0s.png",
         "m45a_s04_before.mp4": m45a / "s04_before.mp4",
         "m45a_s04_after.mp4": m45a / "s04_after.mp4",
@@ -125,7 +129,7 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" onclick="switchTab('m4', this)">3. M4 替换撤销 & S04</button>
     <button class="tab" onclick="switchTab('m45a', this)">4. M4.5-A S03/S04 离线修正对照</button>
     <button class="tab" onclick="switchTab('m45c1', this)">5. M4.5-C1 真三维拆解 (Three.js)</button>
-    <button class="tab active" onclick="switchTab('m45c2', this)">6. M4.5-C2 受治理 GLB 资产拆解</button>
+    <button class="tab active" onclick="switchTab('m45c2', this)">6. M4.5-C2 真实 Blender GLB 对比</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -230,26 +234,38 @@ HTML = r"""<!DOCTYPE html>
   <section id="tab-m45c2" class="section active">
     <div class="toolbar">
       <div class="toolbar-left">
-        <button class="btn" onclick="syncPlay(['v-c2-orig','v-c2-patch','v-c2-undo'])">▶ 三路同步播放</button>
-        <button class="btn" onclick="syncPause(['v-c2-orig','v-c2-patch','v-c2-undo'])">⏸ 同步暂停</button>
-        <button class="btn" onclick="syncReset(['v-c2-orig','v-c2-patch','v-c2-undo'])">⏮ 回到 0.0s</button>
-        <input type="range" min="0" max="6" step="0.1" value="0" oninput="syncSeek(['v-c2-orig','v-c2-patch','v-c2-undo'], this.value)" />
-        <span style="font-size:12px;color:var(--muted)">M4.5-C2 受治理 GLB 2.0 资产 + Three.js GLTFLoader 官方前端链 6.0s / 144 帧导出（0 付费调用）</span>
+        <button class="btn" onclick="syncPlay(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'])">▶ 真实 Blender 三路同步播放</button>
+        <button class="btn" onclick="syncPause(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'])">⏮ 回到 0.0s</button>
+        <input type="range" min="0" max="6" step="0.1" value="0" oninput="syncSeek(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'], this.value)" />
+        <span style="font-size:12px;color:var(--muted)">真实 Blender 4.2.23 LTS CLI → 受治理 GLB → 官方服务端 AssetManifest → Three.js GLTFLoader 6.0s / 144 帧导出（0 付费调用）</span>
       </div>
     </div>
     <div class="grid-3">
-      <div class="card"><div class="card-head"><span>1. GLB 原片（4 独立节点）</span><span class="badge">6.0s · 144f</span></div><div class="media-wrap"><video id="v-c2-orig" src="/media/m45c2_orig.mp4" controls loop playsinline></video></div></div>
-      <div class="card"><div class="card-head"><span>2. set_three_part 编辑后</span><span class="badge">SoC 变色+放大</span></div><div class="media-wrap"><video id="v-c2-patch" src="/media/m45c2_patched.mp4" controls loop playsinline></video></div></div>
-      <div class="card"><div class="card-head"><span>3. Undo 撤销恢复后</span><span class="badge">SHA-256 = 原片</span></div><div class="media-wrap"><video id="v-c2-undo" src="/media/m45c2_undo.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>1. 真实 Blender 原片（4 独立节点）</span><span class="badge">Blender 4.2.23 LTS</span></div><div class="media-wrap"><video id="v-c2-real-orig" src="/media/m45c2_real_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>2. set_three_part 编辑后</span><span class="badge">SoC 变色+放大</span></div><div class="media-wrap"><video id="v-c2-real-patch" src="/media/m45c2_real_patched.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>3. Undo 撤销恢复后</span><span class="badge">SHA-256 = 原片</span></div><div class="media-wrap"><video id="v-c2-real-undo" src="/media/m45c2_real_undo.mp4" controls loop playsinline></video></div></div>
+    </div>
+    <div class="toolbar" style="margin-top:16px">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-c1-cmp','v-c2-cmp','v-c2-fix-cmp'])">▶ C1 程序化 vs C2 真实 Blender vs 历史夹具 同步对照</button>
+        <button class="btn" onclick="syncPause(['v-c1-cmp','v-c2-cmp','v-c2-fix-cmp'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(['v-c1-cmp','v-c2-cmp','v-c2-fix-cmp'])">⏮ 回到 0.0s</button>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card"><div class="card-head"><span>C1 Three.js 程序化三维</span><span class="badge">C1 对照</span></div><div class="media-wrap"><video id="v-c1-cmp" src="/media/m45c1_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>C2 真实 Blender 4.2.23 GLB</span><span class="badge">真实 Blender</span></div><div class="media-wrap"><video id="v-c2-cmp" src="/media/m45c2_real_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>历史 GLB 夹具产物（非 Blender）</span><span class="badge">历史夹具参考</span></div><div class="media-wrap"><video id="v-c2-fix-cmp" src="/media/m45c2_orig.mp4" controls loop playsinline></video></div></div>
     </div>
     <div class="score-box">
-      <h3>M4.5-C2 受治理 GLB 三维资产垂直切片人工核验（1～5 分，独立记录，不覆盖历史评分）</h3>
+      <h3>M4.5-C2 真实 Blender GLB 三维垂直切片人工核验（1～5 分，独立记录，不覆盖历史评分）</h3>
       <div class="score-grid">
-        <div class="metric"><label><span>GLB 资产加载与爆炸拆解运动</span><strong id="val-m45c2_glb_motion">-</strong></label><div class="stars" data-key="m45c2_glb_motion"></div></div>
+        <div class="metric"><label><span>真实 Blender GLB 质感与爆炸拆解</span><strong id="val-m45c2_glb_motion">-</strong></label><div class="stars" data-key="m45c2_glb_motion"></div></div>
         <div class="metric"><label><span>GLB 节点绑定与 HUD 标注协同</span><strong id="val-m45c2_hud_sync">-</strong></label><div class="stars" data-key="m45c2_hud_sync"></div></div>
         <div class="metric"><label><span>零调用 3D 编辑与 Undo 比特一致性</span><strong id="val-m45c2_patch_undo">-</strong></label><div class="stars" data-key="m45c2_patch_undo"></div></div>
       </div>
-      <textarea id="note-m45c2" placeholder="填写 M4.5-C2 受治理 GLB 切片核验评语..." oninput="state.notes.m45c2=this.value"></textarea>
+      <textarea id="note-m45c2" placeholder="填写 M4.5-C2 真实 Blender GLB 切片核验评语..." oninput="state.notes.m45c2=this.value"></textarea>
     </div>
   </section>
 </main>
