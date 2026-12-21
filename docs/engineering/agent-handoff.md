@@ -81,9 +81,10 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. 在 `antigravity/motion-q7-multimodal-assets` 完成 **Q7 第一批次 M1～M2** 零付费工程实施、全量回归验证与简体中文 Draft PR，等待独立技术顾问审查。
-2. 经审查批准后再按授权推进 Q7 后续里程碑（M3～M6 工程与 M7 独立付费预算评测）。
-3. Q7 结项后进入 Q8（完整集成、跨任务盲评与发布验收），最后再独立评估 M9 / Style DNA 2.0。
+1. 完成 **Q7 正式验收及结项**（当前范围已冻结，等待维护者对 `q7-m7-live-20261221` 盲评打分及独立技术顾问对 Draft PR #50 最终复审）。
+2. 经授权后进入 **Q8**（Motion Agent 2.5 完整能力整合、质量回归与发布验收，保持 `Q8-01`～`Q8-17` 编号与既有验收门槛）。
+3. 随后独立推进 **M9（Style DNA 2.0）**（原规划 `v0.6.0`，含层叠卡片风格探索 UI 规划）。
+4. 随后推进 **Motion Audio & Sound Design 独立音频专项**（见 `docs/roadmap/Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md`）与 **Advanced AI 3D Production 高级 AI 三维制作专项**（见 `docs/roadmap/Canvloom_Advanced_AI_3D_Production_Roadmap.md`）。完整总览见 `docs/roadmap/Canvloom_Product_Development_Roadmap.md`（暂不强行指定 `Q9`/`Q10`/`M10` 编号）。
 
 ## 禁止事项
 
