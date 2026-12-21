@@ -21,6 +21,7 @@ const (
 	CapabilityTierHTMLDOM      = "html_dom"
 	CapabilityTierSVGVector    = "svg_vector"
 	CapabilityTierImageLayer   = "image_layer"
+	CapabilityTierThreeObject  = "three_object"
 	CapabilityTierCanvasCustom = "canvas_custom"
 	CapabilityTierUnbound      = "unbound"
 	CapabilityTierPartialBound = "partial_bound"
@@ -104,15 +105,25 @@ type MotionAnchor struct {
 	Note       string  `json:"note,omitempty"`
 }
 
+// ThreeObjectProps holds strictly typed, declarative 3D part overrides (Q7 M4.5-C1).
+type ThreeObjectProps struct {
+	Color        string   `json:"color,omitempty"`
+	ExplodeScale *float64 `json:"explodeScale,omitempty"`
+	Scale        *float64 `json:"scale,omitempty"`
+	RotationYDeg *float64 `json:"rotationYDeg,omitempty"`
+	Visible      *bool    `json:"visible,omitempty"`
+}
+
 // SceneObject declares a semantically meaningful, optionally editable object within a scene.
 // Models remain free to author additional unregistered DOM/SVG/Canvas elements freely.
 type SceneObject struct {
 	ID                   string               `json:"id"`
 	Label                string               `json:"label"`
 	Role                 string               `json:"role"`                     // headline | subtitle | hero_subject | callout | label | diagram_part | background | decoration | custom
-	RenderKind           string               `json:"renderKind"`               // html | svg | image_layer | canvas-custom | hybrid
-	CapabilityTier       string               `json:"capabilityTier,omitempty"` // html_dom | svg_vector | image_layer | canvas_custom | unbound | partial_bound
+	RenderKind           string               `json:"renderKind"`               // html | svg | image_layer | three_object | canvas-custom | hybrid
+	CapabilityTier       string               `json:"capabilityTier,omitempty"` // html_dom | svg_vector | image_layer | three_object | canvas_custom | unbound | partial_bound
 	AssetBinding         *ObjectAssetBinding  `json:"assetBinding,omitempty"`
+	ThreeProps           *ThreeObjectProps    `json:"threeProps,omitempty"`
 	ParentID             string               `json:"parentId,omitempty"`
 	ZIndex               int                  `json:"zIndex,omitempty"`
 	Lifecycle            [2]float64           `json:"lifecycle"`
@@ -141,6 +152,7 @@ var (
 		"html":          true,
 		"svg":           true,
 		"image_layer":   true,
+		"three_object":  true,
 		"canvas-custom": true,
 		"hybrid":        true,
 	}
@@ -153,6 +165,7 @@ var (
 		"visibility":      true,
 		"zIndex":          true,
 		"timing":          true,
+		"set_three_part":  true,
 		"subtree":         true,
 		"replace_asset":   true,
 		"set_image_frame": true,
@@ -265,6 +278,8 @@ func (s *MotionSpec) NormalizeV2() {
 					obj.CapabilityTier = CapabilityTierSVGVector
 				case "image_layer":
 					obj.CapabilityTier = CapabilityTierImageLayer
+				case "three_object":
+					obj.CapabilityTier = CapabilityTierThreeObject
 				default:
 					obj.CapabilityTier = CapabilityTierPartialBound
 				}

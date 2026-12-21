@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 PASS; S03 live `s03-reuse-verify-02` technical loop PASS / human 1/5 `no_gain`; M4.5-A PASS; **M4.5-B final closeout P0-19~P0-21 & P1-27~P1-28 completed + M4.5-C 3D architecture & open-source reuse plan submitted**, awaiting independent advisor review & maintainer approval before installing any 3D dependency on Draft PR #50)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 PASS; M4.5-A PASS; M4.5-B closeout PASS; **M4.5-C1 Three.js minimum true-3D vertical slice zero-paid engineering completed**, awaiting independent technical advisor review on Draft PR #50)
 - Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M4.5-B Final Closeout & M4.5-C 3D Pre-Design** (P0-21 strict per-run nonce evidence aggregation + unit tests, P1-27 model-readable 1-based visual attachment map in Planning & Implementing prompts, formal M4.5-C1 Three.js / M4.5-C2 optional Blender & open-source reuse plan; **0 new dependencies installed, 0 paid calls**; `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / Q7 M1–M4 PASS / Q7 M4.5-A PASS / **Q7 M4.5-B CLOSEOUT & M4.5-C PRE-DESIGN READY FOR REVIEW (DRAFT PR #50)**
-- Status: Completed M4.5-B closeout & M4.5-C pre-design (`docs/motion-quality/Q7-M4.5-C-3D-architecture-and-open-source-reuse-plan.md`); M4.5-C1/C2, M5/M6, M7 & independent Advanced AI 3D Modeling remain NOT IMPLEMENTED pending approval; all frozen evidence preserved untouched
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M4.5-C1 Minimum True-3D Vertical Slice (Three.js 0.187.0 MIT, Zero-Paid Engineering)** (on-demand Three.js vendor bundle with 0 KB main React bundle delta & 2D isolation, `CanvloomThree` GSAP-synced deterministic bridge, `three_object` MotionSpec 2.0 + zero-call `set_three_part` & Undo, B01 optical/SoC/battery exploded-view Chromium WebGL + 3x72-frame H.264 MP4 E2E + review workbench Tab 5; `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / Q7 M1–M4 PASS / M4.5-A PASS / M4.5-B CLOSEOUT / **Q7 M4.5-C1 READY FOR REVIEW (DRAFT PR #50)**
+- Status: Completed M4.5-C1 zero-paid engineering & acceptance report (`docs/motion-quality/Q7-M4.5-C1-engineering-acceptance-report.md`); M4.5-C2 (optional external Blender), M5/M6, M7 & independent Advanced AI 3D Modeling remain NOT IMPLEMENTED; 0 paid calls; all frozen evidence preserved untouched
 - Last verified at: 2026-12-20 America/Los_Angeles
 
 ## Baselines and protected history

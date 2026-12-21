@@ -260,6 +260,14 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 					rep.DuplicateBindings = append(rep.DuplicateBindings, obj.ID)
 					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, false, textRejectReason, false, "duplicate_ambiguous_binding")
 
+				case obj.RenderKind == "three_object":
+					rep.UniqueMatchedObjects++
+					item.Status = "unique_bound"
+					item.CapabilityTier = spec.CapabilityTierThreeObject
+					item.Notes = append(item.Notes, "controllable Three.js 3D part bound via declarative registry & #cv-three-overrides")
+					item.VerifiedCapabilities = verifyCapabilities(obj, true, false, false, false, "three_object_no_text_slot", hasTiming, "")
+					rep.EditableObjectCount++
+
 				case obj.RenderKind == "canvas-custom" || matchedTag == "canvas":
 					rep.UniqueMatchedObjects++
 					item.Status = "unsupported_canvas"
@@ -396,6 +404,13 @@ func verifyCapabilities(
 				ec.Reason = "verified_controllable_image_layer_binding"
 			} else {
 				ec.Reason = "target_not_image_layer"
+			}
+		case "set_three_part":
+			if obj.RenderKind == "three_object" {
+				ec.Verified = true
+				ec.Reason = "verified_three_object_declarative_binding"
+			} else {
+				ec.Reason = "target_not_three_object"
 			}
 		default:
 			ec.Reason = "unsupported_property"

@@ -58,6 +58,13 @@ export const TRUSTED_MOTION_SCRIPTS = [
   '/motion/canvloom-primitives.js',
 ] as const
 
+// M4.5-C1: Optional Three.js runtime scripts loaded STRICTLY ON DEMAND only when referenced by HTML.
+// Ordinary 2D works never fetch or inline Three.js.
+export const OPTIONAL_THREE_SCRIPTS = [
+  '/motion/vendor/three/three.min.js',
+  '/motion/canvloom-three-bridge.js',
+] as const
+
 // Strictly aligned with backend full pixel-decoded raster admission (PNG/JPEG).
 // WebP, animated GIF, and inline SVG production layers are explicitly unsupported in M1-M2.
 const SUPPORTED_RASTER_MIMES = new Set(['image/png', 'image/jpeg'])
@@ -352,8 +359,19 @@ export async function materializeSandboxedMotionHtml(
   }
 
   // Embed the three pinned local trusted runtime scripts (keeps StrictCSP + sandbox="allow-scripts").
+  // Plus on-demand Three.js scripts ONLY when explicitly referenced by the HTML (0 overhead for 2D works).
+  const neededScripts: string[] = [...TRUSTED_MOTION_SCRIPTS]
+  for (const optPath of OPTIONAL_THREE_SCRIPTS) {
+    const optTag = new RegExp(
+      `<script\\b[^>]*\\bsrc=["'](?:${escapeRegExp(origin)})?${escapeRegExp(optPath)}["'][^>]*>\\s*<\\/script>`,
+      'i',
+    )
+    if (optTag.test(out)) {
+      neededScripts.push(optPath)
+    }
+  }
   const scripts = await Promise.all(
-    TRUSTED_MOTION_SCRIPTS.map(async (path) => {
+    neededScripts.map(async (path) => {
       const response = await fetch(`${origin}${path}`, {
         credentials: 'same-origin',
         signal: opts?.signal,

@@ -2020,7 +2020,7 @@ func validateNativeModelV2Spec(rawText string, parsed *spec.MotionSpec) error {
 				return fmt.Errorf("object %q missing required role in raw model output", id)
 			}
 			rk := strings.TrimSpace(obj.RenderKind)
-			if rk != "html" && rk != "svg" && rk != "image_layer" && rk != "canvas-custom" && rk != "hybrid" {
+			if rk != "html" && rk != "svg" && rk != "image_layer" && rk != "three_object" && rk != "canvas-custom" && rk != "hybrid" {
 				return fmt.Errorf("object %q has invalid/missing renderKind %q in raw model output", id, obj.RenderKind)
 			}
 			if len(obj.Lifecycle) != 2 || obj.Lifecycle[0] < 0 || obj.Lifecycle[1] <= obj.Lifecycle[0] {

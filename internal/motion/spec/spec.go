@@ -187,10 +187,11 @@ type MotionSpec struct {
 }
 
 var allowedEngines = map[string]bool{
-	"":            true,
-	"gsap-svg":    true,
-	"gsap-html":   true,
-	"gsap-canvas": true,
+	"":             true,
+	"gsap-svg":     true,
+	"gsap-html":    true,
+	"gsap-canvas":  true,
+	"three-hybrid": true,
 }
 
 var knownBuiltinPrimitives = map[string]bool{

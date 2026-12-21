@@ -36,6 +36,7 @@ def sha256_or_missing(fp: Path) -> str | None:
 
 def build_media_map(root: Path) -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
+    m45c1 = root / "q7-m45c1-three-vertical-slice-evidence"
     return {
         "alpha.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Alpha.mp4",
         "beta.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Beta.mp4",
@@ -48,6 +49,9 @@ def build_media_map(root: Path) -> dict[str, Path]:
         "m45a_s03_before.mp4": m45a / "s03_before.mp4",
         "m45a_s03_after.mp4": m45a / "s03_after.mp4",
         "m45a_s03_before_kf.png": m45a / "s03_before_5.0s.png",
+        "m45c1_orig.mp4": m45c1 / "m45c1_3d_original.mp4",
+        "m45c1_patched.mp4": m45c1 / "m45c1_3d_patched.mp4",
+        "m45c1_undo.mp4": m45c1 / "m45c1_3d_undo.mp4",
         "m45a_s03_after_kf.png": m45a / "s03_after_5.0s.png",
         "m45a_s04_before.mp4": m45a / "s04_before.mp4",
         "m45a_s04_after.mp4": m45a / "s04_after.mp4",
@@ -115,7 +119,8 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" onclick="switchTab('ab', this)">1. S01/S02 历史盲评只读</button>
     <button class="tab" onclick="switchTab('s03', this)">2. S03 样稿 vs 成片</button>
     <button class="tab" onclick="switchTab('m4', this)">3. M4 替换撤销 & S04</button>
-    <button class="tab active" onclick="switchTab('m45a', this)">4. M4.5-A S03/S04 离线修正对照</button>
+    <button class="tab" onclick="switchTab('m45a', this)">4. M4.5-A S03/S04 离线修正对照</button>
+    <button class="tab active" onclick="switchTab('m45c1', this)">5. M4.5-C1 真三维拆解 (Three.js)</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -163,7 +168,7 @@ HTML = r"""<!DOCTYPE html>
     </div>
   </section>
 
-  <section id="tab-m45a" class="section active">
+  <section id="tab-m45a" class="section">
     <div class="toolbar">
       <div class="toolbar-left">
         <button class="btn" onclick="syncPlay(['v-m45a-s03-b','v-m45a-s03-a'])">▶ S03 同步播放</button>
@@ -190,10 +195,36 @@ HTML = r"""<!DOCTYPE html>
       <textarea id="note-m45a" placeholder="填写 M4.5-A S03/S04 离线缺陷修正核验评语..." oninput="state.notes.m45a=this.value"></textarea>
     </div>
   </section>
+
+  <section id="tab-m45c1" class="section active">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-c1-orig','v-c1-patched','v-c1-undo'])">▶ 三路同步播放</button>
+        <button class="btn" onclick="syncPause(['v-c1-orig','v-c1-patched','v-c1-undo'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(['v-c1-orig','v-c1-patched','v-c1-undo'])">⏮ 回到 0.0s</button>
+        <button class="btn" onclick="syncSeek(['v-c1-orig','v-c1-patched','v-c1-undo'], 1.1)">🎯 定位爆炸峰值</button>
+        <span style="font-size:12px;color:var(--muted)">M4.5-C1 原创离线真三维垂直切片（Three.js 0.187.0 PBR + 3D→2D HUD + 零调用 set_three_part 与 Undo）</span>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card"><div class="card-head"><span>1. 真三维原片（B01 光学/芯片/电池拆解）</span><span class="badge">960×540 · 24fps</span></div><div class="media-wrap"><video id="v-c1-orig" src="/media/m45c1_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>2. 零调用 3D 部件编辑后（set_three_part）</span><span class="badge">SoC 变色 + 爆炸偏移</span></div><div class="media-wrap"><video id="v-c1-patched" src="/media/m45c1_patched.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>3. Undo 撤销恢复后</span><span class="badge">SHA-256 = 原片</span></div><div class="media-wrap"><video id="v-c1-undo" src="/media/m45c1_undo.mp4" controls loop playsinline></video></div></div>
+    </div>
+    <div class="score-box">
+      <h3>M4.5-C1 真三维垂直切片人工核验（1～5 分，独立记录，不覆盖历史评分）</h3>
+      <div class="score-grid">
+        <div class="metric"><label><span>真三维质感与爆炸拆解运动</span><strong id="val-m45c1_3d_motion">-</strong></label><div class="stars" data-key="m45c1_3d_motion"></div></div>
+        <div class="metric"><label><span>3D→2D HUD 标注协同</span><strong id="val-m45c1_hud_sync">-</strong></label><div class="stars" data-key="m45c1_hud_sync"></div></div>
+        <div class="metric"><label><span>零调用 3D 部件编辑与 Undo 一致性</span><strong id="val-m45c1_patch_undo">-</strong></label><div class="stars" data-key="m45c1_patch_undo"></div></div>
+      </div>
+      <textarea id="note-m45c1" placeholder="填写 M4.5-C1 真三维切片核验评语..." oninput="state.notes.m45c1=this.value"></textarea>
+    </div>
+  </section>
 </main>
 
 <script>
-const state = { scores: {}, notes: { m45a: "" }, artifactMeta: {} };
+const state = { scores: {}, notes: { m45a: "", m45c1: "" }, artifactMeta: {} };
 
 function switchTab(id, btn) {
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
@@ -234,9 +265,15 @@ function buildStructuredPayload() {
         }
       }
     ],
-    scores: { m45a_s03_fix: state.scores.m45a_s03_fix || null, m45a_s04_fix: state.scores.m45a_s04_fix || null },
-    notes: { m45a: state.notes.m45a || "" },
-    completed: Boolean(state.scores.m45a_s03_fix && state.scores.m45a_s04_fix),
+    scores: {
+      m45a_s03_fix: state.scores.m45a_s03_fix || null,
+      m45a_s04_fix: state.scores.m45a_s04_fix || null,
+      m45c1_3d_motion: state.scores.m45c1_3d_motion || null,
+      m45c1_hud_sync: state.scores.m45c1_hud_sync || null,
+      m45c1_patch_undo: state.scores.m45c1_patch_undo || null
+    },
+    notes: { m45a: state.notes.m45a || "", m45c1: state.notes.m45c1 || "" },
+    completed: Boolean(state.scores.m45c1_3d_motion && state.scores.m45c1_hud_sync && state.scores.m45c1_patch_undo),
     ratedAtUtc: new Date().toISOString()
   };
 }
@@ -293,10 +330,14 @@ function exportScoresJson() {
 
 function copyMarkdown() {
   const md = [
-    "### M4.5-A S03/S04 离线修正人工核验汇总",
-    `- S03 旋转锚点与槽位边界修正：${state.scores.m45a_s03_fix || '-'}/5`,
-    `- S04 基准线生长动效修正：${state.scores.m45a_s04_fix || '-'}/5`,
-    `- 评语：${state.notes.m45a || '无'}`
+    "### M4.5-A & M4.5-C1 人工核验汇总",
+    `- [M4.5-A] S03 旋转锚点与槽位边界修正：${state.scores.m45a_s03_fix || '-'}/5`,
+    `- [M4.5-A] S04 基准线生长动效修正：${state.scores.m45a_s04_fix || '-'}/5`,
+    `- [M4.5-C1] 真三维质感与爆炸拆解运动：${state.scores.m45c1_3d_motion || '-'}/5`,
+    `- [M4.5-C1] 3D→2D HUD 标注协同：${state.scores.m45c1_hud_sync || '-'}/5`,
+    `- [M4.5-C1] 零调用 3D 部件编辑与 Undo：${state.scores.m45c1_patch_undo || '-'}/5`,
+    `- M4.5-A 评语：${state.notes.m45a || '无'}`,
+    `- M4.5-C1 评语：${state.notes.m45c1 || '无'}`
   ].join("\n");
   navigator.clipboard.writeText(md).then(() => {
     document.getElementById('saveStatus').textContent = '📋 已复制评分汇总';
@@ -347,7 +388,7 @@ def make_handler(root: Path):
                 return
 
             if parsed.path == "/api/meta":
-                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith("m45a_")}
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_"))}
                 raw = json.dumps(meta).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")

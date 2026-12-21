@@ -29,7 +29,9 @@ const (
 	OpReplaceObjectSubtree  = "replace_object_subtree"
 	OpReplaceAsset          = "replace_asset"
 	OpSetImageFrame         = "set_image_frame"
+	OpSetThreePart          = "set_three_part"
 	overrideStyleElementID  = "cv-patch-overrides"
+	threeOverridesScriptID  = "cv-three-overrides"
 	maxPatchOpsPerRequest   = 24
 	maxTextReplacementChars = 240
 )
@@ -77,12 +79,14 @@ type MotionPatchOp struct {
 	EndSec          *float64            `json:"endSec,omitempty"`
 	ReplacementHTML *string             `json:"replacementHtml,omitempty"`
 	AssetID         *string             `json:"assetId,omitempty"`
-	Fit             *string             `json:"fit,omitempty"`       // contain | cover | fill
-	Zoom            *float64            `json:"zoom,omitempty"`      // 0.25 .. 4.0
-	PosX            *float64            `json:"posX,omitempty"`      // 0 .. 100 (%)
-	PosY            *float64            `json:"posY,omitempty"`      // 0 .. 100 (%)
-	CropInset       *[4]float64         `json:"cropInset,omitempty"` // [top, right, bottom, left] %
-	ResolvedAsset   *ResolvedPatchAsset `json:"-"`                   // server-authoritative only
+	Fit             *string             `json:"fit,omitempty"`          // contain | cover | fill
+	Zoom            *float64            `json:"zoom,omitempty"`         // 0.25 .. 4.0
+	PosX            *float64            `json:"posX,omitempty"`         // 0 .. 100 (%)
+	PosY            *float64            `json:"posY,omitempty"`         // 0 .. 100 (%)
+	CropInset       *[4]float64         `json:"cropInset,omitempty"`    // [top, right, bottom, left] %
+	ExplodeScale    *float64            `json:"explodeScale,omitempty"` // 0.0 .. 3.0 (three_object)
+	RotationYDeg    *float64            `json:"rotationYDeg,omitempty"` // -360 .. 360 (three_object)
+	ResolvedAsset   *ResolvedPatchAsset `json:"-"`                      // server-authoritative only
 }
 
 // MotionPatchRequest is the version-locked atomic patch input.
@@ -207,6 +211,8 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 
 	// Load existing override CSS rules (if previously patched) keyed by objectId.
 	overrideRules := parseExistingOverrideRules(doc)
+	threeOverrides := parseExistingThreeOverrides(doc)
+	threeOverridesChanged := false
 	timingUpdates := make(map[string][2]float64)
 
 	appliedCount := 0
@@ -569,6 +575,69 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 			updateSpecObjectImageFrame(workingSpec, oid, frameCfg)
 			appliedCount++
 
+		case OpSetThreePart:
+			if item.RenderKind != "three_object" {
+				res.FallbackReason = "target_not_three_object"
+				return res, fmt.Errorf("op[%d]: object %q (renderKind=%q) is not a controllable three_object", i, oid, item.RenderKind)
+			}
+			ov := threeOverrides[oid]
+			if ov == nil {
+				ov = &spec.ThreeObjectProps{}
+				threeOverrides[oid] = ov
+			}
+			changed := false
+			if op.Color != nil {
+				c := strings.TrimSpace(*op.Color)
+				if !reValidColor.MatchString(c) {
+					res.FallbackReason = "invalid_color_value"
+					return res, fmt.Errorf("op[%d]: invalid three_object color %q", i, c)
+				}
+				ov.Color = c
+				changed = true
+			}
+			if op.ExplodeScale != nil {
+				v := *op.ExplodeScale
+				if math.IsNaN(v) || math.IsInf(v, 0) || v < 0.0 || v > 3.0 {
+					res.FallbackReason = "invalid_three_explode_scale"
+					return res, fmt.Errorf("op[%d]: explodeScale %.2f out of bounds [0, 3]", i, v)
+				}
+				vc := v
+				ov.ExplodeScale = &vc
+				changed = true
+			}
+			if op.Scale != nil {
+				v := *op.Scale
+				if math.IsNaN(v) || math.IsInf(v, 0) || v < 0.2 || v > 3.0 {
+					res.FallbackReason = "invalid_three_scale"
+					return res, fmt.Errorf("op[%d]: scale %.2f out of bounds [0.2, 3.0]", i, v)
+				}
+				vc := v
+				ov.Scale = &vc
+				changed = true
+			}
+			if op.RotationYDeg != nil {
+				v := *op.RotationYDeg
+				if math.IsNaN(v) || math.IsInf(v, 0) || v < -360 || v > 360 {
+					res.FallbackReason = "invalid_three_rotation"
+					return res, fmt.Errorf("op[%d]: rotationYDeg %.2f out of bounds [-360, 360]", i, v)
+				}
+				vc := v
+				ov.RotationYDeg = &vc
+				changed = true
+			}
+			if op.Visible != nil {
+				vc := *op.Visible
+				ov.Visible = &vc
+				changed = true
+			}
+			if !changed {
+				res.FallbackReason = "empty_three_part_op"
+				return res, fmt.Errorf("op[%d]: set_three_part requires at least one of color, explodeScale, scale, rotationYDeg, visible", i)
+			}
+			threeOverridesChanged = true
+			updateSpecThreeObjectProps(workingSpec, oid, ov)
+			appliedCount++
+
 		default:
 			res.FallbackReason = "unsupported_patch_op"
 			return res, fmt.Errorf("op[%d]: unsupported patch operation %q", i, op.Op)
@@ -577,6 +646,9 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 
 	// Write deterministic CSS overrides block into <head> (or <body> fallback).
 	upsertOverrideStyleBlock(doc, overrideRules)
+	if threeOverridesChanged {
+		upsertThreeOverridesScript(doc, threeOverrides)
+	}
 
 	// Verify non-target objects remained structurally and hash-wise untouched!
 	afterNonTarget := snapshotNonTargetSubtrees(doc, targetSet)
@@ -1163,6 +1235,102 @@ func updateSpecObjectImageFrame(sp *spec.MotionSpec, oid string, frameCfg *spec.
 					ins := *frameCfg.CropInset
 					obj.AssetBinding.Frame.CropInset = &ins
 				}
+				return
+			}
+		}
+	}
+}
+
+func parseExistingThreeOverrides(doc *html.Node) map[string]*spec.ThreeObjectProps {
+	out := make(map[string]*spec.ThreeObjectProps)
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "script") {
+			for _, a := range n.Attr {
+				if strings.EqualFold(a.Key, "id") && a.Val == threeOverridesScriptID {
+					var raw strings.Builder
+					for c := n.FirstChild; c != nil; c = c.NextSibling {
+						if c.Type == html.TextNode {
+							raw.WriteString(c.Data)
+						}
+					}
+					_ = json.Unmarshal([]byte(strings.TrimSpace(raw.String())), &out)
+					return
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return out
+}
+
+func upsertThreeOverridesScript(doc *html.Node, overrides map[string]*spec.ThreeObjectProps) {
+	raw, err := json.Marshal(overrides)
+	if err != nil {
+		return
+	}
+	payload := strings.ReplaceAll(string(raw), "</", `<\/`)
+	var existing *html.Node
+	var headNode, bodyNode *html.Node
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if strings.EqualFold(n.Data, "head") && headNode == nil {
+				headNode = n
+			}
+			if strings.EqualFold(n.Data, "body") && bodyNode == nil {
+				bodyNode = n
+			}
+			if strings.EqualFold(n.Data, "script") {
+				for _, a := range n.Attr {
+					if strings.EqualFold(a.Key, "id") && a.Val == threeOverridesScriptID {
+						existing = n
+					}
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	if existing != nil {
+		for c := existing.FirstChild; c != nil; {
+			next := c.NextSibling
+			existing.RemoveChild(c)
+			c = next
+		}
+		existing.AppendChild(&html.Node{Type: html.TextNode, Data: payload})
+		return
+	}
+	node := &html.Node{
+		Type: html.ElementNode,
+		Data: "script",
+		Attr: []html.Attribute{
+			{Key: "id", Val: threeOverridesScriptID},
+			{Key: "type", Val: "application/json"},
+		},
+	}
+	node.AppendChild(&html.Node{Type: html.TextNode, Data: payload})
+	if headNode != nil {
+		headNode.AppendChild(node)
+	} else if bodyNode != nil {
+		bodyNode.InsertBefore(node, bodyNode.FirstChild)
+	}
+}
+
+func updateSpecThreeObjectProps(sp *spec.MotionSpec, oid string, props *spec.ThreeObjectProps) {
+	if sp == nil || props == nil {
+		return
+	}
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid {
+				cp := *props
+				sp.Scenes[si].Objects[oi].ThreeProps = &cp
 				return
 			}
 		}
