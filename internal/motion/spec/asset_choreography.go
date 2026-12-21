@@ -24,8 +24,29 @@ func NormalizeProductionSemanticRole(role string) string {
 	}
 }
 
+type choreographyObjMeta struct {
+	sceneID    string
+	sceneStart float64
+	sceneEnd   float64
+	obj        SceneObject
+}
+
+type seenAssetUsage struct {
+	objectID     string
+	semanticRole string
+	scenes       map[string]bool
+}
+
 // ValidateAssetChoreography validates an optional AssetChoreographyContract against its parent
-// MotionSpec and server-authoritative AssetManifest (Q7 M4.5-B).
+// MotionSpec and server-authoritative AssetManifest (Q7 M4.5-B / P0-19).
+// Enforces:
+//   - Server-authoritative AssetManifest authorization & semantic role (no model-forged roles/bindings);
+//   - Real SceneObject RenderKind == "image_layer", AssetBinding.AssetID match, valid Lifecycle, and SceneID ownership;
+//   - Procedural companion IDs cannot self-reference or point to raster image_layer objects;
+//   - Single-raster multi-object anti-forgery (rejects claiming one composite bitmap is multiple independent
+//     editable parts in overlapping scenes or under conflicting roles, while permitting legitimate cross-scene reuse
+//     of the same asset under the same semantic role).
+//
 // Returns (errors, singleRasterMultiObjectRejected).
 // Legacy specs without AssetChoreography return (nil, false).
 func ValidateAssetChoreography(s *MotionSpec, authorized []MotionAssetManifestEntry) ([]string, bool) {
@@ -44,7 +65,7 @@ func ValidateAssetChoreography(s *MotionSpec, authorized []MotionAssetManifestEn
 	}
 
 	sceneIDs := make(map[string]bool, len(s.Scenes))
-	allObjIDs := make(map[string]bool)
+	objMetaByID := make(map[string]choreographyObjMeta)
 	for _, sc := range s.Scenes {
 		sid := strings.TrimSpace(sc.ID)
 		if sid != "" {
@@ -52,7 +73,12 @@ func ValidateAssetChoreography(s *MotionSpec, authorized []MotionAssetManifestEn
 		}
 		for _, obj := range sc.Objects {
 			if oid := strings.TrimSpace(obj.ID); oid != "" {
-				allObjIDs[oid] = true
+				objMetaByID[oid] = choreographyObjMeta{
+					sceneID:    sid,
+					sceneStart: sc.Start,
+					sceneEnd:   sc.End,
+					obj:        obj,
+				}
 			}
 		}
 	}
@@ -67,7 +93,7 @@ func ValidateAssetChoreography(s *MotionSpec, authorized []MotionAssetManifestEn
 		errs = append(errs, "assetChoreography.proceduralBalance must be 1..240 chars")
 	}
 
-	seenAssetToObj := make(map[string]string)
+	seenAssetUsages := make(map[string][]seenAssetUsage)
 	seenObjIDs := make(map[string]bool)
 
 	for i, it := range c.Items {
@@ -80,11 +106,16 @@ func ValidateAssetChoreography(s *MotionSpec, authorized []MotionAssetManifestEn
 			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].assetId %q is not in server-authoritative AssetManifest", i, it.AssetID))
 		} else if !entry.AuthorizedForProduction || entry.UsageClass != "production_asset" {
 			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].assetId %q has usageClass=%q authorized=%v (reference_only cannot enter production choreography)", i, aid, entry.UsageClass, entry.AuthorizedForProduction))
+		} else if authRole := NormalizeProductionSemanticRole(entry.SemanticRole); authRole != "" && role != "" && role != authRole {
+			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].semanticRole %q contradicts server-authoritative manifest role %q for asset %q", i, role, authRole, aid))
 		}
 
 		if role == "" {
 			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].semanticRole %q is invalid", i, it.SemanticRole))
 		}
+
+		var meta choreographyObjMeta
+		var hasMeta bool
 		if oid == "" || len(oid) > 80 {
 			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].objectId must be 1..80 chars", i))
 		} else {
@@ -92,19 +123,27 @@ func ValidateAssetChoreography(s *MotionSpec, authorized []MotionAssetManifestEn
 				errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].objectId %q is duplicated", i, oid))
 			}
 			seenObjIDs[oid] = true
-			if !allObjIDs[oid] {
+			meta, hasMeta = objMetaByID[oid]
+			if !hasMeta {
 				errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].objectId %q does not exist in spec.scenes objects", i, oid))
-			}
-		}
-
-		// Anti-single-raster forgery guard: a single raster assetId MUST NOT be registered as multiple
-		// distinct independent objects pretending sub-regions of one composite bitmap are separate editable layers.
-		if aid != "" && oid != "" {
-			if prevObj, exists := seenAssetToObj[aid]; exists && prevObj != oid {
-				singleRasterMultiObj = true
-				errs = append(errs, fmt.Sprintf("assetChoreography.items[%d]: single raster assetId %q cannot be registered as multiple independent objects (%q and %q)", i, aid, prevObj, oid))
 			} else {
-				seenAssetToObj[aid] = oid
+				// P0-19: Verify real RenderKind, AssetBinding.AssetID, and valid Lifecycle.
+				if strings.TrimSpace(meta.obj.RenderKind) != "image_layer" {
+					errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].objectId %q has renderKind=%q, expected \"image_layer\"", i, oid, meta.obj.RenderKind))
+				}
+				if meta.obj.AssetBinding == nil || strings.TrimSpace(meta.obj.AssetBinding.AssetID) != aid {
+					boundID := ""
+					if meta.obj.AssetBinding != nil {
+						boundID = strings.TrimSpace(meta.obj.AssetBinding.AssetID)
+					}
+					errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].objectId %q assetBinding.assetId=%q does not match choreography assetId=%q", i, oid, boundID, aid))
+				}
+				lc := meta.obj.Lifecycle
+				if lc[0] < 0 || lc[1] <= lc[0] {
+					errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].objectId %q has invalid lifecycle [%.2f, %.2f]", i, oid, lc[0], lc[1]))
+				} else if s.Canvas.Duration > 0 && lc[1] > float64(s.Canvas.Duration)+0.05 {
+					errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].objectId %q lifecycle end %.2fs exceeds canvas duration %ds", i, oid, lc[1], s.Canvas.Duration))
+				}
 			}
 		}
 
@@ -112,24 +151,72 @@ func ValidateAssetChoreography(s *MotionSpec, authorized []MotionAssetManifestEn
 			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].internalPixelsEditable must be false for 2D raster bitmaps", i))
 		}
 
+		itemSceneSet := make(map[string]bool, len(it.SceneIDs))
 		if len(it.SceneIDs) == 0 || len(it.SceneIDs) > 12 {
 			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].sceneIds must contain 1..12 valid scene IDs", i))
 		}
 		for _, sid := range it.SceneIDs {
-			if !sceneIDs[strings.TrimSpace(sid)] {
+			trimmed := strings.TrimSpace(sid)
+			if !sceneIDs[trimmed] {
 				errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].sceneIds references unknown sceneId %q", i, sid))
+			} else {
+				itemSceneSet[trimmed] = true
 			}
 		}
+		if hasMeta && meta.sceneID != "" && len(itemSceneSet) > 0 && !itemSceneSet[meta.sceneID] {
+			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].sceneIds %v does not include owning scene %q of object %q", i, it.SceneIDs, meta.sceneID, oid))
+		}
+
+		// P0-19 Anti-single-raster forgery guard:
+		// Reject binding a single raster assetId to multiple distinct objects within overlapping scenes
+		// OR under different semantic roles (pretending sub-regions of one composite bitmap are separable parts).
+		// Legitimate repeated display of the same asset across disjoint scenes under the same role is permitted.
+		if aid != "" && oid != "" {
+			for _, prev := range seenAssetUsages[aid] {
+				if prev.objectID == oid {
+					continue
+				}
+				overlappingScene := false
+				for sid := range itemSceneSet {
+					if prev.scenes[sid] {
+						overlappingScene = true
+						break
+					}
+				}
+				if overlappingScene || (prev.semanticRole != "" && role != "" && prev.semanticRole != role) {
+					singleRasterMultiObj = true
+					errs = append(errs, fmt.Sprintf("assetChoreography.items[%d]: single raster assetId %q cannot be registered as multiple independent objects (%q and %q) in overlapping scenes or conflicting roles", i, aid, prev.objectID, oid))
+					break
+				}
+			}
+			seenAssetUsages[aid] = append(seenAssetUsages[aid], seenAssetUsage{
+				objectID:     oid,
+				semanticRole: role,
+				scenes:       itemSceneSet,
+			})
+		}
+
 		if mr := strings.TrimSpace(it.MotionRole); mr == "" || len(mr) > 160 {
 			errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].motionRole must be 1..160 chars", i))
 		}
+
+		// P0-19: Procedural companions cannot self-reference or point to raster image_layer objects.
 		for _, cid := range it.ProceduralCompanionIDs {
 			cid = strings.TrimSpace(cid)
 			if cid == "" {
 				continue
 			}
-			if !allObjIDs[cid] {
+			if cid == oid {
+				errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].proceduralCompanionIds cannot self-reference objectId %q", i, oid))
+				continue
+			}
+			compMeta, exists := objMetaByID[cid]
+			if !exists {
 				errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].proceduralCompanionIds references unknown objectId %q", i, cid))
+				continue
+			}
+			if strings.TrimSpace(compMeta.obj.RenderKind) == "image_layer" || compMeta.obj.AssetBinding != nil {
+				errs = append(errs, fmt.Sprintf("assetChoreography.items[%d].proceduralCompanionIds %q is a raster image_layer and cannot masquerade as a procedural companion", i, cid))
 			}
 		}
 	}

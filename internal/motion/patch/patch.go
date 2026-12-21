@@ -467,7 +467,9 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 				}
 				setAttr(objNode, "preserveAspectRatio", svgPreserveAspectRatio(fitVal))
 			}
-			updateSpecObjectAssetBinding(workingSpec, oid, op.ResolvedAsset, layerKind, fitVal)
+			if warn := updateSpecObjectAssetBinding(workingSpec, oid, op.ResolvedAsset, layerKind, fitVal); warn != "" {
+				res.Warnings = append(res.Warnings, warn)
+			}
 			appliedCount++
 
 		case OpSetImageFrame:
@@ -1018,10 +1020,11 @@ func svgPreserveAspectRatio(fit string) string {
 	}
 }
 
-func updateSpecObjectAssetBinding(sp *spec.MotionSpec, oid string, ra *ResolvedPatchAsset, layerKind, fitVal string) {
+func updateSpecObjectAssetBinding(sp *spec.MotionSpec, oid string, ra *ResolvedPatchAsset, layerKind, fitVal string) string {
 	if sp == nil || ra == nil {
-		return
+		return ""
 	}
+	found := false
 	for si := range sp.Scenes {
 		for oi := range sp.Scenes[si].Objects {
 			if sp.Scenes[si].Objects[oi].ID == oid {
@@ -1053,10 +1056,60 @@ func updateSpecObjectAssetBinding(sp *spec.MotionSpec, oid string, ra *ResolvedP
 					Frame:                  prevFrame,
 					InternalPixelsEditable: false,
 				}
-				return
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found || sp.AssetChoreography == nil {
+		return ""
+	}
+	// P0-20: Keep AssetChoreography strictly synchronized with replace_asset without mutating
+	// non-target items or procedural companions. If the replacement creates an overlapping-scene
+	// or conflicting-role single-raster collision, explicitly invalidate the stale choreography contract.
+	updated := false
+	for i := range sp.AssetChoreography.Items {
+		if strings.TrimSpace(sp.AssetChoreography.Items[i].ObjectID) == oid {
+			sp.AssetChoreography.Items[i].AssetID = ra.AssetID
+			sp.AssetChoreography.Items[i].InternalPixelsEditable = false
+			updated = true
+		}
+	}
+	if !updated {
+		return ""
+	}
+	// Check for overlapping-scene / conflicting-role collision across choreography items after replacement.
+	for i := range sp.AssetChoreography.Items {
+		a := sp.AssetChoreography.Items[i]
+		aid := strings.TrimSpace(a.AssetID)
+		aRole := spec.NormalizeProductionSemanticRole(a.SemanticRole)
+		aScenes := make(map[string]bool, len(a.SceneIDs))
+		for _, sid := range a.SceneIDs {
+			aScenes[strings.TrimSpace(sid)] = true
+		}
+		for j := i + 1; j < len(sp.AssetChoreography.Items); j++ {
+			b := sp.AssetChoreography.Items[j]
+			if strings.TrimSpace(b.AssetID) != aid {
+				continue
+			}
+			bRole := spec.NormalizeProductionSemanticRole(b.SemanticRole)
+			overlap := false
+			for _, sid := range b.SceneIDs {
+				if aScenes[strings.TrimSpace(sid)] {
+					overlap = true
+					break
+				}
+			}
+			if overlap || (aRole != "" && bRole != "" && aRole != bRole) {
+				sp.AssetChoreography = nil
+				return fmt.Sprintf("assetChoreography invalidated after replace_asset on %q due to multi-object asset collision on %q", oid, ra.AssetID)
 			}
 		}
 	}
+	return ""
 }
 
 func getSpecObjectImageFrame(sp *spec.MotionSpec, oid string) *spec.ImageFrameConfig {

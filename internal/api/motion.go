@@ -875,6 +875,10 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 					q7Report.ProductionAssetEvidence.UserProvidedAssetIDs = append(q7Report.ProductionAssetEvidence.UserProvidedAssetIDs, a.ID)
 				}
 			}
+			semanticRole := ""
+			if authorized {
+				semanticRole = "hero_subject"
+			}
 			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
 				AssetID:                 a.ID,
 				URL:                     a.URL,
@@ -885,7 +889,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				HasAlpha:                a.HasAlpha,
 				UsageClass:              usageClass,
 				OriginKind:              originKind,
-				SemanticRole:            "hero_subject",
+				SemanticRole:            semanticRole,
 				AuthorizedForProduction: authorized,
 				ObjectID:                fmt.Sprintf("obj-user-asset-%d", idx+1),
 				Label:                   a.FileName,
@@ -893,9 +897,11 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		}
 	}
 
-	// M4.5-B: Prepare bounded, SHA-256-verified derived vision attachments for authorized production_asset entries
-	// (strictly gated by q7EffFlags.MultimodalAssets, max 2 images, NEVER including reference_only styleframes).
+	// M4.5-B / P1-27: Prepare bounded, SHA-256-verified derived vision attachments for authorized production_asset entries
+	// with full per-asset provenance tracking (strictly gated by q7EffFlags.MultimodalAssets, max 2 images, max 4 MiB total,
+	// fail-closed on missing/mismatched SHA-256, NEVER including reference_only styleframes).
 	var productionAssetImages []protocol.ImageInput
+	var productionAssetAttachments []motionagent.PreparedProductionAssetAttachment
 	if q7Report != nil && q7Report.ProductionAssetEvidence != nil {
 		if req3D, note3D := motionagent.EvaluateTrue3DSuitability(prompt); req3D {
 			q7Report.ProductionAssetEvidence.RequiresTrue3D = true
@@ -903,36 +909,82 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		}
 	}
 	if q7EffFlags.MultimodalAssets && h.assets != nil && len(authorizedManifest) > 0 {
-		for _, entry := range authorizedManifest {
-			if len(productionAssetImages) >= motionagent.MaxProductionAssetVisionAttachments {
-				break
+		recordSkip := func(entry spec.MotionAssetManifestEntry, reason string) {
+			if q7Report != nil && q7Report.ProductionAssetEvidence != nil {
+				q7Report.ProductionAssetEvidence.AttachmentProvenance = append(q7Report.ProductionAssetEvidence.AttachmentProvenance, motionagent.ProductionAssetAttachmentProvenance{
+					AssetID:        entry.AssetID,
+					SemanticRole:   entry.SemanticRole,
+					OriginalSHA256: entry.SHA256,
+					MimeType:       entry.MimeType,
+					Width:          entry.Width,
+					Height:         entry.Height,
+					Stage:          "prepare",
+					OrderIndex:     0,
+					Attached:       false,
+					SkipReason:     reason,
+				})
 			}
+		}
+		totalAttBytes := 0
+		for _, entry := range authorizedManifest {
 			if !entry.AuthorizedForProduction || entry.UsageClass != asset.UsageProductionAsset {
+				recordSkip(entry, "not_authorized_production_asset")
+				continue
+			}
+			if len(productionAssetAttachments) >= motionagent.MaxProductionAssetVisionAttachments {
+				recordSkip(entry, "exceeded_max_preview_count")
+				continue
+			}
+			if strings.TrimSpace(entry.SHA256) == "" {
+				recordSkip(entry, "missing_trusted_sha256")
 				continue
 			}
 			assetObj, gErr := h.assets.Get(c.Request.Context(), entry.AssetID)
 			if gErr != nil || assetObj == nil {
+				recordSkip(entry, "asset_not_found")
 				continue
 			}
 			diskPath, pErr := h.assets.FilePath(assetObj)
 			if pErr != nil {
+				recordSkip(entry, "asset_file_path_unavailable")
 				continue
 			}
 			rawBytes, rErr := os.ReadFile(diskPath)
 			if rErr != nil || len(rawBytes) == 0 {
+				recordSkip(entry, "asset_file_read_failed")
 				continue
 			}
 			sum := sha256.Sum256(rawBytes)
-			if entry.SHA256 != "" && hex.EncodeToString(sum[:]) != entry.SHA256 {
+			actualOrigSHA := hex.EncodeToString(sum[:])
+			if actualOrigSHA != strings.TrimSpace(entry.SHA256) {
+				recordSkip(entry, "sha256_mismatch")
 				continue
 			}
-			attBytes, attMime, _, _, _, _, prepErr := motionagent.PrepareStyleframeAttachment(rawBytes, entry.MimeType)
+			attBytes, attMime, attW, attH, _, derivedSHA, prepErr := motionagent.PrepareStyleframeAttachment(rawBytes, entry.MimeType)
 			if prepErr != nil || len(attBytes) == 0 {
+				recordSkip(entry, "decode_or_prepare_failed")
 				continue
 			}
-			productionAssetImages = append(productionAssetImages, protocol.ImageInput{
+			if totalAttBytes+len(attBytes) > motionagent.MaxTotalProductionAssetAttachmentBytes {
+				recordSkip(entry, "exceeded_total_attachment_bytes")
+				continue
+			}
+			totalAttBytes += len(attBytes)
+			imgInput := protocol.ImageInput{
 				MimeType: attMime,
 				Base64:   base64.StdEncoding.EncodeToString(attBytes),
+			}
+			productionAssetImages = append(productionAssetImages, imgInput)
+			productionAssetAttachments = append(productionAssetAttachments, motionagent.PreparedProductionAssetAttachment{
+				Image:          imgInput,
+				AssetID:        entry.AssetID,
+				SemanticRole:   entry.SemanticRole,
+				OriginalSHA256: actualOrigSHA,
+				DerivedSHA256:  derivedSHA,
+				MimeType:       attMime,
+				Width:          attW,
+				Height:         attH,
+				SizeBytes:      len(attBytes),
 			})
 		}
 	}
@@ -972,6 +1024,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			NativeStyleframeArtifact:     nativeStyleframeArtifact,
 			NativeStyleframeArtDirection: nativeStyleframeArtDir,
 			ProductionAssetImages:        productionAssetImages,
+			ProductionAssetAttachments:   productionAssetAttachments,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)

@@ -57,6 +57,7 @@ type GenerateInput struct {
 	NativeStyleframeArtifact     *StyleframeArtifact
 	NativeStyleframeArtDirection *FrozenArtDirection
 	ProductionAssetImages        []protocol.ImageInput
+	ProductionAssetAttachments   []PreparedProductionAssetAttachment
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -584,16 +585,46 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				}
 			}
 
-			// M4.5-B Vision-Aware Production Asset Planning: attach bounded, server-verified production_asset
+			// M4.5-B / P1-27 Vision-Aware Production Asset Planning: attach bounded, server-verified production_asset
 			// previews to the EXISTING Planning call (0 extra model calls), strictly separated from reference_only styleframes.
 			q7PlanProdAssetsPrepared := false
 			q7PlanProdAssetsBytes := 0
+			var q7PlanProdProv []ProductionAssetAttachmentProvenance
 			q7BEnabledPlan := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.MultimodalAssets
-			if q7BEnabledPlan && len(in.ProductionAssetImages) > 0 {
+			prodAttsPlan := in.ProductionAssetAttachments
+			if len(prodAttsPlan) == 0 && len(in.ProductionAssetImages) > 0 {
+				for idx, pImg := range in.ProductionAssetImages {
+					prodAttsPlan = append(prodAttsPlan, PreparedProductionAssetAttachment{
+						Image:     pImg,
+						AssetID:   fmt.Sprintf("untracked-prod-%d", idx+1),
+						MimeType:  pImg.MimeType,
+						SizeBytes: len(pImg.Base64) * 3 / 4,
+					})
+				}
+			}
+			if q7BEnabledPlan && len(prodAttsPlan) > 0 {
 				if caps.SupportsVision {
-					for _, pImg := range in.ProductionAssetImages {
-						planImages = append(planImages, pImg)
-						q7PlanProdAssetsBytes += len(pImg.Base64) * 3 / 4
+					for _, pa := range prodAttsPlan {
+						planImages = append(planImages, pa.Image)
+						orderIdx := len(planImages)
+						sz := pa.SizeBytes
+						if sz <= 0 {
+							sz = len(pa.Image.Base64) * 3 / 4
+						}
+						q7PlanProdAssetsBytes += sz
+						q7PlanProdProv = append(q7PlanProdProv, ProductionAssetAttachmentProvenance{
+							AssetID:        pa.AssetID,
+							SemanticRole:   pa.SemanticRole,
+							OriginalSHA256: pa.OriginalSHA256,
+							DerivedSHA256:  pa.DerivedSHA256,
+							MimeType:       pa.MimeType,
+							Width:          pa.Width,
+							Height:         pa.Height,
+							SizeBytes:      sz,
+							Stage:          "planning",
+							OrderIndex:     orderIdx,
+							Attached:       false,
+						})
 					}
 					planImageBytes += q7PlanProdAssetsBytes
 					q7PlanProdAssetsPrepared = true
@@ -605,12 +636,30 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 						"  * `proceduralBalance`: <=200 chars describing crisp procedural typography/HUD/diagram layers paired with the raster asset.\n" +
 						"- STRICT HONESTY RULES: NEVER register the same single raster `assetId` as multiple separate objects pretending sub-regions of one composite bitmap are separable editable layers. Always keep `internalPixelsEditable: false`. Do NOT degenerate into a static image slideshow; pair with real procedural motion and Q5 primitives."
 					if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
-						in.Q7Report.ProductionAssetEvidence.PlanningAssetsAttachedCount = len(in.ProductionAssetImages)
+						in.Q7Report.ProductionAssetEvidence.PlanningAssetsAttachedCount = len(prodAttsPlan)
 						in.Q7Report.ProductionAssetEvidence.PlanningAssetsAttachedBytes = q7PlanProdAssetsBytes
 					}
 				} else if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
 					in.Q7Report.ProductionAssetEvidence.PlanningAssetsAttachedCount = 0
 					in.Q7Report.ProductionAssetEvidence.AttachedToPlanningModel = false
+					if attempt == 1 {
+						for _, pa := range prodAttsPlan {
+							in.Q7Report.ProductionAssetEvidence.AttachmentProvenance = append(in.Q7Report.ProductionAssetEvidence.AttachmentProvenance, ProductionAssetAttachmentProvenance{
+								AssetID:        pa.AssetID,
+								SemanticRole:   pa.SemanticRole,
+								OriginalSHA256: pa.OriginalSHA256,
+								DerivedSHA256:  pa.DerivedSHA256,
+								MimeType:       pa.MimeType,
+								Width:          pa.Width,
+								Height:         pa.Height,
+								SizeBytes:      pa.SizeBytes,
+								Stage:          "planning",
+								OrderIndex:     0,
+								Attached:       false,
+								SkipReason:     "text_model_no_vision",
+							})
+						}
+					}
 				}
 			}
 
@@ -652,6 +701,11 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 					in.Q7Report.ProductionAssetEvidence.SentToPlanningModel = false
 					in.Q7Report.ProductionAssetEvidence.PlanningProviderResponded = false
 					in.Q7Report.ProductionAssetEvidence.AttachedToPlanningModel = false
+					for idx := range q7PlanProdProv {
+						q7PlanProdProv[idx].Attached = false
+						q7PlanProdProv[idx].SkipReason = "upstream_call_failed"
+						in.Q7Report.ProductionAssetEvidence.AttachmentProvenance = append(in.Q7Report.ProductionAssetEvidence.AttachmentProvenance, q7PlanProdProv[idx])
+					}
 				}
 				tracker.Reconcile(resv, nil, nil)
 				out.Stages = append(out.Stages, StageTrace{
@@ -685,6 +739,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				in.Q7Report.ProductionAssetEvidence.SentToPlanningModel = true
 				in.Q7Report.ProductionAssetEvidence.PlanningProviderResponded = true
 				in.Q7Report.ProductionAssetEvidence.AttachedToPlanningModel = true
+				for idx := range q7PlanProdProv {
+					q7PlanProdProv[idx].Attached = true
+					in.Q7Report.ProductionAssetEvidence.AttachmentProvenance = append(in.Q7Report.ProductionAssetEvidence.AttachmentProvenance, q7PlanProdProv[idx])
+				}
 			}
 			tracker.Reconcile(resv, planRes.Usage, nil)
 			accumulateUsage(out, planRes.Usage)
@@ -1146,19 +1204,70 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			in.Q7Report.StyleframeEvidence.StyleframeContractInjectedIntoImplementing = true
 		}
 	}
-	// M4.5-B: Attach verified production_asset previews & inject validated AssetChoreographyContract into Implementing.
+	// M4.5-B / P1-27: Attach verified production_asset previews & inject validated AssetChoreographyContract into Implementing.
 	q7ImplProdAssetsPrepared := false
 	q7ImplProdAssetsBytes := 0
-	if q7BEnabled && len(in.ProductionAssetImages) > 0 && caps.SupportsVision {
-		for _, pImg := range in.ProductionAssetImages {
-			implImages = append(implImages, pImg)
-			q7ImplProdAssetsBytes += len(pImg.Base64) * 3 / 4
+	var q7ImplProdProv []ProductionAssetAttachmentProvenance
+	prodAttsImpl := in.ProductionAssetAttachments
+	if len(prodAttsImpl) == 0 && len(in.ProductionAssetImages) > 0 {
+		for idx, pImg := range in.ProductionAssetImages {
+			prodAttsImpl = append(prodAttsImpl, PreparedProductionAssetAttachment{
+				Image:     pImg,
+				AssetID:   fmt.Sprintf("untracked-prod-%d", idx+1),
+				MimeType:  pImg.MimeType,
+				SizeBytes: len(pImg.Base64) * 3 / 4,
+			})
 		}
-		implImageBytes += q7ImplProdAssetsBytes
-		q7ImplProdAssetsPrepared = true
-		if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
-			in.Q7Report.ProductionAssetEvidence.ImplementingAssetsAttachedCount = len(in.ProductionAssetImages)
-			in.Q7Report.ProductionAssetEvidence.ImplementingAssetsAttachedBytes = q7ImplProdAssetsBytes
+	}
+	if q7BEnabled && len(prodAttsImpl) > 0 {
+		if caps.SupportsVision {
+			for _, pa := range prodAttsImpl {
+				implImages = append(implImages, pa.Image)
+				orderIdx := len(implImages)
+				sz := pa.SizeBytes
+				if sz <= 0 {
+					sz = len(pa.Image.Base64) * 3 / 4
+				}
+				q7ImplProdAssetsBytes += sz
+				q7ImplProdProv = append(q7ImplProdProv, ProductionAssetAttachmentProvenance{
+					AssetID:        pa.AssetID,
+					SemanticRole:   pa.SemanticRole,
+					OriginalSHA256: pa.OriginalSHA256,
+					DerivedSHA256:  pa.DerivedSHA256,
+					MimeType:       pa.MimeType,
+					Width:          pa.Width,
+					Height:         pa.Height,
+					SizeBytes:      sz,
+					Stage:          "implementing",
+					OrderIndex:     orderIdx,
+					Attached:       false,
+				})
+			}
+			implImageBytes += q7ImplProdAssetsBytes
+			q7ImplProdAssetsPrepared = true
+			if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+				in.Q7Report.ProductionAssetEvidence.ImplementingAssetsAttachedCount = len(prodAttsImpl)
+				in.Q7Report.ProductionAssetEvidence.ImplementingAssetsAttachedBytes = q7ImplProdAssetsBytes
+			}
+		} else if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+			in.Q7Report.ProductionAssetEvidence.ImplementingAssetsAttachedCount = 0
+			in.Q7Report.ProductionAssetEvidence.AttachedToImplementingModel = false
+			for _, pa := range prodAttsImpl {
+				in.Q7Report.ProductionAssetEvidence.AttachmentProvenance = append(in.Q7Report.ProductionAssetEvidence.AttachmentProvenance, ProductionAssetAttachmentProvenance{
+					AssetID:        pa.AssetID,
+					SemanticRole:   pa.SemanticRole,
+					OriginalSHA256: pa.OriginalSHA256,
+					DerivedSHA256:  pa.DerivedSHA256,
+					MimeType:       pa.MimeType,
+					Width:          pa.Width,
+					Height:         pa.Height,
+					SizeBytes:      pa.SizeBytes,
+					Stage:          "implementing",
+					OrderIndex:     0,
+					Attached:       false,
+					SkipReason:     "text_model_no_vision",
+				})
+			}
 		}
 	}
 	if activeAssetChoreography != nil {
@@ -1203,6 +1312,16 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			in.Q7Report.StyleframeEvidence.AttachedToTextModel = false
 			in.Q7Report.StyleframeEvidence.FinalCandidateSource = "failed"
 		}
+		if q7ImplProdAssetsPrepared && in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+			in.Q7Report.ProductionAssetEvidence.SentToImplementingModel = false
+			in.Q7Report.ProductionAssetEvidence.ImplementingProviderResponded = false
+			in.Q7Report.ProductionAssetEvidence.AttachedToImplementingModel = false
+			for idx := range q7ImplProdProv {
+				q7ImplProdProv[idx].Attached = false
+				q7ImplProdProv[idx].SkipReason = "upstream_call_failed"
+				in.Q7Report.ProductionAssetEvidence.AttachmentProvenance = append(in.Q7Report.ProductionAssetEvidence.AttachmentProvenance, q7ImplProdProv[idx])
+			}
+		}
 		tracker.Reconcile(implResv, nil, nil)
 		out.Stages = append(out.Stages, StageTrace{
 			Stage: "implementing", DurationMs: implElapsed,
@@ -1232,6 +1351,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		in.Q7Report.ProductionAssetEvidence.SentToImplementingModel = true
 		in.Q7Report.ProductionAssetEvidence.ImplementingProviderResponded = true
 		in.Q7Report.ProductionAssetEvidence.AttachedToImplementingModel = true
+		for idx := range q7ImplProdProv {
+			q7ImplProdProv[idx].Attached = true
+			in.Q7Report.ProductionAssetEvidence.AttachmentProvenance = append(in.Q7Report.ProductionAssetEvidence.AttachmentProvenance, q7ImplProdProv[idx])
+		}
 	}
 	tracker.Reconcile(implResv, implRes.Usage, nil)
 	accumulateUsage(out, implRes.Usage)
@@ -1468,6 +1591,34 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				}
 				if len(reconcileRes.Mismatches) > 0 {
 					in.Q7Report.ProductionAssetEvidence.SpecMismatches = append([]string(nil), reconcileRes.Mismatches...)
+				}
+				// P0-19: Re-verify AssetChoreographyContract against the ACTUAL FINAL HTML, MotionSpec,
+				// and server-authoritative AssetManifest after Implementing / Technical Recovery.
+				if activeAssetChoreography != nil && motionSpec != nil {
+					candSrc := "implementing"
+					if replacedByTechRepair {
+						candSrc = "technical_recovery"
+					} else {
+						for _, st := range out.Stages {
+							if (st.Stage == "tech-repair" || st.Stage == "repair") && st.Status == "succeeded" {
+								candSrc = "technical_recovery"
+								break
+							}
+						}
+					}
+					in.Q7Report.ProductionAssetEvidence.FinalChoreographyCandidateSource = candSrc
+					finalOK, finalErrs := VerifyFinalAssetChoreography(motionSpec, out.HTML, in.AuthorizedAssets)
+					if finalOK {
+						in.Q7Report.ProductionAssetEvidence.FinalChoreographyVerified = true
+					} else {
+						in.Q7Report.ProductionAssetEvidence.FinalChoreographyVerified = false
+						in.Q7Report.ProductionAssetEvidence.FinalChoreographyErrors = finalErrs
+						motionSpec.AssetChoreography = nil
+						if out.Spec != nil {
+							out.Spec.AssetChoreography = nil
+						}
+						report.DegradedReasons = appendUnique(report.DegradedReasons, "final candidate assetChoreography consistency check failed; invalidated stale choreography contract")
+					}
 				}
 			}
 			out.Q7Report = in.Q7Report

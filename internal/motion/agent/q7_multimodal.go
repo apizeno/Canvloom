@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/apizeno/Canvloom/internal/motion/spec"
+	"github.com/apizeno/Canvloom/internal/protocol"
 	xnethtml "golang.org/x/net/html"
 )
 
@@ -30,6 +31,36 @@ type StyleframeDerivedAttachmentEvidence struct {
 	SizeBytes      int    `json:"sizeBytes"`
 	UsageClass     string `json:"usageClass"` // always reference_only
 	PersistedInDB  bool   `json:"persistedInDb"`
+}
+
+// ProductionAssetAttachmentProvenance records per-asset, per-stage vision attachment provenance (P1-27),
+// strictly separating authorized production assets from what the vision model actually received.
+type ProductionAssetAttachmentProvenance struct {
+	AssetID        string `json:"assetId"`
+	SemanticRole   string `json:"semanticRole,omitempty"`
+	OriginalSHA256 string `json:"originalSha256,omitempty"`
+	DerivedSHA256  string `json:"derivedSha256,omitempty"`
+	MimeType       string `json:"mimeType,omitempty"`
+	Width          int    `json:"width,omitempty"`
+	Height         int    `json:"height,omitempty"`
+	SizeBytes      int    `json:"sizeBytes,omitempty"`
+	Stage          string `json:"stage"`                // prepare | planning | implementing
+	OrderIndex     int    `json:"orderIndex,omitempty"` // 1-based position in stage multimodal Images slice (0 when skipped)
+	Attached       bool   `json:"attached"`
+	SkipReason     string `json:"skipReason,omitempty"`
+}
+
+// PreparedProductionAssetAttachment binds a derived protocol.ImageInput to its authoritative asset metadata.
+type PreparedProductionAssetAttachment struct {
+	Image          protocol.ImageInput
+	AssetID        string
+	SemanticRole   string
+	OriginalSHA256 string
+	DerivedSHA256  string
+	MimeType       string
+	Width          int
+	Height         int
+	SizeBytes      int
 }
 
 // Q7AStyleframeEvidence records the honest, step-by-step execution evidence chain for Q7-A Native Styleframe.
@@ -129,24 +160,28 @@ type Q7BProductionAssetEvidence struct {
 	BoundUserAssetIDs          []string `json:"boundUserAssetIds,omitempty"`
 	UnusedGeneratedAssetIDs    []string `json:"unusedGeneratedAssetIds,omitempty"`
 	// M4.5-B: Vision-aware production asset planning, choreography contract, & 3D boundary honesty
-	PlanningAssetsAttachedCount                  int      `json:"planningAssetsAttachedCount,omitempty"`
-	PlanningAssetsAttachedBytes                  int      `json:"planningAssetsAttachedBytes,omitempty"`
-	SentToPlanningModel                          bool     `json:"sentToPlanningModel,omitempty"`
-	PlanningProviderResponded                    bool     `json:"planningProviderResponded,omitempty"`
-	AttachedToPlanningModel                      bool     `json:"attachedToPlanningModel,omitempty"`
-	ImplementingAssetsAttachedCount              int      `json:"implementingAssetsAttachedCount,omitempty"`
-	ImplementingAssetsAttachedBytes              int      `json:"implementingAssetsAttachedBytes,omitempty"`
-	SentToImplementingModel                      bool     `json:"sentToImplementingModel,omitempty"`
-	ImplementingProviderResponded                bool     `json:"implementingProviderResponded,omitempty"`
-	AttachedToImplementingModel                  bool     `json:"attachedToImplementingModel,omitempty"`
-	ChoreographyContractValid                    bool     `json:"choreographyContractValid,omitempty"`
-	ChoreographyContractInjectedIntoImplementing bool     `json:"choreographyContractInjectedIntoImplementing,omitempty"`
-	ChoreographyContractErrors                   []string `json:"choreographyContractErrors,omitempty"`
-	SingleRasterMultiObjectRejected              bool     `json:"singleRasterMultiObjectRejected,omitempty"`
-	RequiresTrue3D                               bool     `json:"requiresTrue3d,omitempty"`
-	ThreeDSuitabilityNote                        string   `json:"threeDSuitabilityNote,omitempty"`
-	DegradedReason                               string   `json:"degradedReason,omitempty"`
-	HumanQualityImproved                         string   `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4/M4.5-B
+	PlanningAssetsAttachedCount                  int                                   `json:"planningAssetsAttachedCount,omitempty"`
+	PlanningAssetsAttachedBytes                  int                                   `json:"planningAssetsAttachedBytes,omitempty"`
+	SentToPlanningModel                          bool                                  `json:"sentToPlanningModel,omitempty"`
+	PlanningProviderResponded                    bool                                  `json:"planningProviderResponded,omitempty"`
+	AttachedToPlanningModel                      bool                                  `json:"attachedToPlanningModel,omitempty"`
+	ImplementingAssetsAttachedCount              int                                   `json:"implementingAssetsAttachedCount,omitempty"`
+	ImplementingAssetsAttachedBytes              int                                   `json:"implementingAssetsAttachedBytes,omitempty"`
+	SentToImplementingModel                      bool                                  `json:"sentToImplementingModel,omitempty"`
+	ImplementingProviderResponded                bool                                  `json:"implementingProviderResponded,omitempty"`
+	AttachedToImplementingModel                  bool                                  `json:"attachedToImplementingModel,omitempty"`
+	ChoreographyContractValid                    bool                                  `json:"choreographyContractValid,omitempty"`
+	ChoreographyContractInjectedIntoImplementing bool                                  `json:"choreographyContractInjectedIntoImplementing,omitempty"`
+	ChoreographyContractErrors                   []string                              `json:"choreographyContractErrors,omitempty"`
+	SingleRasterMultiObjectRejected              bool                                  `json:"singleRasterMultiObjectRejected,omitempty"`
+	FinalChoreographyVerified                    bool                                  `json:"finalChoreographyVerified,omitempty"`
+	FinalChoreographyCandidateSource             string                                `json:"finalChoreographyCandidateSource,omitempty"` // implementing | technical_recovery | failed
+	FinalChoreographyErrors                      []string                              `json:"finalChoreographyErrors,omitempty"`
+	AttachmentProvenance                         []ProductionAssetAttachmentProvenance `json:"attachmentProvenance,omitempty"`
+	RequiresTrue3D                               bool                                  `json:"requiresTrue3d,omitempty"`
+	ThreeDSuitabilityNote                        string                                `json:"threeDSuitabilityNote,omitempty"`
+	DegradedReason                               string                                `json:"degradedReason,omitempty"`
+	HumanQualityImproved                         string                                `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4/M4.5-B
 }
 
 // Q7MultimodalReport aggregates Q7-A and Q7-B planning, quota arbitration, and evidence chains.
@@ -926,9 +961,93 @@ func EvaluateStyleframeStaticConsistency(html string, contract *spec.VisualStyle
 // to Planning/Implementing vision calls to control payload size and input token cost (M4.5-B).
 const MaxProductionAssetVisionAttachments = 2
 
-// EvaluateTrue3DSuitability honestly flags prompts that ask for multi-angle 3D rotation or
-// exploded internal hardware structure where 2D raster bitmaps hit a physical ceiling,
-// reserving the M4.5-C Three.js + Blender joint 3D slice without pretending 2D is 3D.
+// MaxTotalProductionAssetAttachmentBytes caps total derived preview bytes across all
+// production_asset vision attachments in a single stage (P1-27).
+const MaxTotalProductionAssetAttachmentBytes = 4 * 1024 * 1024
+
+// VerifyFinalAssetChoreography verifies a MotionSpec's AssetChoreographyContract against the
+// ACTUAL FINAL HTML candidate, final MotionSpec, and server-authoritative AssetManifest (P0-19).
+// Strictly separates "Planning contract was valid" from "Final candidate actually honors choreography".
+func VerifyFinalAssetChoreography(s *spec.MotionSpec, rawHTML string, authorized []spec.MotionAssetManifestEntry) (bool, []string) {
+	if s == nil || s.AssetChoreography == nil {
+		return false, nil
+	}
+	errs, _ := spec.ValidateAssetChoreography(s, authorized)
+	doc, parseErr := xnethtml.Parse(strings.NewReader(rawHTML))
+	if parseErr != nil {
+		errs = append(errs, "final HTML parse failed: "+parseErr.Error())
+		return false, errs
+	}
+
+	type domObjInfo struct {
+		tag     string
+		assetID string
+		count   int
+	}
+	domByObj := make(map[string]*domObjInfo)
+	var walk func(*xnethtml.Node)
+	walk = func(n *xnethtml.Node) {
+		if n.Type == xnethtml.ElementNode {
+			var objID, assetID string
+			for _, a := range n.Attr {
+				switch strings.ToLower(a.Key) {
+				case "data-cv-obj":
+					objID = strings.TrimSpace(a.Val)
+				case "data-cv-asset-id":
+					assetID = strings.TrimSpace(a.Val)
+				}
+			}
+			if objID != "" {
+				info := domByObj[objID]
+				if info == nil {
+					info = &domObjInfo{tag: strings.ToLower(n.Data), assetID: assetID}
+					domByObj[objID] = info
+				}
+				info.count++
+				if assetID != "" && info.assetID == "" {
+					info.assetID = assetID
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+
+	for i, it := range s.AssetChoreography.Items {
+		oid := strings.TrimSpace(it.ObjectID)
+		aid := strings.TrimSpace(it.AssetID)
+		info := domByObj[oid]
+		if info == nil {
+			errs = append(errs, fmt.Sprintf("final HTML missing choreography objectId %q", oid))
+		} else {
+			if info.tag != "img" && info.tag != "image" {
+				errs = append(errs, fmt.Sprintf("final HTML objectId %q is <%s>, expected <img> or <image>", oid, info.tag))
+			}
+			if info.assetID != aid {
+				errs = append(errs, fmt.Sprintf("final HTML objectId %q data-cv-asset-id=%q does not match choreography assetId=%q", oid, info.assetID, aid))
+			}
+		}
+		for _, cid := range it.ProceduralCompanionIDs {
+			cid = strings.TrimSpace(cid)
+			if cid == "" {
+				continue
+			}
+			cInfo := domByObj[cid]
+			if cInfo == nil {
+				errs = append(errs, fmt.Sprintf("final HTML missing procedural companion %q for items[%d]", cid, i))
+			} else if (cInfo.tag == "img" || cInfo.tag == "image") && cInfo.assetID != "" {
+				errs = append(errs, fmt.Sprintf("final HTML procedural companion %q is a bound raster <%s> (assetId=%q)", cid, cInfo.tag, cInfo.assetID))
+			}
+		}
+	}
+	return len(errs) == 0, errs
+}
+
+// EvaluateTrue3DSuitability provides a lightweight heuristic advisory for prompts asking for
+// multi-angle 3D rotation or exploded internal hardware structure where 2D raster bitmaps hit
+// a physical ceiling (reserved for future M4.5-C1 Three.js slice / M4.5-C2 optional external Blender GLB/glTF).
 func EvaluateTrue3DSuitability(prompt string) (bool, string) {
 	lower := strings.ToLower(strings.TrimSpace(prompt))
 	if lower == "" {
@@ -937,13 +1056,13 @@ func EvaluateTrue3DSuitability(prompt string) (bool, string) {
 	cn3D := []string{"爆炸图", "内部结构", "拆解", "360度", "360°", "多角度旋转", "三维建模", "三维展示", "立体拆解"}
 	for _, kw := range cn3D {
 		if strings.Contains(lower, kw) {
-			return true, fmt.Sprintf("prompt requests true 3D multi-angle or internal structure (%s); 2D raster bitmaps cannot provide rotatable 3D internal geometry — reserved for M4.5-C Three.js + Blender 3D slice", kw)
+			return true, fmt.Sprintf("heuristic advisory: prompt mentions true-3D rotation or internal cutaway (%s); 2D raster bitmaps cannot provide rotatable 3D internal geometry — reserved for future M4.5-C1 (Three.js slice) / M4.5-C2 (optional external Blender GLB/glTF)", kw)
 		}
 	}
 	en3D := []string{"exploded view", "internal structure", "360 rotation", "360-degree", "3d model", "turntable", "cutaway"}
 	for _, kw := range en3D {
 		if strings.Contains(lower, kw) {
-			return true, fmt.Sprintf("prompt requests true 3D multi-angle or internal structure (%s); 2D raster bitmaps cannot provide rotatable 3D internal geometry — reserved for M4.5-C Three.js + Blender 3D slice", kw)
+			return true, fmt.Sprintf("heuristic advisory: prompt mentions true-3D rotation or internal cutaway (%s); 2D raster bitmaps cannot provide rotatable 3D internal geometry — reserved for future M4.5-C1 (Three.js slice) / M4.5-C2 (optional external Blender GLB/glTF)", kw)
 		}
 	}
 	return false, ""

@@ -309,6 +309,9 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		replaced := false
 		for mi := range nextManifest {
 			if nextManifest[mi].ObjectID == newEntry.ObjectID && nextManifest[mi].UsageClass == asset.UsageProductionAsset {
+				if newEntry.SemanticRole == "" {
+					newEntry.SemanticRole = nextManifest[mi].SemanticRole
+				}
 				nextManifest[mi] = newEntry
 				replaced = true
 				break
@@ -374,7 +377,13 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 			return
 		}
 		if patchRes.NewSpec != nil {
-			patchRes.NewSpec.AssetManifest = nextManifest
+			patchRes.NewSpec.AssetManifest = append([]spec.MotionAssetManifestEntry(nil), nextManifest...)
+			if patchRes.NewSpec.AssetChoreography != nil {
+				if chErrs, _ := spec.ValidateAssetChoreography(patchRes.NewSpec, nextManifest); len(chErrs) > 0 {
+					patchRes.NewSpec.AssetChoreography = nil
+					patchRes.Warnings = append(patchRes.Warnings, "assetChoreography invalidated after patch: "+strings.Join(chErrs, "; "))
+				}
+			}
 			patchRes.NewSpecSHA256 = motionpatch.HashSpec(patchRes.NewSpec)
 		}
 	}
