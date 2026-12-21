@@ -138,6 +138,7 @@ jobs:
         run: |
           python scripts/test_q7_m45c1_three_vertical_slice_e2e.py --no-video
           python scripts/test_q7_m45c1_production_frontend_e2e.py --ci-light
+          python scripts/test_q7_m45c2_glb_vertical_slice_e2e.py --ci-light
       - name: Run simulated 0.6.0 single-source version propagation test
         run: python scripts/test_version_simulation.py
       - name: Build Docker image and run container-level smoke test (CJK, Motion Runtime, FFmpeg, Q5 refs, healthy, restart persistence)

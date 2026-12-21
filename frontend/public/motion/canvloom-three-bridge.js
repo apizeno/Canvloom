@@ -21,6 +21,7 @@
   var activeStages = [];
   var globalSeekWrapped = false;
   var originalGlobalSeek = null;
+  window.__canvloomThreePendingPromises = window.__canvloomThreePendingPromises || [];
 
   function parseThreeOverrides() {
     var el = document.getElementById('cv-three-overrides');
@@ -122,6 +123,7 @@
       aliasPartIds: [],
       detachedPartIds: [],
       invalidPartRegistrations: [],
+      glbLoadInfo: null,
       partStates: {},
       appliedOverrides: {},
       renderCount: 0,
@@ -513,6 +515,102 @@
       }
     }
 
+    function loadGLBFromDataUrl(dataUrl, partConfigs) {
+      var t0 = performance.now();
+      var p = new Promise(function (resolve, reject) {
+        if (!window.CanvloomGLTFLoader) {
+          status.available = false;
+          status.reason = 'gltf_loader_missing';
+          status.error = 'window.CanvloomGLTFLoader is not loaded';
+          setStatus(status);
+          notifyParentError(status);
+          reject(new Error(status.error));
+          return;
+        }
+        var raw = String(dataUrl || '').trim();
+        var prefix = 'data:model/gltf-binary;base64,';
+        if (raw.indexOf(prefix) !== 0) {
+          status.available = false;
+          status.reason = 'invalid_glb_data_url';
+          status.error = 'Only trusted host-inlined data:model/gltf-binary;base64, GLB assets are permitted under StrictCSP';
+          setStatus(status);
+          notifyParentError(status);
+          reject(new Error(status.error));
+          return;
+        }
+        var binStr;
+        try {
+          binStr = atob(raw.slice(prefix.length));
+        } catch (err) {
+          status.available = false;
+          status.reason = 'glb_base64_decode_failed';
+          status.error = 'Failed to decode GLB base64 payload';
+          setStatus(status);
+          notifyParentError(status);
+          reject(err);
+          return;
+        }
+        var bytes = new Uint8Array(binStr.length);
+        for (var i = 0; i < binStr.length; i++) {
+          bytes[i] = binStr.charCodeAt(i);
+        }
+        var loader = new window.CanvloomGLTFLoader();
+        loader.parse(
+          bytes.buffer,
+          '',
+          function (gltf) {
+            try {
+              if (!gltf || !gltf.scene) {
+                throw new Error('GLB parse returned empty scene');
+              }
+              scene.add(gltf.scene);
+              var cfgMap = partConfigs && typeof partConfigs === 'object' ? partConfigs : {};
+              var boundIds = [];
+              var nodeNames = [];
+              gltf.scene.traverse(function (node) {
+                if (node && node.name) nodeNames.push(node.name);
+              });
+              Object.keys(cfgMap).forEach(function (pid) {
+                var targetNode = gltf.scene.getObjectByName(pid);
+                if (!targetNode) {
+                  recordInvalidPart(pid, 'glb_node_not_found', 'GLB asset missing declared part node: ' + pid, null);
+                  return;
+                }
+                var reg = registerPart(pid, targetNode, cfgMap[pid]);
+                if (reg) boundIds.push(pid);
+              });
+              status.glbLoadInfo = {
+                loaded: true,
+                loadMs: Math.round((performance.now() - t0) * 100) / 100,
+                byteLength: bytes.byteLength,
+                nodeNames: nodeNames,
+                boundPartIds: boundIds,
+              };
+              setStatus(status);
+              resolve({ gltf: gltf, boundPartIds: boundIds, loadInfo: status.glbLoadInfo });
+            } catch (err) {
+              status.available = false;
+              status.reason = 'glb_bind_failed';
+              status.error = String(err && err.message ? err.message : err);
+              setStatus(status);
+              notifyParentError(status);
+              reject(err);
+            }
+          },
+          function (err) {
+            status.available = false;
+            status.reason = 'glb_parse_failed';
+            status.error = String(err && err.message ? err.message : err);
+            setStatus(status);
+            notifyParentError(status);
+            reject(err);
+          }
+        );
+      });
+      window.__canvloomThreePendingPromises.push(p.catch(function () {}));
+      return p;
+    }
+
     var stageController = {
       available: true,
       scene: scene,
@@ -521,6 +619,7 @@
       canvas: canvas,
       status: status,
       registerPart: registerPart,
+      loadGLBFromDataUrl: loadGLBFromDataUrl,
       setPartExplode: setPartExplode,
       projectToScreen: projectToScreen,
       renderAt: renderAt,
@@ -611,7 +710,7 @@
 
   window.__canvloomThreeDisposeAll = disposeAllStages;
   window.CanvloomThree = {
-    version: '1.1.0',
+    version: '1.2.0',
     createStage: createStage,
     parseThreeOverrides: parseThreeOverrides,
     disposeAll: disposeAllStages,

@@ -58,16 +58,17 @@ export const TRUSTED_MOTION_SCRIPTS = [
   '/motion/canvloom-primitives.js',
 ] as const
 
-// M4.5-C1: Optional Three.js runtime scripts loaded STRICTLY ON DEMAND only when referenced by HTML.
-// Ordinary 2D works never fetch or inline Three.js.
+// M4.5-C1/C2: Optional Three.js & GLTFLoader runtime scripts loaded STRICTLY ON DEMAND only when referenced by HTML.
+// Ordinary 2D works never fetch or inline Three.js or GLTFLoader; procedural C1 3D works never load GLTFLoader.
 export const OPTIONAL_THREE_SCRIPTS = [
   '/motion/vendor/three/three.min.js',
+  '/motion/vendor/three/gltf-loader.min.js',
   '/motion/canvloom-three-bridge.js',
 ] as const
 
-// Strictly aligned with backend full pixel-decoded raster admission (PNG/JPEG).
-// WebP, animated GIF, and inline SVG production layers are explicitly unsupported in M1-M2.
-const SUPPORTED_RASTER_MIMES = new Set(['image/png', 'image/jpeg'])
+// Strictly aligned with backend full pixel-decoded raster admission (PNG/JPEG)
+// plus M4.5-C2 governed self-contained binary glTF 2.0 (model/gltf-binary) 3D assets.
+const SUPPORTED_RASTER_MIMES = new Set(['image/png', 'image/jpeg', 'model/gltf-binary'])
 const MAX_SINGLE_ASSET_BYTES = 8 * 1024 * 1024 // 8 MiB per image
 const MAX_TOTAL_INLINED_BYTES = 24 * 1024 * 1024 // 24 MiB total per sandbox
 
@@ -355,7 +356,7 @@ export async function materializeSandboxedMotionHtml(
       `(?:${escapeRegExp(origin)})?/api/v1/assets/${escapeRegExp(assetId)}/content(?:\\?[^"'\\s)]*)?`,
       'g',
     )
-    out = out.replace(assetPathPattern, cached.dataUrl)
+    out = out.replace(assetPathPattern, () => cached.dataUrl)
   }
 
   // Embed the three pinned local trusted runtime scripts (keeps StrictCSP + sandbox="allow-scripts").

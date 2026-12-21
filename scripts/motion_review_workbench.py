@@ -37,6 +37,7 @@ def sha256_or_missing(fp: Path) -> str | None:
 def build_media_map(root: Path) -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
+    m45c2 = root / "q7-m45c2-glb-6s-evidence"
     return {
         "alpha.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Alpha.mp4",
         "beta.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Beta.mp4",
@@ -52,6 +53,9 @@ def build_media_map(root: Path) -> dict[str, Path]:
         "m45c1_orig.mp4": m45c1 / "m45c1_prod_6s_original.mp4",
         "m45c1_patched.mp4": m45c1 / "m45c1_prod_6s_patched.mp4",
         "m45c1_undo.mp4": m45c1 / "m45c1_prod_6s_undo.mp4",
+        "m45c2_orig.mp4": m45c2 / "m45c2_glb_6s_original.mp4",
+        "m45c2_patched.mp4": m45c2 / "m45c2_glb_6s_patched.mp4",
+        "m45c2_undo.mp4": m45c2 / "m45c2_glb_6s_undo.mp4",
         "m45a_s03_after_kf.png": m45a / "s03_after_5.0s.png",
         "m45a_s04_before.mp4": m45a / "s04_before.mp4",
         "m45a_s04_after.mp4": m45a / "s04_after.mp4",
@@ -120,7 +124,8 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" onclick="switchTab('s03', this)">2. S03 样稿 vs 成片</button>
     <button class="tab" onclick="switchTab('m4', this)">3. M4 替换撤销 & S04</button>
     <button class="tab" onclick="switchTab('m45a', this)">4. M4.5-A S03/S04 离线修正对照</button>
-    <button class="tab active" onclick="switchTab('m45c1', this)">5. M4.5-C1 真三维拆解 (Three.js)</button>
+    <button class="tab" onclick="switchTab('m45c1', this)">5. M4.5-C1 真三维拆解 (Three.js)</button>
+    <button class="tab active" onclick="switchTab('m45c2', this)">6. M4.5-C2 受治理 GLB 资产拆解</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -196,7 +201,7 @@ HTML = r"""<!DOCTYPE html>
     </div>
   </section>
 
-  <section id="tab-m45c1" class="section active">
+  <section id="tab-m45c1" class="section">
     <div class="toolbar">
       <div class="toolbar-left">
         <button class="btn" onclick="syncPlay(['v-c1-orig','v-c1-patched','v-c1-undo'])">▶ 三路同步播放</button>
@@ -221,10 +226,36 @@ HTML = r"""<!DOCTYPE html>
       <textarea id="note-m45c1" placeholder="填写 M4.5-C1 真三维切片核验评语..." oninput="state.notes.m45c1=this.value"></textarea>
     </div>
   </section>
+
+  <section id="tab-m45c2" class="section active">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-c2-orig','v-c2-patch','v-c2-undo'])">▶ 三路同步播放</button>
+        <button class="btn" onclick="syncPause(['v-c2-orig','v-c2-patch','v-c2-undo'])">⏸ 同步暂停</button>
+        <button class="btn" onclick="syncReset(['v-c2-orig','v-c2-patch','v-c2-undo'])">⏮ 回到 0.0s</button>
+        <input type="range" min="0" max="6" step="0.1" value="0" oninput="syncSeek(['v-c2-orig','v-c2-patch','v-c2-undo'], this.value)" />
+        <span style="font-size:12px;color:var(--muted)">M4.5-C2 受治理 GLB 2.0 资产 + Three.js GLTFLoader 官方前端链 6.0s / 144 帧导出（0 付费调用）</span>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card"><div class="card-head"><span>1. GLB 原片（4 独立节点）</span><span class="badge">6.0s · 144f</span></div><div class="media-wrap"><video id="v-c2-orig" src="/media/m45c2_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>2. set_three_part 编辑后</span><span class="badge">SoC 变色+放大</span></div><div class="media-wrap"><video id="v-c2-patch" src="/media/m45c2_patched.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>3. Undo 撤销恢复后</span><span class="badge">SHA-256 = 原片</span></div><div class="media-wrap"><video id="v-c2-undo" src="/media/m45c2_undo.mp4" controls loop playsinline></video></div></div>
+    </div>
+    <div class="score-box">
+      <h3>M4.5-C2 受治理 GLB 三维资产垂直切片人工核验（1～5 分，独立记录，不覆盖历史评分）</h3>
+      <div class="score-grid">
+        <div class="metric"><label><span>GLB 资产加载与爆炸拆解运动</span><strong id="val-m45c2_glb_motion">-</strong></label><div class="stars" data-key="m45c2_glb_motion"></div></div>
+        <div class="metric"><label><span>GLB 节点绑定与 HUD 标注协同</span><strong id="val-m45c2_hud_sync">-</strong></label><div class="stars" data-key="m45c2_hud_sync"></div></div>
+        <div class="metric"><label><span>零调用 3D 编辑与 Undo 比特一致性</span><strong id="val-m45c2_patch_undo">-</strong></label><div class="stars" data-key="m45c2_patch_undo"></div></div>
+      </div>
+      <textarea id="note-m45c2" placeholder="填写 M4.5-C2 受治理 GLB 切片核验评语..." oninput="state.notes.m45c2=this.value"></textarea>
+    </div>
+  </section>
 </main>
 
 <script>
-const state = { scores: {}, notes: { m45a: "", m45c1: "" }, artifactMeta: {} };
+const state = { scores: {}, notes: { m45a: "", m45c1: "", m45c2: "" }, artifactMeta: {} };
 
 function switchTab(id, btn) {
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
@@ -270,10 +301,13 @@ function buildStructuredPayload() {
       m45a_s04_fix: state.scores.m45a_s04_fix || null,
       m45c1_3d_motion: state.scores.m45c1_3d_motion || null,
       m45c1_hud_sync: state.scores.m45c1_hud_sync || null,
-      m45c1_patch_undo: state.scores.m45c1_patch_undo || null
+      m45c1_patch_undo: state.scores.m45c1_patch_undo || null,
+      m45c2_glb_motion: state.scores.m45c2_glb_motion || null,
+      m45c2_hud_sync: state.scores.m45c2_hud_sync || null,
+      m45c2_patch_undo: state.scores.m45c2_patch_undo || null
     },
-    notes: { m45a: state.notes.m45a || "", m45c1: state.notes.m45c1 || "" },
-    completed: Boolean(state.scores.m45c1_3d_motion && state.scores.m45c1_hud_sync && state.scores.m45c1_patch_undo),
+    notes: { m45a: state.notes.m45a || "", m45c1: state.notes.m45c1 || "", m45c2: state.notes.m45c2 || "" },
+    completed: Boolean(state.scores.m45c2_glb_motion && state.scores.m45c2_hud_sync && state.scores.m45c2_patch_undo),
     ratedAtUtc: new Date().toISOString()
   };
 }

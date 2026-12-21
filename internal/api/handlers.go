@@ -20,6 +20,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/imagegen"
 	"github.com/apizeno/Canvloom/internal/model"
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
+	motionblender "github.com/apizeno/Canvloom/internal/motion/blender"
 	"github.com/apizeno/Canvloom/internal/motion/knowledge"
 	"github.com/apizeno/Canvloom/internal/project"
 	"github.com/apizeno/Canvloom/internal/protocol"
@@ -50,6 +51,7 @@ type Handlers struct {
 	knowledgeSyncMu  sync.Mutex
 	knowledgeSyncGen atomic.Uint64
 	qualityRuns      *motionagent.QualityRunStore
+	blenderWorker    *motionblender.Worker
 	chat             *openai.ChatAdapter
 	responses        *openai.ResponsesAdapter
 	anthropic        *anthropic.MessagesAdapter
@@ -75,25 +77,26 @@ func NewHandlers(
 	falAdapter := fal.NewQueueAdapter(nil)
 	imgAdapter := openai.NewImageAdapter(nil)
 	return &Handlers{
-		db:          db,
-		projects:    projects,
-		providers:   providers,
-		models:      models,
-		routing:     routing,
-		usage:       usageSvc,
-		assets:      assets,
-		subjects:    subjects,
-		scheduler:   sched,
-		knowledge:   knowledgeStore,
-		qualityRuns: motionagent.NewQualityRunStore(0, 0),
-		chat:        openai.NewChatAdapter(nil),
-		responses:   openai.NewResponsesAdapter(nil),
-		anthropic:   anthropic.NewMessagesAdapter(nil),
-		gemini:      gemini.NewGenerateAdapter(nil),
-		fal:         falAdapter,
-		images:      imgAdapter,
-		imageGen:    imagegen.NewService(routing, imgAdapter, falAdapter, assets, usageSvc),
-		audio:       openai.NewAudioAdapter(nil),
+		db:            db,
+		projects:      projects,
+		providers:     providers,
+		models:        models,
+		routing:       routing,
+		usage:         usageSvc,
+		assets:        assets,
+		subjects:      subjects,
+		scheduler:     sched,
+		knowledge:     knowledgeStore,
+		qualityRuns:   motionagent.NewQualityRunStore(0, 0),
+		blenderWorker: motionblender.NewWorker(),
+		chat:          openai.NewChatAdapter(nil),
+		responses:     openai.NewResponsesAdapter(nil),
+		anthropic:     anthropic.NewMessagesAdapter(nil),
+		gemini:        gemini.NewGenerateAdapter(nil),
+		fal:           falAdapter,
+		images:        imgAdapter,
+		imageGen:      imagegen.NewService(routing, imgAdapter, falAdapter, assets, usageSvc),
+		audio:         openai.NewAudioAdapter(nil),
 	}
 }
 

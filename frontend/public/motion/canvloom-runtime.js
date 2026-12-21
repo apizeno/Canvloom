@@ -79,7 +79,16 @@
         setTimeout(done, 4000);
       });
     });
-    return Promise.all([fontsReady].concat(imgPromises)).then(function () {
+    var threePending = Array.isArray(window.__canvloomThreePendingPromises)
+      ? window.__canvloomThreePendingPromises.slice()
+      : [];
+    var threeReady = threePending.length > 0
+      ? Promise.race([
+          Promise.all(threePending).catch(function () {}),
+          new Promise(function (resolve) { setTimeout(resolve, 6000); }),
+        ])
+      : Promise.resolve();
+    return Promise.all([fontsReady, threeReady].concat(imgPromises)).then(function () {
       return inspectImageAssetsStatus();
     });
   }

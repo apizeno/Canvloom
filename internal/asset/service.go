@@ -80,6 +80,40 @@ func (s *Service) SaveWithGovernanceAndRef(
 	return s.saveFromReaderAtomic(ctx, bytes.NewReader(data), fileName, mimeType, source, gov, ref, requireMotionRaster)
 }
 
+// SaveGLBWithGovernanceAndRef validates a binary glTF 2.0 (GLB) 3D asset (structure, resource limits,
+// zero external URIs, SHA-256) and atomically persists it with governance metadata and optional ref (fail-closed).
+func (s *Service) SaveGLBWithGovernanceAndRef(
+	ctx context.Context,
+	data []byte,
+	fileName, source string,
+	gov *AssetGovernance,
+	ref *AssetRef,
+) (*Asset, *GLBInspection, error) {
+	insp, err := ValidateGLB(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	name := strings.TrimSpace(fileName)
+	if name == "" {
+		name = "model.glb"
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".glb") {
+		name += ".glb"
+	}
+	if gov == nil {
+		gov = &AssetGovernance{
+			OriginKind: OriginUserUpload,
+			UsageClass: UsageProductionAsset,
+			License:    "user_verified",
+		}
+	}
+	a, err := s.saveFromReaderAtomic(ctx, bytes.NewReader(data), name, GLBMimeType, source, gov, ref, false)
+	if err != nil {
+		return nil, insp, err
+	}
+	return a, insp, nil
+}
+
 // SaveFromURL downloads an external media URL via SSRF-hardened client and persists it locally so it never expires.
 func (s *Service) SaveFromURL(ctx context.Context, rawURL, fallbackExt, source string) (*Asset, error) {
 	return s.SaveFromURLWithHeaders(ctx, rawURL, fallbackExt, source, nil)

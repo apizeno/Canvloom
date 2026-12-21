@@ -117,9 +117,16 @@ func NewRouter(
 		// Local Assets
 		v1.GET("/assets", h.ListAssets)
 		v1.POST("/assets", h.UploadAsset)
+		v1.POST("/assets/glb", h.UploadGLBAsset)
 		v1.POST("/assets/import", h.ImportAsset)
 		v1.GET("/assets/:id/content", h.GetAssetContent)
 		v1.DELETE("/assets/:id", h.DeleteAsset)
+
+		// Optional External Extensions (M4.5-C2 Blender Worker Contract)
+		v1.GET("/extensions/blender", h.GetBlenderExtension)
+		v1.POST("/extensions/blender/detect", h.DetectBlenderExtension)
+		v1.PUT("/extensions/blender/config", h.ConfigureBlenderExtension)
+		v1.POST("/extensions/blender/export-assembly", h.ExportBlenderAssemblyGLB)
 
 		// Providers & Channels
 		v1.GET("/providers", h.ListProviders)

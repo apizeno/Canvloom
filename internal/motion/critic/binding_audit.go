@@ -469,12 +469,23 @@ func hasDeterministicTimingContract(htmlSrc, objectID string) bool {
 }
 
 // hasThreeRuntimeRegistration verifies statically that the HTML invokes CanvloomThree and
-// registers this exact part ID via registerPart('id', ...) / registerPart("id", ...).
-// Static registration alone is still only a candidate; real Object3D existence is verified at runtime (P0-24).
+// registers this exact part ID via registerPart('id', ...) or loadGLBFromDataUrl(..., { 'id': ... }).
+// Static registration alone is still only a candidate; real Object3D existence is verified at runtime (P0-24/P1-31).
 func hasThreeRuntimeRegistration(htmlSrc, objectID string) bool {
-	if !strings.Contains(htmlSrc, "CanvloomThree") || !strings.Contains(htmlSrc, "registerPart") {
+	if !strings.Contains(htmlSrc, "CanvloomThree") {
 		return false
 	}
-	pat := regexp.MustCompile(`registerPart\s*\(\s*['"]` + regexp.QuoteMeta(objectID) + `['"]`)
-	return pat.MatchString(htmlSrc)
+	if strings.Contains(htmlSrc, "registerPart") {
+		pat := regexp.MustCompile(`registerPart\s*\(\s*['"]` + regexp.QuoteMeta(objectID) + `['"]`)
+		if pat.MatchString(htmlSrc) {
+			return true
+		}
+	}
+	if strings.Contains(htmlSrc, "loadGLBFromDataUrl") {
+		pat := regexp.MustCompile(`['"]` + regexp.QuoteMeta(objectID) + `['"]\s*:\s*\{`)
+		if pat.MatchString(htmlSrc) {
+			return true
+		}
+	}
+	return false
 }

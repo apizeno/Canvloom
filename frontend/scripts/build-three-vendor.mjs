@@ -39,3 +39,40 @@ if (fs.existsSync(licenseSrc)) {
 
 const stat = fs.statSync(outFile)
 console.log(`[build-three-vendor] Built ${path.relative(frontendDir, outFile)} (${stat.size} bytes)`)
+
+// M4.5-C2: Build separate on-demand GLTFLoader bundle referencing window.THREE (0 duplicate core,
+// 0 new npm dependencies — reuses approved three@0.187.0 MIT examples/jsm/loaders/GLTFLoader.js).
+const gltfOutFile = path.join(outDir, 'gltf-loader.min.js')
+await build({
+  stdin: {
+    contents: "import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'; window.CanvloomGLTFLoader = GLTFLoader;",
+    resolveDir: frontendDir,
+    loader: 'js',
+  },
+  plugins: [
+    {
+      name: 'three-global',
+      setup(b) {
+        b.onResolve({ filter: /^three$/ }, () => ({ path: 'three', namespace: 'three-global' }))
+        b.onLoad({ filter: /.*/, namespace: 'three-global' }, () => ({
+          contents: 'module.exports = window.THREE;',
+          loader: 'js',
+        }))
+      },
+    },
+  ],
+  bundle: true,
+  minify: true,
+  format: 'iife',
+  target: ['es2020'],
+  outfile: gltfOutFile,
+  legalComments: 'none',
+})
+
+let gltfCode = fs.readFileSync(gltfOutFile, 'utf8')
+if (/<\/script/i.test(gltfCode)) {
+  gltfCode = gltfCode.replace(/<\/script/gi, '<\\/script')
+  fs.writeFileSync(gltfOutFile, gltfCode, 'utf8')
+}
+const gltfStat = fs.statSync(gltfOutFile)
+console.log(`[build-three-vendor] Built ${path.relative(frontendDir, gltfOutFile)} (${gltfStat.size} bytes)`)

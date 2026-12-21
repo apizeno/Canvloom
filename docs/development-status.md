@@ -1,12 +1,12 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 PASS; M4.5-A PASS; M4.5-B closeout PASS; **M4.5-C1 independent review closeout P0-22~P0-24 & P1-29~P1-30 completed**, awaiting independent technical advisor final review on Draft PR #50)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 PASS; M4.5-A PASS; M4.5-B PASS; **M4.5-C1 final gates P0-25 & P1-31 + M4.5-C2 Blender Worker / Extension Contract / GLB Governance / Three.js GLTFLoader completed**, awaiting independent technical advisor review on Draft PR #50)
 - Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M4.5-C1 Independent Review Closeout (P0-22~P0-24, P1-29~P1-30, Zero-Paid Engineering)** (default-off `enableThreeHybrid` gate + unauthorized script stripping + Planning/Implementing 3D contract, WebGL2 failure propagation into `MotionPlayer` & `motionExporter`, runtime-probe-enforced `three_object` bindings, lifecycle & shared-material isolation, full disposal hygiene, official `Q7ProductionHarness` 6.0s 144-frame × 3 H.264 MP4 E2E; `realModelAutonomous3DGeneration=NOT_EVALUATED`, `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / Q7 M1–M4 PASS / M4.5-A PASS / M4.5-B PASS / **Q7 M4.5-C1 CLOSEOUT READY FOR REVIEW (DRAFT PR #50)**
-- Status: Completed M4.5-C1 review closeout (`docs/motion-quality/Q7-M4.5-C1-engineering-acceptance-report.md`); M4.5-C2 (optional external Blender), M5/M6, M7 & independent Advanced AI 3D Modeling remain NOT IMPLEMENTED; 0 paid calls; all frozen evidence preserved untouched
-- Last verified at: 2026-12-20 America/Los_Angeles
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M4.5-C1 Final Gates (P0-25, P1-31) + M4.5-C2 Controlled Blender Worker & GLB Governance (Zero-Paid Engineering)** (unified Studio/Harness `/patch/verify` `threeStatus` forwarding, Object3D type/Scene/alias/required-part enforcement, unauthorized stripped Three.js technical fail-closed, controlled declarative Blender worker + `/api/v1/extensions/blender` contract, GLB 2.0 security governance + 409 ref protection, on-demand 48.7 KB `GLTFLoader` bundle, official 6.0s 144-frame × 3 GLB MP4 E2E; `blenderCliRealExport=BLOCKED_BLENDER_NOT_INSTALLED` awaiting local Blender 4.2.9 LTS test install approval; `realModelAutonomous3DGeneration=NOT_EVALUATED`, `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / Q7 M1–M4 PASS / M4.5-A PASS / M4.5-B PASS / M4.5-C1 FINAL GATES DONE / **Q7 M4.5-C2 READY FOR REVIEW (DRAFT PR #50)**
+- Status: Completed C1 final gates (P0-25/P1-31) & M4.5-C2 (`docs/motion-quality/Q7-M4.5-C2-engineering-acceptance-report.md`); local Blender 4.2.9 LTS install approval requested; M5/M6, M7 & independent Advanced AI 3D Modeling remain NOT IMPLEMENTED; 0 paid calls; all frozen evidence preserved untouched
+- Last verified at: 2026-12-21 America/Los_Angeles
 
 ## Baselines and protected history
 
