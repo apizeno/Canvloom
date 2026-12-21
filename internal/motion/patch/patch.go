@@ -580,6 +580,10 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 				res.FallbackReason = "target_not_three_object"
 				return res, fmt.Errorf("op[%d]: object %q (renderKind=%q) is not a controllable three_object", i, oid, item.RenderKind)
 			}
+			if item.Status != "unique_bound" || item.CapabilityTier != spec.CapabilityTierThreeObject {
+				res.FallbackReason = "target_missing_three_registration"
+				return res, fmt.Errorf("op[%d]: three_object %q lacks verified CanvloomThree.registerPart binding (status=%s tier=%s)", i, oid, item.Status, item.CapabilityTier)
+			}
 			ov := threeOverrides[oid]
 			if ov == nil {
 				ov = &spec.ThreeObjectProps{}

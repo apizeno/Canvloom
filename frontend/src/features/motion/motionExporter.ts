@@ -156,14 +156,37 @@ async function openIsolatedSandbox(
         loaded?: number
         failed?: Array<{ objectId?: string; assetId?: string; reason?: string }>
       }
+      threeStatus?: {
+        isThreePiece?: boolean
+        available?: boolean
+        reason?: string
+        error?: string
+      }
     } | null
     if (!d || typeof d !== 'object') return
+    if (d.type === 'canvloom-three-error') {
+      const errMsg = `Three.js runtime error (${d.threeStatus?.reason || 'three_error'}): ${d.error || d.threeStatus?.error || 'WebGL2 unavailable or context lost'}`
+      pending.forEach((p) => {
+        window.clearTimeout(p.timer)
+        p.reject(new Error(errMsg))
+      })
+      pending.clear()
+      return
+    }
     const reqId = String(d.requestId || '')
     const entry = pending.get(reqId)
     if (!entry) return
     if (d.type === 'canvloom-ready') {
       pending.delete(reqId)
       window.clearTimeout(entry.timer)
+      if (d.threeStatus?.isThreePiece && !d.threeStatus?.available) {
+        entry.reject(
+          new Error(
+            `Three.js runtime failed (${d.threeStatus.reason || 'webgl_unavailable'}): ${d.threeStatus.error || 'WebGL2 unavailable or no 3D parts registered'}`,
+          ),
+        )
+        return
+      }
       const failedAssets = d.assetStatus?.failed ?? []
       if (failedAssets.length > 0) {
         const detail = failedAssets

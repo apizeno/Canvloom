@@ -477,7 +477,7 @@ def main():
                 "routeMode": "manual", "providerId": prov_resp["id"], "channelId": prov_resp["channels"][0]["id"],
                 "model": "gemini-4-neon", "prompt": "B01 智能硬件光学镜头、芯片和电池结构爆炸拆解", "mode": "standard",
                 "durationSec": 6, "aspectRatio": "16:9", "visionEnabled": True, "disableQualityLoop": True,
-                "enableMotionSpecV2": True, "enableLocalPatchEdit": True,
+                "enableMotionSpecV2": True, "enableLocalPatchEdit": True, "enableThreeHybrid": True,
                 "budget": {"maxCalls": 2, "disableQualityLoop": True, "disableRetries": True},
             })
             if st_g != 200 or not gen_resp.get("runId"):

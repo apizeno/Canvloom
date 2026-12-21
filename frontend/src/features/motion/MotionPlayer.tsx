@@ -140,6 +140,8 @@ export function MotionPlayer({
     const needsMaterialize =
       html.includes('/api/v1/assets/') ||
       html.includes('data-cv-asset-id') ||
+      html.includes('/motion/vendor/three/') ||
+      html.includes('/motion/canvloom-three-bridge.js') ||
       (assetManifest !== null && assetManifest !== undefined && assetManifest.length > 0)
     if (!needsMaterialize) {
       setMaterializedHtml(html)
@@ -325,12 +327,30 @@ export function MotionPlayer({
               loaded?: number
               failed?: Array<{ objectId?: string; assetId?: string; reason?: string }>
             }
+            threeStatus?: {
+              isThreePiece?: boolean
+              available?: boolean
+              reason?: string
+              error?: string
+            }
           }
         | undefined
+      if (d?.type === 'canvloom-three-error') {
+        setIntegrityAlert({
+          status: 'INVALID_RENDER',
+          detail: `Three.js 三维渲染失败（${d.threeStatus?.reason || 'three_error'}）：${d.error || d.threeStatus?.error || 'WebGL2 不可用或上下文丢失'}`,
+        })
+        return
+      }
       if (d?.type === 'canvloom-ready') {
         runtimeReadyRef.current = true
         const failedAssets = d.assetStatus?.failed ?? []
-        if (failedAssets.length > 0) {
+        if (d.threeStatus?.isThreePiece && !d.threeStatus?.available) {
+          setIntegrityAlert({
+            status: 'INVALID_RENDER',
+            detail: `Three.js 三维渲染不可用（${d.threeStatus.reason || 'webgl_unavailable'}）：${d.threeStatus.error || 'WebGL2 不可用或未注册三维对象'}`,
+          })
+        } else if (failedAssets.length > 0) {
           setIntegrityAlert({
             status: 'PIECE_INTEGRITY_FAILED',
             detail: `沙盒素材加载失败（${failedAssets.length} 项）：${failedAssets.map((f) => `${f.objectId || f.assetId || 'img'}:${f.reason || 'failed'}`).join(', ')}`,

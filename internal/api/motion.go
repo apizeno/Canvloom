@@ -172,6 +172,8 @@ type motionGenerateReq struct {
 	DisableNativeStyleframe  bool                           `json:"disableNativeStyleframe,omitempty"`
 	EnableMultimodalAssets   bool                           `json:"enableMultimodalAssets,omitempty"`
 	DisableMultimodalAssets  bool                           `json:"disableMultimodalAssets,omitempty"`
+	EnableThreeHybrid        bool                           `json:"enableThreeHybrid,omitempty"`
+	DisableThreeHybrid       bool                           `json:"disableThreeHybrid,omitempty"`
 	AuthorizeImageGeneration bool                           `json:"authorizeImageGeneration,omitempty"`
 	MaxImageCalls            *int                           `json:"maxImageCalls,omitempty"`
 	ImageRouteMode           string                         `json:"imageRouteMode,omitempty"`
@@ -321,6 +323,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		DisableNativeStyleframe: body.DisableNativeStyleframe,
 		EnableMultimodalAssets:  body.EnableMultimodalAssets,
 		DisableMultimodalAssets: body.DisableMultimodalAssets,
+		EnableThreeHybrid:       body.EnableThreeHybrid,
+		DisableThreeHybrid:      body.DisableThreeHybrid,
 	}
 	imageSvcAvail := (h.imageGen != nil && (strings.TrimSpace(body.ImageProviderID) != "" || strings.EqualFold(strings.TrimSpace(body.ImageRouteMode), "auto"))) ||
 		(strings.TrimSpace(body.StyleframeAssetID) != "" && h.assets != nil) ||

@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 PASS; M4.5-A PASS; M4.5-B closeout PASS; **M4.5-C1 Three.js minimum true-3D vertical slice zero-paid engineering completed**, awaiting independent technical advisor review on Draft PR #50)
+- Current branch: `antigravity/motion-q7-multimodal-assets` (Q7 M1–M4 PASS; M4.5-A PASS; M4.5-B closeout PASS; **M4.5-C1 independent review closeout P0-22~P0-24 & P1-29~P1-30 completed**, awaiting independent technical advisor final review on Draft PR #50)
 - Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M4.5-C1 Minimum True-3D Vertical Slice (Three.js 0.187.0 MIT, Zero-Paid Engineering)** (on-demand Three.js vendor bundle with 0 KB main React bundle delta & 2D isolation, `CanvloomThree` GSAP-synced deterministic bridge, `three_object` MotionSpec 2.0 + zero-call `set_three_part` & Undo, B01 optical/SoC/battery exploded-view Chromium WebGL + 3x72-frame H.264 MP4 E2E + review workbench Tab 5; `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / Q7 M1–M4 PASS / M4.5-A PASS / M4.5-B CLOSEOUT / **Q7 M4.5-C1 READY FOR REVIEW (DRAFT PR #50)**
-- Status: Completed M4.5-C1 zero-paid engineering & acceptance report (`docs/motion-quality/Q7-M4.5-C1-engineering-acceptance-report.md`); M4.5-C2 (optional external Blender), M5/M6, M7 & independent Advanced AI 3D Modeling remain NOT IMPLEMENTED; 0 paid calls; all frozen evidence preserved untouched
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 M4.5-C1 Independent Review Closeout (P0-22~P0-24, P1-29~P1-30, Zero-Paid Engineering)** (default-off `enableThreeHybrid` gate + unauthorized script stripping + Planning/Implementing 3D contract, WebGL2 failure propagation into `MotionPlayer` & `motionExporter`, runtime-probe-enforced `three_object` bindings, lifecycle & shared-material isolation, full disposal hygiene, official `Q7ProductionHarness` 6.0s 144-frame × 3 H.264 MP4 E2E; `realModelAutonomous3DGeneration=NOT_EVALUATED`, `humanQualityImproved=not_evaluated`; Q3–Q7 default OFF under `Static Compatibility`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / Q7 M1–M4 PASS / M4.5-A PASS / M4.5-B PASS / **Q7 M4.5-C1 CLOSEOUT READY FOR REVIEW (DRAFT PR #50)**
+- Status: Completed M4.5-C1 review closeout (`docs/motion-quality/Q7-M4.5-C1-engineering-acceptance-report.md`); M4.5-C2 (optional external Blender), M5/M6, M7 & independent Advanced AI 3D Modeling remain NOT IMPLEMENTED; 0 paid calls; all frozen evidence preserved untouched
 - Last verified at: 2026-12-20 America/Los_Angeles
 
 ## Baselines and protected history

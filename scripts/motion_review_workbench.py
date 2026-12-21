@@ -36,7 +36,7 @@ def sha256_or_missing(fp: Path) -> str | None:
 
 def build_media_map(root: Path) -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
-    m45c1 = root / "q7-m45c1-three-vertical-slice-evidence"
+    m45c1 = root / "q7-m45c1-prod-6s-evidence"
     return {
         "alpha.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Alpha.mp4",
         "beta.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Beta.mp4",
@@ -49,9 +49,9 @@ def build_media_map(root: Path) -> dict[str, Path]:
         "m45a_s03_before.mp4": m45a / "s03_before.mp4",
         "m45a_s03_after.mp4": m45a / "s03_after.mp4",
         "m45a_s03_before_kf.png": m45a / "s03_before_5.0s.png",
-        "m45c1_orig.mp4": m45c1 / "m45c1_3d_original.mp4",
-        "m45c1_patched.mp4": m45c1 / "m45c1_3d_patched.mp4",
-        "m45c1_undo.mp4": m45c1 / "m45c1_3d_undo.mp4",
+        "m45c1_orig.mp4": m45c1 / "m45c1_prod_6s_original.mp4",
+        "m45c1_patched.mp4": m45c1 / "m45c1_prod_6s_patched.mp4",
+        "m45c1_undo.mp4": m45c1 / "m45c1_prod_6s_undo.mp4",
         "m45a_s03_after_kf.png": m45a / "s03_after_5.0s.png",
         "m45a_s04_before.mp4": m45a / "s04_before.mp4",
         "m45a_s04_after.mp4": m45a / "s04_after.mp4",
@@ -202,8 +202,8 @@ HTML = r"""<!DOCTYPE html>
         <button class="btn" onclick="syncPlay(['v-c1-orig','v-c1-patched','v-c1-undo'])">▶ 三路同步播放</button>
         <button class="btn" onclick="syncPause(['v-c1-orig','v-c1-patched','v-c1-undo'])">⏸ 暂停</button>
         <button class="btn" onclick="syncReset(['v-c1-orig','v-c1-patched','v-c1-undo'])">⏮ 回到 0.0s</button>
-        <button class="btn" onclick="syncSeek(['v-c1-orig','v-c1-patched','v-c1-undo'], 1.1)">🎯 定位爆炸峰值</button>
-        <span style="font-size:12px;color:var(--muted)">M4.5-C1 原创离线真三维垂直切片（Three.js 0.187.0 PBR + 3D→2D HUD + 零调用 set_three_part 与 Undo）</span>
+        <button class="btn" onclick="syncSeek(['v-c1-orig','v-c1-patched','v-c1-undo'], 2.2)">🎯 定位爆炸峰值 (2.2s)</button>
+        <span style="font-size:12px;color:var(--muted)">M4.5-C1 正式生产前端链路导出（6.0s · 144 帧 · 960×540 · 24fps · Three.js 0.187.0 + motionExporter.ts）</span>
       </div>
     </div>
     <div class="grid-3">

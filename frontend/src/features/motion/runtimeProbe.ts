@@ -60,6 +60,17 @@ export interface RuntimeProbeLandmark {
   bbox: RuntimeProbeBBox
 }
 
+export interface RuntimeProbeThreeStatus {
+  isThreePiece: boolean
+  available: boolean
+  reason?: string
+  error?: string
+  partIds: string[]
+  duplicatePartIds?: string[]
+  rendererInfo?: string
+  renderCount?: number
+}
+
 export interface RuntimeProbeResult {
   requestId: string
   runSessionId: string
@@ -69,6 +80,7 @@ export interface RuntimeProbeResult {
   objects: RuntimeProbeObject[]
   unregisteredLandmarks?: RuntimeProbeLandmark[]
   truncatedObjects?: boolean
+  threeStatus?: RuntimeProbeThreeStatus
   rawByteSize: number
   untrustedProbeData: true
 }
@@ -187,6 +199,25 @@ function validateProbePayload(
     }
   }
 
+  let threeStatus: RuntimeProbeThreeStatus | undefined
+  if (d.threeStatus && typeof d.threeStatus === 'object') {
+    const ts = d.threeStatus as Record<string, unknown>
+    threeStatus = {
+      isThreePiece: Boolean(ts.isThreePiece),
+      available: Boolean(ts.available),
+      reason: ts.reason ? String(ts.reason).slice(0, 80) : undefined,
+      error: ts.error ? String(ts.error).slice(0, 200) : undefined,
+      partIds: Array.isArray(ts.partIds)
+        ? ts.partIds.slice(0, MAX_PROBE_OBJECTS).map((p) => String(p).slice(0, 64))
+        : [],
+      duplicatePartIds: Array.isArray(ts.duplicatePartIds)
+        ? ts.duplicatePartIds.slice(0, 16).map((p) => String(p).slice(0, 64))
+        : undefined,
+      rendererInfo: ts.rendererInfo ? String(ts.rendererInfo).slice(0, 160) : undefined,
+      renderCount: isFiniteNum(ts.renderCount) ? ts.renderCount : undefined,
+    }
+  }
+
   return {
     requestId: expectedRequestId,
     runSessionId: expectedRunSessionId,
@@ -196,6 +227,7 @@ function validateProbePayload(
     objects,
     unregisteredLandmarks: unregisteredLandmarks.length > 0 ? unregisteredLandmarks : undefined,
     truncatedObjects: Boolean(d.truncatedObjects),
+    threeStatus,
     rawByteSize: byteSize,
     untrustedProbeData: true,
   }

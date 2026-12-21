@@ -394,10 +394,10 @@ export async function materializeSandboxedMotionHtml(
     )
     const inlineTag = `<script data-canvloom-trusted="${filename}">\n${source}\n</script>`
     if (scriptTag.test(out)) {
-      out = out.replace(scriptTag, inlineTag)
+      out = out.replace(scriptTag, () => inlineTag)
     } else {
       out = out.includes('</head>')
-        ? out.replace('</head>', `${inlineTag}\n</head>`)
+        ? out.replace('</head>', () => `${inlineTag}\n</head>`)
         : `${inlineTag}\n${out}`
     }
   }

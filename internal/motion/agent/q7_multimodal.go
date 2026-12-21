@@ -1104,3 +1104,24 @@ func EvaluateTrue3DSuitability(prompt string) (bool, string) {
 	}
 	return false, ""
 }
+
+// BuildThreeHybridPlanningContract returns the concise, model-readable 3D Planning contract injected
+// ONLY when Q7 enableThreeHybrid is explicitly enabled (P0-23, 0 extra LLM calls).
+func BuildThreeHybridPlanningContract() string {
+	return "\n\nTHREE.JS HYBRID 3D PLANNING CONTRACT (Q7 M4.5-C1 — opt-in enabled):\n" +
+		"- For true 3D product teardowns, exploded assemblies, or perspective camera orbits, set scene `engine` to `\"three-hybrid\"`.\n" +
+		"- Declare each independent 3D part in `scenes[].objects` with a stable `id`, `renderKind: \"three_object\"`, explicit `lifecycle: [startSec, endSec]`, and `editableProps: [\"set_three_part\", \"visibility\"]`.\n" +
+		"- Pair 3D parts with crisp 2D HTML/SVG HUD titles and callout labels (`renderKind: \"html\"` or `\"svg\"`) synchronized via 3D-to-2D projection.\n" +
+		"- Never rely on external CDNs, arbitrary remote model downloads, or uncontrollable independent requestAnimationFrame loops."
+}
+
+// BuildThreeHybridImplementingContract returns the concise, model-readable 3D Implementing contract
+// injected ONLY when Q7 enableThreeHybrid is explicitly enabled (P0-23, 0 extra LLM calls).
+func BuildThreeHybridImplementingContract() string {
+	return "\n\nTHREE.JS HYBRID 3D IMPLEMENTING CONTRACT (Q7 M4.5-C1 — opt-in enabled):\n" +
+		"- Load ONLY official local Three.js scripts: `<script src=\"/motion/vendor/three/three.min.js\"></script>` and `<script src=\"/motion/canvloom-three-bridge.js\"></script>`.\n" +
+		"- Create the WebGL2 stage via `const stage = window.CanvloomThree.createStage('#three-mount', { width, height, fov })`; if `!stage || !stage.available`, abort 3D setup cleanly without faking a static image.\n" +
+		"- Register every MotionSpec `three_object` part with matching stable ID via `stage.registerPart(id, obj3d, { explodeOffset: [x,y,z], lifecycle: [start,end] })` and emit a matching declarative registry marker `<span data-cv-obj=\"<id>\" data-cv-three-part=\"true\"></span>`.\n" +
+		"- Bind all 3D motion, camera orbit/dolly, and HTML/SVG HUD 3D-to-2D `stage.projectToScreen(id)` updates exclusively to the single GSAP global timeline via `stage.bindToTimeline(tl, durationSec, frameFn)`.\n" +
+		"- STRICT RULES: NEVER create an independent `requestAnimationFrame` render loop; NEVER load external CDN scripts or remote assets; keep StrictCSP and `sandbox=\"allow-scripts\"` intact."
+}

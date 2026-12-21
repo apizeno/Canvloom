@@ -25,6 +25,15 @@ type motionRunPatchReq struct {
 	IdempotencyKey  string                      `json:"idempotencyKey,omitempty"`
 }
 
+type motionPatchVerifyThreeStatus struct {
+	IsThreePiece     bool     `json:"isThreePiece"`
+	Available        bool     `json:"available"`
+	Reason           string   `json:"reason,omitempty"`
+	Error            string   `json:"error,omitempty"`
+	PartIDs          []string `json:"partIds,omitempty"`
+	DuplicatePartIDs []string `json:"duplicatePartIds,omitempty"`
+}
+
 type motionRunPatchVerifyReq struct {
 	RevisionID      string                        `json:"revisionId"`
 	HTMLSHA256      string                        `json:"htmlSha256"`
@@ -39,6 +48,7 @@ type motionRunPatchVerifyReq struct {
 	AfterProbes     []critic.RuntimeProbeSnapshot `json:"afterProbes,omitempty"`
 	BeforeFrames    []string                      `json:"beforeFrames,omitempty"`
 	AfterFrames     []string                      `json:"afterFrames,omitempty"`
+	ThreeStatus     *motionPatchVerifyThreeStatus `json:"threeStatus,omitempty"`
 	IdempotencyKey  string                        `json:"idempotencyKey,omitempty"`
 }
 
@@ -677,6 +687,49 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		if body.BlankFrameCount > 0 {
 			visualSafetyFail = true
 			failReasons = append(failReasons, fmt.Sprintf("blank frames detected (%d)", body.BlankFrameCount))
+		}
+		// P0-24: When candidate patch touches any three_object, require runtime Three.js probe evidence
+		// proving the stage is available, has zero duplicate part registrations, and actually registered
+		// every patched three_object as a real Object3D in Runtime (reject & auto-rollback otherwise).
+		var patchedThreeIDs []string
+		if cand.Spec != nil && len(cand.TargetObjectIDs) > 0 {
+			threeObjSet := make(map[string]bool)
+			for _, sc := range cand.Spec.Scenes {
+				for _, obj := range sc.Objects {
+					if obj.RenderKind == "three_object" {
+						threeObjSet[obj.ID] = true
+					}
+				}
+			}
+			for _, tid := range cand.TargetObjectIDs {
+				if threeObjSet[tid] {
+					patchedThreeIDs = append(patchedThreeIDs, tid)
+				}
+			}
+		}
+		if len(patchedThreeIDs) > 0 {
+			if body.ThreeStatus == nil || !body.ThreeStatus.Available {
+				techFail = true
+				reason := "missing_three_runtime_probe_status"
+				if body.ThreeStatus != nil && body.ThreeStatus.Reason != "" {
+					reason = body.ThreeStatus.Reason
+				}
+				failReasons = append(failReasons, fmt.Sprintf("three_object runtime verification failed (%s): real Object3D registration not confirmed", reason))
+			} else if len(body.ThreeStatus.DuplicatePartIDs) > 0 {
+				techFail = true
+				failReasons = append(failReasons, fmt.Sprintf("duplicate Three.js Object3D registrations rejected: %v", body.ThreeStatus.DuplicatePartIDs))
+			} else {
+				regSet := make(map[string]bool, len(body.ThreeStatus.PartIDs))
+				for _, pid := range body.ThreeStatus.PartIDs {
+					regSet[strings.TrimSpace(pid)] = true
+				}
+				for _, tid := range patchedThreeIDs {
+					if !regSet[tid] {
+						techFail = true
+						failReasons = append(failReasons, fmt.Sprintf("patched three_object %q was NOT registered as a real Object3D in Runtime (registered=%v)", tid, body.ThreeStatus.PartIDs))
+					}
+				}
+			}
 		}
 		beforeList := append([]critic.RuntimeProbeSnapshot(nil), body.BeforeProbes...)
 		if len(beforeList) == 0 && body.BeforeProbe != nil {

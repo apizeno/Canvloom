@@ -262,11 +262,19 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 
 				case obj.RenderKind == "three_object":
 					rep.UniqueMatchedObjects++
-					item.Status = "unique_bound"
-					item.CapabilityTier = spec.CapabilityTierThreeObject
-					item.Notes = append(item.Notes, "controllable Three.js 3D part bound via declarative registry & #cv-three-overrides")
-					item.VerifiedCapabilities = verifyCapabilities(obj, true, false, false, false, "three_object_no_text_slot", hasTiming, "")
-					rep.EditableObjectCount++
+					hasThreeReg := hasThreeRuntimeRegistration(htmlSrc, obj.ID)
+					if !hasThreeReg {
+						item.Status = "partial_bound"
+						item.CapabilityTier = spec.CapabilityTierPartialBound
+						item.Notes = append(item.Notes, "DOM placeholder exists but lacks CanvloomThree.registerPart(id, ...) registration; set_three_part rejected until real 3D part is registered")
+						item.VerifiedCapabilities = verifyCapabilities(obj, true, false, false, false, "three_object_no_text_slot", hasTiming, "missing_three_runtime_part_registration")
+					} else {
+						item.Status = "unique_bound"
+						item.CapabilityTier = spec.CapabilityTierThreeObject
+						item.Notes = append(item.Notes, "static three_object candidate with CanvloomThree.registerPart (real Object3D registration must still be confirmed by runtime probe)")
+						item.VerifiedCapabilities = verifyCapabilities(obj, true, false, false, false, "three_object_no_text_slot", hasTiming, "")
+						rep.EditableObjectCount++
+					}
 
 				case obj.RenderKind == "canvas-custom" || matchedTag == "canvas":
 					rep.UniqueMatchedObjects++
@@ -458,4 +466,15 @@ func hasDeterministicTimingContract(htmlSrc, objectID string) bool {
 	usePat := regexp.MustCompile(`CV_TIMINGS\s*\[\s*['"]` + regexp.QuoteMeta(objectID) + `['"]\s*\]|CV_TIMINGS\s*\[`)
 	matches := usePat.FindAllString(htmlSrc, -1)
 	return len(matches) >= 1
+}
+
+// hasThreeRuntimeRegistration verifies statically that the HTML invokes CanvloomThree and
+// registers this exact part ID via registerPart('id', ...) / registerPart("id", ...).
+// Static registration alone is still only a candidate; real Object3D existence is verified at runtime (P0-24).
+func hasThreeRuntimeRegistration(htmlSrc, objectID string) bool {
+	if !strings.Contains(htmlSrc, "CanvloomThree") || !strings.Contains(htmlSrc, "registerPart") {
+		return false
+	}
+	pat := regexp.MustCompile(`registerPart\s*\(\s*['"]` + regexp.QuoteMeta(objectID) + `['"]`)
+	return pat.MatchString(htmlSrc)
 }

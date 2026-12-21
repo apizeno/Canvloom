@@ -702,6 +702,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			if len(planAttMap) > 0 && (q7PlanStyleframePrepared || q7PlanProdAssetsPrepared) {
 				planUser += FormatVisualAttachmentMapForPrompt("planning", planAttMap)
 			}
+			q7ThreeEnabledPlan := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.ThreeHybrid
+			if q7ThreeEnabledPlan {
+				planUser += BuildThreeHybridPlanningContract()
+			}
 
 			if attempt == 1 {
 				retrievalTrace.Stages[planTraceIdx] = BuildStageTrace("planning", planSkRes, planResSel, true)
@@ -925,10 +929,6 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			out.Spec = parsed
 			acceptedPlanHadStyleframe = q7PlanStyleframePrepared
 			acceptedPlanHadProdAssets = q7PlanProdAssetsPrepared
-
-			if len(planAttMap) > 0 && (q7PlanStyleframePrepared || q7PlanProdAssetsPrepared) {
-				planUser += FormatVisualAttachmentMapForPrompt("planning", planAttMap)
-			}
 
 			if attempt == 1 {
 				report.PlanningStatus = "planning_succeeded"
@@ -1355,6 +1355,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			in.Q7Report.ProductionAssetEvidence.ChoreographyContractInjectedIntoImplementing = true
 		}
 	}
+	q7ThreeEnabledImpl := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.ThreeHybrid
+	if q7ThreeEnabledImpl {
+		implUser += BuildThreeHybridImplementingContract()
+	}
 	if activeArtDirection != nil {
 		report.FrozenArtDirection = activeArtDirection
 	}
@@ -1587,6 +1591,18 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	hardFailed := finalTruncated || !finalTech.Passed
+	// P0-23: Enforce Three.js experimental capability gate — when enableThreeHybrid is OFF (default),
+	// strip any unauthorized local Three.js scripts so models cannot bypass the experimental gate.
+	q7ThreeAllowed := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.ThreeHybrid
+	q7ThreeActive := false
+	if !q7ThreeAllowed {
+		if stripped, hadThree := motionruntime.StripUnauthorizedThreeScripts(out.HTML); hadThree {
+			out.HTML = stripped
+			report.DegradedReasons = appendUnique(report.DegradedReasons, "unauthorized Three.js script stripped: enableThreeHybrid is disabled (Static Compatibility)")
+		}
+	} else {
+		q7ThreeActive = strings.Contains(out.HTML, "/motion/vendor/three/three.min.js") && strings.Contains(out.HTML, "CanvloomThree")
+	}
 	if len(in.AuthorizedAssets) > 0 || (in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.MultimodalAssets) {
 		assetAudit := critic.AuditHTMLAssetManifest(out.HTML, in.AuthorizedAssets)
 		out.AssetManifest = append([]spec.MotionAssetManifestEntry(nil), in.AuthorizedAssets...)
@@ -1610,6 +1626,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			}
 			q7Copy.ActiveInRun["multimodalAssets"] = assetAudit.Passed && len(assetAudit.BoundProductionAssetIDs) > 0
 			q7Copy.ActiveInRun["nativeStyleframe"] = q7StyleframeAttached
+			q7Copy.ActiveInRun["threeHybrid"] = q7ThreeActive
 			out.Q7Flags = &q7Copy
 			report.Q7Flags = &q7Copy
 		}
@@ -1715,6 +1732,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			q7Copy.ActiveInRun = map[string]bool{}
 		}
 		q7Copy.ActiveInRun["nativeStyleframe"] = q7StyleframeAttached
+		q7Copy.ActiveInRun["threeHybrid"] = q7ThreeActive
 		out.Q7Flags = &q7Copy
 		report.Q7Flags = &q7Copy
 		if in.Q7Report != nil {

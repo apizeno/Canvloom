@@ -656,6 +656,71 @@
     return { viewportWidth: vw, viewportHeight: vh, objects: out, unregisteredLandmarks: landmarks, truncatedObjects: truncated };
   }
 
+  function getThreeRuntimeStatus() {
+    var isThreeDoc = Boolean(
+      window.__canvloomThreeStatus ||
+      document.querySelector('[data-cv-three-part], [data-cv-three-canvas], script[data-canvloom-trusted*="three"], script[src*="/motion/vendor/three/"], script[src*="canvloom-three-bridge"]')
+    );
+    if (!isThreeDoc) {
+      return { isThreePiece: false, available: true, reason: 'not_three_piece', partIds: [] };
+    }
+    if (typeof window.THREE === 'undefined') {
+      return { isThreePiece: true, available: false, reason: 'three_library_missing', error: 'window.THREE is not loaded', partIds: [] };
+    }
+    var st = window.__canvloomThreeStatus;
+    if (!st || typeof st !== 'object') {
+      return { isThreePiece: true, available: false, reason: 'three_stage_not_initialized', error: 'CanvloomThree stage was not initialized', partIds: [] };
+    }
+    if (!st.available || st.contextLost || st.disposed) {
+      return {
+        isThreePiece: true,
+        available: false,
+        reason: st.reason || (st.contextLost ? 'webgl_context_lost' : 'three_unavailable'),
+        error: st.error || 'Three.js runtime unavailable',
+        contextLost: Boolean(st.contextLost),
+        disposed: Boolean(st.disposed),
+        partIds: Array.isArray(st.partIds) ? st.partIds : [],
+        duplicatePartIds: Array.isArray(st.duplicatePartIds) ? st.duplicatePartIds : [],
+      };
+    }
+    var parts = Array.isArray(st.partIds) ? st.partIds : [];
+    var dups = Array.isArray(st.duplicatePartIds) ? st.duplicatePartIds : [];
+    if (dups.length > 0) {
+      return {
+        isThreePiece: true,
+        available: false,
+        reason: 'duplicate_three_part_id',
+        error: 'Duplicate Three.js part registration: ' + dups.join(', '),
+        partIds: parts,
+        duplicatePartIds: dups,
+      };
+    }
+    if (parts.length === 0) {
+      return {
+        isThreePiece: true,
+        available: false,
+        reason: 'no_three_parts_registered',
+        error: 'Three.js stage has zero registered 3D parts',
+        partIds: [],
+        duplicatePartIds: [],
+      };
+    }
+    return {
+      isThreePiece: true,
+      available: true,
+      reason: 'ok',
+      error: '',
+      webglVersion: st.webglVersion || 'WebGL2',
+      rendererInfo: st.rendererInfo || '',
+      partIds: parts,
+      duplicatePartIds: [],
+      partStates: st.partStates || {},
+      appliedOverrides: st.appliedOverrides || {},
+      renderCount: Number(st.renderCount || 0),
+      memoryInfo: st.memoryInfo || null,
+    };
+  }
+
   window.addEventListener('message', function (e) {
     const d = e.data;
     if (!d || typeof d !== 'object') return;
@@ -710,6 +775,7 @@
               objects: result.objects,
               unregisteredLandmarks: result.unregisteredLandmarks || [],
               truncatedObjects: result.truncatedObjects,
+              threeStatus: getThreeRuntimeStatus(),
               restoredState: prevState,
             },
             '*',
@@ -732,6 +798,9 @@
       return;
     }
     if (d.type === 'canvloom-dispose') {
+      if (typeof window.__canvloomThreeDisposeAll === 'function') {
+        try { window.__canvloomThreeDisposeAll(); } catch (_e) {}
+      }
       if (window.__canvloomMotion && typeof window.__canvloomMotion.dispose === 'function') {
         window.__canvloomMotion.dispose();
       }
@@ -750,6 +819,7 @@
             primitivesExecuted: ev.executed,
             runtimeWarnings: ev.warnings,
             assetStatus: assetStatus || lastAssetStatus,
+            threeStatus: getThreeRuntimeStatus(),
           },
           '*',
         );
@@ -783,6 +853,10 @@
               .map(function (f) { return (f.objectId || f.assetId || 'img') + ':' + (f.reason || 'failed'); })
               .join(', ');
             throw new Error('asset_load_failed_at_capture (' + stAfter.failed.length + '): ' + detail);
+          }
+          const threeSt = getThreeRuntimeStatus();
+          if (threeSt && threeSt.isThreePiece && !threeSt.available) {
+            throw new Error('three_runtime_failed (' + (threeSt.reason || 'unavailable') + '): ' + (threeSt.error || 'Three.js stage failed'));
           }
           return captureSnapshot(w, h, q);
         })
