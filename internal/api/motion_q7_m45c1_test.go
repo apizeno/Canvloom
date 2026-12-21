@@ -119,8 +119,8 @@ func TestQ7M45C1_ThreeHybridGeneratePatchAndUndo(t *testing.T) {
 		"visionEnabled": true, "disableQualityLoop": true, "enableMotionSpecV2": true, "enableLocalPatchEdit": true,
 		"budget": map[string]any{"maxCalls": 2, "disableQualityLoop": true, "disableRetries": true},
 	})
-	if wOff.Code != http.StatusOK {
-		t.Fatalf("P0-23 default-off failed: %d %s", wOff.Code, wOff.Body.String())
+	if wOff.Code != http.StatusBadGateway {
+		t.Fatalf("P0-23/P1-31 default-off with unauthorized unrenderable Three.js must fail technical hard-gate (502), got: %d %s", wOff.Code, wOff.Body.String())
 	}
 	mu.Lock()
 	offBodies := append([][]byte(nil), capturedBodies...)
@@ -131,11 +131,19 @@ func TestQ7M45C1_ThreeHybridGeneratePatchAndUndo(t *testing.T) {
 		t.Fatalf("P0-23 default-off must NOT inject 3D contract into Planning/Implementing prompts")
 	}
 	var offResp struct {
-		HTML string `json:"html"`
+		Status    string `json:"status"`
+		HTML      string `json:"html"`
+		RunReport *struct {
+			Status          string `json:"status"`
+			TechnicalPassed bool   `json:"technicalPassed"`
+		} `json:"runReport"`
 	}
 	_ = json.Unmarshal(wOff.Body.Bytes(), &offResp)
+	if offResp.Status != "failed" || offResp.RunReport == nil || offResp.RunReport.TechnicalPassed {
+		t.Fatalf("P1-31 default-off stripped unrenderable Three.js piece MUST fail technical gate, got status=%q report=%+v", offResp.Status, offResp.RunReport)
+	}
 	if strings.Contains(offResp.HTML, "/motion/vendor/three/three.min.js") || strings.Contains(offResp.HTML, "/motion/canvloom-three-bridge.js") {
-		t.Fatalf("P0-23 default-off must strip unauthorized Three.js script tags so models cannot bypass the 3D gate")
+		t.Fatalf("P0-23 default-off must never return unauthorized Three.js script tags")
 	}
 
 	// 2. P0-24 Static Guard: fake hidden <span> ONLY without CanvloomThree.registerPart MUST NOT allow set_three_part!
@@ -312,4 +320,72 @@ func TestQ7M45C1_ThreeHybridGeneratePatchAndUndo(t *testing.T) {
 	if strings.Contains(undoResp.HTML, "cv-three-overrides") || undoResp.Spec.Scenes[0].Objects[2].ThreeProps != nil {
 		t.Fatalf("M4.5-C1 rollback did not cleanly restore original HTML/Spec")
 	}
+
+	// 6. P0-25 & P1-31 Negative & Unified Probe Regressions:
+	runNegativeVerify := func(label string, payloadExtra map[string]any) {
+		t.Helper()
+		wp := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch", map[string]any{
+			"baseRevisionId": genResp.RevisionID, "baseHtmlSha256": genResp.HTMLSHA256, "baseSpecSha256": genResp.SpecSHA256,
+			"ops": []map[string]any{{"op": "set_three_part", "objectId": "part-main-soc", "color": "#22D3EE"}},
+		})
+		if wp.Code != http.StatusOK {
+			t.Fatalf("%s: patch failed: %d %s", label, wp.Code, wp.Body.String())
+		}
+		var pr struct {
+			RevisionID string `json:"revisionId"`
+			HTMLSHA256 string `json:"htmlSha256"`
+			SpecSHA256 string `json:"specSha256"`
+		}
+		_ = json.Unmarshal(wp.Body.Bytes(), &pr)
+		req := map[string]any{
+			"revisionId": pr.RevisionID, "htmlSha256": pr.HTMLSHA256, "specSha256": pr.SpecSHA256,
+			"action": "verify",
+		}
+		for k, v := range payloadExtra {
+			req[k] = v
+		}
+		wv := postJSON("/api/v1/motion/runs/"+genResp.RunID+"/patch/verify", req)
+		var vr struct {
+			Verified   bool `json:"verified"`
+			RolledBack bool `json:"rolledBack"`
+		}
+		_ = json.Unmarshal(wv.Body.Bytes(), &vr)
+		if vr.Verified || !vr.RolledBack {
+			t.Fatalf("P1-31 %s: expected verify failure + auto-rollback, got code=%d body=%s", label, wv.Code, wv.Body.String())
+		}
+	}
+
+	baseProbeObj := []map[string]any{
+		{"objectId": "obj-hud-title", "existsAtRuntime": true, "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.1, "y": 0.1, "width": 0.2, "height": 0.1}},
+		{"objectId": "part-main-soc", "existsAtRuntime": true, "visible": true, "effectiveOpacity": 1.0, "bbox": map[string]any{"x": 0.3, "y": 0.3, "width": 0.2, "height": 0.2}},
+	}
+	runNegativeVerify("detached_object3d_in_afterProbes", map[string]any{
+		"afterProbes": []map[string]any{{
+			"timeSec": 2.0, "viewportWidth": 960, "viewportHeight": 540, "objects": baseProbeObj,
+			"threeStatus": map[string]any{
+				"isThreePiece": true, "available": false, "reason": "detached_three_part",
+				"partIds":         []string{"part-housing-shell", "part-optical-lens", "part-main-soc"},
+				"detachedPartIds": []string{"part-battery-pack"},
+			},
+		}},
+	})
+	runNegativeVerify("aliased_object3d", map[string]any{
+		"afterProbes": []map[string]any{{
+			"timeSec": 2.0, "viewportWidth": 960, "viewportHeight": 540, "objects": baseProbeObj,
+			"threeStatus": map[string]any{
+				"isThreePiece": true, "available": false, "reason": "aliased_three_object",
+				"partIds":      []string{"part-housing-shell", "part-optical-lens", "part-main-soc", "part-battery-pack"},
+				"aliasPartIds": []string{"part-battery-pack"},
+			},
+		}},
+	})
+	runNegativeVerify("missing_required_declared_three_object", map[string]any{
+		"afterProbes": []map[string]any{{
+			"timeSec": 2.0, "viewportWidth": 960, "viewportHeight": 540, "objects": baseProbeObj,
+			"threeStatus": map[string]any{
+				"isThreePiece": true, "available": true,
+				"partIds": []string{"part-housing-shell", "part-optical-lens", "part-main-soc"},
+			},
+		}},
+	})
 }

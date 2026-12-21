@@ -119,6 +119,9 @@
       rendererInfo: '',
       partIds: [],
       duplicatePartIds: [],
+      aliasPartIds: [],
+      detachedPartIds: [],
+      invalidPartRegistrations: [],
       partStates: {},
       appliedOverrides: {},
       renderCount: 0,
@@ -239,12 +242,37 @@
     camera.lookAt(0, 0, 0);
 
     var parts = new Map();
+    var registeredObjects = new Map();
     var clonedMaterials = [];
     var overrides = parseThreeOverrides();
     status.available = true;
     status.reason = 'ok';
     status.appliedOverrides = overrides;
     setStatus(status);
+
+    function isAttachedToScene(obj) {
+      if (!obj || typeof obj !== 'object') return false;
+      var cur = obj;
+      var hops = 0;
+      while (cur && hops < 64) {
+        if (cur === scene) return true;
+        cur = cur.parent;
+        hops++;
+      }
+      return false;
+    }
+
+    function recordInvalidPart(partId, reason, detail, listKey) {
+      if (listKey && Array.isArray(status[listKey]) && status[listKey].indexOf(partId) === -1) {
+        status[listKey].push(partId);
+      }
+      status.invalidPartRegistrations.push({ partId: partId, reason: reason });
+      status.available = false;
+      status.reason = reason;
+      status.error = detail;
+      setStatus(status);
+      notifyParentError(status);
+    }
 
     // P1-29: Clone shared materials per mesh before mutating color so editing one part
     // NEVER mutates any non-target part sharing the same MeshStandardMaterial instance.
@@ -281,18 +309,33 @@
     function registerPart(id, object3d, cfg) {
       var partId = String(id || '').trim();
       if (!partId || !object3d) {
+        recordInvalidPart(partId || '(empty)', 'invalid_three_part_args', 'registerPart requires non-empty partId and Object3D', null);
         return null;
       }
-      // P0-24: Detect and record duplicate/ambiguous 3D part registrations.
+      // P1-31: Verify genuine Three.js Object3D type (reject plain objects / DOM nodes / fake mocks).
+      if (!object3d.isObject3D) {
+        recordInvalidPart(partId, 'non_object3d_registration', 'Registered part is not a real THREE.Object3D: ' + partId, null);
+        return null;
+      }
+      // P1-31: Verify object belongs to this stage's active Scene graph.
+      if (!isAttachedToScene(object3d)) {
+        recordInvalidPart(partId, 'detached_three_part', 'Registered THREE.Object3D is not attached to the active Scene: ' + partId, 'detachedPartIds');
+        return null;
+      }
+      // P0-24: Detect and record duplicate/ambiguous 3D part ID registrations.
       if (parts.has(partId)) {
-        if (status.duplicatePartIds.indexOf(partId) === -1) {
-          status.duplicatePartIds.push(partId);
-        }
-        status.available = false;
-        status.reason = 'duplicate_three_part_id';
-        status.error = 'Duplicate Three.js part registration detected: ' + partId;
-        setStatus(status);
-        notifyParentError(status);
+        recordInvalidPart(partId, 'duplicate_three_part_id', 'Duplicate Three.js part registration detected: ' + partId, 'duplicatePartIds');
+        return null;
+      }
+      // P1-31: Reject distinct part IDs aliasing the exact same Object3D instance.
+      if (registeredObjects.has(object3d)) {
+        var existingId = registeredObjects.get(object3d);
+        recordInvalidPart(
+          partId,
+          'aliased_three_object',
+          'Distinct partId "' + partId + '" aliases the same Object3D already registered as "' + existingId + '"',
+          'aliasPartIds'
+        );
         return null;
       }
       var c = cfg || {};
@@ -311,6 +354,7 @@
         inLifecycle: true,
       };
       parts.set(entry.id, entry);
+      registeredObjects.set(object3d, entry.id);
       status.partIds.push(entry.id);
       var ov = overrides[entry.id];
       if (ov && typeof ov === 'object' && ov.color) {
@@ -396,6 +440,22 @@
       var t = Number(tSec || 0);
       var t0 = performance.now();
       try {
+        // P1-31: Re-verify every registered Object3D remains attached to the active Scene.
+        var detachedNow = null;
+        parts.forEach(function (entry) {
+          if (!detachedNow && !isAttachedToScene(entry.object)) {
+            detachedNow = entry.id;
+          }
+        });
+        if (detachedNow) {
+          recordInvalidPart(
+            detachedNow,
+            'detached_three_part',
+            'Registered THREE.Object3D was detached from Scene before render: ' + detachedNow,
+            'detachedPartIds'
+          );
+          return false;
+        }
         parts.forEach(function (entry) {
           entry.object.position.copy(entry.basePos);
           entry.object.rotation.copy(entry.baseRot);
@@ -520,6 +580,7 @@
         }
         clonedMaterials.length = 0;
         parts.clear();
+        registeredObjects.clear();
         if (renderer && typeof renderer.dispose === 'function') {
           renderer.dispose();
         }

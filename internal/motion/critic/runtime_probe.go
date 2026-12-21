@@ -31,19 +31,19 @@ type ProbeBBox struct {
 
 // RuntimeProbeObject represents one object reported by the untrusted sandbox probe at timeSec.
 type RuntimeProbeObject struct {
-	ObjectID         string    `json:"objectId"`
-	SceneID          string    `json:"sceneId,omitempty"`
-	Role             string    `json:"role,omitempty"`
-	Tag              string    `json:"tag,omitempty"`
-	IsSVG            bool      `json:"isSvg,omitempty"`
-	ExistsAtRuntime  bool      `json:"existsAtRuntime"`
-	Visible          bool      `json:"visible"`
-	EffectiveOpacity float64   `json:"effectiveOpacity"`
-	HiddenByAncestor bool      `json:"hiddenByAncestor,omitempty"`
-	Clipped          bool      `json:"clipped,omitempty"`
-	ClippedEdges     []string  `json:"clippedEdges,omitempty"`
-	Rotated          bool      `json:"rotated,omitempty"`
-	HasClipOrMask    bool      `json:"hasClipOrMask,omitempty"`
+	ObjectID            string    `json:"objectId"`
+	SceneID             string    `json:"sceneId,omitempty"`
+	Role                string    `json:"role,omitempty"`
+	Tag                 string    `json:"tag,omitempty"`
+	IsSVG               bool      `json:"isSvg,omitempty"`
+	ExistsAtRuntime     bool      `json:"existsAtRuntime"`
+	Visible             bool      `json:"visible"`
+	EffectiveOpacity    float64   `json:"effectiveOpacity"`
+	HiddenByAncestor    bool      `json:"hiddenByAncestor,omitempty"`
+	Clipped             bool      `json:"clipped,omitempty"`
+	ClippedEdges        []string  `json:"clippedEdges,omitempty"`
+	Rotated             bool      `json:"rotated,omitempty"`
+	HasClipOrMask       bool      `json:"hasClipOrMask,omitempty"`
 	ParentObjectID      string    `json:"parentObjectId,omitempty"`
 	Text                string    `json:"text,omitempty"`
 	ScrollWidth         int       `json:"scrollWidth,omitempty"`
@@ -67,17 +67,40 @@ type RuntimeProbeLandmark struct {
 	BBox             ProbeBBox `json:"bbox"`
 }
 
+// RuntimeProbeThreeInvalidReg records a rejected 3D Object3D registration from the runtime bridge.
+type RuntimeProbeThreeInvalidReg struct {
+	PartID string `json:"partId"`
+	Reason string `json:"reason"`
+}
+
+// RuntimeProbeThreeStatus captures real Three.js runtime registration and health evidence
+// reported by canvloom-runtime.js / canvloom-three-bridge.js during client-side runtime probing.
+type RuntimeProbeThreeStatus struct {
+	IsThreePiece             bool                          `json:"isThreePiece"`
+	Available                bool                          `json:"available"`
+	Reason                   string                        `json:"reason,omitempty"`
+	Error                    string                        `json:"error,omitempty"`
+	PartIDs                  []string                      `json:"partIds,omitempty"`
+	DuplicatePartIDs         []string                      `json:"duplicatePartIds,omitempty"`
+	AliasPartIDs             []string                      `json:"aliasPartIds,omitempty"`
+	DetachedPartIDs          []string                      `json:"detachedPartIds,omitempty"`
+	InvalidPartRegistrations []RuntimeProbeThreeInvalidReg `json:"invalidPartRegistrations,omitempty"`
+	RendererInfo             string                        `json:"rendererInfo,omitempty"`
+	RenderCount              int                           `json:"renderCount,omitempty"`
+}
+
 // RuntimeProbeSnapshot is the untrusted postMessage payload captured at a single timestamp.
 type RuntimeProbeSnapshot struct {
-	RequestID             string                 `json:"requestId"`
-	RunSessionID          string                 `json:"runSessionId"`
-	TimeSec               float64                `json:"timeSec"`
-	ViewportWidth         int                    `json:"viewportWidth"`
-	ViewportHeight        int                    `json:"viewportHeight"`
-	Objects               []RuntimeProbeObject   `json:"objects"`
-	UnregisteredLandmarks []RuntimeProbeLandmark `json:"unregisteredLandmarks,omitempty"`
-	TruncatedObjects      bool                   `json:"truncatedObjects,omitempty"`
-	RawByteSize           int                    `json:"rawByteSize,omitempty"`
+	RequestID             string                   `json:"requestId"`
+	RunSessionID          string                   `json:"runSessionId"`
+	TimeSec               float64                  `json:"timeSec"`
+	ViewportWidth         int                      `json:"viewportWidth"`
+	ViewportHeight        int                      `json:"viewportHeight"`
+	Objects               []RuntimeProbeObject     `json:"objects"`
+	UnregisteredLandmarks []RuntimeProbeLandmark   `json:"unregisteredLandmarks,omitempty"`
+	TruncatedObjects      bool                     `json:"truncatedObjects,omitempty"`
+	ThreeStatus           *RuntimeProbeThreeStatus `json:"threeStatus,omitempty"`
+	RawByteSize           int                      `json:"rawByteSize,omitempty"`
 }
 
 // ProbeFinding classifies a single geometric or runtime observation without

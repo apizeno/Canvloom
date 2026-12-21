@@ -491,6 +491,12 @@ def main():
             if lc_check["s04"]["visible"] is not False or lc_check["s22"]["visible"] is not True or lc_check["s55"]["visible"] is not False:
                 raise AssertionError(f"P1-29 lifecycle gating failed: {lc_check}")
 
+            # Capture real pre-patch beforeProbe from official MotionPlayer iframe (P0-25 shared Studio verify flow!)
+            before_probe = page.evaluate("""async () => {
+                const iframe = document.querySelector("iframe[sandbox='allow-scripts']");
+                return await window.__Q7_PROD_HARNESS__.probe(iframe, { runSessionId: "m45c1-prod", timeSec: 2.2 });
+            }""")
+
             # 4. Official motionExporter.ts + /api/v1/motion/export-mp4 (FULL 6s 144 frames locally!)
             t_exp0 = time.perf_counter()
             exp_orig = page.evaluate(
@@ -554,21 +560,65 @@ def main():
             if mat_and_lc["sameMaterialInstance"] or mat_and_lc["housingHex"].lower() == mat_and_lc["socHex"].lower() or mat_and_lc["socHex"].lower() != "#ff2e63":
                 raise AssertionError(f"P1-29 shared-material isolation failed: {mat_and_lc}")
 
-            # Official runtimeProbe.ts -> VerifyMotionPatchRun action="verify"
-            probe_res = page.evaluate("""async () => {
-                const iframe = document.querySelector("iframe[sandbox='allow-scripts']");
-                return await window.__Q7_PROD_HARNESS__.probe(iframe, { runSessionId: "m45c1-prod", timeSec: 2.2 });
+            # P0-25: Official runtimeProbe.ts -> buildMotionPatchVerifyRequest -> verifyMotionPatchRunApi
+            # (ZERO manual threeStatus assembly in Python — exercises the exact same TS code as MotionStudio.tsx!)
+            ver_resp = page.evaluate(
+                """async (args) => {
+                    const iframe = document.querySelector("iframe[sandbox='allow-scripts']");
+                    const afterProbe = await window.__Q7_PROD_HARNESS__.probe(iframe, { runSessionId: "m45c1-prod", timeSec: 2.2 });
+                    return await window.__Q7_PROD_HARNESS__.verifyPatchViaOfficialFlow(args.runId, {
+                        revisionId: args.revisionId,
+                        htmlSha256: args.htmlSha256,
+                        specSha256: args.specSha256,
+                        runSessionId: "m45c1-prod",
+                        jsErrors: [],
+                        blankFrameCount: 0,
+                        beforeProbes: [args.beforeProbe],
+                        afterProbes: [afterProbe],
+                    });
+                }""",
+                {
+                    "runId": gen_res["runId"],
+                    "revisionId": patch_resp["revisionId"],
+                    "htmlSha256": patch_resp["htmlSha256"],
+                    "specSha256": patch_resp["specSha256"],
+                    "beforeProbe": before_probe,
+                },
+            )
+            if not ver_resp.get("verified") or ver_resp.get("rolledBack"):
+                raise AssertionError(f"P0-25 official Studio verify flow failed: resp={ver_resp}")
+
+            # P1-31: Browser negative tests for detached Object3D, aliased Object3D, and non-Object3D registration.
+            p131_neg = child_p.evaluate("""() => {
+                const div = document.createElement('div');
+                document.body.appendChild(div);
+                const stDet = window.CanvloomThree.createStage(div, { width: 160, height: 90 });
+                const detachedMesh = new window.THREE.Mesh(new window.THREE.BoxGeometry(1,1,1), new window.THREE.MeshStandardMaterial());
+                stDet.registerPart('part-detached', detachedMesh);
+                const detRes = { available: stDet.getStatus().available, detachedPartIds: stDet.getStatus().detachedPartIds.slice(), reason: stDet.getStatus().reason };
+                stDet.dispose();
+
+                const stAlias = window.CanvloomThree.createStage(div, { width: 160, height: 90 });
+                const sharedMesh = new window.THREE.Mesh(new window.THREE.BoxGeometry(1,1,1), new window.THREE.MeshStandardMaterial());
+                stAlias.scene.add(sharedMesh);
+                stAlias.registerPart('part-a', sharedMesh);
+                stAlias.registerPart('part-b-alias', sharedMesh);
+                const aliasRes = { available: stAlias.getStatus().available, aliasPartIds: stAlias.getStatus().aliasPartIds.slice(), reason: stAlias.getStatus().reason };
+                stAlias.dispose();
+
+                const stFake = window.CanvloomThree.createStage(div, { width: 160, height: 90 });
+                stFake.registerPart('part-fake', { position: { clone: () => ({}) }, rotation: { clone: () => ({}) }, scale: { clone: () => ({}) } });
+                const fakeRes = { available: stFake.getStatus().available, reason: stFake.getStatus().reason };
+                stFake.dispose();
+                div.remove();
+                return { detRes, aliasRes, fakeRes };
             }""")
-            st_v, ver_resp = http_json(f"{base_url}/api/v1/motion/runs/{gen_res['runId']}/patch/verify", "POST", {
-                "revisionId": patch_resp["revisionId"],
-                "htmlSha256": patch_resp["htmlSha256"],
-                "specSha256": patch_resp["specSha256"],
-                "action": "verify",
-                "afterProbe": probe_res,
-                "threeStatus": probe_res.get("threeStatus"),
-            })
-            if st_v != 200 or not ver_resp.get("verified") or ver_resp.get("rolledBack"):
-                raise AssertionError(f"P0-24 official runtime probe verify failed: st={st_v} resp={ver_resp}")
+            if p131_neg["detRes"]["available"] or "part-detached" not in p131_neg["detRes"]["detachedPartIds"]:
+                raise AssertionError(f"P1-31 detached Object3D not rejected: {p131_neg['detRes']}")
+            if p131_neg["aliasRes"]["available"] or "part-b-alias" not in p131_neg["aliasRes"]["aliasPartIds"]:
+                raise AssertionError(f"P1-31 aliased Object3D not rejected: {p131_neg['aliasRes']}")
+            if p131_neg["fakeRes"]["available"] or p131_neg["fakeRes"]["reason"] != "non_object3d_registration":
+                raise AssertionError(f"P1-31 non-Object3D not rejected: {p131_neg['fakeRes']}")
 
             # Export patched MP4 via official motionExporter (full 6s locally)
             patched_mp4_ev: dict | str = "skipped_ci_light"

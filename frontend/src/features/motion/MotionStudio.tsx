@@ -79,7 +79,7 @@ import {
 import { runMotionQualityLoop, runZeroPaidIntegrityCheck } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
 import { Q6DirectorPanel } from './Q6DirectorPanel'
-import type { RuntimeProbeResult } from './runtimeProbe'
+import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
   buildDemoMotionHtml,
@@ -2401,17 +2401,20 @@ export function MotionStudio({
                             }
                             blankFrameCount += ev.blankFrameCount || 0
                           }
-                          const vRes = await verifyMotionPatchRunApi(q6ActiveRun.runId, {
+                          const verifyPayload = buildMotionPatchVerifyRequest({
                             revisionId: q6ActiveRun.revisionId,
                             htmlSha256: q6ActiveRun.htmlSha256,
                             specSha256: q6ActiveRun.specSha256,
-                            action: 'verify',
                             runSessionId,
                             jsErrors,
                             blankFrameCount,
-                            beforeProbes: beforeCapture.probes as unknown as Record<string, unknown>[],
-                            afterProbes: afterProbes as unknown as Record<string, unknown>[],
+                            beforeProbes: beforeCapture.probes,
+                            afterProbes,
                           })
+                          const vRes = await verifyMotionPatchRunApi(
+                            q6ActiveRun.runId,
+                            verifyPayload,
+                          )
                           const elapsedMs = Math.round(performance.now() - startedAt)
                           setQ6VerificationState(vRes.verificationState)
                           setQ6VerificationReport({

@@ -1,12 +1,18 @@
 import { useRef, useState } from 'react'
 import {
   generateMotionApi,
+  verifyMotionPatchRunApi,
   type MotionAssetManifestEntry,
+  type MotionPatchVerifyResponse,
   type MotionResult,
 } from '../../api/client'
 import { MotionPlayer } from './MotionPlayer'
 import { exportMotionVideo, type MotionExportOutcome } from './motionExporter'
-import { inspectBoundObjectsInIframe } from './runtimeProbe'
+import {
+  buildMotionPatchVerifyRequest,
+  inspectBoundObjectsInIframe,
+  type MotionPatchVerifyPayloadInput,
+} from './runtimeProbe'
 import { materializeSandboxedMotionHtml } from './sandboxMaterializer'
 
 export interface HarnessVersionEntry {
@@ -37,6 +43,10 @@ declare global {
       }) => Promise<MotionExportOutcome>
       materialize: typeof materializeSandboxedMotionHtml
       probe: typeof inspectBoundObjectsInIframe
+      verifyPatchViaOfficialFlow: (
+        runId: string,
+        input: MotionPatchVerifyPayloadInput,
+      ) => Promise<MotionPatchVerifyResponse>
     }
   }
 }
@@ -112,6 +122,10 @@ export function Q7ProductionHarness() {
       }),
     materialize: materializeSandboxedMotionHtml,
     probe: inspectBoundObjectsInIframe,
+    verifyPatchViaOfficialFlow: (runId, input) => {
+      const payload = buildMotionPatchVerifyRequest(input)
+      return verifyMotionPatchRunApi(runId, payload)
+    },
   }
 
   return (

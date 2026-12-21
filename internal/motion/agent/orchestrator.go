@@ -1591,14 +1591,48 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	}
 
 	hardFailed := finalTruncated || !finalTech.Passed
-	// P0-23: Enforce Three.js experimental capability gate — when enableThreeHybrid is OFF (default),
+	// P0-23 & P1-31: Enforce Three.js experimental capability gate — when enableThreeHybrid is OFF (default),
 	// strip any unauthorized local Three.js scripts so models cannot bypass the experimental gate.
+	// P1-31: NEVER leave an unrenderable stripped 3D work marked as technically passed — re-audit technical
+	// consistency across HTML & Spec and fail the technical report if Three.js runtime code/spec remains broken.
 	q7ThreeAllowed := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.ThreeHybrid
 	q7ThreeActive := false
 	if !q7ThreeAllowed {
-		if stripped, hadThree := motionruntime.StripUnauthorizedThreeScripts(out.HTML); hadThree {
+		stripped, hadThree := motionruntime.StripUnauthorizedThreeScripts(out.HTML)
+		if hadThree {
 			out.HTML = stripped
 			report.DegradedReasons = appendUnique(report.DegradedReasons, "unauthorized Three.js script stripped: enableThreeHybrid is disabled (Static Compatibility)")
+		}
+		htmlUsesThreeRuntime := strings.Contains(out.HTML, "CanvloomThree") || strings.Contains(out.HTML, "new THREE.") || strings.Contains(out.HTML, "window.THREE")
+		specDeclaresThree := false
+		if out.Spec != nil {
+			for _, sc := range out.Spec.Scenes {
+				if strings.EqualFold(strings.TrimSpace(sc.Engine), "three-hybrid") {
+					specDeclaresThree = true
+				}
+				for _, obj := range sc.Objects {
+					if obj.RenderKind == "three_object" {
+						specDeclaresThree = true
+					}
+				}
+			}
+		}
+		if hadThree || htmlUsesThreeRuntime || specDeclaresThree {
+			finalTech = critic.RunTechnicalCheck(out.HTML, out.Spec)
+			if htmlUsesThreeRuntime || specDeclaresThree {
+				finalTech.Passed = false
+				if finalTech.Score > 40 {
+					finalTech.Score = 40
+				}
+				finalTech.Checks = append(finalTech.Checks, critic.TechCheckItem{
+					ID:       "unauthorized_three_stripped_unrenderable",
+					Passed:   false,
+					Blocking: true,
+					Detail:   "enableThreeHybrid is disabled; unauthorized Three.js scripts were stripped leaving unrenderable Three.js runtime references or three_object spec declarations",
+				})
+				hardFailed = true
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "unauthorized Three.js content cannot render with enableThreeHybrid disabled; technical gate marked failed")
+			}
 		}
 	} else {
 		q7ThreeActive = strings.Contains(out.HTML, "/motion/vendor/three/three.min.js") && strings.Contains(out.HTML, "CanvloomThree")

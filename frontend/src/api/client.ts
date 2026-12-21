@@ -1453,6 +1453,20 @@ export async function patchMotionRunApi(
   )
 }
 
+export interface MotionPatchVerifyThreeStatus {
+  isThreePiece: boolean
+  available: boolean
+  reason?: string
+  error?: string
+  partIds: string[]
+  duplicatePartIds?: string[]
+  aliasPartIds?: string[]
+  detachedPartIds?: string[]
+  invalidPartRegistrations?: Array<{ partId: string; reason: string }>
+  rendererInfo?: string
+  renderCount?: number
+}
+
 export async function verifyMotionPatchRunApi(
   runId: string,
   params: {
@@ -1467,6 +1481,7 @@ export async function verifyMotionPatchRunApi(
     afterProbe?: Record<string, unknown>
     beforeProbes?: Record<string, unknown>[]
     afterProbes?: Record<string, unknown>[]
+    threeStatus?: MotionPatchVerifyThreeStatus
     notes?: string
   },
 ): Promise<MotionPatchVerifyResponse> {

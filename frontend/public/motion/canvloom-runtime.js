@@ -681,18 +681,27 @@
         disposed: Boolean(st.disposed),
         partIds: Array.isArray(st.partIds) ? st.partIds : [],
         duplicatePartIds: Array.isArray(st.duplicatePartIds) ? st.duplicatePartIds : [],
+        aliasPartIds: Array.isArray(st.aliasPartIds) ? st.aliasPartIds : [],
+        detachedPartIds: Array.isArray(st.detachedPartIds) ? st.detachedPartIds : [],
+        invalidPartRegistrations: Array.isArray(st.invalidPartRegistrations) ? st.invalidPartRegistrations : [],
       };
     }
     var parts = Array.isArray(st.partIds) ? st.partIds : [];
     var dups = Array.isArray(st.duplicatePartIds) ? st.duplicatePartIds : [];
-    if (dups.length > 0) {
+    var aliases = Array.isArray(st.aliasPartIds) ? st.aliasPartIds : [];
+    var detached = Array.isArray(st.detachedPartIds) ? st.detachedPartIds : [];
+    var invalidRegs = Array.isArray(st.invalidPartRegistrations) ? st.invalidPartRegistrations : [];
+    if (dups.length > 0 || aliases.length > 0 || detached.length > 0 || invalidRegs.length > 0) {
       return {
         isThreePiece: true,
         available: false,
-        reason: 'duplicate_three_part_id',
-        error: 'Duplicate Three.js part registration: ' + dups.join(', '),
+        reason: st.reason || (dups.length > 0 ? 'duplicate_three_part_id' : aliases.length > 0 ? 'aliased_three_object' : detached.length > 0 ? 'detached_three_part' : 'invalid_three_part_registration'),
+        error: st.error || 'Three.js Object3D registration integrity check failed',
         partIds: parts,
         duplicatePartIds: dups,
+        aliasPartIds: aliases,
+        detachedPartIds: detached,
+        invalidPartRegistrations: invalidRegs,
       };
     }
     if (parts.length === 0) {
@@ -703,6 +712,9 @@
         error: 'Three.js stage has zero registered 3D parts',
         partIds: [],
         duplicatePartIds: [],
+        aliasPartIds: [],
+        detachedPartIds: [],
+        invalidPartRegistrations: [],
       };
     }
     return {
@@ -714,6 +726,9 @@
       rendererInfo: st.rendererInfo || '',
       partIds: parts,
       duplicatePartIds: [],
+      aliasPartIds: [],
+      detachedPartIds: [],
+      invalidPartRegistrations: [],
       partStates: st.partStates || {},
       appliedOverrides: st.appliedOverrides || {},
       renderCount: Number(st.renderCount || 0),

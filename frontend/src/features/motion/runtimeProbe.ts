@@ -60,6 +60,11 @@ export interface RuntimeProbeLandmark {
   bbox: RuntimeProbeBBox
 }
 
+export interface RuntimeProbeThreeInvalidReg {
+  partId: string
+  reason: string
+}
+
 export interface RuntimeProbeThreeStatus {
   isThreePiece: boolean
   available: boolean
@@ -67,6 +72,9 @@ export interface RuntimeProbeThreeStatus {
   error?: string
   partIds: string[]
   duplicatePartIds?: string[]
+  aliasPartIds?: string[]
+  detachedPartIds?: string[]
+  invalidPartRegistrations?: RuntimeProbeThreeInvalidReg[]
   rendererInfo?: string
   renderCount?: number
 }
@@ -213,6 +221,21 @@ function validateProbePayload(
       duplicatePartIds: Array.isArray(ts.duplicatePartIds)
         ? ts.duplicatePartIds.slice(0, 16).map((p) => String(p).slice(0, 64))
         : undefined,
+      aliasPartIds: Array.isArray(ts.aliasPartIds)
+        ? ts.aliasPartIds.slice(0, 16).map((p) => String(p).slice(0, 64))
+        : undefined,
+      detachedPartIds: Array.isArray(ts.detachedPartIds)
+        ? ts.detachedPartIds.slice(0, 16).map((p) => String(p).slice(0, 64))
+        : undefined,
+      invalidPartRegistrations: Array.isArray(ts.invalidPartRegistrations)
+        ? ts.invalidPartRegistrations
+            .slice(0, 16)
+            .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+            .map((r) => ({
+              partId: String(r.partId || '').slice(0, 64),
+              reason: String(r.reason || '').slice(0, 80),
+            }))
+        : undefined,
       rendererInfo: ts.rendererInfo ? String(ts.rendererInfo).slice(0, 160) : undefined,
       renderCount: isFiniteNum(ts.renderCount) ? ts.renderCount : undefined,
     }
@@ -319,4 +342,84 @@ export function highlightObjectInIframe(
     { type: 'canvloom-highlight-object', objectId },
     '*',
   )
+}
+
+/**
+ * P0-25: Derives authoritative Three.js runtime status strictly from real
+ * runtime probe snapshots (never fabricates available=true or partIds).
+ * Fail-closed: if any sampled timestamp reports unavailable or registration
+ * integrity anomalies (duplicate/alias/detached/invalid), that failure wins.
+ */
+export function deriveAuthoritativeThreeStatusFromProbes(
+  afterProbes: RuntimeProbeResult[],
+): RuntimeProbeThreeStatus | undefined {
+  const statuses = afterProbes
+    .map((p) => p.threeStatus)
+    .filter((s): s is RuntimeProbeThreeStatus => Boolean(s && s.isThreePiece))
+  if (statuses.length === 0) {
+    return undefined
+  }
+  const failing = statuses.find(
+    (s) =>
+      !s.available ||
+      (s.duplicatePartIds && s.duplicatePartIds.length > 0) ||
+      (s.aliasPartIds && s.aliasPartIds.length > 0) ||
+      (s.detachedPartIds && s.detachedPartIds.length > 0) ||
+      (s.invalidPartRegistrations && s.invalidPartRegistrations.length > 0),
+  )
+  if (failing) {
+    return failing
+  }
+  // Intersect partIds across all timestamps so a part missing at any probe anchor is never masked.
+  const first = statuses[0]
+  const commonPartIds = first.partIds.filter((pid) =>
+    statuses.every((s) => s.partIds.includes(pid)),
+  )
+  return {
+    ...first,
+    partIds: commonPartIds,
+  }
+}
+
+export interface MotionPatchVerifyPayloadInput {
+  revisionId: string
+  htmlSha256: string
+  specSha256: string
+  runSessionId: string
+  jsErrors: string[]
+  blankFrameCount: number
+  beforeProbes: RuntimeProbeResult[]
+  afterProbes: RuntimeProbeResult[]
+}
+
+/**
+ * P0-25: Single canonical production request builder for `/patch/verify`
+ * shared by MotionStudio.tsx and Q7ProductionHarness.tsx so E2E tests exercise
+ * the exact same verification payload assembly as the official Studio UI.
+ */
+export function buildMotionPatchVerifyRequest(input: MotionPatchVerifyPayloadInput): {
+  revisionId: string
+  htmlSha256: string
+  specSha256: string
+  action: 'verify'
+  runSessionId: string
+  jsErrors: string[]
+  blankFrameCount: number
+  beforeProbes: Record<string, unknown>[]
+  afterProbes: Record<string, unknown>[]
+  threeStatus?: RuntimeProbeThreeStatus
+} {
+  const threeStatus = deriveAuthoritativeThreeStatusFromProbes(input.afterProbes)
+  return {
+    revisionId: input.revisionId,
+    htmlSha256: input.htmlSha256,
+    specSha256: input.specSha256,
+    action: 'verify',
+    runSessionId: input.runSessionId,
+    jsErrors: input.jsErrors,
+    blankFrameCount: input.blankFrameCount,
+    beforeProbes: input.beforeProbes as unknown as Record<string, unknown>[],
+    afterProbes: input.afterProbes as unknown as Record<string, unknown>[],
+    ...(threeStatus ? { threeStatus } : {}),
+  }
 }
