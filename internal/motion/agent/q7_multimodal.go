@@ -1125,3 +1125,29 @@ func BuildThreeHybridImplementingContract() string {
 		"- Bind all 3D motion, camera orbit/dolly, and HTML/SVG HUD 3D-to-2D `stage.projectToScreen(id)` updates exclusively to the single GSAP global timeline via `stage.bindToTimeline(tl, durationSec, frameFn)`.\n" +
 		"- STRICT RULES: NEVER create an independent `requestAnimationFrame` render loop; NEVER load external CDN scripts or remote assets; keep StrictCSP and `sandbox=\"allow-scripts\"` intact."
 }
+
+// BuildAuthorizedGLBAssetsContract produces a concise structured contract describing server-authorized
+// multi-part GLB 2.0 3D assemblies for existing Planning & Implementing prompts (P0-27, 0 extra LLM calls).
+func BuildAuthorizedGLBAssetsContract(assets []spec.MotionAssetManifestEntry) string {
+	var glbLines []string
+	for _, a := range assets {
+		if !a.AuthorizedForProduction || a.UsageClass != "production_asset" {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(a.MimeType), "model/gltf-binary") {
+			continue
+		}
+		nodes := strings.Join(a.PartNodeNames, ", ")
+		if nodes == "" {
+			nodes = "(no named nodes)"
+		}
+		glbLines = append(glbLines, fmt.Sprintf("- assetId=%s | url=%s | sha256=%s | named3DParts=[%s]", a.AssetID, a.URL, a.SHA256, nodes))
+	}
+	if len(glbLines) == 0 {
+		return ""
+	}
+	return "\n\nAUTHORIZED 3D GLB ASSEMBLY ASSETS (Q7 M4.5-C2 — multi-part 3D meshes, NOT single raster bitmaps):\n" +
+		strings.Join(glbLines, "\n") + "\n" +
+		"- Load `<script src=\"/motion/vendor/three/gltf-loader.min.js\"></script>` alongside Three.js and call `stage.loadGLBFromDataUrl(\"/api/v1/assets/<assetId>/content\", { '<partId>': { explodeOffset: [x,y,z], lifecycle: [start,end] } })`.\n" +
+		"- Declare each independent named 3D part from `named3DParts` as a `renderKind: \"three_object\"` object in MotionSpec 2.0 (NEVER fabricate unauthorized asset IDs or hand-draw substitute primitives for an authorized GLB)."
+}

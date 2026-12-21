@@ -849,8 +849,37 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				continue
 			}
 			a, aErr := h.assets.Get(c.Request.Context(), aid)
-			if aErr != nil || !asset.IsSupportedMotionRasterMime(a.MimeType) {
+			if aErr != nil {
 				continue
+			}
+			isRaster := asset.IsSupportedMotionRasterMime(a.MimeType)
+			isGLB := asset.IsSupportedMotionGLBMime(a.MimeType)
+			// P0-27: Allow governed GLB 3D production assets ONLY when enableThreeHybrid is explicitly enabled.
+			if !isRaster && !(isGLB && q7EffFlags.ThreeHybrid) {
+				continue
+			}
+			var glbNodeNames []string
+			if isGLB {
+				diskPath, pErr := h.assets.FilePath(a)
+				if pErr != nil {
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "GLB asset path unavailable for "+a.ID)
+					continue
+				}
+				rawGLB, rErr := os.ReadFile(diskPath)
+				if rErr != nil {
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "GLB asset read failed for "+a.ID)
+					continue
+				}
+				insp, vErr := asset.ValidateGLB(rawGLB)
+				if vErr != nil {
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "GLB asset failed governance validation for "+a.ID+": "+vErr.Error())
+					continue
+				}
+				if strings.TrimSpace(a.SHA256) != "" && insp.SHA256 != strings.TrimSpace(a.SHA256) {
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "GLB asset SHA-256 mismatch on disk for "+a.ID)
+					continue
+				}
+				glbNodeNames = insp.NodeNames
 			}
 			usageClass := asset.UsageProductionAsset
 			originKind := "legacy_unclassified"
@@ -880,8 +909,14 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				}
 			}
 			semanticRole := ""
+			objID := fmt.Sprintf("obj-user-asset-%d", idx+1)
 			if authorized {
-				semanticRole = "hero_subject"
+				if isGLB {
+					semanticRole = "glb_3d_assembly"
+					objID = "" // Multi-part GLB maps to multiple named three_object IDs via PartNodeNames, not one image_layer.
+				} else {
+					semanticRole = "hero_subject"
+				}
 			}
 			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
 				AssetID:                 a.ID,
@@ -894,8 +929,9 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				UsageClass:              usageClass,
 				OriginKind:              originKind,
 				SemanticRole:            semanticRole,
+				PartNodeNames:           glbNodeNames,
 				AuthorizedForProduction: authorized,
-				ObjectID:                fmt.Sprintf("obj-user-asset-%d", idx+1),
+				ObjectID:                objID,
 				Label:                   a.FileName,
 			})
 		}
@@ -933,6 +969,11 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		for _, entry := range authorizedManifest {
 			if !entry.AuthorizedForProduction || entry.UsageClass != asset.UsageProductionAsset {
 				recordSkip(entry, "not_authorized_production_asset")
+				continue
+			}
+			// P0-27: NEVER send 3D GLB binaries as vision image attachments to text models.
+			if asset.IsSupportedMotionGLBMime(entry.MimeType) {
+				recordSkip(entry, "non_raster_3d_glb_asset")
 				continue
 			}
 			if len(productionAssetAttachments) >= motionagent.MaxProductionAssetVisionAttachments {

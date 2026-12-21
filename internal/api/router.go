@@ -12,6 +12,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/config"
 	"github.com/apizeno/Canvloom/internal/credential"
 	"github.com/apizeno/Canvloom/internal/model"
+	motionblender "github.com/apizeno/Canvloom/internal/motion/blender"
 	"github.com/apizeno/Canvloom/internal/motion/knowledge"
 	"github.com/apizeno/Canvloom/internal/project"
 	"github.com/apizeno/Canvloom/internal/provider"
@@ -52,6 +53,7 @@ func NewRouter(
 		sched = scheduler.New(db, providerSvc, assetSvc, nil)
 	}
 	h := NewHandlers(db, projectSvc, providerSvc, modelSvc, routingEng, usageSvc, assetSvc, subjectSvc, sched, knowledge.NewStore(db))
+	h.blenderWorker = motionblender.NewWorker(cfg.DataDir)
 
 	v1 := r.Group("/api/v1")
 	{

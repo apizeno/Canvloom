@@ -104,7 +104,7 @@ func (s *Service) SaveGLBWithGovernanceAndRef(
 		gov = &AssetGovernance{
 			OriginKind: OriginUserUpload,
 			UsageClass: UsageProductionAsset,
-			License:    "user_verified",
+			License:    "user_unverified",
 		}
 	}
 	a, err := s.saveFromReaderAtomic(ctx, bytes.NewReader(data), name, GLBMimeType, source, gov, ref, false)

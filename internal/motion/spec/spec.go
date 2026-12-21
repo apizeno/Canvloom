@@ -79,7 +79,8 @@ type MotionAssetManifestEntry struct {
 	HasAlpha                 bool     `json:"hasAlpha,omitempty"`
 	UsageClass               string   `json:"usageClass"`              // production_asset | reference_only | subject_anchor
 	OriginKind               string   `json:"originKind"`              // ai_generated | user_upload | subject_library
-	SemanticRole             string   `json:"semanticRole,omitempty"`  // hero_subject | background | material_texture | decorative_layer | detail_asset
+	SemanticRole             string   `json:"semanticRole,omitempty"`  // hero_subject | background | material_texture | decorative_layer | detail_asset | glb_3d_assembly
+	PartNodeNames            []string `json:"partNodeNames,omitempty"` // verified GLB 2.0 named 3D part nodes (M4.5-C2)
 	AuthorizedForProduction  bool     `json:"authorizedForProduction"` // true ONLY when explicitly authorized by trusted server
 	ObjectID                 string   `json:"objectId,omitempty"`
 	Label                    string   `json:"label,omitempty"`

@@ -705,6 +705,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			q7ThreeEnabledPlan := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.ThreeHybrid
 			if q7ThreeEnabledPlan {
 				planUser += BuildThreeHybridPlanningContract()
+				planUser += BuildAuthorizedGLBAssetsContract(in.AuthorizedAssets)
 			}
 
 			if attempt == 1 {
@@ -1358,6 +1359,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	q7ThreeEnabledImpl := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.ThreeHybrid
 	if q7ThreeEnabledImpl {
 		implUser += BuildThreeHybridImplementingContract()
+		implUser += BuildAuthorizedGLBAssetsContract(in.AuthorizedAssets)
 	}
 	if activeArtDirection != nil {
 		report.FrozenArtDirection = activeArtDirection
@@ -1637,7 +1639,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	} else {
 		q7ThreeActive = strings.Contains(out.HTML, "/motion/vendor/three/three.min.js") && strings.Contains(out.HTML, "CanvloomThree")
 	}
-	if len(in.AuthorizedAssets) > 0 || (in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.MultimodalAssets) {
+	if len(in.AuthorizedAssets) > 0 || (in.Q7EffectiveFlags != nil && (in.Q7EffectiveFlags.MultimodalAssets || in.Q7EffectiveFlags.ThreeHybrid)) {
 		assetAudit := critic.AuditHTMLAssetManifest(out.HTML, in.AuthorizedAssets)
 		out.AssetManifest = append([]spec.MotionAssetManifestEntry(nil), in.AuthorizedAssets...)
 		out.AssetManifestAudit = assetAudit
@@ -1646,9 +1648,15 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		if out.Spec != nil && len(out.AssetManifest) > 0 {
 			out.Spec.AssetManifest = out.AssetManifest
 		}
+		var rasterOnlyAssets []spec.MotionAssetManifestEntry
+		for _, a := range in.AuthorizedAssets {
+			if !strings.EqualFold(strings.TrimSpace(a.MimeType), "model/gltf-binary") {
+				rasterOnlyAssets = append(rasterOnlyAssets, a)
+			}
+		}
 		var reconcileRes ProductionAssetReconcileResult
-		if motionSpec != nil && len(in.AuthorizedAssets) > 0 && assetAudit.Passed {
-			reconcileRes = ReconcileProductionAssetObjects(motionSpec, out.HTML, in.AuthorizedAssets)
+		if motionSpec != nil && len(rasterOnlyAssets) > 0 && assetAudit.Passed {
+			reconcileRes = ReconcileProductionAssetObjects(motionSpec, out.HTML, rasterOnlyAssets)
 			for _, mm := range reconcileRes.Mismatches {
 				report.DegradedReasons = appendUnique(report.DegradedReasons, "production asset spec reconciliation: "+mm)
 			}

@@ -518,6 +518,10 @@
     function loadGLBFromDataUrl(dataUrl, partConfigs) {
       var t0 = performance.now();
       var p = new Promise(function (resolve, reject) {
+        if (status.disposed) {
+          reject(new Error('Three.js stage was disposed before GLB load'));
+          return;
+        }
         if (!window.CanvloomGLTFLoader) {
           status.available = false;
           status.reason = 'gltf_loader_missing';
@@ -559,6 +563,10 @@
           bytes.buffer,
           '',
           function (gltf) {
+            if (status.disposed) {
+              reject(new Error('Three.js stage disposed during async GLB parse'));
+              return;
+            }
             try {
               if (!gltf || !gltf.scene) {
                 throw new Error('GLB parse returned empty scene');
@@ -567,18 +575,31 @@
               var cfgMap = partConfigs && typeof partConfigs === 'object' ? partConfigs : {};
               var boundIds = [];
               var nodeNames = [];
+              var nameCounts = {};
               gltf.scene.traverse(function (node) {
-                if (node && node.name) nodeNames.push(node.name);
+                if (node && node.name) {
+                  nodeNames.push(node.name);
+                  nameCounts[node.name] = (nameCounts[node.name] || 0) + 1;
+                }
               });
+              var missingRequired = [];
               Object.keys(cfgMap).forEach(function (pid) {
+                if (nameCounts[pid] > 1) {
+                  recordInvalidPart(pid, 'duplicate_glb_node_name', 'GLB asset contains duplicate node name: ' + pid, 'duplicatePartIds');
+                  return;
+                }
                 var targetNode = gltf.scene.getObjectByName(pid);
                 if (!targetNode) {
+                  missingRequired.push(pid);
                   recordInvalidPart(pid, 'glb_node_not_found', 'GLB asset missing declared part node: ' + pid, null);
                   return;
                 }
                 var reg = registerPart(pid, targetNode, cfgMap[pid]);
                 if (reg) boundIds.push(pid);
               });
+              if (missingRequired.length > 0 || !status.available) {
+                throw new Error(status.error || ('GLB missing required part nodes: ' + missingRequired.join(', ')));
+              }
               status.glbLoadInfo = {
                 loaded: true,
                 loadMs: Math.round((performance.now() - t0) * 100) / 100,
@@ -590,7 +611,7 @@
               resolve({ gltf: gltf, boundPartIds: boundIds, loadInfo: status.glbLoadInfo });
             } catch (err) {
               status.available = false;
-              status.reason = 'glb_bind_failed';
+              status.reason = status.reason && status.reason !== 'ok' ? status.reason : 'glb_bind_failed';
               status.error = String(err && err.message ? err.message : err);
               setStatus(status);
               notifyParentError(status);
@@ -598,6 +619,10 @@
             }
           },
           function (err) {
+            if (status.disposed) {
+              reject(new Error('Three.js stage disposed during async GLB parse error'));
+              return;
+            }
             status.available = false;
             status.reason = 'glb_parse_failed';
             status.error = String(err && err.message ? err.message : err);

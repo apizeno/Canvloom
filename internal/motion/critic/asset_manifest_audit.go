@@ -33,8 +33,9 @@ type AssetManifestAuditReport struct {
 }
 
 var (
-	localAssetURLRe = regexp.MustCompile(`^/api/v1/assets/([a-zA-Z0-9_-]+)/content(?:\?.*)?$`)
-	cssAssetURLRe   = regexp.MustCompile(`(?i)url\(\s*["']?[^)"']*/api/v1/assets/([a-zA-Z0-9_-]+)/content[^)"']*["']?\s*\)`)
+	localAssetURLRe       = regexp.MustCompile(`^/api/v1/assets/([a-zA-Z0-9_-]+)/content(?:\?.*)?$`)
+	scriptLocalAssetURLRe = regexp.MustCompile(`/api/v1/assets/([a-zA-Z0-9_-]+)/content`)
+	cssAssetURLRe         = regexp.MustCompile(`(?i)url\(\s*["']?[^)"']*/api/v1/assets/([a-zA-Z0-9_-]+)/content[^)"']*["']?\s*\)`)
 )
 
 // AuditHTMLAssetManifest parses HTML and deterministically validates every image element
@@ -198,6 +199,29 @@ func AuditHTMLAssetManifest(htmlSrc string, manifest []spec.MotionAssetManifestE
 							boundSeen[resolvedID] = true
 							rep.BoundProductionAssetIDs = append(rep.BoundProductionAssetIDs, resolvedID)
 						}
+					}
+				}
+			}
+		}
+		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "script") {
+			// P0-27: Audit local /api/v1/assets/<id>/content references inside <script> (e.g., loadGLBFromDataUrl).
+			var scriptText strings.Builder
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				if c.Type == html.TextNode {
+					scriptText.WriteString(c.Data)
+				}
+			}
+			for _, m := range scriptLocalAssetURLRe.FindAllStringSubmatch(scriptText.String(), -1) {
+				if len(m) < 2 {
+					continue
+				}
+				aid := m[1]
+				if entry, ok := checkAuthorizedEntry(aid); ok {
+					if !strings.EqualFold(strings.TrimSpace(entry.MimeType), "model/gltf-binary") {
+						recordViolation("non_glb_script_asset_reference", aid, fmt.Sprintf("script references non-GLB asset %q (mime=%q); bind raster images via <img> or SVG <image>", aid, entry.MimeType))
+					} else if !boundSeen[aid] {
+						boundSeen[aid] = true
+						rep.BoundProductionAssetIDs = append(rep.BoundProductionAssetIDs, aid)
 					}
 				}
 			}

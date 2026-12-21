@@ -1,9 +1,12 @@
 package api
 
 import (
+	"crypto/subtle"
 	"errors"
 	"io"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/apizeno/Canvloom/internal/asset"
@@ -11,27 +14,70 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// GetBlenderExtension returns the real detection status, version compatibility, and
-// official on-demand install contract for the optional external Blender 3D asset worker.
-// Never triggers downloads or installs automatically.
+// authorizeBlenderAdmin enforces P0-26 host-admin boundary for Blender extension management & execution:
+//  1. CANVLOOM_ENABLE_BLENDER_EXTENSION=true must be explicitly set by the host administrator (default OFF).
+//  2. If CANVLOOM_BLENDER_ADMIN_TOKEN is set, X-Canvloom-Admin-Token must match in constant time.
+//  3. Otherwise, caller must be loopback (127.0.0.1 / ::1) so remote/Docker clients cannot invoke host tools.
+func authorizeBlenderAdmin(c *gin.Context) (int, string, bool) {
+	if !motionblender.IsHostAdminEnabled() {
+		return http.StatusForbidden, "blender extension is disabled by default; set CANVLOOM_ENABLE_BLENDER_EXTENSION=true on the host to authorize", false
+	}
+	if adminToken := strings.TrimSpace(os.Getenv(motionblender.EnvBlenderAdminToken)); adminToken != "" {
+		got := strings.TrimSpace(c.GetHeader("X-Canvloom-Admin-Token"))
+		if len(got) != len(adminToken) || subtle.ConstantTimeCompare([]byte(got), []byte(adminToken)) != 1 {
+			return http.StatusForbidden, "missing or invalid X-Canvloom-Admin-Token for Blender host administration", false
+		}
+		return http.StatusOK, "", true
+	}
+	ipStr := strings.TrimSpace(c.ClientIP())
+	if host, _, err := net.SplitHostPort(c.Request.RemoteAddr); err == nil && host != "" {
+		ipStr = host
+	}
+	ip := net.ParseIP(ipStr)
+	if ip == nil || !ip.IsLoopback() {
+		return http.StatusForbidden, "blender extension administration requires loopback host access or CANVLOOM_BLENDER_ADMIN_TOKEN", false
+	}
+	return http.StatusOK, "", true
+}
+
+// GetBlenderExtension returns the real detection status, version compatibility, trust boundary,
+// and official on-demand install contract. Never triggers downloads or executes untrusted paths.
 func (h *Handlers) GetBlenderExtension(c *gin.Context) {
 	st := h.blenderWorker.Detect(c.Request.Context(), "")
 	c.JSON(http.StatusOK, st)
 }
 
-// DetectBlenderExtension runs fresh detection for Blender, optionally testing a user-supplied
-// executable path via `--version` (no shell execution, no auto-download).
+// DetectBlenderExtension runs fresh detection for Blender.
+// Ordinary HTTP callers CANNOT pass arbitrary untrusted executablePath; custom paths require host-admin
+// authorization AND strict trusted-location allowlist validation before any binary is probed (P0-26).
 func (h *Handlers) DetectBlenderExtension(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, motionblender.MaxBlenderRequestBytes)
 	var body struct {
 		ExecutablePath string `json:"executablePath,omitempty"`
 	}
 	_ = c.ShouldBindJSON(&body)
-	st := h.blenderWorker.Detect(c.Request.Context(), strings.TrimSpace(body.ExecutablePath))
+	customPath := strings.TrimSpace(body.ExecutablePath)
+	if customPath != "" {
+		if code, msg, ok := authorizeBlenderAdmin(c); !ok {
+			c.JSON(code, gin.H{"error": msg, "reason": "host_admin_authorization_required"})
+			return
+		}
+		if _, _, err := h.blenderWorker.ValidateTrustedExecutablePath(customPath); err != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "reason": "untrusted_executable_path"})
+			return
+		}
+	}
+	st := h.blenderWorker.Detect(c.Request.Context(), customPath)
 	c.JSON(http.StatusOK, st)
 }
 
-// ConfigureBlenderExtension updates the enabled state or verified local executable path for Blender.
+// ConfigureBlenderExtension updates the enabled state or host-trusted executable path for Blender.
 func (h *Handlers) ConfigureBlenderExtension(c *gin.Context) {
+	if code, msg, ok := authorizeBlenderAdmin(c); !ok {
+		c.JSON(code, gin.H{"error": msg, "reason": "host_admin_authorization_required"})
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, motionblender.MaxBlenderRequestBytes)
 	var body struct {
 		Enabled        *bool   `json:"enabled,omitempty"`
 		ExecutablePath *string `json:"executablePath,omitempty"`
@@ -42,7 +88,11 @@ func (h *Handlers) ConfigureBlenderExtension(c *gin.Context) {
 	}
 	st, err := h.blenderWorker.Configure(c.Request.Context(), body.Enabled, body.ExecutablePath)
 	if err != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{
+		code := http.StatusUnprocessableEntity
+		if errors.Is(err, motionblender.ErrBlenderUntrustedBin) || errors.Is(err, motionblender.ErrBlenderDisabled) {
+			code = http.StatusForbidden
+		}
+		c.JSON(code, gin.H{
 			"error":  err.Error(),
 			"status": st,
 		})
@@ -52,8 +102,13 @@ func (h *Handlers) ConfigureBlenderExtension(c *gin.Context) {
 }
 
 // ExportBlenderAssemblyGLB executes the controlled, auditable declarative Blender assembly template
-// and persists the resulting governed GLB 3D asset. Returns 503 honestly when Blender is not installed.
+// and persists the resulting governed GLB 3D asset. Requires host-admin authorization (P0-26).
 func (h *Handlers) ExportBlenderAssemblyGLB(c *gin.Context) {
+	if code, msg, ok := authorizeBlenderAdmin(c); !ok {
+		c.JSON(code, gin.H{"error": msg, "reason": "host_admin_authorization_required"})
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, motionblender.MaxBlenderRequestBytes)
 	var body struct {
 		Spec     motionblender.ParametricAssemblySpec `json:"spec"`
 		FileName string                               `json:"fileName,omitempty"`
@@ -73,6 +128,9 @@ func (h *Handlers) ExportBlenderAssemblyGLB(c *gin.Context) {
 		} else if errors.Is(err, motionblender.ErrBlenderDisabled) {
 			code = http.StatusForbidden
 			reason = "extension_disabled"
+		} else if errors.Is(err, motionblender.ErrBlenderBusy) {
+			code = http.StatusTooManyRequests
+			reason = "blender_worker_busy"
 		} else if errors.Is(err, motionblender.ErrInvalidSpec) {
 			code = http.StatusBadRequest
 			reason = "invalid_declarative_spec"
@@ -109,6 +167,7 @@ func (h *Handlers) ExportBlenderAssemblyGLB(c *gin.Context) {
 		"asset":                a,
 		"inspection":           insp,
 		"blenderVersion":       res.BlenderVersion,
+		"executableSha256":     res.ExecutableSHA256,
 		"coldStartAndExportMs": res.ColdStartAndExportMs,
 		"partNodeNames":        res.PartNodeNames,
 	})
@@ -116,6 +175,7 @@ func (h *Handlers) ExportBlenderAssemblyGLB(c *gin.Context) {
 
 // UploadGLBAsset validates and persists a self-contained binary GLB 2.0 3D asset
 // through strict GLB structural/security governance (zero external URIs, resource limits, SHA-256).
+// P0-28: External uploaded GLB defaults to License="user_unverified" (never falsely marks commercial license verified).
 func (h *Handlers) UploadGLBAsset(c *gin.Context) {
 	if h.assets == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "asset service unavailable"})
@@ -130,6 +190,11 @@ func (h *Handlers) UploadGLBAsset(c *gin.Context) {
 	if source == "" {
 		source = "external_glb_upload"
 	}
+	licenseConfirmed := strings.EqualFold(strings.TrimSpace(c.Query("userLicenseConfirmed")), "true")
+	licenseStatus := "user_unverified"
+	if licenseConfirmed {
+		licenseStatus = "user_confirmed_at_upload"
+	}
 
 	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, asset.MaxGLBBytes+1))
 	if err != nil {
@@ -137,7 +202,7 @@ func (h *Handlers) UploadGLBAsset(c *gin.Context) {
 		return
 	}
 	if len(raw) > asset.MaxGLBBytes {
-		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "GLB file exceeds 20 MiB governance limit"})
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "GLB file exceeds 8 MiB governance limit"})
 		return
 	}
 
@@ -153,7 +218,7 @@ func (h *Handlers) UploadGLBAsset(c *gin.Context) {
 		&asset.AssetGovernance{
 			OriginKind: "external_3d_glb",
 			UsageClass: asset.UsageProductionAsset,
-			License:    "user_verified",
+			License:    licenseStatus,
 		},
 		ref,
 	)
@@ -168,5 +233,6 @@ func (h *Handlers) UploadGLBAsset(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{
 		"asset":      a,
 		"inspection": insp,
+		"license":    licenseStatus,
 	})
 }
