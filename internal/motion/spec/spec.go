@@ -79,6 +79,7 @@ type MotionAssetManifestEntry struct {
 	HasAlpha                 bool     `json:"hasAlpha,omitempty"`
 	UsageClass               string   `json:"usageClass"`              // production_asset | reference_only | subject_anchor
 	OriginKind               string   `json:"originKind"`              // ai_generated | user_upload | subject_library
+	SemanticRole             string   `json:"semanticRole,omitempty"`  // hero_subject | background | material_texture | decorative_layer | detail_asset
 	AuthorizedForProduction  bool     `json:"authorizedForProduction"` // true ONLY when explicitly authorized by trusted server
 	ObjectID                 string   `json:"objectId,omitempty"`
 	Label                    string   `json:"label,omitempty"`
@@ -140,6 +141,27 @@ type VisualStyleContract struct {
 	SceneMappings           []VisualStyleSceneMapping `json:"sceneMappings"`
 }
 
+// AssetChoreographyItem defines how a single verified production_asset collaborates
+// with procedural typography, diagrams, and camera motion inside MotionSpec 2.0 (Q7 M4.5-B).
+type AssetChoreographyItem struct {
+	AssetID                string   `json:"assetId"`
+	ObjectID               string   `json:"objectId"`
+	SemanticRole           string   `json:"semanticRole"` // hero_subject | background | material_texture | decorative_layer | detail_asset
+	SceneIDs               []string `json:"sceneIds"`
+	MotionRole             string   `json:"motionRole"`                       // e.g. mask_reveal_with_parallax | ambient_backdrop_drift | detail_focus_callout
+	ProceduralCompanionIDs []string `json:"proceduralCompanionIds,omitempty"` // independent procedural text/SVG objects choreographed with this asset
+	InternalPixelsEditable bool     `json:"internalPixelsEditable"`           // MUST always be false for 2D raster bitmaps
+}
+
+// AssetChoreographyContract is the lightweight, optional, version-compatible multi-layer
+// choreography plan derived by a vision-aware Planner from verified production_asset images (Q7 M4.5-B).
+// Strictly enforces 1:1 raster-to-object honesty and NEVER overrides user hard constraints or CSP.
+type AssetChoreographyContract struct {
+	Items             []AssetChoreographyItem `json:"items"`
+	CameraSynergyNote string                  `json:"cameraSynergyNote"`
+	ProceduralBalance string                  `json:"proceduralBalance"`
+}
+
 // MotionSpec is the versioned intermediate protocol connecting creative direction,
 // deterministic code implementation, visual critique, and localized scene refinement.
 type MotionSpec struct {
@@ -155,6 +177,7 @@ type MotionSpec struct {
 	CreativeBriefVersion int                        `json:"creativeBriefVersion,omitempty"`
 	StyleframeRefs       []StyleframeRef            `json:"styleframeRefs,omitempty"`
 	StyleframeContract   *VisualStyleContract       `json:"styleframeContract,omitempty"`
+	AssetChoreography    *AssetChoreographyContract `json:"assetChoreography,omitempty"`
 	AssetManifest        []MotionAssetManifestEntry `json:"assetManifest,omitempty"`
 	Scenes               []Scene                    `json:"scenes"`
 	QualityRequirements  []string                   `json:"qualityRequirements,omitempty"`

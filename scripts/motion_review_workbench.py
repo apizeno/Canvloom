@@ -14,7 +14,10 @@ import hashlib
 import http.server
 import json
 import mimetypes
+import os
 import socketserver
+import tempfile
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -198,7 +201,13 @@ function switchTab(id, btn) {
   document.getElementById('tab-' + id).classList.add('active');
   btn.classList.add('active');
 }
-function syncPlay(ids) { ids.forEach(id => { const v = document.getElementById(id); if (v) v.play(); }); }
+function syncPlay(ids) {
+  const vids = ids.map(id => document.getElementById(id)).filter(Boolean);
+  if (vids.length === 0) return;
+  const anchorTime = Number(vids[0].currentTime || 0);
+  vids.forEach(v => { v.currentTime = anchorTime; });
+  Promise.all(vids.map(v => v.play().catch(() => {})));
+}
 function syncPause(ids) { ids.forEach(id => { const v = document.getElementById(id); if (v) v.pause(); }); }
 function syncReset(ids) { ids.forEach(id => { const v = document.getElementById(id); if (v) { v.pause(); v.currentTime = 0; } }); }
 function syncSeek(ids, t) { ids.forEach(id => { const v = document.getElementById(id); if (v) v.currentTime = Number(t); }); }
@@ -304,6 +313,23 @@ init();
 def make_handler(root: Path):
     media_map = build_media_map(root)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
+    write_lock = threading.Lock()
+
+    def atomic_write_json(target: Path, obj: dict):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
+        with write_lock:
+            fd, tmp_name = tempfile.mkstemp(prefix=".scores_", suffix=".tmp", dir=str(target.parent))
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(payload)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_name, target)
+            except Exception:
+                if os.path.exists(tmp_name):
+                    os.remove(tmp_name)
+                raise
 
     class ReviewHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -382,8 +408,7 @@ def make_handler(root: Path):
                 body = self.rfile.read(length)
                 try:
                     obj = json.loads(body.decode("utf-8"))
-                    m45a_scores_file.parent.mkdir(parents=True, exist_ok=True)
-                    m45a_scores_file.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+                    atomic_write_json(m45a_scores_file, obj)
                     resp = b'{"ok":true}'
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")

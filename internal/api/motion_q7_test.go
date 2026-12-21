@@ -945,8 +945,8 @@ func TestQ7M3StyleframeProductionAssetsQuotaAndEvidence(t *testing.T) {
 		"enableNativeStyleframe": true, "enableMultimodalAssets": true, "authorizeImageGeneration": true,
 		"imageRouteMode": "manual", "imageProviderId": prov.ID, "imageModel": "mock-img-m3-v1",
 	})
-	if wDualStd.Code != http.StatusOK || imageCalls != 2 || chatHTTPImagePartsTotal != 0 {
-		t.Fatalf("M3 dual-switch standard (cap=1) must spend exactly 1 image call (production priority): code=%d imageCalls=%d httpImgParts=%d", wDualStd.Code, imageCalls, chatHTTPImagePartsTotal)
+	if wDualStd.Code != http.StatusOK || imageCalls != 2 || chatHTTPImagePartsTotal < 2 {
+		t.Fatalf("M3/M4.5-B dual-switch standard (cap=1) must spend exactly 1 image call (production priority) and attach production_asset to Planning+Implementing: code=%d imageCalls=%d httpImgParts=%d", wDualStd.Code, imageCalls, chatHTTPImagePartsTotal)
 	}
 
 	// 6. Dual-switch Q7-A + Q7-B in Pro mode (ImageCallsCap=2):

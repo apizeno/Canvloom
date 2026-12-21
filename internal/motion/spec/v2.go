@@ -525,6 +525,7 @@ var knownMotionSpecKeys = map[string]bool{
 	"creativeBriefVersion": true,
 	"styleframeRefs":       true,
 	"styleframeContract":   true,
+	"assetChoreography":    true,
 	"assetManifest":        true,
 	"scenes":               true,
 	"qualityRequirements":  true,

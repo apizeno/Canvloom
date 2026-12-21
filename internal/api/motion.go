@@ -323,7 +323,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		DisableMultimodalAssets: body.DisableMultimodalAssets,
 	}
 	imageSvcAvail := (h.imageGen != nil && (strings.TrimSpace(body.ImageProviderID) != "" || strings.EqualFold(strings.TrimSpace(body.ImageRouteMode), "auto"))) ||
-		(strings.TrimSpace(body.StyleframeAssetID) != "" && h.assets != nil)
+		(strings.TrimSpace(body.StyleframeAssetID) != "" && h.assets != nil) ||
+		(len(body.AuthorizedAssetIDs) > 0 && h.assets != nil)
 	q7EffFlags := motionagent.ResolveQ7Flags(q7ReqFlags, imageSvcAvail)
 
 	// Single unified BudgetPlan & BudgetTracker shared across image generation AND Orchestrator text stages.
@@ -703,16 +704,20 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			if blockReason != "" {
 				prodEv.DegradedReason = "multimodalAssets image generation blocked: " + blockReason
 				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, prodEv.DegradedReason)
-				q7EffFlags.Available["multimodalAssets"] = false
-				q7EffFlags.MultimodalAssets = false
+				if len(body.AuthorizedAssetIDs) == 0 {
+					q7EffFlags.Available["multimodalAssets"] = false
+					q7EffFlags.MultimodalAssets = false
+				}
 			} else if !planDec.RunProductionAsset {
 				prodEv.DegradedReason = planDec.ProductionSkipReason
 				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "multimodalAssets skipped: "+planDec.ProductionSkipReason)
 			} else if resErr := unifiedTracker.ReserveImageCall(); resErr != nil {
 				prodEv.DegradedReason = "multimodalAssets image generation blocked by budget: " + resErr.Error()
 				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, prodEv.DegradedReason)
-				q7EffFlags.Available["multimodalAssets"] = false
-				q7EffFlags.MultimodalAssets = false
+				if len(body.AuthorizedAssetIDs) == 0 {
+					q7EffFlags.Available["multimodalAssets"] = false
+					q7EffFlags.MultimodalAssets = false
+				}
 			} else if h.imageGen != nil {
 				prodEv.ImageAPICalled = true
 				imgPrompt := strings.TrimSpace(body.ImagePrompt)
@@ -819,6 +824,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 						HasAlpha:                a.HasAlpha,
 						UsageClass:              asset.UsageProductionAsset,
 						OriginKind:              asset.OriginAIGenerated,
+						SemanticRole:            spec.NormalizeProductionSemanticRole(planDec.ProductionAssetRole),
 						AuthorizedForProduction: true,
 						ObjectID:                "obj-hero-asset-1",
 						Label:                   "Generated Production Asset (" + planDec.ProductionAssetRole + ")",
@@ -879,9 +885,54 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 				HasAlpha:                a.HasAlpha,
 				UsageClass:              usageClass,
 				OriginKind:              originKind,
+				SemanticRole:            "hero_subject",
 				AuthorizedForProduction: authorized,
 				ObjectID:                fmt.Sprintf("obj-user-asset-%d", idx+1),
 				Label:                   a.FileName,
+			})
+		}
+	}
+
+	// M4.5-B: Prepare bounded, SHA-256-verified derived vision attachments for authorized production_asset entries
+	// (strictly gated by q7EffFlags.MultimodalAssets, max 2 images, NEVER including reference_only styleframes).
+	var productionAssetImages []protocol.ImageInput
+	if q7Report != nil && q7Report.ProductionAssetEvidence != nil {
+		if req3D, note3D := motionagent.EvaluateTrue3DSuitability(prompt); req3D {
+			q7Report.ProductionAssetEvidence.RequiresTrue3D = true
+			q7Report.ProductionAssetEvidence.ThreeDSuitabilityNote = note3D
+		}
+	}
+	if q7EffFlags.MultimodalAssets && h.assets != nil && len(authorizedManifest) > 0 {
+		for _, entry := range authorizedManifest {
+			if len(productionAssetImages) >= motionagent.MaxProductionAssetVisionAttachments {
+				break
+			}
+			if !entry.AuthorizedForProduction || entry.UsageClass != asset.UsageProductionAsset {
+				continue
+			}
+			assetObj, gErr := h.assets.Get(c.Request.Context(), entry.AssetID)
+			if gErr != nil || assetObj == nil {
+				continue
+			}
+			diskPath, pErr := h.assets.FilePath(assetObj)
+			if pErr != nil {
+				continue
+			}
+			rawBytes, rErr := os.ReadFile(diskPath)
+			if rErr != nil || len(rawBytes) == 0 {
+				continue
+			}
+			sum := sha256.Sum256(rawBytes)
+			if entry.SHA256 != "" && hex.EncodeToString(sum[:]) != entry.SHA256 {
+				continue
+			}
+			attBytes, attMime, _, _, _, _, prepErr := motionagent.PrepareStyleframeAttachment(rawBytes, entry.MimeType)
+			if prepErr != nil || len(attBytes) == 0 {
+				continue
+			}
+			productionAssetImages = append(productionAssetImages, protocol.ImageInput{
+				MimeType: attMime,
+				Base64:   base64.StdEncoding.EncodeToString(attBytes),
 			})
 		}
 	}
@@ -920,6 +971,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			NativeStyleframeImages:       nativeStyleframeImages,
 			NativeStyleframeArtifact:     nativeStyleframeArtifact,
 			NativeStyleframeArtDirection: nativeStyleframeArtDir,
+			ProductionAssetImages:        productionAssetImages,
 		},
 		func(callCtx context.Context, req protocol.ChatRequest) (*protocol.ChatResult, error) {
 			return h.invokeTextProtocol(callCtx, decision, req, nil)

@@ -56,6 +56,7 @@ type GenerateInput struct {
 	NativeStyleframeImages       []protocol.ImageInput
 	NativeStyleframeArtifact     *StyleframeArtifact
 	NativeStyleframeArtDirection *FrozenArtDirection
+	ProductionAssetImages        []protocol.ImageInput
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -422,6 +423,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 	var motionSpec *spec.MotionSpec
 	acceptedPlanHadStyleframe := false
+	acceptedPlanHadProdAssets := false
 
 	// Stage 1: Planning (standard & pro tiers produce a validated MotionSpec storyboard with bounded retries)
 	if mode == "fast" {
@@ -582,6 +584,36 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				}
 			}
 
+			// M4.5-B Vision-Aware Production Asset Planning: attach bounded, server-verified production_asset
+			// previews to the EXISTING Planning call (0 extra model calls), strictly separated from reference_only styleframes.
+			q7PlanProdAssetsPrepared := false
+			q7PlanProdAssetsBytes := 0
+			q7BEnabledPlan := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.MultimodalAssets
+			if q7BEnabledPlan && len(in.ProductionAssetImages) > 0 {
+				if caps.SupportsVision {
+					for _, pImg := range in.ProductionAssetImages {
+						planImages = append(planImages, pImg)
+						q7PlanProdAssetsBytes += len(pImg.Base64) * 3 / 4
+					}
+					planImageBytes += q7PlanProdAssetsBytes
+					q7PlanProdAssetsPrepared = true
+					planUser += "\n\nAUTHORIZED PRODUCTION ASSETS ATTACHED FOR PLANNING (usageClass=production_asset — DISTINCT from reference_only styleframe):\n" +
+						"- Inspect the attached production_asset image(s) directly so your MotionSpec scenes, framing, and procedural companion layers harmonize with the actual visual content.\n" +
+						"- Output an optional concise `assetChoreography` object inside MotionSpec JSON with:\n" +
+						"  * `items`: array of `{\"assetId\":\"...\",\"objectId\":\"...\",\"semanticRole\":\"hero_subject|background|material_texture|decorative_layer|detail_asset\",\"sceneIds\":[\"s01\"],\"motionRole\":\"...\",\"proceduralCompanionIds\":[\"obj-...\"],\"internalPixelsEditable\":false}`,\n" +
+						"  * `cameraSynergyNote`: <=200 chars describing how camera motion and layer motion collaborate,\n" +
+						"  * `proceduralBalance`: <=200 chars describing crisp procedural typography/HUD/diagram layers paired with the raster asset.\n" +
+						"- STRICT HONESTY RULES: NEVER register the same single raster `assetId` as multiple separate objects pretending sub-regions of one composite bitmap are separable editable layers. Always keep `internalPixelsEditable: false`. Do NOT degenerate into a static image slideshow; pair with real procedural motion and Q5 primitives."
+					if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+						in.Q7Report.ProductionAssetEvidence.PlanningAssetsAttachedCount = len(in.ProductionAssetImages)
+						in.Q7Report.ProductionAssetEvidence.PlanningAssetsAttachedBytes = q7PlanProdAssetsBytes
+					}
+				} else if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+					in.Q7Report.ProductionAssetEvidence.PlanningAssetsAttachedCount = 0
+					in.Q7Report.ProductionAssetEvidence.AttachedToPlanningModel = false
+				}
+			}
+
 			if attempt == 1 {
 				retrievalTrace.Stages[planTraceIdx] = BuildStageTrace("planning", planSkRes, planResSel, true)
 				if len(planVisRef.AttachedImages) > 0 {
@@ -616,6 +648,11 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 					in.Q7Report.StyleframeEvidence.PlanningProviderResponded = false
 					in.Q7Report.StyleframeEvidence.AttachedToPlanningModel = false
 				}
+				if q7PlanProdAssetsPrepared && in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+					in.Q7Report.ProductionAssetEvidence.SentToPlanningModel = false
+					in.Q7Report.ProductionAssetEvidence.PlanningProviderResponded = false
+					in.Q7Report.ProductionAssetEvidence.AttachedToPlanningModel = false
+				}
 				tracker.Reconcile(resv, nil, nil)
 				out.Stages = append(out.Stages, StageTrace{
 					Stage: "planning", DurationMs: elapsed,
@@ -643,6 +680,11 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				in.Q7Report.StyleframeEvidence.SentToPlanningModel = true
 				in.Q7Report.StyleframeEvidence.PlanningProviderResponded = true
 				in.Q7Report.StyleframeEvidence.AttachedToPlanningModel = true
+			}
+			if q7PlanProdAssetsPrepared && in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+				in.Q7Report.ProductionAssetEvidence.SentToPlanningModel = true
+				in.Q7Report.ProductionAssetEvidence.PlanningProviderResponded = true
+				in.Q7Report.ProductionAssetEvidence.AttachedToPlanningModel = true
 			}
 			tracker.Reconcile(resv, planRes.Usage, nil)
 			accumulateUsage(out, planRes.Usage)
@@ -784,6 +826,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			motionSpec = parsed
 			out.Spec = parsed
 			acceptedPlanHadStyleframe = q7PlanStyleframePrepared
+			acceptedPlanHadProdAssets = q7PlanProdAssetsPrepared
 
 			if attempt == 1 {
 				report.PlanningStatus = "planning_succeeded"
@@ -912,6 +955,47 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	} else if q7AEnabled && caps.SupportsVision && hasVerifiedServerStyleframe && acceptedPlanHadStyleframe {
 		in.Q7Report.StyleframeEvidence.StyleframeContractValid = false
 		in.Q7Report.StyleframeEvidence.StyleframeContractErrors = []string{"planner omitted optional styleframeContract"}
+	}
+
+	// M4.5-B: Strict 5-condition activation gate for AssetChoreographyContract (mirrors M4.5-A P0-17/P0-18).
+	// Accept ONLY when Q7-B is enabled, vision supported, verified server production_asset exists,
+	// accepted Planning attempt attached production assets, and ValidateAssetChoreography passes.
+	// Otherwise strip motionSpec.AssetChoreography = nil BEFORE buildImplementingUserPrompt and out.Spec.
+	var activeAssetChoreography *spec.AssetChoreographyContract
+	q7BEnabled := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.MultimodalAssets
+	hasVerifiedServerProdAsset := false
+	for _, a := range in.AuthorizedAssets {
+		if a.AuthorizedForProduction && a.UsageClass == "production_asset" && strings.TrimSpace(a.AssetID) != "" {
+			hasVerifiedServerProdAsset = true
+			break
+		}
+	}
+	if motionSpec != nil && motionSpec.AssetChoreography != nil {
+		if !q7BEnabled || !caps.SupportsVision || !hasVerifiedServerProdAsset || !acceptedPlanHadProdAssets {
+			motionSpec.AssetChoreography = nil
+			if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+				in.Q7Report.ProductionAssetEvidence.ChoreographyContractValid = false
+				in.Q7Report.ProductionAssetEvidence.ChoreographyContractInjectedIntoImplementing = false
+				in.Q7Report.ProductionAssetEvidence.ChoreographyContractErrors = []string{"assetChoreography discarded: activation gate not satisfied"}
+			}
+		} else {
+			chErrs, multiObjRejected := spec.ValidateAssetChoreography(motionSpec, in.AuthorizedAssets)
+			if len(chErrs) == 0 {
+				activeAssetChoreography = motionSpec.AssetChoreography
+				if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+					in.Q7Report.ProductionAssetEvidence.ChoreographyContractValid = true
+				}
+			} else {
+				motionSpec.AssetChoreography = nil
+				if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+					in.Q7Report.ProductionAssetEvidence.ChoreographyContractValid = false
+					in.Q7Report.ProductionAssetEvidence.ChoreographyContractInjectedIntoImplementing = false
+					in.Q7Report.ProductionAssetEvidence.ChoreographyContractErrors = chErrs
+					in.Q7Report.ProductionAssetEvidence.SingleRasterMultiObjectRejected = multiObjRejected
+				}
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "assetChoreography validation failed; stripped invalid contract")
+			}
+		}
 	}
 
 	// Stage 2: Implementing (compile MotionSpec + task-routed skills + resources into deterministic GSAP 3 HTML)
@@ -1062,6 +1146,27 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			in.Q7Report.StyleframeEvidence.StyleframeContractInjectedIntoImplementing = true
 		}
 	}
+	// M4.5-B: Attach verified production_asset previews & inject validated AssetChoreographyContract into Implementing.
+	q7ImplProdAssetsPrepared := false
+	q7ImplProdAssetsBytes := 0
+	if q7BEnabled && len(in.ProductionAssetImages) > 0 && caps.SupportsVision {
+		for _, pImg := range in.ProductionAssetImages {
+			implImages = append(implImages, pImg)
+			q7ImplProdAssetsBytes += len(pImg.Base64) * 3 / 4
+		}
+		implImageBytes += q7ImplProdAssetsBytes
+		q7ImplProdAssetsPrepared = true
+		if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+			in.Q7Report.ProductionAssetEvidence.ImplementingAssetsAttachedCount = len(in.ProductionAssetImages)
+			in.Q7Report.ProductionAssetEvidence.ImplementingAssetsAttachedBytes = q7ImplProdAssetsBytes
+		}
+	}
+	if activeAssetChoreography != nil {
+		implUser += spec.FormatAssetChoreographyForPrompt(activeAssetChoreography)
+		if in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+			in.Q7Report.ProductionAssetEvidence.ChoreographyContractInjectedIntoImplementing = true
+		}
+	}
 	if activeArtDirection != nil {
 		report.FrozenArtDirection = activeArtDirection
 	}
@@ -1122,6 +1227,11 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 			in.Q7Report.StyleframeEvidence.AttachedToTextModel = true
 			in.Q7Report.StyleframeEvidence.FinalCandidateSource = "implementing"
 		}
+	}
+	if q7ImplProdAssetsPrepared && in.Q7Report != nil && in.Q7Report.ProductionAssetEvidence != nil {
+		in.Q7Report.ProductionAssetEvidence.SentToImplementingModel = true
+		in.Q7Report.ProductionAssetEvidence.ImplementingProviderResponded = true
+		in.Q7Report.ProductionAssetEvidence.AttachedToImplementingModel = true
 	}
 	tracker.Reconcile(implResv, implRes.Usage, nil)
 	accumulateUsage(out, implRes.Usage)

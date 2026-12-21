@@ -128,8 +128,25 @@ type Q7BProductionAssetEvidence struct {
 	BoundGeneratedAssetIDs     []string `json:"boundGeneratedAssetIds,omitempty"`
 	BoundUserAssetIDs          []string `json:"boundUserAssetIds,omitempty"`
 	UnusedGeneratedAssetIDs    []string `json:"unusedGeneratedAssetIds,omitempty"`
-	DegradedReason             string   `json:"degradedReason,omitempty"`
-	HumanQualityImproved       string   `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4
+	// M4.5-B: Vision-aware production asset planning, choreography contract, & 3D boundary honesty
+	PlanningAssetsAttachedCount                  int      `json:"planningAssetsAttachedCount,omitempty"`
+	PlanningAssetsAttachedBytes                  int      `json:"planningAssetsAttachedBytes,omitempty"`
+	SentToPlanningModel                          bool     `json:"sentToPlanningModel,omitempty"`
+	PlanningProviderResponded                    bool     `json:"planningProviderResponded,omitempty"`
+	AttachedToPlanningModel                      bool     `json:"attachedToPlanningModel,omitempty"`
+	ImplementingAssetsAttachedCount              int      `json:"implementingAssetsAttachedCount,omitempty"`
+	ImplementingAssetsAttachedBytes              int      `json:"implementingAssetsAttachedBytes,omitempty"`
+	SentToImplementingModel                      bool     `json:"sentToImplementingModel,omitempty"`
+	ImplementingProviderResponded                bool     `json:"implementingProviderResponded,omitempty"`
+	AttachedToImplementingModel                  bool     `json:"attachedToImplementingModel,omitempty"`
+	ChoreographyContractValid                    bool     `json:"choreographyContractValid,omitempty"`
+	ChoreographyContractInjectedIntoImplementing bool     `json:"choreographyContractInjectedIntoImplementing,omitempty"`
+	ChoreographyContractErrors                   []string `json:"choreographyContractErrors,omitempty"`
+	SingleRasterMultiObjectRejected              bool     `json:"singleRasterMultiObjectRejected,omitempty"`
+	RequiresTrue3D                               bool     `json:"requiresTrue3d,omitempty"`
+	ThreeDSuitabilityNote                        string   `json:"threeDSuitabilityNote,omitempty"`
+	DegradedReason                               string   `json:"degradedReason,omitempty"`
+	HumanQualityImproved                         string   `json:"humanQualityImproved"` // always "not_evaluated" in offline M3/M4/M4.5-B
 }
 
 // Q7MultimodalReport aggregates Q7-A and Q7-B planning, quota arbitration, and evidence chains.
@@ -903,4 +920,31 @@ func EvaluateStyleframeStaticConsistency(html string, contract *spec.VisualStyle
 		}
 	}
 	return matched, total, "static_hex_overlap_only_not_perceptual_fidelity"
+}
+
+// MaxProductionAssetVisionAttachments caps how many production_asset previews are attached
+// to Planning/Implementing vision calls to control payload size and input token cost (M4.5-B).
+const MaxProductionAssetVisionAttachments = 2
+
+// EvaluateTrue3DSuitability honestly flags prompts that ask for multi-angle 3D rotation or
+// exploded internal hardware structure where 2D raster bitmaps hit a physical ceiling,
+// reserving the M4.5-C Three.js + Blender joint 3D slice without pretending 2D is 3D.
+func EvaluateTrue3DSuitability(prompt string) (bool, string) {
+	lower := strings.ToLower(strings.TrimSpace(prompt))
+	if lower == "" {
+		return false, ""
+	}
+	cn3D := []string{"爆炸图", "内部结构", "拆解", "360度", "360°", "多角度旋转", "三维建模", "三维展示", "立体拆解"}
+	for _, kw := range cn3D {
+		if strings.Contains(lower, kw) {
+			return true, fmt.Sprintf("prompt requests true 3D multi-angle or internal structure (%s); 2D raster bitmaps cannot provide rotatable 3D internal geometry — reserved for M4.5-C Three.js + Blender 3D slice", kw)
+		}
+	}
+	en3D := []string{"exploded view", "internal structure", "360 rotation", "360-degree", "3d model", "turntable", "cutaway"}
+	for _, kw := range en3D {
+		if strings.Contains(lower, kw) {
+			return true, fmt.Sprintf("prompt requests true 3D multi-angle or internal structure (%s); 2D raster bitmaps cannot provide rotatable 3D internal geometry — reserved for M4.5-C Three.js + Blender 3D slice", kw)
+		}
+	}
+	return false, ""
 }
