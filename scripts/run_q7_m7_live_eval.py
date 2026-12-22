@@ -16,6 +16,7 @@ Supports:
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import http.server
 import json
@@ -149,7 +150,141 @@ def start_server(bin_path: Path, data_dir: Path, static_dir: Path, log_path: Pat
     raise RuntimeError("Canvloom server failed to become healthy")
 
 
-def ffprobe_and_keyframes(mp4_path: Path, kf_dir: Path, duration_sec: float) -> dict:
+def decode_image_bytes_to_rgb(img_bytes: bytes, width: int, height: int) -> bytes:
+    proc = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-f", "image2pipe", "-i", "pipe:0",
+            "-vf", f"scale={width}:{height}", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
+        ],
+        input=img_bytes,
+        capture_output=True,
+        check=True,
+    )
+    return proc.stdout
+
+
+def mean_rgb_diff(a: bytes, b: bytes) -> float:
+    if not a or not b or len(a) != len(b):
+        return 255.0
+    return sum(abs(x - y) for x, y in zip(a, b)) / float(len(a))
+
+
+def compute_conservative_text_calls(http_status: int, run_rep: dict, reserved_per_sample: int = 2) -> tuple[int, bool]:
+    """P0-30: Never undercount missing/contradictory run reports as 0 or 1 call."""
+    raw_calls = run_rep.get("textCalls")
+    stages = run_rep.get("stageReports") if isinstance(run_rep.get("stageReports"), list) else []
+    stage_count = len(stages)
+    if isinstance(raw_calls, int) and raw_calls > 0 and raw_calls >= stage_count:
+        return raw_calls, False
+    if http_status == 400 and raw_calls == 0 and stage_count == 0:
+        return 0, False
+    # Missing, negative, zero on non-400, or contradictory ledger -> conservatively charge full reserved cap.
+    return max(int(raw_calls or 0), stage_count, reserved_per_sample), True
+
+
+def evaluate_runtime_validity(
+    rt: dict,
+    width: int,
+    height: int,
+    expect_three: bool = False,
+) -> dict:
+    """P0-30: Deterministic seek pixel check, canvas geometry/clipping audit, and real WebGL/3D status."""
+    frames = rt.get("frames") or []
+    vp = rt.get("viewportState") or {}
+    three_st = rt.get("threeStatus") or {}
+    probe = rt.get("probeAtMid") or {}
+    violations: list[str] = []
+
+    # 1. Real deterministic seek verification (repeated, reverse, out-of-order on same Runtime instance).
+    seek_status = "not_evaluated"
+    seek_evidence: dict = {"frameCount": len(frames), "repeatDiffs": [], "motionDiffs": [], "frameSha256s": []}
+    if len(frames) >= 5:
+        rgbs: list[bytes] = []
+        for fr in frames:
+            du = str(fr.get("dataUrl") or "")
+            if "," not in du:
+                violations.append("seek_frame_missing_data_url")
+                continue
+            raw_img = base64.b64decode(du.split(",", 1)[1])
+            seek_evidence["frameSha256s"].append(sha256_bytes(raw_img))
+            rgbs.append(decode_image_bytes_to_rgb(raw_img, width, height))
+        if len(rgbs) >= 5:
+            # Sequence is [tMid, tLate, tMid(reverse), tEarly(out-of-order), tMid(repeat)]
+            d_rev = round(mean_rgb_diff(rgbs[0], rgbs[2]), 3)
+            d_ooo = round(mean_rgb_diff(rgbs[0], rgbs[4]), 3)
+            d_mot1 = round(mean_rgb_diff(rgbs[0], rgbs[1]), 3)
+            d_mot2 = round(mean_rgb_diff(rgbs[0], rgbs[3]), 3)
+            seek_evidence["repeatDiffs"] = [d_rev, d_ooo]
+            seek_evidence["motionDiffs"] = [d_mot1, d_mot2]
+            if max(d_rev, d_ooo) <= 1.5:
+                seek_status = "PASS"
+            else:
+                seek_status = "FAIL"
+                violations.append(f"non_deterministic_seek (reverseDiff={d_rev}, outOfOrderDiff={d_ooo} > 1.5)")
+            if max(d_mot1, d_mot2) < 0.25:
+                violations.append(f"static_or_frozen_timeline (motionDiffs={d_mot1},{d_mot2})")
+
+    # 2. Canvas geometry & abnormal whole-canvas clipping audit (distinguishing intentional clip-path/mask).
+    geom_status = "not_evaluated"
+    geom_evidence: dict = {"viewportState": vp, "visibleNonDecorative": 0, "abnormallyClipped": 0}
+    if isinstance(vp, dict) and vp.get("mode"):
+        geom_status = "PASS"
+        if vp.get("mode") == "ambiguous_overflow":
+            geom_status = "FAIL"
+            violations.append(f"ambiguous_canvas_overflow: {vp.get('diagnostic')}")
+    objs = probe.get("objects") if isinstance(probe.get("objects"), list) else []
+    vis_non_dec = [o for o in objs if o.get("visible") and not o.get("isDecorativeLayer")]
+    abnormal_clipped = [
+        o for o in vis_non_dec
+        if o.get("clipped") and not o.get("hasClipOrMask")
+        and any(e in (o.get("clippedEdges") or []) for e in ("right", "bottom"))
+    ]
+    geom_evidence["visibleNonDecorative"] = len(vis_non_dec)
+    geom_evidence["abnormallyClipped"] = len(abnormal_clipped)
+    if len(vis_non_dec) >= 2 and (len(abnormal_clipped) / float(len(vis_non_dec))) >= 0.6:
+        geom_status = "FAIL"
+        violations.append(f"abnormal_whole_canvas_clipping ({len(abnormal_clipped)}/{len(vis_non_dec)} visible objects clipped on right/bottom)")
+
+    # 3. Real WebGL / 3D runtime status (not HTML string matching).
+    three_runtime_status = "not_applicable"
+    if expect_three or bool(three_st.get("isThreePiece")):
+        if not three_st:
+            three_runtime_status = "not_evaluated"
+            violations.append("three_runtime_status_missing")
+        elif three_st.get("isThreePiece") and three_st.get("available") and int(three_st.get("renderCount") or 0) >= 1:
+            three_runtime_status = "PASS"
+        else:
+            three_runtime_status = "FAIL"
+            violations.append(
+                f"three_runtime_invalid (available={three_st.get('available')}, reason={three_st.get('reason')}, renderCount={three_st.get('renderCount')})"
+            )
+
+    passed = (
+        seek_status == "PASS"
+        and geom_status != "FAIL"
+        and three_runtime_status != "FAIL"
+        and len(violations) == 0
+    )
+    return {
+        "passed": passed,
+        "deterministicSeekStatus": seek_status,
+        "seekEvidence": seek_evidence,
+        "geometryStatus": geom_status,
+        "geometryEvidence": geom_evidence,
+        "threeRuntimeStatus": three_runtime_status,
+        "threeStatus": three_st,
+        "violations": violations,
+    }
+
+
+def ffprobe_and_keyframes(
+    mp4_path: Path,
+    kf_dir: Path,
+    duration_sec: float,
+    expected_w: int = 960,
+    expected_h: int = 540,
+    expected_fps: int = 24,
+) -> dict:
     kf_dir.mkdir(parents=True, exist_ok=True)
     ffp = json.loads(subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height,r_frame_rate,nb_frames:format=duration", "-of", "json", str(mp4_path)],
@@ -158,10 +293,12 @@ def ffprobe_and_keyframes(mp4_path: Path, kf_dir: Path, duration_sec: float) -> 
     st = ffp["streams"][0]
     dur = float(ffp["format"]["duration"])
     nb = int(st.get("nb_frames", "0"))
+    fps_raw = str(st.get("r_frame_rate", "0/1"))
+    fps_num = float(fps_raw.split("/")[0]) / float(fps_raw.split("/")[1]) if "/" in fps_raw else float(fps_raw or 0)
     dec = subprocess.run(["ffmpeg", "-v", "error", "-i", str(mp4_path), "-f", "null", "-"], capture_output=True, text=True)
     decode_ok = dec.returncode == 0 and not dec.stderr.strip()
 
-    times = [0.0, 2.0, 4.0, 6.0, max(0.0, duration_sec - 0.2)]
+    times = [0.0, min(2.0, duration_sec * 0.25), min(4.0, duration_sec * 0.5), min(6.0, duration_sec * 0.75), max(0.0, duration_sec - 0.2)]
     kf_paths = []
     for idx, t in enumerate(times):
         out_p = kf_dir / f"kf_{idx:02d}_{t:.1f}s.png"
@@ -174,17 +311,34 @@ def ffprobe_and_keyframes(mp4_path: Path, kf_dir: Path, duration_sec: float) -> 
             check=True, capture_output=True,
         ).stdout
 
-    rgb0 = grab_rgb(0.5)
+    rgb0 = grab_rgb(min(0.5, duration_sec * 0.1))
     rgb1 = grab_rgb(min(4.0, duration_sec * 0.5))
-    rgb2 = grab_rgb(max(0.8, duration_sec - 0.5))
-    diff_01 = sum(abs(a - b) for a, b in zip(rgb0, rgb1)) / float(max(1, len(rgb0)))
-    diff_12 = sum(abs(a - b) for a, b in zip(rgb1, rgb2)) / float(max(1, len(rgb1)))
+    rgb2 = grab_rgb(max(0.4, duration_sec - 0.3))
+    diff_01 = mean_rgb_diff(rgb0, rgb1)
+    diff_12 = mean_rgb_diff(rgb1, rgb2)
+
+    mp4_violations: list[str] = []
+    if not decode_ok:
+        mp4_violations.append("ffmpeg_decode_failed")
+    if st["codec_name"] != "h264":
+        mp4_violations.append(f"unexpected_codec:{st['codec_name']}")
+    if st["width"] != expected_w or st["height"] != expected_h:
+        mp4_violations.append(f"unexpected_dimensions:{st['width']}x{st['height']}!=expected_{expected_w}x{expected_h}")
+    if abs(fps_num - expected_fps) > 0.5:
+        mp4_violations.append(f"unexpected_fps:{fps_num}!=expected_{expected_fps}")
+    if abs(dur - duration_sec) > 0.25:
+        mp4_violations.append(f"unexpected_duration:{dur:.3f}s!=expected_{duration_sec:.3f}s")
+    min_frames = max(24, int(round(duration_sec * expected_fps)) - 2)
+    if nb < min_frames:
+        mp4_violations.append(f"missing_frames:{nb}<min_{min_frames}")
+    if max(diff_01, diff_12) < 0.5:
+        mp4_violations.append(f"static_mp4_frames:{diff_01:.3f},{diff_12:.3f}")
 
     return {
         "codec": st["codec_name"],
         "width": st["width"],
         "height": st["height"],
-        "fps": st["r_frame_rate"],
+        "fps": fps_raw,
         "nbFrames": nb,
         "durationSec": round(dur, 3),
         "decodeOk": decode_ok,
@@ -194,7 +348,8 @@ def ffprobe_and_keyframes(mp4_path: Path, kf_dir: Path, duration_sec: float) -> 
         "motionDiffStartToMid": round(diff_01, 3),
         "motionDiffMidToEnd": round(diff_12, 3),
         "keyframes": kf_paths,
-        "validRender": bool(decode_ok and st["width"] == 960 and st["height"] == 540 and nb >= 24 and max(diff_01, diff_12) >= 0.5),
+        "mp4Violations": mp4_violations,
+        "validRender": len(mp4_violations) == 0,
     }
 
 
@@ -412,10 +567,8 @@ def main() -> int:
                 manifest = resp.get("assetManifest") or []
                 (s_dir / "asset_manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
 
-                # Conservative call ledger accounting (unknown/failed still counts conservatively!)
-                actual_text = int(run_rep.get("textCalls") or 0)
-                if actual_text <= 0 and http_status != 400:
-                    actual_text = 1  # conservative accounting on uncertain/failed call
+                # P0-30: Conservative call ledger accounting (missing/contradictory charges full reserved cap=2).
+                actual_text, conservative_charged = compute_conservative_text_calls(http_status, run_rep, reserved_per_sample=2)
                 actual_img = len(resp.get("imageLedger") or [])
                 used_text_calls += actual_text
                 used_image_calls += actual_img
@@ -439,6 +592,7 @@ def main() -> int:
                     "resolvedProtocolType": resolved_proto,
                     "protocolMatch": proto_ok,
                     "textCallsUsed": actual_text,
+                    "conservativeLedgerFallback": conservative_charged,
                     "imageCallsUsed": actual_img,
                     "totalInputTokens": run_rep.get("totalInputTokens"),
                     "totalOutputTokens": run_rep.get("totalOutputTokens"),
@@ -450,16 +604,30 @@ def main() -> int:
                     "technicalPassed": run_rep.get("technicalPassed"),
                     "q7Flags": run_rep.get("q7Flags"),
                     "q7Report": run_rep.get("q7Report"),
-                    "usesThreeJS": "/motion/vendor/three/three.min.js" in html_str and "CanvloomThree" in html_str,
+                    "usesThreeJS": False,
                     "usesGLTFLoader": "/motion/vendor/three/gltf-loader.min.js" in html_str and "loadGLBFromDataUrl" in html_str,
+                    "validityClass": "TECHNICAL_FAILED" if http_status != 200 else "INVALID_RENDER",
                     "renderStatus": "NOT_RENDERED",
                     "mp4": None,
-                    "deterministicSeekPassed": False,
+                    "runtimeValidity": None,
+                    "deterministicSeekStatus": "not_evaluated",
                 }
 
-                # Render & export MP4 via official Q7ProductionHarness if HTML exists
+                # Render & export MP4 + real P0-30 runtime/seek/geometry/WebGL audit via Q7ProductionHarness
                 if html_str.strip():
                     try:
+                        rt_raw = page.evaluate(
+                            """async (a) => await window.__Q7_PROD_HARNESS__.verifyRuntimeAndSeek({
+                                html: a.html, assetManifest: a.manifest, durationSec: a.dur, width: 960, height: 540
+                            })""",
+                            {"html": html_str, "manifest": manifest, "dur": duration_sec},
+                        )
+                        expect_three = bool(s["flags"].get("enableThreeHybrid")) and not live_mode is False and "/motion/vendor/three/three.min.js" in html_str
+                        rt_val = evaluate_runtime_validity(rt_raw, 960, 540, expect_three=expect_three)
+                        entry["runtimeValidity"] = rt_val
+                        entry["deterministicSeekStatus"] = rt_val["deterministicSeekStatus"]
+                        entry["usesThreeJS"] = rt_val["threeRuntimeStatus"] == "PASS"
+
                         exp = page.evaluate(
                             """async (a) => await window.__Q7_PROD_HARNESS__.exportVideo({
                                 html: a.html, assetManifest: a.manifest, durationSec: a.dur, title: a.title
@@ -471,10 +639,15 @@ def main() -> int:
                         mp4_path.write_bytes(mp4_bytes)
                         mp4_meta = ffprobe_and_keyframes(mp4_path, s_dir / "keyframes", float(duration_sec))
                         entry["mp4"] = mp4_meta
-                        entry["renderStatus"] = "RENDERED_OK" if mp4_meta["validRender"] else "INVALID_RENDER"
-                        entry["deterministicSeekPassed"] = True
+                        if mp4_meta["validRender"] and rt_val["passed"]:
+                            entry["renderStatus"] = "RENDERED_OK"
+                            entry["validityClass"] = "VALID_RENDER"
+                        else:
+                            entry["renderStatus"] = "INVALID_RENDER"
+                            entry["validityClass"] = "INVALID_RENDER"
                     except Exception as exp_err:
                         entry["renderStatus"] = "INVALID_RENDER"
+                        entry["validityClass"] = "INVALID_RENDER"
                         entry["renderError"] = str(exp_err)
 
                 ledger.append(entry)

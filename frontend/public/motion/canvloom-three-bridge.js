@@ -153,10 +153,37 @@
     var canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
-    canvas.style.width = width + 'px';
-    canvas.style.height = height + 'px';
+    // P0-29: Fit WebGL display size to responsive container so a 1920x1080 logical Three.js
+    // stage never overflows a 960x540 (or arbitrary preview) viewport, while preserving logical
+    // camera aspect ratio and projectToScreen(0..width, 0..height) alignment with HUD SVGs.
+    var containerW = container.clientWidth || 0;
+    var containerH = container.clientHeight || 0;
+    var cssDisplayMode = 'fit_container';
+    if (containerW >= 32 && containerH >= 32) {
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+    } else {
+      cssDisplayMode = 'bounded_logical';
+      canvas.style.width = width + 'px';
+      canvas.style.height = height + 'px';
+      canvas.style.maxWidth = '100%';
+      canvas.style.maxHeight = '100%';
+    }
+    canvas.style.objectFit = 'contain';
     canvas.style.display = 'block';
     canvas.setAttribute('data-cv-three-canvas', 'true');
+    canvas.setAttribute('data-cv-logical-width', String(width));
+    canvas.setAttribute('data-cv-logical-height', String(height));
+    status.canvasSize = {
+      width: width,
+      height: height,
+      logicalWidth: width,
+      logicalHeight: height,
+      containerWidth: containerW,
+      containerHeight: containerH,
+      cssDisplayMode: cssDisplayMode,
+      dpr: dpr,
+    };
 
     var ctxOpts = {
       antialias: true,

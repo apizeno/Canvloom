@@ -7,7 +7,12 @@ import {
   type MotionResult,
 } from '../../api/client'
 import { MotionPlayer } from './MotionPlayer'
-import { exportMotionVideo, type MotionExportOutcome } from './motionExporter'
+import {
+  exportMotionVideo,
+  type MotionExportOutcome,
+  type MotionExportProfile,
+} from './motionExporter'
+import type { MotionAspectRatio } from './motionPresets'
 import {
   buildMotionPatchVerifyRequest,
   inspectBoundObjectsInIframe,
@@ -40,7 +45,23 @@ declare global {
         assetManifest: MotionAssetManifestEntry[]
         durationSec: number
         title: string
+        aspectRatio?: MotionAspectRatio
+        profile?: MotionExportProfile
       }) => Promise<MotionExportOutcome>
+      verifyRuntimeAndSeek: (opts: {
+        html: string
+        assetManifest: MotionAssetManifestEntry[]
+        durationSec: number
+        width?: number
+        height?: number
+        seekSequence?: number[]
+      }) => Promise<{
+        viewportState: unknown
+        threeStatus: unknown
+        assetStatus: unknown
+        probeAtMid: unknown
+        frames: Array<{ timeSec: number; dataUrl: string }>
+      }>
       materialize: typeof materializeSandboxedMotionHtml
       probe: typeof inspectBoundObjectsInIframe
       verifyPatchViaOfficialFlow: (
@@ -116,10 +137,108 @@ export function Q7ProductionHarness() {
         html: opts.html,
         assetManifest: opts.assetManifest,
         durationSec: opts.durationSec,
-        aspectRatio: '16:9',
+        aspectRatio: opts.aspectRatio ?? '16:9',
         title: opts.title,
-        profile: '540p24',
+        profile: opts.profile ?? '540p24',
       }),
+    verifyRuntimeAndSeek: async (opts) => {
+      const w = Math.max(64, Math.min(1920, opts.width ?? 960))
+      const h = Math.max(64, Math.min(1920, opts.height ?? 540))
+      const dur = Math.max(1, opts.durationSec || 8)
+      const seq =
+        opts.seekSequence && opts.seekSequence.length > 0
+          ? opts.seekSequence
+          : [dur * 0.4, dur * 0.8, dur * 0.4, dur * 0.1, dur * 0.4]
+      const mat = await materializeSandboxedMotionHtml(opts.html, {
+        assetManifest: opts.assetManifest,
+      })
+      if (mat.errors.length > 0) {
+        throw new Error(
+          `Materialize failed: ${mat.errors.map((e) => `${e.code}:${e.detail}`).join('; ')}`,
+        )
+      }
+      const iframe = document.createElement('iframe')
+      iframe.setAttribute('sandbox', 'allow-scripts')
+      iframe.style.position = 'fixed'
+      iframe.style.left = '-10000px'
+      iframe.style.top = '0'
+      iframe.style.width = `${w}px`
+      iframe.style.height = `${h}px`
+      iframe.style.border = '0'
+      document.body.appendChild(iframe)
+
+      const sendMsg = (payload: Record<string, unknown>, expectType: string, timeoutMs = 15000) =>
+        new Promise<Record<string, unknown>>((resolve, reject) => {
+          const reqId = `v_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+          const timer = window.setTimeout(() => {
+            window.removeEventListener('message', onMsg)
+            reject(new Error(`Timeout waiting for ${expectType}`))
+          }, timeoutMs)
+          const onMsg = (e: MessageEvent) => {
+            if (e.source !== iframe.contentWindow) return
+            const d = e.data as Record<string, unknown> | null
+            if (!d || typeof d !== 'object') return
+            if (d.type === 'canvloom-three-error') {
+              window.clearTimeout(timer)
+              window.removeEventListener('message', onMsg)
+              reject(new Error(String(d.error || 'Three.js runtime error')))
+              return
+            }
+            if (String(d.requestId || '') !== reqId) return
+            if (d.type === expectType) {
+              window.clearTimeout(timer)
+              window.removeEventListener('message', onMsg)
+              resolve(d)
+            } else if (d.type === 'canvloom-frame-error' || d.type === 'canvloom-probe-error') {
+              window.clearTimeout(timer)
+              window.removeEventListener('message', onMsg)
+              reject(new Error(String(d.error || 'Runtime error')))
+            }
+          }
+          window.addEventListener('message', onMsg)
+          iframe.contentWindow?.postMessage({ ...payload, requestId: reqId }, '*')
+        })
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const t = window.setTimeout(() => reject(new Error('iframe load timeout')), 15000)
+          iframe.onload = () => {
+            window.clearTimeout(t)
+            resolve()
+          }
+          iframe.srcdoc = mat.html
+        })
+        const ready = await sendMsg({ type: 'canvloom-ping' }, 'canvloom-ready', 15000)
+        const frames: Array<{ timeSec: number; dataUrl: string }> = []
+        for (const tSec of seq) {
+          const cap = await sendMsg(
+            { type: 'canvloom-capture-frame', timeSec: tSec, width: w, height: h, quality: 0.92 },
+            'canvloom-frame-data',
+            15000,
+          )
+          frames.push({ timeSec: tSec, dataUrl: String(cap.dataUrl || '') })
+        }
+        const probeAtMid = await inspectBoundObjectsInIframe(iframe, {
+          runSessionId: 'p030-verify',
+          timeSec: dur * 0.4,
+          timeoutMs: 8000,
+        })
+        return {
+          viewportState: probeAtMid.viewportState ?? ready.viewportState ?? null,
+          threeStatus: probeAtMid.threeStatus ?? ready.threeStatus ?? null,
+          assetStatus: ready.assetStatus ?? null,
+          probeAtMid,
+          frames,
+        }
+      } finally {
+        try {
+          iframe.contentWindow?.postMessage({ type: 'canvloom-dispose' }, '*')
+        } catch {
+          // ignore
+        }
+        iframe.remove()
+      }
+    },
     materialize: materializeSandboxedMotionHtml,
     probe: inspectBoundObjectsInIframe,
     verifyPatchViaOfficialFlow: (runId, input) => {

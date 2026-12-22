@@ -7,7 +7,7 @@
 - **产品版本**：`VERSION = 0.5.0`
 - **默认策略**：`Static Compatibility`（Q3～Q7、`enableThreeHybrid`、Blender 扩展全部默认关闭）
 - **保护基线**：`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`（未改动），8 个 M8 默认示例及全部历史冻结证据/评分完整保留
-- **真实艺术质量结论**：`humanQualityImproved = "not_evaluated"`（等待维护者醒来后通过本地盲评工作台人工打分，**绝不代评**）
+- **真实艺术质量结论**：原始盲评已于 `2026-12-22T09:29:19Z` 由维护者完成（`0/3` 实验组胜率，`NOT_PROVEN`），但同步暴露了 `C2` 视口裁切基础缺陷与 `B2` 模型自身布局裁切缺陷，及 `C3` 清单误判；完整原始解盲归档、四维分离结论、`P0-29`～`P0-31` 整改及零付费离线重渲染证据见 [Q7-M7-render-validity-and-closeout-review-report.md](Q7-M7-render-validity-and-closeout-review-report.md)。
 
 ---
 

@@ -1,0 +1,88 @@
+# Canvloom Motion Agent 2.5 · Q7 M7 评测有效性整改与限定范围结项前复审报告
+
+- **编制时间（UTC）**：`2026-12-22T10:15:00Z`
+- **研发分支**：`antigravity/motion-q7-multimodal-assets`
+- **Draft PR**：[#50](https://github.com/apizeno/Canvloom/pull/50)（保持 `DRAFT`，未合并、未升版本、未创建 Tag/Release、未删分支）
+- **保护基线**：`VERSION = 0.5.0`、`motion-m8-quality-baseline = 95592a3403943779755f6af807ec2935e3f146df`、8 个 M8 默认示例及全部历史冻结证据与原始评分完整保留
+- **默认策略**：`Static Compatibility`（Q3～Q7、`enableThreeHybrid`、Blender 扩展全部默认关闭）
+- **本轮新增付费调用账本**：**文本 `0` 次、图像 `0` 次、其他付费模型 `0` 次**（与此前已授权完成的 M7 正式 7 样本评测 `14` 次文本调用、`0` 次图像调用严格分开统计）
+
+---
+
+## 一、原始盲评结果归档与四维诚实分离结论
+
+原始盲评文件 [q7-m7-human-blind-scores.json](../../data/motion-quality/q7-m7-human-blind-scores.json) 与封印解盲映射 [blind-mapping-sealed.json](../../data/motion-quality/q7-m7-live-20261221/blind-mapping-sealed.json) 保持**零修改、原样冻结**。根据独立技术顾问要求，严格分离以下四项结论，不将原始 `0/3` 胜率混同为全部 Q7 策略的有效艺术质量比较：
+
+1. **原始实际用户体验结果（冻结）**：
+   - 组 A（B03）：`A1 (Q7-OFF)` 综合 `3/5`（维护者偏好胜） vs `A2 (Q7-A)` 综合 `3/5`（过度照搬静态样稿逐块淡入）。
+   - 组 B（耳机）：`B1 (Q7-OFF)` 全 `1/5` vs `B2 (Q7-B)` 全 `1/5`（`tie`；维护者指出「连耳机完整展示都没有，都只有一个边边角角」）。
+   - 组 C（硬件拆解）：`C1 (Q7-OFF)` 综合 `3/5`（空间/拆解/镜头 `4/3/4`，偏好胜） vs `C2 (M4.5-C1 自主 Three.js)` 视觉 `3/5`、综合 `1/5`（维护者指出「从边边角角看精细度和美观度更完善，但显示不全、连完整相机都没出现」）；`C3 (M4.5-C2 GLB)` 为 `HTTP 502` 未渲染。
+2. **渲染技术有效性结论（本次定位与修复）**：
+   - **C2 原始裁切属基础渲染管线缺陷（已通过 `P0-29` 修复）**：`canvloom-three-bridge.js` 将逻辑 `1920×1080` WebGL 画布的 CSS 样式硬编码为 `width: 1920px; height: 1080px`，在 `960×540` 导出视口中直接溢出 4 倍导致主体被裁切 75%。
+   - **B2 原始裁切属模型生成 HTML 自身布局缺陷（已由 `P0-30` 几何门禁如实检出）**：冻结原稿 `B2/motion.html` 在 `display: flex` 容器 `#viewport` 中放置了缺少 `flex-shrink: 0` 的 `#stage (1920×1080)` 并自带 `fitStage()` 缩放脚本，导致自身二次压缩与内部 `.scene` 裁切；`P0-29` 遵守禁止样本硬编码与禁止二次缩放原则未强行篡改原稿，`P0-30` 如实将其判定为 `INVALID_RENDER`（`abnormal_whole_canvas_clipping: 2/3`）。
+   - **A1、A2、B1、C1** 均为响应式视口作品，离线重渲染后 MP4 SHA-256 与原片**比特级一致**，未发生二次缩放。
+3. **修复后离线重渲染结果（`data/motion-quality/q7-m7-render-recovery/`）**：
+   - `C2` 完整恢复为 `RENDERED_OK`（`433 KB → 793 KB`，帧间变化 `26.5/45.9 → 50.7/47.2`，真实确定性 Seek 像素差 `0.0 / 0.0`，异常裁切 `0/4`，WebGL2 4 零件全部有效注册）；等待维护者在工作台「8. M7 渲染恢复对照复评（非盲评）」页签完成对照复评。
+4. **艺术质量收益结论**：
+   - **当前保持 `NOT_PROVEN`（艺术质量提升未证明）**。A2 静态样稿过度照搬、B1/B2 构图与素材融合、以及更精细三维建模表现，按既有正式路线图登记至 Q8 与后续独立专项，不在 Q7 继续扩张功能或追加付费调用。
+
+---
+
+## 二、逐项工程整改结果（P0-29 / P0-30 / P0-31）
+
+### 2.1 P0-29：统一逻辑设计画布与输出分辨率
+- **修改文件**：
+  - [canvloom-three-bridge.js](../../frontend/public/motion/canvloom-three-bridge.js)：`createStage()` 区分逻辑设计尺寸（`logicalWidth × logicalHeight`，保留相机宽高比与 `projectToScreen` HUD 坐标对齐）与容器显示尺寸（`width: 100%; height: 100%; object-fit: contain`），彻底消除 Three.js 画布在 `540p` 预览/导出视口中的 4 倍溢出裁切。
+  - [canvloom-runtime.js](../../frontend/public/motion/canvloom-runtime.js)：新增 `applyLogicalViewportAdaptation()`（支持横屏/竖屏/正方形固定像素舞台自适应等比缩放、响应式作品零缩放保护、无法可靠判定宽高比时明确上报 `ambiguous_overflow` 诊断而不静默猜测），并通过 `viewportState` 上报至 `canvloom-ready` 与 `canvloom-probe-data`；保持 `StrictCSP` 与 `sandbox="allow-scripts"` 不变。
+  - [runtimeProbe.ts](../../frontend/src/features/motion/runtimeProbe.ts)：透传校验 `RuntimeProbeViewportState`。
+  - [orchestrator.go](../../internal/motion/agent/orchestrator.go)：在 Implementing 系统提示词补充响应式视口契约约束。
+- **验证结果**：`scripts/test_q7_p029_p030_render_validity.py` 实测 `1920×1080` 固定舞台在 `540p` (`scale=0.5`) 与 `1080p` (`scale=1.0`) 归一化对象框误差 `<= 0.02`；`9:16` 竖屏、`1:1` 正方形、响应式零二次缩放、Three.js `1920×1080` 适配 `540p` 全部 `PASS`。
+
+### 2.2 P0-30：修复 M7 评测有效性门禁与负向测试
+- **修改文件**：
+  - [Q7ProductionHarness.tsx](../../frontend/src/features/motion/Q7ProductionHarness.tsx)：新增 `verifyRuntimeAndSeek()`，在正式沙盒与同一 Runtime 实例内执行真实多时间点往返/乱序 Seek 截帧与对象探针。
+  - [run_q7_m7_live_eval.py](../../scripts/run_q7_m7_live_eval.py)：删除无依据的 `deterministicSeekPassed = True`；新增真实像素级 Seek 一致性校验（`[0.4T, 0.8T, 0.4T, 0.1T, 0.4T]`）、严格 MP4 时长/帧率/帧数/解码检查、画布几何与异常裁切审计、真实 WebGL `threeStatus` 检查、三态分类（`VALID_RENDER` / `TECHNICAL_FAILED` / `INVALID_RENDER`）以及缺失/矛盾调用账本按全额预留额度（`2` 次）保守记账。
+  - [test_q7_p029_p030_render_validity.py](../../scripts/test_q7_p029_p030_render_validity.py)：新增并接入 `.github/workflows/ci.yml`（保持五项 CI 结构），覆盖非确定性 Seek、严重异常裁切、缺失 3D 运行时、缺帧/错时长 MP4、矛盾账本保守计费 5 类负向拦截测试，全部 `PASS`。
+
+### 2.3 P0-31：C3 GLB 失败专项取证与最小安全修复
+- **冻结取证结论（源自 `data/motion-quality/q7-m7-live-20261221/C3/run_report.json`）**：
+  - 冻结 `C3` 的 `objectBindingReport` 显示模型实际完成了 **16/16（100%）对象唯一绑定**（含全部 4 个 Blender GLB 部件 `part-housing-shell`、`part-optical-lens`、`part-main-soc`、`part-battery-pack`，均注册为 `renderKind: "three_object"`），且 `boundProductionAssetIds` 已命中唯一 GLB `ast_104138e7-fc93-4474-bec8-e596f667243b`。
+  - 实际 4 条违规记录全部为：
+    `non_image_asset_binding: element <span> carries data-cv-asset-id="ast_104138e7-fc93-4474-bec8-e596f667243b" but is not an <img> or SVG <image>`。
+  - **确认为校验器历史单模态误判**（M2 阶段仅存在光栅图，`AuditHTMLAssetManifest` 未区分 `model/gltf-binary` 三维声明式锚点），同时测试还顺带发现 `cssAssetURLRe` 缺少词边界 `\b` 会将 JS 函数名 `loadGLBFromDataUrl(...)` 误判为 CSS `url(...)`。
+  - **证据边界诚实说明**：由于原 HTTP 502 响应未返回被拒 HTML，冻结 `C3` 无可渲染原稿，因此继续诚实保留 **`NOT_RENDERED`**，未重新调用模型、未手工补证。
+- **最小安全修复与双面测试**：
+  - 修改 [asset_manifest_audit.go](../../internal/motion/critic/asset_manifest_audit.go) 与 [sandboxMaterializer.ts](../../frontend/src/features/motion/sandboxMaterializer.ts)：仅允许服务端已授权的 `model/gltf-binary` 绑定至带 `data-cv-obj` 的 `<span>`/`<div>` 或 `<canvas>`，并修正 `\burl(` 词边界；伪造 ID、未授权 ID、`reference_only`、光栅图绑在 `<span>`、GLB 绑在 `<img>`、无 `data-cv-obj` 的 `<span>` 全部继续 fail-closed 拦截。
+  - 新增单元测试 [asset_manifest_audit_test.go](../../internal/motion/critic/asset_manifest_audit_test.go)（6 组正/负向用例全通过）。
+
+---
+
+## 三、冻结样本零付费离线重渲染证据索引（`data/motion-quality/q7-m7-render-recovery/`）
+
+| 样本 | 条件 | 冻结 HTML 修改 | 原始 MP4 SHA-256 (前16) | 恢复 MP4 SHA-256 (前16) | 视口模式 | 确定性 Seek (像素差) | 几何审计 | Three.js 运行时 | 恢复状态 |
+|---|---|---|---|---|---|---|---|---|---|
+| **A1** | `Q7-OFF` | 否 | `09df3bc7eaf413d7` | `09df3bc7eaf413d7`（一致） | `responsive_native` (`1.0`) | `PASS` (`0.0 / 0.0`) | `PASS` (`0/5`) | `not_applicable` | `RENDERED_OK` |
+| **A2** | `Q7-A` | 否 | `ab66930f63f49fb7` | `ab66930f63f49fb7`（一致） | `responsive_native` (`1.0`) | `PASS` (`0.0 / 0.0`) | `PASS` | `not_applicable` | `RENDERED_OK` |
+| **B1** | `Q7-OFF` | 否 | `cb1b5b655961876f` | `cb1b5b655961876f`（一致） | `responsive_native` (`1.0`) | `PASS` (`0.0 / 0.0`) | `PASS` | `not_applicable` | `RENDERED_OK` |
+| **B2** | `Q7-B` | 否 | `f4bc58eaa1911d7e` | `f4bc58eaa1911d7e`（原稿缺陷） | `responsive_native` (`1.0`) | `PASS` (`0.0 / 0.0`) | **`FAIL` (`2/3` 裁切)** | `not_applicable` | **`INVALID_RENDER`** |
+| **C1** | `Q7-OFF` | 否 | `2f3d397f7ffab834` | `2f3d397f7ffab834`（一致） | `responsive_native` (`1.0`) | `PASS` (`0.0 / 0.0`) | `PASS` | `not_applicable` | `RENDERED_OK` |
+| **C2** | `M4.5-C1 3D` | 否 | `1cffb82fe40d1b52` | **`fb2d9bae6c2f6c39`（已恢复）** | `responsive_native` (`fit_container`) | `PASS` (`0.0 / 0.0`) | **`PASS` (`0/4`)** | **`PASS` (`renderCount=6`)** | **`RENDERED_OK`** |
+| **C3** | `M4.5-C2 GLB` | N/A | N/A | N/A | N/A | `not_evaluated` | `not_evaluated` | `not_evaluated` | **`NOT_RENDERED`** |
+
+---
+
+## 四、人工复评工作台整改与访问方式
+
+- 升级 [motion_review_workbench.py](../../scripts/motion_review_workbench.py)：
+  1. 修复旧页签 `.stars` 选择器串键 Bug（限定 `.stars[data-key]`）；
+  2. 严格化 `completed` 判定逻辑（必须全部必填维度均为 `1..5` 方可为 `true`）；
+  3. 新增默认激活页签 **「8. M7 渲染恢复对照复评（非盲评）」**，明确标注为**离线渲染恢复复评（维护者已知原实验分组，绝不冒充全新独立盲评）**，提供修复前后双路同步播放、交互评分、评语自动保存至独立文件 `data/motion-quality/q7-m7-recovery-rereview-scores.json`、复制汇总与独立导出 JSON 下载按钮（绝不覆盖历史评分与解盲映射）。
+- **本地工作台地址**：http://127.0.0.1:8765/
+
+---
+
+## 五、限定范围结项边界与已知限制
+
+1. **Q7 实验性结项建议**：Q7 M1～M6、P0-26～P0-31 工程能力、安全边界、渲染视口适配与评测有效性门禁均已完成验证；所有实验能力保持默认关闭（`Static Compatibility`），人工艺术质量如实标记为 **`NOT_PROVEN`（艺术质量收益未证明）**。
+2. **遗留非工程阻塞项归属**：A2 样稿过度照搬、B2 模型自身 CSS flexbox 布局缺陷、以及 C3 真实模型重新验证 GLB 绑定，均按正式路线图登记至 Q8 整合与后续专项，不在 Q7 追加付费模型调用。
+3. **本轮零付费核验**：新增文本调用 `0`、图像调用 `0`、其他付费调用 `0`；未合并 PR #50、未升版本、未创建 Tag/Release、未删分支。

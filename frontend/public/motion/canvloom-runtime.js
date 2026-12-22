@@ -21,6 +21,208 @@
   }
 
   let lastAssetStatus = { total: 0, loaded: 0, failed: [] };
+  let lastViewportState = {
+    mode: 'responsive_native',
+    adapted: false,
+    viewportWidth: 960,
+    viewportHeight: 540,
+    logicalDesignWidth: 960,
+    logicalDesignHeight: 540,
+    scaleX: 1,
+    scaleY: 1,
+    offsetX: 0,
+    offsetY: 0,
+    diagnostic: 'not_measured',
+  };
+  let savedBodyStyleSnapshot = null;
+
+  // P0-29: Unified logical design canvas vs output viewport adapter.
+  // Adapts fixed-pixel design stages (e.g. 1920x1080 CSS stage inside 960x540 export/preview)
+  // without EVER double-scaling responsive works (100vw/100vh/SVG viewBox/Three.js fit_container).
+  function applyLogicalViewportAdaptation() {
+    if (!document.body || !document.documentElement) {
+      return lastViewportState;
+    }
+    var vw = Math.max(64, Math.round(window.innerWidth || document.documentElement.clientWidth || 960));
+    var vh = Math.max(64, Math.round(window.innerHeight || document.documentElement.clientHeight || 540));
+
+    // Temporarily restore any transform previously applied by this adapter so measurement is idempotent.
+    if (savedBodyStyleSnapshot && document.body.getAttribute('data-cv-viewport-adapted') === 'true') {
+      document.body.style.transform = savedBodyStyleSnapshot.transform;
+      document.body.style.transformOrigin = savedBodyStyleSnapshot.transformOrigin;
+      document.body.style.width = savedBodyStyleSnapshot.width;
+      document.body.style.height = savedBodyStyleSnapshot.height;
+      document.body.style.margin = savedBodyStyleSnapshot.margin;
+      document.body.removeAttribute('data-cv-viewport-adapted');
+    }
+
+    // Standalone root SVG scales natively via viewBox & captureSnapshot; never wrap-scale it.
+    if (findStandaloneRootSvg()) {
+      lastViewportState = {
+        mode: 'responsive_native',
+        adapted: false,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        logicalDesignWidth: vw,
+        logicalDesignHeight: vh,
+        scaleX: 1,
+        scaleY: 1,
+        offsetX: 0,
+        offsetY: 0,
+        diagnostic: 'ok_standalone_svg',
+      };
+      window.__canvloomViewportState = lastViewportState;
+      return lastViewportState;
+    }
+
+    var ignored = { SCRIPT: 1, STYLE: 1, LINK: 1, TEMPLATE: 1, NOSCRIPT: 1 };
+    var explicitW = Number(document.documentElement.getAttribute('data-cv-design-width') || document.body.getAttribute('data-cv-design-width') || 0);
+    var explicitH = Number(document.documentElement.getAttribute('data-cv-design-height') || document.body.getAttribute('data-cv-design-height') || 0);
+
+    var candidateW = 0;
+    var candidateH = 0;
+    var candidateSource = '';
+
+    if (explicitW >= 240 && explicitH >= 240) {
+      candidateW = explicitW;
+      candidateH = explicitH;
+      candidateSource = 'explicit_attr';
+    } else {
+      var bodyCs = getComputedStyle(document.body);
+      var bodyCssW = parseFloat(bodyCs.width) || 0;
+      var bodyCssH = parseFloat(bodyCs.height) || 0;
+      if (bodyCssW > vw * 1.04 || bodyCssH > vh * 1.04) {
+        candidateW = Math.round(bodyCssW);
+        candidateH = Math.round(bodyCssH);
+        candidateSource = 'body_fixed_css';
+      }
+
+      // Inspect depth 1 and depth 2 root stage wrappers (e.g. #viewport > #stage)
+      // using actual rendered rect vs viewport so author-scaled stages are NEVER double-scaled.
+      var scanQueue = [];
+      var topChildren = Array.from(document.body.children || []);
+      for (var ti = 0; ti < topChildren.length; ti++) {
+        scanQueue.push(topChildren[ti]);
+        var subChildren = Array.from((topChildren[ti] && topChildren[ti].children) || []);
+        for (var si = 0; si < subChildren.length; si++) {
+          scanQueue.push(subChildren[si]);
+        }
+      }
+      for (var i = 0; i < scanQueue.length; i++) {
+        var el = scanQueue[i];
+        if (!el || el.nodeType !== 1) continue;
+        if (ignored[(el.tagName || '').toUpperCase()]) continue;
+        if (el.getAttribute('data-cv-editor-overlay') === 'true') continue;
+        var elCs = getComputedStyle(el);
+        if (elCs.display === 'none') continue;
+        var rect = el.getBoundingClientRect();
+        var rw = Math.round(rect.width || 0);
+        var rh = Math.round(rect.height || 0);
+        // Only adapt when the actually rendered box overflows the viewport (prevents double-scaling).
+        if (rw > vw * 1.04 || rh > vh * 1.04) {
+          var ew = Math.round(el.offsetWidth || rw);
+          var eh = Math.round(el.offsetHeight || rh);
+          if (ew * eh > candidateW * candidateH) {
+            candidateW = ew;
+            candidateH = eh;
+            candidateSource = 'root_stage:' + (el.id || el.className || el.tagName.toLowerCase());
+          }
+        }
+      }
+    }
+
+    // No oversized fixed-pixel root stage detected -> responsive native work (0 transform).
+    if (!(candidateW > vw * 1.04 || candidateH > vh * 1.04)) {
+      lastViewportState = {
+        mode: 'responsive_native',
+        adapted: false,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        logicalDesignWidth: vw,
+        logicalDesignHeight: vh,
+        scaleX: 1,
+        scaleY: 1,
+        offsetX: 0,
+        offsetY: 0,
+        diagnostic: 'ok_responsive',
+      };
+      window.__canvloomViewportState = lastViewportState;
+      return lastViewportState;
+    }
+
+    // Verify coherent logical aspect ratio (allow <= 35% tolerance unless explicitly declared)
+    // so arbitrary runaway off-screen elements are diagnosed honestly instead of silently guessed.
+    var vpRatio = vw / vh;
+    var candRatio = candidateH > 0 ? (candidateW / candidateH) : 0;
+    var ratioDelta = vpRatio > 0 ? Math.abs(candRatio / vpRatio - 1) : 1;
+    if (candidateSource !== 'explicit_attr' && (candidateW < 240 || candidateH < 240 || ratioDelta > 0.35)) {
+      lastViewportState = {
+        mode: 'ambiguous_overflow',
+        adapted: false,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        logicalDesignWidth: candidateW,
+        logicalDesignHeight: candidateH,
+        scaleX: 1,
+        scaleY: 1,
+        offsetX: 0,
+        offsetY: 0,
+        diagnostic: 'ambiguous_canvas_overflow:' + candidateW + 'x' + candidateH + '_vs_' + vw + 'x' + vh + ' (' + candidateSource + ')',
+      };
+      window.__canvloomViewportState = lastViewportState;
+      return lastViewportState;
+    }
+
+    var scale = Math.min(vw / candidateW, vh / candidateH);
+    var offsetX = Math.round(((vw - candidateW * scale) / 2) * 100) / 100;
+    var offsetY = Math.round(((vh - candidateH * scale) / 2) * 100) / 100;
+
+    if (!savedBodyStyleSnapshot) {
+      savedBodyStyleSnapshot = {
+        transform: document.body.style.transform || '',
+        transformOrigin: document.body.style.transformOrigin || '',
+        width: document.body.style.width || '',
+        height: document.body.style.height || '',
+        margin: document.body.style.margin || '',
+      };
+    }
+
+    document.documentElement.style.width = vw + 'px';
+    document.documentElement.style.height = vh + 'px';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.margin = '0';
+    document.body.style.width = candidateW + 'px';
+    document.body.style.height = candidateH + 'px';
+    document.body.style.transformOrigin = '0 0';
+    document.body.style.transform = 'translate(' + offsetX + 'px, ' + offsetY + 'px) scale(' + scale + ')';
+    document.body.setAttribute('data-cv-viewport-adapted', 'true');
+
+    lastViewportState = {
+      mode: 'fixed_design_scaled',
+      adapted: true,
+      viewportWidth: vw,
+      viewportHeight: vh,
+      logicalDesignWidth: candidateW,
+      logicalDesignHeight: candidateH,
+      scaleX: Math.round(scale * 10000) / 10000,
+      scaleY: Math.round(scale * 10000) / 10000,
+      offsetX: offsetX,
+      offsetY: offsetY,
+      diagnostic: 'adapted_' + candidateSource + '_' + candidateW + 'x' + candidateH + '_to_' + vw + 'x' + vh,
+    };
+    window.__canvloomViewportState = lastViewportState;
+    return lastViewportState;
+  }
+
+  window.addEventListener('resize', function () {
+    try { applyLogicalViewportAdaptation(); } catch (_e) {}
+  });
+  window.addEventListener('DOMContentLoaded', function () {
+    try { applyLogicalViewportAdaptation(); } catch (_e) {}
+  });
+  window.addEventListener('load', function () {
+    try { applyLogicalViewportAdaptation(); } catch (_e) {}
+  });
 
   function inspectImageAssetsStatus() {
     const imgs = Array.from(document.querySelectorAll('img'));
@@ -89,6 +291,7 @@
         ])
       : Promise.resolve();
     return Promise.all([fontsReady, threeReady].concat(imgPromises)).then(function () {
+      try { applyLogicalViewportAdaptation(); } catch (_e) {}
       return inspectImageAssetsStatus();
     });
   }
@@ -159,6 +362,7 @@
   function captureSnapshot(width, height, quality) {
     return new Promise(function (resolve, reject) {
       try {
+        try { applyLogicalViewportAdaptation(); } catch (_e) {}
         const w = Math.max(64, Math.min(1920, width || window.innerWidth || 960));
         const h = Math.max(64, Math.min(1920, height || window.innerHeight || 540));
         const rootSvg = findStandaloneRootSvg();
@@ -544,6 +748,7 @@
   }
 
   function inspectBoundObjects(maxObjects) {
+    try { applyLogicalViewportAdaptation(); } catch (_e) {}
     const cap = Math.max(1, Math.min(64, Number(maxObjects) || 64));
     const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 960);
     const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 540);
@@ -800,6 +1005,7 @@
               unregisteredLandmarks: result.unregisteredLandmarks || [],
               truncatedObjects: result.truncatedObjects,
               threeStatus: getThreeRuntimeStatus(),
+              viewportState: lastViewportState,
               restoredState: prevState,
             },
             '*',
@@ -844,6 +1050,7 @@
             runtimeWarnings: ev.warnings,
             assetStatus: assetStatus || lastAssetStatus,
             threeStatus: getThreeRuntimeStatus(),
+            viewportState: lastViewportState,
           },
           '*',
         );

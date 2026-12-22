@@ -2180,7 +2180,7 @@ func buildImplementingSystemPrompt(mode, lang string, durationSec int, aspectRat
 
 	// Q1-06: Remove arbitrary 3,500-7,000 char compression guidance for standard/pro modes.
 	// Keep concise guidance only for fast mode or explicit legacy ablation mode.
-	sizingRule := "- Prioritize visual craft, layered geometric detail, crisp typography, safe margins (>=6% padding so text never clips outside the viewport), high contrast between text and background shapes, accurate callout anchor alignment, clean reusable SVG/CSS definitions, and a 100% complete executable document including the GSAP <script> and closing </body></html>."
+	sizingRule := "- Prioritize visual craft, layered geometric detail, crisp typography, safe margins (>=6% padding so text never clips outside the viewport), high contrast between text and background shapes, accurate callout anchor alignment, clean reusable SVG/CSS definitions, and a 100% complete executable document including the GSAP <script> and closing </body></html>.\n- VIEWPORT RESPONSIVENESS (MANDATORY): Size the root stage to fill the live viewport (`width: 100vw; height: 100vh; overflow: hidden;` or `width: 100%; height: 100%` + SVG `viewBox`) so framing, object proportions, typography, and Three.js canvases remain identical across 540p preview/export and 1080p export. NEVER hardcode unscaled `width: 1920px; height: 1080px` CSS containers that overflow a 960x540 viewport."
 	if mode == "fast" || legacyBudget {
 		sizingRule = "- Keep SVG geometry and CSS clean and compact so the entire document including the GSAP <script> and closing </html> is never truncated."
 	}

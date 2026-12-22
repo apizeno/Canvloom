@@ -65,6 +65,20 @@ export interface RuntimeProbeThreeInvalidReg {
   reason: string
 }
 
+export interface RuntimeProbeViewportState {
+  mode: 'responsive_native' | 'fixed_design_scaled' | 'ambiguous_overflow' | string
+  adapted: boolean
+  viewportWidth: number
+  viewportHeight: number
+  logicalDesignWidth: number
+  logicalDesignHeight: number
+  scaleX: number
+  scaleY: number
+  offsetX: number
+  offsetY: number
+  diagnostic: string
+}
+
 export interface RuntimeProbeThreeStatus {
   isThreePiece: boolean
   available: boolean
@@ -89,6 +103,7 @@ export interface RuntimeProbeResult {
   unregisteredLandmarks?: RuntimeProbeLandmark[]
   truncatedObjects?: boolean
   threeStatus?: RuntimeProbeThreeStatus
+  viewportState?: RuntimeProbeViewportState
   rawByteSize: number
   untrustedProbeData: true
 }
@@ -241,6 +256,24 @@ function validateProbePayload(
     }
   }
 
+  let viewportState: RuntimeProbeViewportState | undefined
+  if (d.viewportState && typeof d.viewportState === 'object') {
+    const vs = d.viewportState as Record<string, unknown>
+    viewportState = {
+      mode: String(vs.mode || 'responsive_native').slice(0, 48),
+      adapted: Boolean(vs.adapted),
+      viewportWidth: isFiniteNum(vs.viewportWidth) ? vs.viewportWidth : 960,
+      viewportHeight: isFiniteNum(vs.viewportHeight) ? vs.viewportHeight : 540,
+      logicalDesignWidth: isFiniteNum(vs.logicalDesignWidth) ? vs.logicalDesignWidth : 960,
+      logicalDesignHeight: isFiniteNum(vs.logicalDesignHeight) ? vs.logicalDesignHeight : 540,
+      scaleX: isFiniteNum(vs.scaleX) ? vs.scaleX : 1,
+      scaleY: isFiniteNum(vs.scaleY) ? vs.scaleY : 1,
+      offsetX: isFiniteNum(vs.offsetX) ? vs.offsetX : 0,
+      offsetY: isFiniteNum(vs.offsetY) ? vs.offsetY : 0,
+      diagnostic: String(vs.diagnostic || '').slice(0, 160),
+    }
+  }
+
   return {
     requestId: expectedRequestId,
     runSessionId: expectedRunSessionId,
@@ -251,6 +284,7 @@ function validateProbePayload(
     unregisteredLandmarks: unregisteredLandmarks.length > 0 ? unregisteredLandmarks : undefined,
     truncatedObjects: Boolean(d.truncatedObjects),
     threeStatus,
+    viewportState,
     rawByteSize: byteSize,
     untrustedProbeData: true,
   }

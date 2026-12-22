@@ -35,7 +35,7 @@ type AssetManifestAuditReport struct {
 var (
 	localAssetURLRe       = regexp.MustCompile(`^/api/v1/assets/([a-zA-Z0-9_-]+)/content(?:\?.*)?$`)
 	scriptLocalAssetURLRe = regexp.MustCompile(`/api/v1/assets/([a-zA-Z0-9_-]+)/content`)
-	cssAssetURLRe         = regexp.MustCompile(`(?i)url\(\s*["']?[^)"']*/api/v1/assets/([a-zA-Z0-9_-]+)/content[^)"']*["']?\s*\)`)
+	cssAssetURLRe         = regexp.MustCompile(`(?i)\burl\(\s*["']?[^)"']*/api/v1/assets/([a-zA-Z0-9_-]+)/content[^)"']*["']?\s*\)`)
 )
 
 // AuditHTMLAssetManifest parses HTML and deterministically validates every image element
@@ -153,8 +153,17 @@ func AuditHTMLAssetManifest(htmlSrc string, manifest []spec.MotionAssetManifestE
 			}
 
 			if !isImgEl && attrAssetID != "" {
-				// P1-1: Never credit a plain <div>/<span> carrying data-cv-asset-id as a bound image.
-				recordViolation("non_image_asset_binding", attrAssetID, fmt.Sprintf("element <%s> carries data-cv-asset-id=%q but is not an <img> or SVG <image>", tag, attrAssetID))
+				// P0-31: Distinguish raster assets (MUST bind via <img> or SVG <image>, preserving P1-1)
+				// from authorized 3D GLB assemblies (model/gltf-binary), which legitimately attach
+				// data-cv-asset-id to declarative Three.js part anchors (<span|div data-cv-obj="...">) or <canvas>.
+				// Forged, unauthorized, or reference_only IDs remain strictly fail-closed.
+				if entry, ok := checkAuthorizedEntry(attrAssetID); ok {
+					isGLB := strings.EqualFold(strings.TrimSpace(entry.MimeType), "model/gltf-binary")
+					isValid3DAnchor := (tag == "canvas") || ((tag == "span" || tag == "div") && attrObjID != "")
+					if !isGLB || !isValid3DAnchor {
+						recordViolation("non_image_asset_binding", attrAssetID, fmt.Sprintf("element <%s> carries data-cv-asset-id=%q but is not an <img> or SVG <image>", tag, attrAssetID))
+					}
+				}
 			}
 
 			if isImgEl {
@@ -191,7 +200,9 @@ func AuditHTMLAssetManifest(htmlSrc string, manifest []spec.MotionAssetManifestE
 				}
 				if resolvedID != "" {
 					if entry, ok := checkAuthorizedEntry(resolvedID); ok {
-						if urlAssetID == "" {
+						if strings.EqualFold(strings.TrimSpace(entry.MimeType), "model/gltf-binary") {
+							recordViolation("non_image_asset_binding", resolvedID, fmt.Sprintf("3D GLB asset %q (model/gltf-binary) cannot be bound via <%s>", resolvedID, tag))
+						} else if urlAssetID == "" {
 							recordViolation("asset_id_url_mismatch", resolvedID, fmt.Sprintf("image element with data-cv-asset-id=%q is missing matching local asset src/href", resolvedID))
 						} else if entry.ObjectID != "" && attrObjID != "" && attrObjID != entry.ObjectID {
 							recordViolation("object_id_mismatch", resolvedID, fmt.Sprintf("image element data-cv-obj=%q does not match manifest objectId=%q", attrObjID, entry.ObjectID))

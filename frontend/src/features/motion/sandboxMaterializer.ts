@@ -84,7 +84,7 @@ async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
 
 function extractCssAssetUrls(html: string): string[] {
   const found: string[] = []
-  const re = /url\(\s*["']?[^)"']*\/api\/v1\/assets\/([a-zA-Z0-9_-]+)\/content[^)"']*["']?\s*\)/gi
+  const re = /\burl\(\s*["']?[^)"']*\/api\/v1\/assets\/([a-zA-Z0-9_-]+)\/content[^)"']*["']?\s*\)/gi
   let m: RegExpExecArray | null
   while ((m = re.exec(html)) !== null) {
     if (m[1]) found.push(m[1])
