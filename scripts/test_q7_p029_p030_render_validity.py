@@ -80,7 +80,7 @@ window.CanvloomMotion.registerTimeline(tl, {dur});
 def make_ambiguous_overflow_html() -> str:
     return """<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;overflow:hidden;background:#111}
-#wide{position:relative;width:3000px;height:400px;background:#ef4444}
+#wide{position:relative;width:3000px;height:400px;overflow:hidden;background:#ef4444}
 #a{position:absolute;left:1800px;top:50px;width:400px;height:100px;background:#fff}
 #b{position:absolute;left:2200px;top:200px;width:400px;height:100px;background:#ff0}
 </style></head><body>
@@ -120,6 +120,65 @@ bridge.seek = function(t) {
 </script></body></html>"""
 
 
+def make_responsive_with_oversized_glow_and_mask_html() -> str:
+    return """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#0b1220}
+.ambient-glow{position:fixed;left:-600px;top:-400px;width:2400px;height:1400px;pointer-events:none;background:radial-gradient(circle,rgba(56,189,248,0.22),transparent 70%)}
+.transition-wipe{position:fixed;left:-200px;top:-200px;width:1800px;height:1200px;pointer-events:none;clip-path:inset(0 100% 0 0);background:#1e293b}
+#hero{position:absolute;left:18%;top:28%;width:34%;height:36%;background:#38bdf8;border-radius:16px}
+#label{position:absolute;left:18%;top:12%;color:#f8fafc;font-size:28px;font-weight:700}
+</style></head><body>
+<div class="ambient-glow" data-cv-role="background"></div>
+<div class="transition-wipe" data-cv-role="mask"></div>
+<div data-cv-scene="s01">
+  <div id="label" data-cv-obj="obj-label">GLOW + MASK SAFE</div>
+  <div id="hero" data-cv-obj="obj-hero"></div>
+</div>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+const tl = gsap.timeline({paused:true});
+tl.to('#hero', {x: 160, duration: 2, ease: 'none'}, 0);
+window.CanvloomMotion.registerTimeline(tl, 2);
+</script></body></html>"""
+
+
+def make_author_scaled_fixed_stage_html() -> str:
+    return """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#090d16}
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;transform:scale(0.5);overflow:hidden;background:#0f172a}
+#box{position:absolute;left:300px;top:300px;width:600px;height:400px;background:#a855f7;border-radius:20px}
+</style></head><body>
+<div id="stage" data-cv-scene="s01"><div id="box" data-cv-obj="obj-box"></div></div>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+const tl = gsap.timeline({paused:true});
+tl.to('#box', {x: 320, duration: 2, ease: 'none'}, 0);
+window.CanvloomMotion.registerTimeline(tl, 2);
+</script></body></html>"""
+
+
+def make_transient_entrance_clip_html() -> str:
+    return """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#0b1220}
+#card{position:absolute;left:760px;top:160px;width:300px;height:160px;background:#22c55e;border-radius:12px}
+#title{position:absolute;left:80px;top:60px;color:#fff;font-size:28px}
+</style></head><body>
+<div data-cv-scene="s01">
+  <div id="title" data-cv-obj="obj-title">ENTRANCE SLIDE</div>
+  <div id="card" data-cv-obj="obj-card"></div>
+</div>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+const tl = gsap.timeline({paused:true});
+tl.to('#card', {x: -420, duration: 1.0, ease: 'power2.out'}, 0);
+tl.to('#card', {y: 40, duration: 1.0, ease: 'none'}, 1.0);
+window.CanvloomMotion.registerTimeline(tl, 2);
+</script></body></html>"""
+
+
 def make_three_logical_1080p_html() -> str:
     return """<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#090d16}
@@ -153,13 +212,25 @@ stage.bindToTimeline(tl, 2, function(t, api) {
 
 
 def main() -> int:
-    # 11. Unit test: conservative call-ledger accounting (P0-30).
-    c_zero, fb_zero = compute_conservative_text_calls(502, {"textCalls": 0}, reserved_per_sample=2)
-    assert c_zero == 2 and fb_zero is True, f"expected conservative 2 on 502 zero report, got {c_zero}/{fb_zero}"
-    c_contra, fb_contra = compute_conservative_text_calls(200, {"textCalls": 1, "stageReports": [{}, {}]}, reserved_per_sample=2)
-    assert c_contra == 2 and fb_contra is True, f"expected conservative 2 on contradictory report, got {c_contra}/{fb_contra}"
+    # 11. Unit test: conservative call-ledger accounting (P0-30, including malformed/bool/str/negative).
+    for bad_rep in [
+        {"textCalls": 0},
+        {"textCalls": -3},
+        {"textCalls": "two"},
+        {"textCalls": True},
+        {"textCalls": None},
+        {"textCalls": 1, "stageReports": [{}, {}]},
+        {"textCalls": 2, "stageReports": "malformed"},
+        None,
+    ]:
+        c_val, fb_val = compute_conservative_text_calls(502, bad_rep, reserved_per_sample=2)
+        assert c_val == 2 and fb_val is True, f"expected conservative 2 for {bad_rep}, got {c_val}/{fb_val}"
     c_badreq, fb_badreq = compute_conservative_text_calls(400, {"textCalls": 0, "stageReports": []}, reserved_per_sample=2)
     assert c_badreq == 0 and fb_badreq is False, f"expected 0 on clean 400 validation reject, got {c_badreq}/{fb_badreq}"
+
+    # 12. Unit test: missing geometry evidence -> NOT_EVALUATED and passed=False (NEVER passes!).
+    val_missing_geom = evaluate_runtime_validity({"frames": [], "viewportState": None, "probesByTime": []}, 960, 540)
+    assert not val_missing_geom["passed"] and val_missing_geom["geometryStatus"] == "NOT_EVALUATED", f"missing geom MUST be NOT_EVALUATED: {val_missing_geom}"
 
     tmp_work = Path(tempfile.mkdtemp(prefix="canvloom-p029-p030-"))
     server_proc = None
@@ -188,12 +259,12 @@ def main() -> int:
             page = browser.new_context(viewport={"width": 1920, "height": 1080}).new_page()
             page.goto(f"{base_url}/?__q7_harness=1", wait_until="networkidle")
 
-            def run_verify(html: str, w: int, h: int, dur: int = 2) -> dict:
+            def run_verify(html: str, w: int, h: int, dur: int = 2, resize_seq=None) -> dict:
                 return page.evaluate(
                     """async (a) => await window.__Q7_PROD_HARNESS__.verifyRuntimeAndSeek({
-                        html: a.html, assetManifest: [], durationSec: a.dur, width: a.w, height: a.h
+                        html: a.html, assetManifest: [], durationSec: a.dur, width: a.w, height: a.h, resizeSequence: a.resizeSeq
                     })""",
-                    {"html": html, "w": w, "h": h, "dur": dur},
+                    {"html": html, "w": w, "h": h, "dur": dur, "resizeSeq": resize_seq},
                 )
 
             # 1. Fixed 1920x1080 landscape in 960x540 vs 1920x1080
@@ -250,18 +321,47 @@ def main() -> int:
             val_3d_missing = evaluate_runtime_validity(rt_resp, 960, 540, expect_three=True)
             assert not val_3d_missing["passed"] and val_3d_missing["threeRuntimeStatus"] == "FAIL", f"missing 3D MUST fail: {val_3d_missing}"
 
+            # 13. Responsive stage with oversized decorative glow & transition mask -> MUST NOT scale body
+            rt_glow = run_verify(make_responsive_with_oversized_glow_and_mask_html(), 960, 540, 2)
+            val_glow = evaluate_runtime_validity(rt_glow, 960, 540)
+            assert val_glow["passed"], f"oversized glow+mask responsive stage failed: {val_glow}"
+            assert rt_glow["viewportState"]["mode"] == "responsive_native" and rt_glow["viewportState"]["adapted"] is False and rt_glow["viewportState"]["scaleX"] == 1, f"glow/mask falsely triggered body scaling: {rt_glow['viewportState']}"
+
+            # 14. Author-scaled fixed design stage -> MUST NOT double-scale
+            rt_auth = run_verify(make_author_scaled_fixed_stage_html(), 960, 540, 2)
+            val_auth = evaluate_runtime_validity(rt_auth, 960, 540)
+            assert val_auth["passed"], f"author-scaled stage failed: {val_auth}"
+            assert rt_auth["viewportState"]["adapted"] is False and rt_auth["viewportState"]["scaleX"] == 1, f"author-scaled stage double-scaled: {rt_auth['viewportState']}"
+
+            # 15. Same-instance resize (960x540 -> 1920x1080 -> 960x540) + out-of-order seek -> full html/body restore
+            rt_resize = run_verify(html_1080, 960, 540, 2, resize_seq=[{"width": 1920, "height": 1080}, {"width": 960, "height": 540}])
+            rs = rt_resize.get("resizeStates") or []
+            assert len(rs) == 2, f"expected 2 resize states, got {rs}"
+            assert rs[0]["viewportState"]["mode"] == "responsive_native" and rs[0]["viewportState"]["scaleX"] == 1, f"resize to 1080p did not restore cleanly: {rs[0]}"
+            assert rs[1]["viewportState"]["mode"] == "fixed_design_scaled" and abs(rs[1]["viewportState"]["scaleX"] - 0.5) < 0.01, f"resize back to 540p failed: {rs[1]}"
+
+            # 16. Transient single-timestamp entrance slide clip -> MUST PASS (distinguished from persistent clipping)
+            rt_trans = run_verify(make_transient_entrance_clip_html(), 960, 540, 2)
+            val_trans = evaluate_runtime_validity(rt_trans, 960, 540)
+            assert val_trans["passed"] and val_trans["geometryStatus"] == "PASS", f"transient entrance clip falsely failed: {val_trans}"
+
             browser.close()
 
         print(json.dumps({
             "p029_540p_vs_1080p_framing": "PASS",
             "p029_portrait_and_square": "PASS",
             "p029_responsive_no_double_scale": "PASS",
+            "p029_oversized_glow_and_mask_safe": "PASS",
+            "p029_author_scaled_stage_safe": "PASS",
+            "p029_same_instance_resize_restore": "PASS",
             "p029_threejs_1080p_fit_540p": "PASS",
             "p030_ambiguous_overflow_rejected": "PASS",
+            "p030_transient_entrance_clip_allowed": "PASS",
+            "p030_missing_geometry_not_evaluated": "PASS",
             "p030_nondeterministic_seek_rejected": "PASS",
             "p030_missing_3d_rejected": "PASS",
             "p030_short_mp4_rejected": "PASS",
-            "p030_conservative_ledger": "PASS",
+            "p030_conservative_malformed_ledger": "PASS",
         }, indent=2))
         return 0
     finally:

@@ -53,6 +53,8 @@
 
 ## 三、7 样本逐项实测结果
 
+> **口径更新声明（2026-12-22 结项前整改）**：本表记录原始 M7 批次 `q7-m7-live-20261221` 的冻结导出事实；经 `P0-29`/`P0-30`/`P0-31` 核查与整改后，**`B2` 已如实改判为 `INVALID_RENDER`（不计入有效质量样本）**，**`C2` 已于 `data/motion-quality/q7-m7-render-recovery/` 零付费恢复为 `RENDERED_OK`**，**`C3` 工程误判已修复但真实模型 GLB 生成能力保持 `NOT_VERIFIED`（继续 `NOT_RENDERED`）**，总体艺术质量提升结论为 **`NOT_PROVEN`**。详案见 [Q7-M7-render-validity-and-closeout-review-report.md](Q7-M7-render-validity-and-closeout-review-report.md)。
+
 | 样本 | 任务 | 实验条件 | HTTP | 文本/图调用 | 协议 | 总 Tokens | 耗时 | 关键能力激活证据 | 渲染与 Seek 状态 | MP4 SHA-256 前 16 位 |
 |---|---|---|---:|---|---|---:|---:|---|---|---|
 | **A1** | B03 品牌叙事 | `Q7-OFF` | `200` | `2 / 0` | `gemini.generate` | `43,302` | `209.41s` | 纯程序化对照 | `RENDERED_OK` (`192f`, diff `19.3/21.5`, Seek PASS) | `09df3bc7eaf413d7` |

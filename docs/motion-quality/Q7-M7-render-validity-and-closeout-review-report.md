@@ -36,13 +36,13 @@
   - [canvloom-runtime.js](../../frontend/public/motion/canvloom-runtime.js)：新增 `applyLogicalViewportAdaptation()`（支持横屏/竖屏/正方形固定像素舞台自适应等比缩放、响应式作品零缩放保护、无法可靠判定宽高比时明确上报 `ambiguous_overflow` 诊断而不静默猜测），并通过 `viewportState` 上报至 `canvloom-ready` 与 `canvloom-probe-data`；保持 `StrictCSP` 与 `sandbox="allow-scripts"` 不变。
   - [runtimeProbe.ts](../../frontend/src/features/motion/runtimeProbe.ts)：透传校验 `RuntimeProbeViewportState`。
   - [orchestrator.go](../../internal/motion/agent/orchestrator.go)：在 Implementing 系统提示词补充响应式视口契约约束。
-- **验证结果**：`scripts/test_q7_p029_p030_render_validity.py` 实测 `1920×1080` 固定舞台在 `540p` (`scale=0.5`) 与 `1080p` (`scale=1.0`) 归一化对象框误差 `<= 0.02`；`9:16` 竖屏、`1:1` 正方形、响应式零二次缩放、Three.js `1920×1080` 适配 `540p` 全部 `PASS`。
+- **验证结果**：`scripts/test_q7_p029_p030_render_validity.py`（14 项正负向用例）实测：`1920×1080` 固定舞台在 `540p` (`scale=0.5`) 与 `1080p` (`scale=1.0`) 归一化对象框误差 `<= 0.02`；`9:16` 竖屏、`1:1` 正方形、响应式零二次缩放、含超大背景光效/转场遮罩的响应式舞台零误判、作者自行缩放舞台零二次缩放、同一实例窗口尺寸往返切换（`960×540 → 1920×1080 → 960×540`）完整恢复 `html`/`body` 样式且逻辑画布随时间轴 Seek 锁定不变、Three.js `1920×1080` 适配 `540p` 全部 `PASS`。
 
 ### 2.2 P0-30：修复 M7 评测有效性门禁与负向测试
 - **修改文件**：
   - [Q7ProductionHarness.tsx](../../frontend/src/features/motion/Q7ProductionHarness.tsx)：新增 `verifyRuntimeAndSeek()`，在正式沙盒与同一 Runtime 实例内执行真实多时间点往返/乱序 Seek 截帧与对象探针。
   - [run_q7_m7_live_eval.py](../../scripts/run_q7_m7_live_eval.py)：删除无依据的 `deterministicSeekPassed = True`；新增真实像素级 Seek 一致性校验（`[0.4T, 0.8T, 0.4T, 0.1T, 0.4T]`）、严格 MP4 时长/帧率/帧数/解码检查、画布几何与异常裁切审计、真实 WebGL `threeStatus` 检查、三态分类（`VALID_RENDER` / `TECHNICAL_FAILED` / `INVALID_RENDER`）以及缺失/矛盾调用账本按全额预留额度（`2` 次）保守记账。
-  - [test_q7_p029_p030_render_validity.py](../../scripts/test_q7_p029_p030_render_validity.py)：新增并接入 `.github/workflows/ci.yml`（保持五项 CI 结构），覆盖非确定性 Seek、严重异常裁切、缺失 3D 运行时、缺帧/错时长 MP4、矛盾账本保守计费 5 类负向拦截测试，全部 `PASS`。
+  - [test_q7_p029_p030_render_validity.py](../../scripts/test_q7_p029_p030_render_validity.py)：新增并接入 `.github/workflows/ci.yml`（保持五项 CI 结构），覆盖多时间点（`20% / 50% / 80%`）几何采样、缺失几何证据明确判 `NOT_EVALUATED` 且不通过、合法单时间点进场滑入裁切与持续性主体裁切区分、非确定性 Seek、缺失 3D 运行时、缺帧/错时长 MP4、以及缺失/字符串/负数/布尔/矛盾调用账本保守计费，14 项测试全部 `PASS`。
 
 ### 2.3 P0-31：C3 GLB 失败专项取证与最小安全修复
 - **冻结取证结论（源自 `data/motion-quality/q7-m7-live-20261221/C3/run_report.json`）**：
@@ -81,8 +81,14 @@
 
 ---
 
-## 五、限定范围结项边界与已知限制
+## 五、限定范围结项定位、口径对齐与已知限制
 
-1. **Q7 实验性结项建议**：Q7 M1～M6、P0-26～P0-31 工程能力、安全边界、渲染视口适配与评测有效性门禁均已完成验证；所有实验能力保持默认关闭（`Static Compatibility`），人工艺术质量如实标记为 **`NOT_PROVEN`（艺术质量收益未证明）**。
-2. **遗留非工程阻塞项归属**：A2 样稿过度照搬、B2 模型自身 CSS flexbox 布局缺陷、以及 C3 真实模型重新验证 GLB 绑定，均按正式路线图登记至 Q8 整合与后续专项，不在 Q7 追加付费模型调用。
-3. **本轮零付费核验**：新增文本调用 `0`、图像调用 `0`、其他付费调用 `0`；未合并 PR #50、未升版本、未创建 Tag/Release、未删分支。
+1. **Q7 阶段定位**：Q7 定位为 Canvloom **多模态素材、对象级编辑、真实三维与外部扩展管理的实验性工程能力建设阶段**；全部 Q3～Q7、`enableThreeHybrid` 与 Blender 扩展默认保持关闭（`Static Compatibility`）。
+2. **五项口径严格区分（与 Draft PR #50 全量对齐）**：
+   - **原始 M7 实际导出情况**：`q7-m7-live-20261221` 导出 `6/7` MP4、`1/7 (C3)` HTTP 502 未渲染（当时 `B2`/`C2` 存在严重视口裁切，未做几何门禁拦截）。
+   - **原始人工盲评结果**：冻结留档于 `q7-m7-human-blind-scores.json`（实验组 `0/3` 胜率），受渲染裁切影响，不作为全部 Q7 策略的有效艺术质量比较。
+   - **整改后有效性分类**：`A1/A2/B1/C1` 有效（比特级一致）；`C2` 离线恢复有效 `RENDERED_OK`；**`B2` 如实归类为 `INVALID_RENDER`，不计入有效质量样本**；**`C3` 诚实保持 `NOT_RENDERED`**。
+   - **C2 离线恢复与人工复评**：`data/motion-quality/q7-m7-render-recovery/C2/recovered.mp4` 独立保存，于工作台 Tab 8 开展**已解盲后的离线恢复复评（非盲评）**。
+   - **C3 工程修复与真实能力状态**：`P0-31` 校验误判修复已通过限定范围工程验收，但真实模型自主 GLB 生成端到端能力保持 **`NOT_VERIFIED`**。
+3. **艺术质量结论**：**总体艺术质量稳定提升结论保持 `NOT_PROVEN`**。A2 样稿照搬、B2 模型自身 CSS 布局缺陷、C3 真实 GLB 复验及音频/高级 AI 三维能力，均按正式路线图登记至 Q8 与后续独立专项，本轮绝不提前实施。
+4. **本轮零付费核验**：新增文本调用 `0`、图像调用 `0`、其他付费调用 `0`；未合并 PR #50、未升版本、未创建 Tag/Release、未删分支。

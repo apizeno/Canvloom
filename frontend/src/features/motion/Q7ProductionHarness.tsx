@@ -55,11 +55,14 @@ declare global {
         width?: number
         height?: number
         seekSequence?: number[]
+        resizeSequence?: Array<{ width: number; height: number }>
       }) => Promise<{
         viewportState: unknown
         threeStatus: unknown
         assetStatus: unknown
         probeAtMid: unknown
+        probesByTime: Array<{ timeSec: number; probe: unknown }>
+        resizeStates?: Array<{ width: number; height: number; viewportState: unknown }>
         frames: Array<{ timeSec: number; dataUrl: string }>
       }>
       materialize: typeof materializeSandboxedMotionHtml
@@ -218,16 +221,45 @@ export function Q7ProductionHarness() {
           )
           frames.push({ timeSec: tSec, dataUrl: String(cap.dataUrl || '') })
         }
-        const probeAtMid = await inspectBoundObjectsInIframe(iframe, {
-          runSessionId: 'p030-verify',
-          timeSec: dur * 0.4,
-          timeoutMs: 8000,
-        })
+        const probeTimes = [dur * 0.2, dur * 0.5, dur * 0.8]
+        const probesByTime: Array<{ timeSec: number; probe: unknown }> = []
+        for (const pt of probeTimes) {
+          const pr = await inspectBoundObjectsInIframe(iframe, {
+            runSessionId: 'p030-verify',
+            timeSec: pt,
+            timeoutMs: 8000,
+          })
+          probesByTime.push({ timeSec: pt, probe: pr })
+        }
+        const probeAtMid = (probesByTime[1]?.probe ?? probesByTime[0]?.probe) as {
+          viewportState?: unknown
+          threeStatus?: unknown
+        }
+        let resizeStates: Array<{ width: number; height: number; viewportState: unknown }> | undefined
+        if (opts.resizeSequence && opts.resizeSequence.length > 0) {
+          resizeStates = []
+          for (const rs of opts.resizeSequence) {
+            iframe.style.width = `${rs.width}px`
+            iframe.style.height = `${rs.height}px`
+            const prAfter = await inspectBoundObjectsInIframe(iframe, {
+              runSessionId: 'p030-resize',
+              timeSec: dur * 0.5,
+              timeoutMs: 8000,
+            })
+            resizeStates.push({
+              width: rs.width,
+              height: rs.height,
+              viewportState: prAfter.viewportState ?? null,
+            })
+          }
+        }
         return {
-          viewportState: probeAtMid.viewportState ?? ready.viewportState ?? null,
-          threeStatus: probeAtMid.threeStatus ?? ready.threeStatus ?? null,
+          viewportState: probeAtMid?.viewportState ?? ready.viewportState ?? null,
+          threeStatus: probeAtMid?.threeStatus ?? ready.threeStatus ?? null,
           assetStatus: ready.assetStatus ?? null,
           probeAtMid,
+          probesByTime,
+          resizeStates,
           frames,
         }
       } finally {

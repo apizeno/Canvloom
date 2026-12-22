@@ -170,16 +170,22 @@ def mean_rgb_diff(a: bytes, b: bytes) -> float:
 
 
 def compute_conservative_text_calls(http_status: int, run_rep: dict, reserved_per_sample: int = 2) -> tuple[int, bool]:
-    """P0-30: Never undercount missing/contradictory run reports as 0 or 1 call."""
+    """P0-30: Never undercount missing, malformed, or contradictory run reports."""
+    if not isinstance(run_rep, dict):
+        return reserved_per_sample, True
     raw_calls = run_rep.get("textCalls")
-    stages = run_rep.get("stageReports") if isinstance(run_rep.get("stageReports"), list) else []
-    stage_count = len(stages)
-    if isinstance(raw_calls, int) and raw_calls > 0 and raw_calls >= stage_count:
+    stages = run_rep.get("stageReports")
+    if stages is not None and not isinstance(stages, list):
+        return reserved_per_sample, True
+    stage_count = len(stages) if isinstance(stages, list) else 0
+    # Strict integer check (reject bool, str, float, None, negative).
+    is_valid_int = isinstance(raw_calls, int) and not isinstance(raw_calls, bool)
+    if is_valid_int and raw_calls > 0 and raw_calls >= stage_count:
         return raw_calls, False
-    if http_status == 400 and raw_calls == 0 and stage_count == 0:
+    if http_status == 400 and is_valid_int and raw_calls == 0 and stage_count == 0:
         return 0, False
-    # Missing, negative, zero on non-400, or contradictory ledger -> conservatively charge full reserved cap.
-    return max(int(raw_calls or 0), stage_count, reserved_per_sample), True
+    safe_raw = raw_calls if (is_valid_int and raw_calls > 0) else 0
+    return max(safe_raw, stage_count, reserved_per_sample), True
 
 
 def evaluate_runtime_validity(
@@ -188,15 +194,19 @@ def evaluate_runtime_validity(
     height: int,
     expect_three: bool = False,
 ) -> dict:
-    """P0-30: Deterministic seek pixel check, canvas geometry/clipping audit, and real WebGL/3D status."""
+    """P0-30: Multi-timestamp geometry audit, deterministic seek check, and real WebGL/3D status."""
     frames = rt.get("frames") or []
-    vp = rt.get("viewportState") or {}
+    vp = rt.get("viewportState")
     three_st = rt.get("threeStatus") or {}
-    probe = rt.get("probeAtMid") or {}
+    probes_by_time = rt.get("probesByTime")
+    if not isinstance(probes_by_time, list) or len(probes_by_time) == 0:
+        # Fallback to legacy single probeAtMid only if explicitly present as a dict.
+        single_probe = rt.get("probeAtMid")
+        probes_by_time = [{"timeSec": 0.4, "probe": single_probe}] if isinstance(single_probe, dict) else []
     violations: list[str] = []
 
     # 1. Real deterministic seek verification (repeated, reverse, out-of-order on same Runtime instance).
-    seek_status = "not_evaluated"
+    seek_status = "NOT_EVALUATED"
     seek_evidence: dict = {"frameCount": len(frames), "repeatDiffs": [], "motionDiffs": [], "frameSha256s": []}
     if len(frames) >= 5:
         rgbs: list[bytes] = []
@@ -209,7 +219,6 @@ def evaluate_runtime_validity(
             seek_evidence["frameSha256s"].append(sha256_bytes(raw_img))
             rgbs.append(decode_image_bytes_to_rgb(raw_img, width, height))
         if len(rgbs) >= 5:
-            # Sequence is [tMid, tLate, tMid(reverse), tEarly(out-of-order), tMid(repeat)]
             d_rev = round(mean_rgb_diff(rgbs[0], rgbs[2]), 3)
             d_ooo = round(mean_rgb_diff(rgbs[0], rgbs[4]), 3)
             d_mot1 = round(mean_rgb_diff(rgbs[0], rgbs[1]), 3)
@@ -223,33 +232,67 @@ def evaluate_runtime_validity(
                 violations.append(f"non_deterministic_seek (reverseDiff={d_rev}, outOfOrderDiff={d_ooo} > 1.5)")
             if max(d_mot1, d_mot2) < 0.25:
                 violations.append(f"static_or_frozen_timeline (motionDiffs={d_mot1},{d_mot2})")
+    else:
+        violations.append("missing_seek_evidence")
 
-    # 2. Canvas geometry & abnormal whole-canvas clipping audit (distinguishing intentional clip-path/mask).
-    geom_status = "not_evaluated"
-    geom_evidence: dict = {"viewportState": vp, "visibleNonDecorative": 0, "abnormallyClipped": 0}
-    if isinstance(vp, dict) and vp.get("mode"):
+    # 2. Multi-timestamp canvas geometry & persistent clipping audit.
+    # Missing viewportState or missing probe data -> NOT_EVALUATED (NEVER PASS!).
+    geom_status = "NOT_EVALUATED"
+    geom_evidence: dict = {
+        "viewportState": vp,
+        "sampledTimestamps": len(probes_by_time),
+        "persistentClippedObjects": [],
+        "transientClippedObjects": [],
+    }
+    if not isinstance(vp, dict) or not vp.get("mode") or len(probes_by_time) == 0:
+        geom_status = "NOT_EVALUATED"
+        violations.append("missing_geometry_evidence")
+    else:
         geom_status = "PASS"
         if vp.get("mode") == "ambiguous_overflow":
             geom_status = "FAIL"
             violations.append(f"ambiguous_canvas_overflow: {vp.get('diagnostic')}")
-    objs = probe.get("objects") if isinstance(probe.get("objects"), list) else []
-    vis_non_dec = [o for o in objs if o.get("visible") and not o.get("isDecorativeLayer")]
-    abnormal_clipped = [
-        o for o in vis_non_dec
-        if o.get("clipped") and not o.get("hasClipOrMask")
-        and any(e in (o.get("clippedEdges") or []) for e in ("right", "bottom"))
-    ]
-    geom_evidence["visibleNonDecorative"] = len(vis_non_dec)
-    geom_evidence["abnormallyClipped"] = len(abnormal_clipped)
-    if len(vis_non_dec) >= 2 and (len(abnormal_clipped) / float(len(vis_non_dec))) >= 0.6:
-        geom_status = "FAIL"
-        violations.append(f"abnormal_whole_canvas_clipping ({len(abnormal_clipped)}/{len(vis_non_dec)} visible objects clipped on right/bottom)")
+
+        clip_counts: dict[str, int] = {}
+        vis_counts: dict[str, int] = {}
+        heavy_clip_timestamps = 0
+        for item in probes_by_time:
+            pr = item.get("probe") if isinstance(item, dict) else None
+            objs = pr.get("objects") if isinstance(pr, dict) and isinstance(pr.get("objects"), list) else []
+            vis_non_dec = [o for o in objs if o.get("visible") and not o.get("isDecorativeLayer")]
+            clipped_here = []
+            for o in vis_non_dec:
+                oid = str(o.get("objectId") or "")
+                if not oid:
+                    continue
+                vis_counts[oid] = vis_counts.get(oid, 0) + 1
+                if (
+                    o.get("clipped")
+                    and not o.get("hasClipOrMask")
+                    and any(e in (o.get("clippedEdges") or []) for e in ("right", "bottom"))
+                ):
+                    clip_counts[oid] = clip_counts.get(oid, 0) + 1
+                    clipped_here.append(oid)
+            if len(vis_non_dec) >= 2 and (len(clipped_here) / float(len(vis_non_dec))) >= 0.6:
+                heavy_clip_timestamps += 1
+
+        # Distinguish transient single-timestamp entrance/exit clips from persistent subject clipping.
+        min_persist = 2 if len(probes_by_time) >= 2 else 1
+        persistent = sorted(oid for oid, cnt in clip_counts.items() if cnt >= min_persist)
+        transient = sorted(oid for oid, cnt in clip_counts.items() if 0 < cnt < min_persist)
+        geom_evidence["persistentClippedObjects"] = persistent
+        geom_evidence["transientClippedObjects"] = transient
+        if heavy_clip_timestamps >= min_persist or len(persistent) >= 2:
+            geom_status = "FAIL"
+            violations.append(
+                f"persistent_abnormal_clipping (persistent={persistent}, heavyTimestamps={heavy_clip_timestamps}/{len(probes_by_time)})"
+            )
 
     # 3. Real WebGL / 3D runtime status (not HTML string matching).
     three_runtime_status = "not_applicable"
     if expect_three or bool(three_st.get("isThreePiece")):
         if not three_st:
-            three_runtime_status = "not_evaluated"
+            three_runtime_status = "NOT_EVALUATED"
             violations.append("three_runtime_status_missing")
         elif three_st.get("isThreePiece") and three_st.get("available") and int(three_st.get("renderCount") or 0) >= 1:
             three_runtime_status = "PASS"
@@ -261,8 +304,8 @@ def evaluate_runtime_validity(
 
     passed = (
         seek_status == "PASS"
-        and geom_status != "FAIL"
-        and three_runtime_status != "FAIL"
+        and geom_status == "PASS"
+        and three_runtime_status in ("PASS", "not_applicable")
         and len(violations) == 0
     )
     return {
