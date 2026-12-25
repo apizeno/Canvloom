@@ -96,7 +96,7 @@
    - **`P0-30` 单一重要主体持续裁切限制（已登记至 Q8 明确验收项）**：当前几何门禁仅在“至少 2 个对象持续被裁切”或“同一时间点存在 2 个以上非装饰对象且超 60% 被裁切”时判失败；若画面仅存在**单个重要主体（如独立 `hero` 对象）**在多时间点持续被裁切，当前规则可能放过。该限制已登记至 `Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md` `Q8.6`，须在 Q8 补齐负向测试并提升重要对象判定优先级。
    - **Q7-A / Q7-B 普通 Studio UI 闭环状态为 `NOT_VERIFIED`（方案 A 边界收敛）**：普通 `MotionStudio.tsx` 尚未提供前端资产选择与显式生图授权参数（`authorizeImageGeneration` / `styleframeAssetId` / `authorizedAssetIds` 等），M5/M6 Studio UI E2E 仅验证默认关闭、受控提示与 Blender 403 主机边界，不代表普通用户可通过界面完成 Q7-A/Q7-B 全流程。前端面板已明确将 Q7-A / Q7-B 标注为**「内部实验接口」**并展示清晰边界提示，完整用户 UI 交互闭环留至 Q8 统一整合。
    - **第三方压缩文件 `git diff --check` 例外说明**：新增路线图与报告文档的尾随空白已全部清零（`git diff --check origin/main...HEAD -- ':!frontend/public/motion/vendor/three/three.min.js'` 零告警）；`frontend/public/motion/vendor/three/three.min.js` 为官方第三方打包产物，保留原样不做手工篡改。
-   - **工作台防重载修复与提交区分**：工作台点击评分不再销毁重建 `<video>` 的修复已作为独立规范提交纳入分支，复评 JSON（`2026-12-23T08:34:55Z`）即基于该修复后脚本生成。
+   - **工作台防重载修复与行为级回归补证**：工作台点击评分不再销毁重建 `<video>` 的修复已作为独立规范提交纳入分支（`977ff78b5`），复评 JSON（`2026-12-23T08:34:55Z`）即基于该修复后脚本生成；现已新增独立行为级 Playwright 回归测试 [test_motion_review_workbench.py](../../scripts/test_motion_review_workbench.py)（使用隔离临时目录与合成短 MP4，绝不读写用户 `data/`），实测验证点击评分后同一组 `<video>` DOM 引用完整保留、暂停视频 `currentTime` 与播放中视频的 `paused`/`currentTime` 状态均未重置、分值与评语可编辑且跨刷新持久化、`completed` 门禁在部分打分时为 `false`、全量打分后转为 `true`，并已接入 `.github/workflows/ci.yml` `browser-e2e` 任务持续回归。
 5. **本轮零付费核验**：新增文本调用 `0`、图像调用 `0`、其他付费调用 `0`；未合并 PR #50、未升版本、未创建 Tag/Release、未删分支。
 
 ---
