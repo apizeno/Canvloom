@@ -561,10 +561,34 @@ const REC_DIMS = [
 ];
 const recState = { scores: {}, notes: {} };
 
+function updateRecScoresUI() {
+  REC_ITEMS.forEach(item => {
+    const curScores = recState.scores[item.id] || {};
+    REC_DIMS.forEach(([dk]) => {
+      const val = curScores[dk];
+      const lbl = document.getElementById(`rec-val-${item.id}-${dk}`);
+      if (lbl) lbl.textContent = val ? `${val} / 5` : '-';
+      const stars = document.getElementById(`rec-stars-${item.id}-${dk}`);
+      if (stars) {
+        Array.from(stars.children).forEach((btn, idx) => {
+          btn.classList.toggle('selected', val === idx + 1);
+        });
+      }
+    });
+    const ta = document.getElementById(`rec-note-${item.id}`);
+    if (ta && document.activeElement !== ta) {
+      ta.value = recState.notes[item.id] || '';
+    }
+  });
+}
+
 function renderRecControls() {
   const host = document.getElementById('m7-recovery-list');
   if (!host) return;
-  host.innerHTML = '';
+  if (host.childElementCount > 0) {
+    updateRecScoresUI();
+    return;
+  }
   REC_ITEMS.forEach(item => {
     const box = document.createElement('div');
     box.className = 'score-box';
@@ -575,9 +599,9 @@ function renderRecControls() {
       <h3>${item.title}</h3>
       <div class="toolbar" style="margin-top:10px">
         <div class="toolbar-left">
-          <button class="btn" onclick="syncPlay(['${vOrig}','${vNew}'])">▶ 修复前后同步播放</button>
-          <button class="btn" onclick="syncPause(['${vOrig}','${vNew}'])">⏸ 暂停</button>
-          <button class="btn" onclick="syncReset(['${vOrig}','${vNew}'])">⏮ 回到 0.0s</button>
+          <button class="btn" type="button" onclick="syncPlay(['${vOrig}','${vNew}'])">▶ 修复前后同步播放</button>
+          <button class="btn" type="button" onclick="syncPause(['${vOrig}','${vNew}'])">⏸ 暂停</button>
+          <button class="btn" type="button" onclick="syncReset(['${vOrig}','${vNew}'])">⏮ 回到 0.0s</button>
           <input type="range" min="0" max="8" step="0.1" value="0" oninput="syncSeek(['${vOrig}','${vNew}'], this.value)" />
         </div>
       </div>
@@ -589,23 +613,24 @@ function renderRecControls() {
     const grid = document.createElement('div');
     grid.className = 'score-grid';
     grid.style.marginTop = '12px';
-    const curScores = recState.scores[item.id] || {};
     REC_DIMS.forEach(([dk, label]) => {
       const m = document.createElement('div');
       m.className = 'metric';
       const lbl = document.createElement('label');
-      lbl.innerHTML = `<span>${label}</span><strong>${curScores[dk] ? curScores[dk] + ' / 5' : '-'}</strong>`;
+      lbl.innerHTML = `<span>${label}</span><strong id="rec-val-${item.id}-${dk}">-</strong>`;
       m.appendChild(lbl);
       const stars = document.createElement('div');
       stars.className = 'stars rec-stars';
+      stars.id = `rec-stars-${item.id}-${dk}`;
       for (let i = 1; i <= 5; i++) {
         const b = document.createElement('button');
-        b.className = 'star-btn' + (curScores[dk] === i ? ' selected' : '');
+        b.type = 'button';
+        b.className = 'star-btn';
         b.textContent = i;
         b.onclick = () => {
           recState.scores[item.id] = recState.scores[item.id] || {};
           recState.scores[item.id][dk] = i;
-          renderRecControls();
+          updateRecScoresUI();
           saveRecScores(true);
         };
         stars.appendChild(b);
@@ -615,12 +640,14 @@ function renderRecControls() {
     });
     box.appendChild(grid);
     const ta = document.createElement('textarea');
+    ta.id = `rec-note-${item.id}`;
     ta.placeholder = `填写 ${item.id} 渲染恢复前后对照评语...`;
     ta.value = recState.notes[item.id] || '';
     ta.oninput = (e) => { recState.notes[item.id] = e.target.value; saveRecScores(true); };
     box.appendChild(ta);
     host.appendChild(box);
   });
+  updateRecScoresUI();
 }
 
 function buildRecStructuredPayload() {
