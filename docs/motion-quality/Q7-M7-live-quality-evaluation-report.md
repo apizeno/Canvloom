@@ -7,7 +7,7 @@
 - **产品版本**：`VERSION = 0.5.0`
 - **默认策略**：`Static Compatibility`（Q3～Q7、`enableThreeHybrid`、Blender 扩展全部默认关闭）
 - **保护基线**：`motion-m8-quality-baseline` = `95592a3403943779755f6af807ec2935e3f146df`（未改动），8 个 M8 默认示例及全部历史冻结证据/评分完整保留
-- **真实艺术质量结论**：原始盲评已于 `2026-12-22T09:29:19Z` 由维护者完成（`0/3` 实验组胜率，`NOT_PROVEN`），但同步暴露了 `C2` 视口裁切基础缺陷与 `B2` 模型自身布局裁切缺陷，及 `C3` 清单误判；完整原始解盲归档、四维分离结论、`P0-29`～`P0-31` 整改及零付费离线重渲染证据见 [Q7-M7-render-validity-and-closeout-review-report.md](Q7-M7-render-validity-and-closeout-review-report.md)。
+- **真实艺术质量结论**：原始盲评已于 `2026-12-22T09:29:19Z` 由维护者完成（`0/3` 实验组胜率），离线渲染恢复复评（非盲评）已于 `2026-12-23T08:34:55Z` 完成，**Q7 总体艺术质量提升仍为 `NOT_PROVEN`**；同步暴露并处理的 `C2` 视口裁切基础缺陷、`B2` 模型自身布局裁切缺陷（`INVALID_RENDER`）及 `C3` 清单误判（工程修复通过，真实模型自主 GLB 能力保持 `NOT_VERIFIED`）完整证据见 [Q7-M7-render-validity-and-closeout-review-report.md](Q7-M7-render-validity-and-closeout-review-report.md)。
 
 ---
 
@@ -104,7 +104,7 @@
 
 ## 六、已知限制、风险与未完成事项
 
-1. **人工艺术质量尚未评定**：`humanQualityImproved = "not_evaluated"`，须待维护者在本地盲评工作台完成评分并解盲后，方能给出 Q7 整体艺术质量结论。
-2. **C3 真实 GLB 自主生成失败**：真实模型自主使用 GLB 资产时触发 4 项 `AssetManifest` 校验违规导致 HTTP 502，本轮已遵守 14 次调用硬上限未重试，待维护者与独立技术顾问复审后决定是否开展定向 Prompt/校验对齐修复。
-3. **费用待核实**：`api-zeno` 未返回单价，`costUsd` 保持 `null (unknown)`，需维护者对照后台账单核实 `409,391` tokens 实际费用。
-4. **PR 治理边界**：Draft PR `#50` 继续保持 `DRAFT`，等待维护者人工审片与独立技术顾问最终复审；未合并、未改 `VERSION`、未清理分支、未进入 Q8。
+1. **艺术质量提升仍为 `NOT_PROVEN`**：原始盲评（`2026-12-22T09:29:19Z`）与离线渲染恢复对照复评（`2026-12-23T08:34:55Z`，非盲评）均已完成，`C2` 视口修复已获人工确认有效（构图 `4/5`、动效 `4/5`、综合 `3/5`），但 Q7 整体艺术质量稳定提升仍未证明（`NOT_PROVEN`）；详见 [Q7-M7-render-validity-and-closeout-review-report.md](Q7-M7-render-validity-and-closeout-review-report.md)。
+2. **C3 真实 GLB 自主生成保持 `NOT_VERIFIED`**：真实模型自主使用 GLB 资产时触发 4 项 `AssetManifest` 校验违规导致 HTTP 502（冻结样本继续保留 `NOT_RENDERED`）；虽已完成 `P0-31` 校验器误判工程修复与正负向回归，但未重新付费调用真实模型，因此真实模型自主 GLB 能力保持 `NOT_VERIFIED`。
+3. **费用保持 `unknown`**：`api-zeno` 未返回单价，`costUsd` 保持 `null (unknown)`，需维护者对照后台账单核实 `409,391` tokens 实际费用。
+4. **产品与治理边界**：Q7-A / Q7-B 在普通 Motion Studio 界面已明确标为内部实验接口（普通用户 UI 资产选择与生图授权闭环为 `NOT_VERIFIED`，规划至 Q8）；Draft PR `#50` 继续保持 `DRAFT`，等待独立技术顾问最终复审与维护者明确授权，未合并、未改 `VERSION`、未清理分支、未进入 Q8。

@@ -3263,8 +3263,20 @@ export function MotionStudio({
                   ? '默认使用标准二维程序化动效；按需开启以下实验能力，普通用户无需了解内部规范。'
                   : 'Standard 2D programmatic motion is active by default. Opt in below only when needed.'}
               </div>
+              <div
+                data-testid="q7-api-only-notice"
+                className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[9px] leading-relaxed text-[var(--cv-text-secondary)]"
+              >
+                {locale === 'zh'
+                  ? '实验边界说明：Q7-A（原生样稿）与 Q7-B（多模态素材）当前为内部实验接口能力；普通 Motion Studio 界面尚未提供资产选择与显式生图授权闭环，单独勾选不会触发付费生图或注入未授权资产（完整用户交互流程规划至 Q8 整合）。'
+                  : 'Experimental boundary: Q7-A and Q7-B are currently internal experimental API flags. Standard Motion Studio does not yet provide asset selection or explicit image-generation authorization; checking them alone will not trigger paid image generation or inject unauthorized assets (full UI flow deferred to Q8).'}
+              </div>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? '原生视觉样稿引导 (Q7-A)' : 'Native Styleframe Guide (Q7-A)'}</span>
+                <span>
+                  {locale === 'zh'
+                    ? '原生视觉样稿引导 (Q7-A · 内部实验接口)'
+                    : 'Native Styleframe Guide (Q7-A · Internal API Flag)'}
+                </span>
                 <input
                   type="checkbox"
                   data-testid="q7-styleframe-toggle"
@@ -3274,7 +3286,11 @@ export function MotionStudio({
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? '多模态生产素材融合 (Q7-B)' : 'Multimodal Production Assets (Q7-B)'}</span>
+                <span>
+                  {locale === 'zh'
+                    ? '多模态生产素材融合 (Q7-B · 内部实验接口)'
+                    : 'Multimodal Production Assets (Q7-B · Internal API Flag)'}
+                </span>
                 <input
                   type="checkbox"
                   data-testid="q7-assets-toggle"

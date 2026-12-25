@@ -113,6 +113,12 @@ def main():
             if sf_checked or as_checked or th_checked:
                 raise AssertionError(f"Q7 toggles MUST be OFF by default: sf={sf_checked} as={as_checked} th={th_checked}")
 
+            api_only_notice = page.locator('[data-testid="q7-api-only-notice"]')
+            api_only_notice.wait_for(state="visible", timeout=10000)
+            notice_text = api_only_notice.inner_text()
+            if ("内部实验接口" not in notice_text) and ("internal experimental API" not in notice_text):
+                raise AssertionError(f"Expected Q7-A/Q7-B internal experimental API notice, got: {notice_text!r}")
+
             ext_panel = page.locator('[data-testid="blender-extension-panel"]')
             ext_panel.wait_for(state="visible", timeout=10000)
             guidance = page.locator('[data-testid="blender-admin-guidance"]')
