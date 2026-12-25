@@ -144,7 +144,8 @@ type motionGenerateReq struct {
 	DurationSec              int                            `json:"durationSec"`
 	LogoURL                  string                         `json:"logoUrl"`
 	Language                 string                         `json:"language"`
-	Mode                     string                         `json:"mode"` // fast | standard | pro
+	Mode                     string                         `json:"mode"`                // fast | standard | pro
+	EntryMode                string                         `json:"entryMode,omitempty"` // free | template | pro (Q8-16)
 	RouteMode                string                         `json:"routeMode"`
 	ProviderID               string                         `json:"providerId"`
 	ChannelID                string                         `json:"channelId"`
@@ -1044,6 +1045,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			LogoURL:                      strings.TrimSpace(body.LogoURL),
 			Language:                     lang,
 			Mode:                         body.Mode,
+			EntryMode:                    body.EntryMode,
 			ModelID:                      decision.ProviderModelID,
 			ProtocolType:                 decision.ProtocolType,
 			Budget:                       budgetReq,
@@ -1299,6 +1301,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"planningStatus":        orchOut.PlanningStatus,
 		"taskAnalysis":          orchOut.TaskAnalysis,
 		"budgetPlan":            orchOut.BudgetPlan,
+		"modePolicy":            orchOut.ModePolicy,
 		"runReport":             orchOut.RunReport,
 		"q6Flags":               orchOut.Q6Flags,
 		"q7Flags":               orchOut.Q7Flags,

@@ -179,6 +179,45 @@ window.CanvloomMotion.registerTimeline(tl, 2);
 </script></body></html>"""
 
 
+def make_persistent_single_hero_clip_html() -> str:
+    """Q8 P0-30 negative test: clean unclipped title + single primary hero persistently clipped."""
+    return """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#0b1220}
+#title{position:absolute;left:64px;top:48px;color:#f8fafc;font-size:28px;font-weight:700}
+#hero{position:absolute;left:760px;top:160px;width:360px;height:240px;background:#38bdf8;border-radius:18px}
+</style></head><body>
+<div data-cv-scene="s01">
+  <div id="title" data-cv-obj="obj-title">SINGLE HERO PERSISTENTLY CLIPPED</div>
+  <div id="hero" data-cv-obj="obj-hero" data-cv-role="hero"></div>
+</div>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+const tl = gsap.timeline({paused:true});
+tl.to('#hero', {y: 28, duration: 2, ease: 'none'}, 0);
+window.CanvloomMotion.registerTimeline(tl, 2);
+</script></body></html>"""
+
+
+def make_transient_single_hero_entrance_html() -> str:
+    """Q8 P0-30 positive test: standalone hero enters from off-screen at t=20% then stays fully visible."""
+    return """<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#0b1220}
+#hero{position:absolute;left:780px;top:150px;width:300px;height:220px;background:#38bdf8;border-radius:18px}
+</style></head><body>
+<div data-cv-scene="s01">
+  <div id="hero" data-cv-obj="obj-hero" data-cv-role="hero"></div>
+</div>
+<script src="/motion/gsap.min.js"></script>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+const tl = gsap.timeline({paused:true});
+tl.to('#hero', {x: -440, duration: 0.9, ease: 'power2.out'}, 0);
+tl.to('#hero', {y: 24, duration: 1.1, ease: 'none'}, 0.9);
+window.CanvloomMotion.registerTimeline(tl, 2);
+</script></body></html>"""
+
+
 def make_three_logical_1080p_html() -> str:
     return """<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#090d16}
@@ -345,6 +384,17 @@ def main() -> int:
             val_trans = evaluate_runtime_validity(rt_trans, 960, 540)
             assert val_trans["passed"] and val_trans["geometryStatus"] == "PASS", f"transient entrance clip falsely failed: {val_trans}"
 
+            # 17. Q8 P0-30 negative test: single primary hero persistently clipped across timestamps MUST FAIL
+            rt_hero_clip = run_verify(make_persistent_single_hero_clip_html(), 960, 540, 2)
+            val_hero_clip = evaluate_runtime_validity(rt_hero_clip, 960, 540)
+            assert not val_hero_clip["passed"] and val_hero_clip["geometryStatus"] == "FAIL", f"single hero persistent clip MUST fail: {val_hero_clip}"
+            assert "obj-hero" in (val_hero_clip["geometryEvidence"].get("persistentPrimaryClippedObjects") or []), f"expected obj-hero in persistentPrimaryClippedObjects: {val_hero_clip}"
+
+            # 18. Q8 P0-30 positive test: standalone hero with single-timestamp entrance clip MUST PASS
+            rt_hero_enter = run_verify(make_transient_single_hero_entrance_html(), 960, 540, 2)
+            val_hero_enter = evaluate_runtime_validity(rt_hero_enter, 960, 540)
+            assert val_hero_enter["passed"] and val_hero_enter["geometryStatus"] == "PASS", f"standalone hero transient entrance falsely failed: {val_hero_enter}"
+
             browser.close()
 
         print(json.dumps({
@@ -357,6 +407,8 @@ def main() -> int:
             "p029_threejs_1080p_fit_540p": "PASS",
             "p030_ambiguous_overflow_rejected": "PASS",
             "p030_transient_entrance_clip_allowed": "PASS",
+            "p030_single_hero_persistent_clip_rejected": "PASS",
+            "p030_single_hero_transient_entrance_allowed": "PASS",
             "p030_missing_geometry_not_evaluated": "PASS",
             "p030_nondeterministic_seek_rejected": "PASS",
             "p030_missing_3d_rejected": "PASS",

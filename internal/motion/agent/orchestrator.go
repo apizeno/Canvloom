@@ -29,6 +29,7 @@ type GenerateInput struct {
 	LogoURL                      string
 	Language                     string
 	Mode                         string // fast | standard | pro
+	EntryMode                    string // free | template | pro (Q8-16)
 	ModelID                      string
 	ProtocolType                 string
 	Budget                       *BudgetRequest
@@ -101,6 +102,7 @@ type RunReport struct {
 	TaskAnalysis              TaskAnalysis                     `json:"taskAnalysis"`
 	Capabilities              ModelCapabilities                `json:"capabilities"`
 	BudgetPlan                BudgetPlan                       `json:"budgetPlan"`
+	ModePolicy                *ModePolicy                      `json:"modePolicy,omitempty"`
 	PlanningStatus            string                           `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
 	StageReports              []StageExecutionReport           `json:"stageReports"`
 	TotalCalls                int                              `json:"totalCalls"`
@@ -164,6 +166,7 @@ type GenerateOutput struct {
 	PlanningStatus        string                           `json:"planningStatus,omitempty"`
 	TaskAnalysis          *TaskAnalysis                    `json:"taskAnalysis,omitempty"`
 	BudgetPlan            *BudgetPlan                      `json:"budgetPlan,omitempty"`
+	ModePolicy            *ModePolicy                      `json:"modePolicy,omitempty"`
 	RunReport             *RunReport                       `json:"runReport,omitempty"`
 	Q6Flags               *Q6EffectiveFlags                `json:"q6Flags,omitempty"`
 	ObjectBindingReport   *critic.ObjectBindingReport      `json:"objectBindingReport,omitempty"`
@@ -385,6 +388,19 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		profileID = profile.ID
 	}
 
+	modePolicy := ResolveModePolicy(ModePolicyInput{
+		Mode:                  mode,
+		EntryMode:             in.EntryMode,
+		Complexity:            analysis.Complexity,
+		BudgetPlan:            plan,
+		Capabilities:          caps,
+		DisableQualityLoop:    disableQL,
+		CreativeDesignEnabled: ResolveCreativeDesignEnabled(in.EnableCreativeDesign, in.DisableCreativeDesign),
+		Q6Flags:               q6Flags,
+		Q7Flags:               in.Q7EffectiveFlags,
+		AuthorizedAssetCount:  len(in.AuthorizedAssets),
+	})
+
 	out := &GenerateOutput{
 		Mode:           mode,
 		DurationSec:    dur,
@@ -399,6 +415,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		Stages:         make([]StageTrace, 0, 4),
 		TaskAnalysis:   &analysis,
 		BudgetPlan:     &plan,
+		ModePolicy:     &modePolicy,
 		Q6Flags:        &q6Flags,
 		Tracker:        tracker,
 		Deadline:       deadline,
@@ -408,6 +425,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		SchemaVersion:         "1.0",
 		DynamicBudgetEnabled:  plan.DynamicEnabled,
 		TaskAnalysis:          analysis,
+		ModePolicy:            &modePolicy,
 		Capabilities:          caps,
 		BudgetPlan:            plan,
 		CostEnforcementStatus: plan.CostEnforcementStatus,
