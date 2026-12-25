@@ -251,14 +251,30 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 					item.CapabilityTier = spec.CapabilityTierUnbound
 					item.Notes = append(item.Notes, "no data-cv-obj element found in static HTML")
 					rep.MissingBindings = append(rep.MissingBindings, obj.ID)
-					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, textRejectReason, false, "missing_dom_binding")
+					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, false, textRejectReason, false, "missing_dom_binding")
 
 				case matchCount > 1:
 					item.Status = "duplicate"
 					item.CapabilityTier = spec.CapabilityTierUnbound
 					item.Notes = append(item.Notes, "duplicate data-cv-obj binding rejected from editable state")
 					rep.DuplicateBindings = append(rep.DuplicateBindings, obj.ID)
-					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, textRejectReason, false, "duplicate_ambiguous_binding")
+					item.VerifiedCapabilities = verifyCapabilities(obj, false, false, false, false, textRejectReason, false, "duplicate_ambiguous_binding")
+
+				case obj.RenderKind == "three_object":
+					rep.UniqueMatchedObjects++
+					hasThreeReg := hasThreeRuntimeRegistration(htmlSrc, obj.ID)
+					if !hasThreeReg {
+						item.Status = "partial_bound"
+						item.CapabilityTier = spec.CapabilityTierPartialBound
+						item.Notes = append(item.Notes, "DOM placeholder exists but lacks CanvloomThree.registerPart(id, ...) registration; set_three_part rejected until real 3D part is registered")
+						item.VerifiedCapabilities = verifyCapabilities(obj, true, false, false, false, "three_object_no_text_slot", hasTiming, "missing_three_runtime_part_registration")
+					} else {
+						item.Status = "unique_bound"
+						item.CapabilityTier = spec.CapabilityTierThreeObject
+						item.Notes = append(item.Notes, "static three_object candidate with CanvloomThree.registerPart (real Object3D registration must still be confirmed by runtime probe)")
+						item.VerifiedCapabilities = verifyCapabilities(obj, true, false, false, false, "three_object_no_text_slot", hasTiming, "")
+						rep.EditableObjectCount++
+					}
 
 				case obj.RenderKind == "canvas-custom" || matchedTag == "canvas":
 					rep.UniqueMatchedObjects++
@@ -266,12 +282,16 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 					item.CapabilityTier = spec.CapabilityTierCanvasCustom
 					item.Notes = append(item.Notes, "canvas-custom layer is bound as container only; internal canvas pixels are not DOM-editable")
 					rep.UnsupportedObjects = append(rep.UnsupportedObjects, obj.ID)
-					item.VerifiedCapabilities = verifyCapabilities(obj, true, true, false, "canvas_custom_not_dom_editable", hasTiming, "canvas_custom_not_dom_editable")
+					item.VerifiedCapabilities = verifyCapabilities(obj, true, true, false, false, "canvas_custom_not_dom_editable", hasTiming, "canvas_custom_not_dom_editable")
 
 				default:
 					rep.UniqueMatchedObjects++
+					isImageLayer := matchedTag == "img" || matchedTag == "image"
 					isSVG := svgTags[matchedTag] || obj.RenderKind == "svg"
-					item.VerifiedCapabilities = verifyCapabilities(obj, true, false, hasTextSlot, textRejectReason, hasTiming, "")
+					item.VerifiedCapabilities = verifyCapabilities(obj, true, false, isImageLayer, hasTextSlot, textRejectReason, hasTiming, "")
+					if isImageLayer {
+						item.Notes = append(item.Notes, "controllable raster image_layer (external frame & asset replacement editable; internal pixels are not independently editable)")
+					}
 					if hasChildObjects {
 						item.Notes = append(item.Notes, "contains nested child data-cv-obj elements; subtree replacement restricted to protect child ownership")
 					}
@@ -296,7 +316,9 @@ func AuditHTMLObjectBindings(htmlSrc string, sp *spec.MotionSpec) *ObjectBinding
 						rep.UnsupportedObjects = append(rep.UnsupportedObjects, obj.ID)
 					} else {
 						item.Status = "unique_bound"
-						if isSVG {
+						if isImageLayer {
+							item.CapabilityTier = spec.CapabilityTierImageLayer
+						} else if isSVG {
 							item.CapabilityTier = spec.CapabilityTierSVGVector
 						} else {
 							item.CapabilityTier = spec.CapabilityTierHTMLDOM
@@ -337,6 +359,7 @@ func verifyCapabilities(
 	obj spec.SceneObject,
 	uniquelyBound bool,
 	isCanvas bool,
+	isImageLayer bool,
 	hasTextSlot bool,
 	textRejectReason string,
 	hasTiming bool,
@@ -383,6 +406,20 @@ func verifyCapabilities(
 		case "position", "scale", "color", "visibility", "zIndex", "subtree":
 			ec.Verified = true
 			ec.Reason = "verified_unique_dom_binding"
+		case "replace_asset", "set_image_frame":
+			if isImageLayer {
+				ec.Verified = true
+				ec.Reason = "verified_controllable_image_layer_binding"
+			} else {
+				ec.Reason = "target_not_image_layer"
+			}
+		case "set_three_part":
+			if obj.RenderKind == "three_object" {
+				ec.Verified = true
+				ec.Reason = "verified_three_object_declarative_binding"
+			} else {
+				ec.Reason = "target_not_three_object"
+			}
 		default:
 			ec.Reason = "unsupported_property"
 		}
@@ -429,4 +466,26 @@ func hasDeterministicTimingContract(htmlSrc, objectID string) bool {
 	usePat := regexp.MustCompile(`CV_TIMINGS\s*\[\s*['"]` + regexp.QuoteMeta(objectID) + `['"]\s*\]|CV_TIMINGS\s*\[`)
 	matches := usePat.FindAllString(htmlSrc, -1)
 	return len(matches) >= 1
+}
+
+// hasThreeRuntimeRegistration verifies statically that the HTML invokes CanvloomThree and
+// registers this exact part ID via registerPart('id', ...) or loadGLBFromDataUrl(..., { 'id': ... }).
+// Static registration alone is still only a candidate; real Object3D existence is verified at runtime (P0-24/P1-31).
+func hasThreeRuntimeRegistration(htmlSrc, objectID string) bool {
+	if !strings.Contains(htmlSrc, "CanvloomThree") {
+		return false
+	}
+	if strings.Contains(htmlSrc, "registerPart") {
+		pat := regexp.MustCompile(`registerPart\s*\(\s*['"]` + regexp.QuoteMeta(objectID) + `['"]`)
+		if pat.MatchString(htmlSrc) {
+			return true
+		}
+	}
+	if strings.Contains(htmlSrc, "loadGLBFromDataUrl") {
+		pat := regexp.MustCompile(`['"]` + regexp.QuoteMeta(objectID) + `['"]\s*:\s*\{`)
+		if pat.MatchString(htmlSrc) {
+			return true
+		}
+	}
+	return false
 }

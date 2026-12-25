@@ -16,12 +16,22 @@ const (
 )
 
 var (
-	fenceRe          = regexp.MustCompile("(?s)```(?:html)?\\s*(.*?)\\s*```")
-	gsapCDNRe        = regexp.MustCompile(`https?://[^"'\s>]+gsap(?:\.min)?\.js`)
-	externalScriptRe = regexp.MustCompile(`(?is)<script\b[^>]*\bsrc\s*=\s*["']https?://[^"']+["'][^>]*>\s*</script>`)
-	existingCSPRe    = regexp.MustCompile(`(?is)<meta\b[^>]*http-equiv\s*=\s*["']content-security-policy["'][^>]*>`)
-	headOpenRe       = regexp.MustCompile(`(?i)<head\b[^>]*>`)
+	fenceRe            = regexp.MustCompile("(?s)```(?:html)?\\s*(.*?)\\s*```")
+	gsapCDNRe          = regexp.MustCompile(`https?://[^"'\s>]+gsap(?:\.min)?\.js`)
+	externalScriptRe   = regexp.MustCompile(`(?is)<script\b[^>]*\bsrc\s*=\s*["']https?://[^"']+["'][^>]*>\s*</script>`)
+	existingCSPRe      = regexp.MustCompile(`(?is)<meta\b[^>]*http-equiv\s*=\s*["']content-security-policy["'][^>]*>`)
+	headOpenRe         = regexp.MustCompile(`(?i)<head\b[^>]*>`)
+	localThreeScriptRe = regexp.MustCompile(`(?is)<script\b[^>]*\bsrc\s*=\s*["'](?:/motion/vendor/three/[^"']+|/motion/canvloom-three-bridge\.js)["'][^>]*>\s*</script>`)
 )
+
+// StripUnauthorizedThreeScripts removes local Three.js vendor and bridge <script> tags when
+// enableThreeHybrid is NOT authorized for the run, preventing models from bypassing the 3D gate (P0-23).
+func StripUnauthorizedThreeScripts(html string) (string, bool) {
+	if !localThreeScriptRe.MatchString(html) {
+		return html, false
+	}
+	return localThreeScriptRe.ReplaceAllString(html, ""), true
+}
 
 // SanitizeAndWrapHTML extracts HTML from LLM output, rewrites external GSAP CDN scripts to
 // the local runtime, strips untrusted remote script tags, and injects a strict CSP meta tag

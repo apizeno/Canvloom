@@ -62,6 +62,13 @@ import {
   type RouteMode,
 } from '../../api/client'
 import { useI18nStore, useT } from '../../i18n'
+import {
+  appendEditedVersion,
+  getActiveAssetManifest,
+  syncServerUndo,
+  undoLatestVersion,
+  type MotionVersionEntry,
+} from './motionVersionState'
 import { filterModelsByModality } from '../models/modalityFilter'
 import {
   exportMotionVideo,
@@ -72,7 +79,8 @@ import {
 import { runMotionQualityLoop, runZeroPaidIntegrityCheck } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
 import { Q6DirectorPanel } from './Q6DirectorPanel'
-import type { RuntimeProbeResult } from './runtimeProbe'
+import { BlenderExtensionPanel } from './BlenderExtensionPanel'
+import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
   buildDemoMotionHtml,
@@ -247,15 +255,7 @@ export function MotionStudio({
   const [aiVersion, setAiVersion] = useState(0)
   const [aiModelUsed, setAiModelUsed] = useState<string | null>(null)
   const [bundledHtml, setBundledHtml] = useState<string | null>(null)
-  const [versionHistory, setVersionHistory] = useState<
-    {
-      version: number
-      label: string
-      html: string
-      spec: MotionSpec | null
-      model: string | null
-    }[]
-  >([])
+  const [versionHistory, setVersionHistory] = useState<MotionVersionEntry[]>([])
   const [targetScene, setTargetScene] = useState<{
     id: string
     start: number
@@ -275,6 +275,10 @@ export function MotionStudio({
   const [enableMotionSpecV2, setEnableMotionSpecV2] = useState(false)
   const [enableLocalPatchEdit, setEnableLocalPatchEdit] = useState(false)
   const [enableQualityLoopV2, setEnableQualityLoopV2] = useState(false)
+  // Q7 progressive experimental opt-in flags (all default false -> Static Compatibility)
+  const [enableNativeStyleframe, setEnableNativeStyleframe] = useState(false)
+  const [enableMultimodalAssets, setEnableMultimodalAssets] = useState(false)
+  const [enableThreeHybrid, setEnableThreeHybrid] = useState(false)
   const [q6BindingReport, setQ6BindingReport] =
     useState<MotionObjectBindingReport | null>(null)
   const [q6ActiveRun, setQ6ActiveRun] = useState<{
@@ -768,9 +772,12 @@ export function MotionStudio({
           enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
           enableQ5Primitives,
           enableNarrativeDirector,
-          enableMotionSpecV2,
-          enableLocalPatchEdit,
+          enableMotionSpecV2: enableMotionSpecV2 || enableThreeHybrid,
+          enableLocalPatchEdit: enableLocalPatchEdit || enableThreeHybrid,
           enableQualityLoopV2,
+          enableNativeStyleframe,
+          enableMultimodalAssets,
+          enableThreeHybrid,
           narrativeOverride: q6PendingNarrativeOverride ?? undefined,
           referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
         },
@@ -841,10 +848,12 @@ export function MotionStudio({
       setVersionHistory([
         {
           version: 1,
+          revisionId: res.revisionId || 'rev-000',
           label: `v1 · ${motionMode}`,
           html: res.html,
           spec: res.spec ?? null,
           model: res.model || null,
+          assetManifest: res.assetManifest ?? [],
         },
       ])
       if (
@@ -1041,18 +1050,20 @@ export function MotionStudio({
         if (finalRes.html && finalRes.html !== runMeta.html) {
           setAiHtml(finalRes.html)
           setVersionHistory((prev) => {
-            const nextVer = prev.length + 1
-            setAiVersion(nextVer)
-            return [
-              ...prev,
+            const resVer = appendEditedVersion(
+              { history: prev, activeVersion: aiVersion },
               {
-                version: nextVer,
-                label: `v${nextVer} · q2-${finalRes.selectedRevisionId || 'repaired'}`,
+                baseVersion: aiVersion,
+                baseRevisionId: q6ActiveRun?.revisionId || 'rev-000',
+                revisionId: finalRes.selectedRevisionId || undefined,
+                labelSuffix: `q2-${finalRes.selectedRevisionId || 'repaired'}`,
                 html: finalRes.html!,
                 spec: specForHistory,
                 model: modelForHistory,
               },
-            ]
+            )
+            setAiVersion(resVer.entry.version)
+            return resVer.state.history
           })
           setCritiqueBanner({
             status: finalRes.status === 'succeeded' ? 'repaired' : 'needs_review',
@@ -1193,20 +1204,20 @@ export function MotionStudio({
         channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
         model: routeMode === 'manual' ? modelId.trim() : undefined,
       })
-      const nextVer = aiVersion + 1
-      setAiHtml(res.html)
-      setAiVersion(nextVer)
-      setAiModelUsed(res.model || null)
-      setVersionHistory((prev) => [
-        ...prev,
+      const refined = appendEditedVersion(
+        { history: versionHistory, activeVersion: aiVersion },
         {
-          version: nextVer,
-          label: targetScene ? `v${nextVer} · ${targetScene.id}` : `v${nextVer} · refine`,
+          baseVersion: aiVersion,
+          labelSuffix: targetScene ? targetScene.id : 'refine',
           html: res.html,
           spec: aiSpec,
           model: res.model || aiModelUsed,
         },
-      ])
+      )
+      setAiHtml(res.html)
+      setAiVersion(refined.entry.version)
+      setAiModelUsed(res.model || null)
+      setVersionHistory(refined.state.history)
       setRefineInput('')
     } catch (err) {
       setMotionErr((err as Error).message)
@@ -2351,6 +2362,9 @@ export function MotionStudio({
                   {aiSpec && (
                     <Q6DirectorPanel
                       spec={aiSpec}
+                      assetManifest={
+                        versionHistory.find((v) => v.version === aiVersion)?.assetManifest ?? []
+                      }
                       bindingReport={q6BindingReport}
                       canPatch={Boolean(q6ActiveRun && q6ActiveRun.specSha256)}
                       patching={q6Patching}
@@ -2398,17 +2412,20 @@ export function MotionStudio({
                             }
                             blankFrameCount += ev.blankFrameCount || 0
                           }
-                          const vRes = await verifyMotionPatchRunApi(q6ActiveRun.runId, {
+                          const verifyPayload = buildMotionPatchVerifyRequest({
                             revisionId: q6ActiveRun.revisionId,
                             htmlSha256: q6ActiveRun.htmlSha256,
                             specSha256: q6ActiveRun.specSha256,
-                            action: 'verify',
                             runSessionId,
                             jsErrors,
                             blankFrameCount,
-                            beforeProbes: beforeCapture.probes as unknown as Record<string, unknown>[],
-                            afterProbes: afterProbes as unknown as Record<string, unknown>[],
+                            beforeProbes: beforeCapture.probes,
+                            afterProbes,
                           })
+                          const vRes = await verifyMotionPatchRunApi(
+                            q6ActiveRun.runId,
+                            verifyPayload,
+                          )
                           const elapsedMs = Math.round(performance.now() - startedAt)
                           setQ6VerificationState(vRes.verificationState)
                           setQ6VerificationReport({
@@ -2426,17 +2443,29 @@ export function MotionStudio({
                           }
                           if (vRes.rolledBack && vRes.html) {
                             q6BeforeProbeRef.current = null
-                            setAiHtml(vRes.html)
-                            if (vRes.spec) setAiSpec(vRes.spec)
+                            const synced = syncServerUndo(
+                              { history: versionHistory, activeVersion: aiVersion },
+                              {
+                                targetRevisionId: vRes.revisionId,
+                                dropCandidateRevisionId:
+                                  vRes.candidateRevisionId || q6ActiveRun.revisionId,
+                                html: vRes.html,
+                                spec: vRes.spec ?? undefined,
+                                assetManifest: vRes.assetManifest,
+                                model: aiModelUsed,
+                              },
+                            )
+                            setAiHtml(synced.restored.html)
+                            setAiSpec(synced.restored.spec)
+                            setAiVersion(synced.restored.version)
+                            setAiModelUsed(synced.restored.model)
+                            setVersionHistory(synced.state.history)
                             setQ6ActiveRun({
                               runId: q6ActiveRun.runId,
                               revisionId: vRes.revisionId,
                               htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
                               specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
                             })
-                            setVersionHistory((prev) =>
-                              prev.length > 1 ? prev.slice(0, -1) : prev,
-                            )
                             setQ6PatchError(
                               (vRes.reasons && vRes.reasons.join('; ')) ||
                                 'Runtime verification failed; rolled back',
@@ -2479,10 +2508,27 @@ export function MotionStudio({
                           })
                           q6BeforeProbeRef.current = null
                           setQ6VerificationState(null)
-                          if (vRes.html) setAiHtml(vRes.html)
-                          if (vRes.spec) setAiSpec(vRes.spec)
                           if (vRes.objectBindingReport) {
                             setQ6BindingReport(vRes.objectBindingReport)
+                          }
+                          if (vRes.html) {
+                            const synced = syncServerUndo(
+                              { history: versionHistory, activeVersion: aiVersion },
+                              {
+                                targetRevisionId: vRes.revisionId,
+                                dropCandidateRevisionId:
+                                  vRes.candidateRevisionId || q6ActiveRun.revisionId,
+                                html: vRes.html,
+                                spec: vRes.spec ?? undefined,
+                                assetManifest: vRes.assetManifest,
+                                model: aiModelUsed,
+                              },
+                            )
+                            setAiHtml(synced.restored.html)
+                            setAiSpec(synced.restored.spec)
+                            setAiVersion(synced.restored.version)
+                            setAiModelUsed(synced.restored.model)
+                            setVersionHistory(synced.state.history)
                           }
                           setQ6ActiveRun({
                             runId: q6ActiveRun.runId,
@@ -2490,9 +2536,6 @@ export function MotionStudio({
                             htmlSha256: vRes.htmlSha256 || q6ActiveRun.htmlSha256,
                             specSha256: vRes.specSha256 || q6ActiveRun.specSha256,
                           })
-                          setVersionHistory((prev) =>
-                            prev.length > 1 ? prev.slice(0, -1) : prev,
-                          )
                         } catch (err) {
                           setQ6PatchError(
                             err instanceof Error ? err.message : 'Reject rollback failed',
@@ -2621,18 +2664,21 @@ export function MotionStudio({
                               specSha256: pRes.specSha256,
                             })
                           }
-                          const nextVer = aiVersion + 1
-                          setAiVersion(nextVer)
-                          setVersionHistory((prev) => [
-                            ...prev,
+                          const patched = appendEditedVersion(
+                            { history: versionHistory, activeVersion: aiVersion },
                             {
-                              version: nextVer,
-                              label: `v${nextVer} · patch:${targetObjectId}`,
+                              baseVersion: aiVersion,
+                              baseRevisionId: q6ActiveRun.revisionId,
+                              revisionId: pRes.revisionId,
+                              labelSuffix: `patch:${targetObjectId}`,
                               html: pRes.html!,
                               spec: pRes.spec ?? aiSpec,
                               model: aiModelUsed,
+                              assetManifestOverride: pRes.assetManifest,
                             },
-                          ])
+                          )
+                          setAiVersion(patched.entry.version)
+                          setVersionHistory(patched.state.history)
                         } catch (err) {
                           setQ6PatchError(
                             err instanceof Error ? err.message : 'Local patch failed',
@@ -2642,11 +2688,22 @@ export function MotionStudio({
                         }
                       }}
                       onUndo={() => {
+                        const applyLocalUndo = () => {
+                          const undone = undoLatestVersion({
+                            history: versionHistory,
+                            activeVersion: aiVersion,
+                          })
+                          if (undone.restored) {
+                            setAiHtml(undone.restored.html)
+                            setAiSpec(undone.restored.spec)
+                            setAiVersion(undone.restored.version)
+                            setAiModelUsed(undone.restored.model)
+                          }
+                          setVersionHistory(undone.state.history)
+                        }
                         if (q6ActiveRun) {
                           void rollbackMotionRunApi(q6ActiveRun.runId, { action: 'undo' })
                             .then((rb) => {
-                              setAiHtml(rb.html)
-                              if (rb.spec) setAiSpec(rb.spec)
                               if (rb.objectBindingReport) {
                                 setQ6BindingReport(rb.objectBindingReport)
                               }
@@ -2657,24 +2714,31 @@ export function MotionStudio({
                                 specSha256: rb.specSha256,
                               })
                               setQ6VerificationState(null)
-                              setVersionHistory((prev) =>
-                                prev.length > 1 ? prev.slice(0, -1) : prev,
+                              const synced = syncServerUndo(
+                                { history: versionHistory, activeVersion: aiVersion },
+                                {
+                                  targetRevisionId: rb.revisionId,
+                                  html: rb.html,
+                                  spec: rb.spec ?? undefined,
+                                  assetManifest: rb.assetManifest,
+                                  model: aiModelUsed,
+                                },
                               )
+                              setAiHtml(synced.restored.html)
+                              setAiSpec(synced.restored.spec)
+                              setAiVersion(synced.restored.version)
+                              setAiModelUsed(synced.restored.model)
+                              setVersionHistory(synced.state.history)
                             })
                             .catch(() => {
-                              // fallback to local in-memory history undo if server run expired
-                              if (versionHistory.length > 1) {
-                                const prevItem = versionHistory[versionHistory.length - 2]
-                                setAiHtml(prevItem.html)
-                                setAiSpec(prevItem.spec)
-                                setVersionHistory((prev) => prev.slice(0, -1))
-                              }
+                              // P0-09: Explicitly decouple server run before local-only fallback
+                              // so local version never diverges from an attached server runId.
+                              setQ6ActiveRun(null)
+                              setQ6VerificationState(null)
+                              applyLocalUndo()
                             })
                         } else if (versionHistory.length > 1) {
-                          const prevItem = versionHistory[versionHistory.length - 2]
-                          setAiHtml(prevItem.html)
-                          setAiSpec(prevItem.spec)
-                          setVersionHistory((prev) => prev.slice(0, -1))
+                          applyLocalUndo()
                         }
                       }}
                       onReplanWithNarrativeOverride={(ov) => {
@@ -3182,6 +3246,72 @@ export function MotionStudio({
               </label>
             </div>
           </details>
+
+          {/* Progressive Q7 Multimodal & Optional 3D Experimental Switches + Blender Extension Management (M5; all OFF by default -> Static Compatibility) */}
+          <details
+            data-testid="q7-experimental-panel"
+            className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
+          >
+            <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
+              {locale === 'zh'
+                ? 'Q7 进阶创作与扩展管理（默认关闭 · 2D 零门槛不变）'
+                : 'Q7 Advanced & Extensions (Off by default · 2D unchanged)'}
+            </summary>
+            <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+              <div className="text-[9px] text-[var(--cv-text-muted)]">
+                {locale === 'zh'
+                  ? '默认使用标准二维程序化动效；按需开启以下实验能力，普通用户无需了解内部规范。'
+                  : 'Standard 2D programmatic motion is active by default. Opt in below only when needed.'}
+              </div>
+              <div
+                data-testid="q7-api-only-notice"
+                className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[9px] leading-relaxed text-[var(--cv-text-secondary)]"
+              >
+                {locale === 'zh'
+                  ? '实验边界说明：Q7-A（原生样稿）与 Q7-B（多模态素材）当前为内部实验接口能力；普通 Motion Studio 界面尚未提供资产选择与显式生图授权闭环，单独勾选不会触发付费生图或注入未授权资产（完整用户交互流程规划至 Q8 整合）。'
+                  : 'Experimental boundary: Q7-A and Q7-B are currently internal experimental API flags. Standard Motion Studio does not yet provide asset selection or explicit image-generation authorization; checking them alone will not trigger paid image generation or inject unauthorized assets (full UI flow deferred to Q8).'}
+              </div>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>
+                  {locale === 'zh'
+                    ? '原生视觉样稿引导 (Q7-A · 内部实验接口)'
+                    : 'Native Styleframe Guide (Q7-A · Internal API Flag)'}
+                </span>
+                <input
+                  type="checkbox"
+                  data-testid="q7-styleframe-toggle"
+                  checked={enableNativeStyleframe}
+                  onChange={(e) => setEnableNativeStyleframe(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>
+                  {locale === 'zh'
+                    ? '多模态生产素材融合 (Q7-B · 内部实验接口)'
+                    : 'Multimodal Production Assets (Q7-B · Internal API Flag)'}
+                </span>
+                <input
+                  type="checkbox"
+                  data-testid="q7-assets-toggle"
+                  checked={enableMultimodalAssets}
+                  onChange={(e) => setEnableMultimodalAssets(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-between gap-2">
+                <span>{locale === 'zh' ? '实验性真三维混合动效 (Three.js)' : 'Experimental True 3D Hybrid (Three.js)'}</span>
+                <input
+                  type="checkbox"
+                  data-testid="q7-three-toggle"
+                  checked={enableThreeHybrid}
+                  onChange={(e) => setEnableThreeHybrid(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                />
+              </label>
+              <BlenderExtensionPanel />
+            </div>
+          </details>
         </div>
 
         {/* Sticky Bottom CTA + Cancel */}
@@ -3225,6 +3355,14 @@ export function MotionStudio({
             ? versionHistory[versionHistory.length - 2].html
             : activeHtml
         }
+        assetManifest={
+          !aiHtml
+            ? []
+            : q6ComparingBefore && versionHistory.length > 1
+              ? (versionHistory[versionHistory.length - 2].assetManifest ?? [])
+              : getActiveAssetManifest(versionHistory, aiVersion)
+        }
+        legacyLogoUrl={logoAsset?.url ?? null}
         durationSec={scene.durationSec}
         externalSeekSec={q6ExternalSeekSec}
         highlightObjectId={q6ComparingBefore ? null : q6SelectedObjectId}
@@ -3336,6 +3474,10 @@ export function MotionStudio({
             title: scene.title,
             audioAssetId: selectedAudioId || undefined,
             profile: exportProfile,
+            assetManifest: !aiHtml
+              ? []
+              : getActiveAssetManifest(versionHistory, aiVersion),
+            legacyLogoUrl: logoAsset?.url ?? null,
             onProgress: (pct) => setExportProgress(pct),
           })
             .then((res) => {

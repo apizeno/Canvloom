@@ -1,14 +1,17 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"strings"
 
+	"github.com/apizeno/Canvloom/internal/asset"
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	motionpatch "github.com/apizeno/Canvloom/internal/motion/patch"
+	"github.com/apizeno/Canvloom/internal/motion/spec"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,20 +26,21 @@ type motionRunPatchReq struct {
 }
 
 type motionRunPatchVerifyReq struct {
-	RevisionID      string                        `json:"revisionId"`
-	HTMLSHA256      string                        `json:"htmlSha256"`
-	SpecSHA256      string                        `json:"specSha256"`
-	Action          string                        `json:"action,omitempty"` // verify | accept_unverified | reject
-	ExpectedSession string                        `json:"runSessionId,omitempty"`
-	JSErrors        []string                      `json:"jsErrors,omitempty"`
-	BlankFrameCount int                           `json:"blankFrameCount,omitempty"`
-	BeforeProbe     *critic.RuntimeProbeSnapshot  `json:"beforeProbe,omitempty"`
-	AfterProbe      *critic.RuntimeProbeSnapshot  `json:"afterProbe,omitempty"`
-	BeforeProbes    []critic.RuntimeProbeSnapshot `json:"beforeProbes,omitempty"`
-	AfterProbes     []critic.RuntimeProbeSnapshot `json:"afterProbes,omitempty"`
-	BeforeFrames    []string                      `json:"beforeFrames,omitempty"`
-	AfterFrames     []string                      `json:"afterFrames,omitempty"`
-	IdempotencyKey  string                        `json:"idempotencyKey,omitempty"`
+	RevisionID      string                          `json:"revisionId"`
+	HTMLSHA256      string                          `json:"htmlSha256"`
+	SpecSHA256      string                          `json:"specSha256"`
+	Action          string                          `json:"action,omitempty"` // verify | accept_unverified | reject
+	ExpectedSession string                          `json:"runSessionId,omitempty"`
+	JSErrors        []string                        `json:"jsErrors,omitempty"`
+	BlankFrameCount int                             `json:"blankFrameCount,omitempty"`
+	BeforeProbe     *critic.RuntimeProbeSnapshot    `json:"beforeProbe,omitempty"`
+	AfterProbe      *critic.RuntimeProbeSnapshot    `json:"afterProbe,omitempty"`
+	BeforeProbes    []critic.RuntimeProbeSnapshot   `json:"beforeProbes,omitempty"`
+	AfterProbes     []critic.RuntimeProbeSnapshot   `json:"afterProbes,omitempty"`
+	BeforeFrames    []string                        `json:"beforeFrames,omitempty"`
+	AfterFrames     []string                        `json:"afterFrames,omitempty"`
+	ThreeStatus     *critic.RuntimeProbeThreeStatus `json:"threeStatus,omitempty"`
+	IdempotencyKey  string                          `json:"idempotencyKey,omitempty"`
 }
 
 type patchConflictDetail struct {
@@ -178,13 +182,154 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		source = "user_direct"
 	}
 
+	// M4: Server-authoritative asset resolution for declarative replace_asset ops.
+	// Never trust client-supplied AssetManifest; re-verify existence, MIME decode eligibility,
+	// and asset_governance on the server before applying patch or committing asset_refs.
+	resolvedOps := make([]motionpatch.MotionPatchOp, len(body.Ops))
+	copy(resolvedOps, body.Ops)
+	nextManifest := make([]spec.MotionAssetManifestEntry, len(activeRev.AssetManifest))
+	copy(nextManifest, activeRev.AssetManifest)
+	var pendingNewAssetIDs []string
+
+	for i := range resolvedOps {
+		resolvedOps[i].ResolvedAsset = nil
+		if resolvedOps[i].Op != motionpatch.OpReplaceAsset {
+			continue
+		}
+		if resolvedOps[i].AssetID == nil || strings.TrimSpace(*resolvedOps[i].AssetID) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"status":         motionagent.RunStatusFailed,
+				"applied":        false,
+				"fallbackReason": "missing_asset_id",
+				"error":          fmt.Sprintf("op[%d]: replace_asset requires assetId", i),
+				"llmCallsUsed":   0,
+				"imageCallsUsed": 0,
+			})
+			return
+		}
+		if h.assets == nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"status":         motionagent.RunStatusFailed,
+				"applied":        false,
+				"fallbackReason": "asset_service_unavailable",
+				"error":          "asset service is not configured",
+				"llmCallsUsed":   0,
+				"imageCallsUsed": 0,
+			})
+			return
+		}
+		aid := strings.TrimSpace(*resolvedOps[i].AssetID)
+		a, aErr := h.assets.Get(c.Request.Context(), aid)
+		if aErr != nil {
+			code := http.StatusUnprocessableEntity
+			if errors.Is(aErr, asset.ErrNotFound) {
+				code = http.StatusNotFound
+			}
+			c.JSON(code, gin.H{
+				"status":         motionagent.RunStatusFailed,
+				"applied":        false,
+				"fallbackReason": "asset_not_found",
+				"error":          fmt.Sprintf("op[%d]: asset %q unavailable: %v", i, aid, aErr),
+				"llmCallsUsed":   0,
+				"imageCallsUsed": 0,
+			})
+			return
+		}
+		if !asset.IsSupportedMotionRasterMime(a.MimeType) {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{
+				"status":         motionagent.RunStatusFailed,
+				"applied":        false,
+				"fallbackReason": "unsupported_asset_mime",
+				"error":          fmt.Sprintf("op[%d]: asset %q mime %q is not an admitted static PNG/JPEG production asset", i, aid, a.MimeType),
+				"llmCallsUsed":   0,
+				"imageCallsUsed": 0,
+			})
+			return
+		}
+		usageClass := asset.UsageProductionAsset
+		originKind := "legacy_unclassified"
+		gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID)
+		if gErr != nil {
+			if !errors.Is(gErr, asset.ErrNotFound) {
+				c.JSON(http.StatusInternalServerError, gin.H{
+					"status":         motionagent.RunStatusFailed,
+					"applied":        false,
+					"fallbackReason": "asset_governance_lookup_failed",
+					"error":          fmt.Sprintf("op[%d]: governance lookup failed for %q: %v", i, aid, gErr),
+					"llmCallsUsed":   0,
+					"imageCallsUsed": 0,
+				})
+				return
+			}
+		} else if gov != nil {
+			usageClass = gov.UsageClass
+			originKind = gov.OriginKind
+		}
+		if usageClass != asset.UsageProductionAsset {
+			c.JSON(http.StatusForbidden, gin.H{
+				"status":         motionagent.RunStatusFailed,
+				"applied":        false,
+				"fallbackReason": "asset_not_authorized_for_production",
+				"error":          fmt.Sprintf("op[%d]: asset %q (usageClass=%q) is not authorized for production replace_asset", i, aid, usageClass),
+				"llmCallsUsed":   0,
+				"imageCallsUsed": 0,
+			})
+			return
+		}
+
+		resolvedOps[i].ResolvedAsset = &motionpatch.ResolvedPatchAsset{
+			AssetID:    a.ID,
+			URL:        a.URL,
+			MimeType:   a.MimeType,
+			Width:      a.Width,
+			Height:     a.Height,
+			SHA256:     a.SHA256,
+			HasAlpha:   a.HasAlpha,
+			UsageClass: usageClass,
+			OriginKind: originKind,
+			Label:      a.FileName,
+		}
+		pendingNewAssetIDs = append(pendingNewAssetIDs, a.ID)
+
+		// Upsert authoritative manifest entry for target objectId in nextManifest
+		// (previous revision's AssetManifest remains completely immutable).
+		newEntry := spec.MotionAssetManifestEntry{
+			AssetID:                 a.ID,
+			URL:                     a.URL,
+			MimeType:                a.MimeType,
+			Width:                   a.Width,
+			Height:                  a.Height,
+			SHA256:                  a.SHA256,
+			HasAlpha:                a.HasAlpha,
+			UsageClass:              usageClass,
+			OriginKind:              originKind,
+			AuthorizedForProduction: true,
+			ObjectID:                strings.TrimSpace(resolvedOps[i].ObjectID),
+			Label:                   a.FileName,
+		}
+		replaced := false
+		for mi := range nextManifest {
+			if nextManifest[mi].ObjectID == newEntry.ObjectID && nextManifest[mi].UsageClass == asset.UsageProductionAsset {
+				if newEntry.SemanticRole == "" {
+					newEntry.SemanticRole = nextManifest[mi].SemanticRole
+				}
+				nextManifest[mi] = newEntry
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			nextManifest = append(nextManifest, newEntry)
+		}
+	}
+
 	patchRes, patchErr := motionpatch.ApplyPatch(activeRev.HTML, currentSpec, motionpatch.MotionPatchRequest{
 		BaseRevisionID:  body.BaseRevisionID,
 		BaseHTMLSHA256:  body.BaseHTMLSHA256,
 		BaseSpecSHA256:  currentSpecHash,
 		Source:          source,
 		TargetObjectIDs: body.TargetObjectIDs,
-		Ops:             body.Ops,
+		Ops:             resolvedOps,
 	})
 	if patchErr != nil || !patchRes.Applied {
 		reason := "patch_rejected"
@@ -206,8 +351,76 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 			"preservedSpecSha256":  currentSpecHash,
 			"fullRefineAvailable":  true,
 			"autoFullRegenBlocked": true,
+			"llmCallsUsed":         0,
+			"imageCallsUsed":       0,
 		})
 		return
+	}
+
+	// Verify static AssetManifest integrity on patched HTML when manifest entries exist.
+	var assetAudit *critic.AssetManifestAuditReport
+	if len(nextManifest) > 0 {
+		assetAudit = critic.AuditHTMLAssetManifest(patchRes.NewHTML, nextManifest)
+		if !assetAudit.Passed {
+			writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusUnprocessableEntity, gin.H{
+				"runId":               run.RunID,
+				"status":              motionagent.RunStatusDegraded,
+				"applied":             false,
+				"fallbackReason":      "patched_html_asset_manifest_violation",
+				"error":               fmt.Sprintf("patched HTML violated server-authoritative AssetManifest (%d violation(s))", len(assetAudit.Violations)),
+				"assetManifestAudit":  assetAudit,
+				"preservedRevisionId": activeRev.RevisionID,
+				"preservedHtmlSha256": activeRev.HTMLSHA256,
+				"preservedSpecSha256": currentSpecHash,
+				"llmCallsUsed":        0,
+				"imageCallsUsed":      0,
+			})
+			return
+		}
+		if patchRes.NewSpec != nil {
+			patchRes.NewSpec.AssetManifest = append([]spec.MotionAssetManifestEntry(nil), nextManifest...)
+			if patchRes.NewSpec.AssetChoreography != nil {
+				if chErrs, _ := spec.ValidateAssetChoreography(patchRes.NewSpec, nextManifest); len(chErrs) > 0 {
+					patchRes.NewSpec.AssetChoreography = nil
+					patchRes.Warnings = append(patchRes.Warnings, "assetChoreography invalidated after patch: "+strings.Join(chErrs, "; "))
+				}
+			}
+			patchRes.NewSpecSHA256 = motionpatch.HashSpec(patchRes.NewSpec)
+		}
+	}
+
+	// M4 / P1-17 Atomic multi-asset asset_refs transaction BEFORE switching ActiveRevisionID (fail-closed).
+	// All new asset refs in this patch commit together or roll back together; historical refs for run.RunID remain intact.
+	if h.assets != nil && len(pendingNewAssetIDs) > 0 {
+		batchRefs := make([]asset.AssetRef, 0, len(pendingNewAssetIDs))
+		seenAID := make(map[string]bool, len(pendingNewAssetIDs))
+		for _, newAID := range pendingNewAssetIDs {
+			if seenAID[newAID] {
+				continue
+			}
+			seenAID[newAID] = true
+			batchRefs = append(batchRefs, asset.AssetRef{
+				AssetID:    newAID,
+				RefType:    "motion_run",
+				OwnerID:    run.RunID,
+				UsageClass: asset.UsageProductionAsset,
+			})
+		}
+		if refErr := h.assets.AddRefsBatch(c.Request.Context(), batchRefs); refErr != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{
+				"runId":               run.RunID,
+				"status":              motionagent.RunStatusFailed,
+				"applied":             false,
+				"fallbackReason":      "asset_ref_commit_failed",
+				"error":               "failed to atomically commit replacement asset references: " + refErr.Error(),
+				"preservedRevisionId": activeRev.RevisionID,
+				"preservedHtmlSha256": activeRev.HTMLSHA256,
+				"preservedSpecSha256": currentSpecHash,
+				"llmCallsUsed":        0,
+				"imageCallsUsed":      0,
+			})
+			return
+		}
 	}
 
 	// Commit new immutable candidate revision in pending_runtime_verification state.
@@ -229,6 +442,7 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		HTMLSHA256:        patchRes.NewHTMLSHA256,
 		Spec:              patchRes.NewSpec,
 		SpecSHA256:        patchRes.NewSpecSHA256,
+		AssetManifest:     nextManifest,
 		Truncated:         false,
 		Technical:         *patchRes.TechnicalReport,
 		RenderStatus:      "not_rendered",
@@ -252,6 +466,8 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		"htmlSha256":                  patchRes.NewHTMLSHA256,
 		"spec":                        patchRes.NewSpec,
 		"specSha256":                  patchRes.NewSpecSHA256,
+		"assetManifest":               nextManifest,
+		"assetManifestAudit":          assetAudit,
 		"appliedOps":                  patchRes.AppliedOps,
 		"affectedObjectIds":           patchRes.AffectedObjectIDs,
 		"nonTargetCheckPassed":        patchRes.NonTargetCheckPassed,
@@ -265,6 +481,7 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		"objectBindingReport":         patchRes.BindingReport,
 		"warnings":                    patchRes.Warnings,
 		"llmCallsUsed":                0,
+		"imageCallsUsed":              0,
 		"runReport":                   rep,
 	})
 }
@@ -391,11 +608,16 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			if rSpecSHA == "" {
 				rSpecSHA = motionpatch.HashSpec(rSpec)
 			}
+			rManifest := make([]spec.MotionAssetManifestEntry, len(restored.AssetManifest))
+			copy(rManifest, restored.AssetManifest)
 			payload["revisionId"] = restored.RevisionID
 			payload["html"] = restored.HTML
 			payload["htmlSha256"] = restored.HTMLSHA256
 			payload["spec"] = rSpec
 			payload["specSha256"] = rSpecSHA
+			payload["assetManifest"] = rManifest
+		} else {
+			payload["assetManifest"] = []spec.MotionAssetManifestEntry{}
 		}
 		return payload
 	}
@@ -464,6 +686,83 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		afterList := append([]critic.RuntimeProbeSnapshot(nil), body.AfterProbes...)
 		if len(afterList) == 0 && body.AfterProbe != nil {
 			afterList = append(afterList, *body.AfterProbe)
+		}
+		// P0-25 & P1-31: Unify runtime Three.js evidence across top-level body.ThreeStatus and
+		// per-probe afterProbes[i].ThreeStatus (fail-closed: any probe failure/anomaly blocks promotion).
+		// Require real runtime registration of ALL declared required three_object IDs in cand.Spec
+		// (plus any patched three_object), and reject duplicate, aliased, detached, or non-Object3D registrations.
+		var declaredThreeIDs []string
+		var patchedThreeIDs []string
+		if cand.Spec != nil {
+			threeObjSet := make(map[string]bool)
+			for _, sc := range cand.Spec.Scenes {
+				for _, obj := range sc.Objects {
+					if obj.RenderKind == "three_object" {
+						if !threeObjSet[obj.ID] {
+							threeObjSet[obj.ID] = true
+							declaredThreeIDs = append(declaredThreeIDs, obj.ID)
+						}
+					}
+				}
+			}
+			for _, tid := range cand.TargetObjectIDs {
+				if threeObjSet[tid] {
+					patchedThreeIDs = append(patchedThreeIDs, tid)
+				}
+			}
+		}
+		// Collect all ThreeStatus reports from top-level and afterProbes.
+		var threeReports []*critic.RuntimeProbeThreeStatus
+		if body.ThreeStatus != nil {
+			threeReports = append(threeReports, body.ThreeStatus)
+		}
+		for i := range afterList {
+			if afterList[i].ThreeStatus != nil {
+				threeReports = append(threeReports, afterList[i].ThreeStatus)
+			}
+		}
+		if len(declaredThreeIDs) > 0 || len(patchedThreeIDs) > 0 {
+			if len(threeReports) == 0 {
+				techFail = true
+				failReasons = append(failReasons, "three_object runtime verification failed (missing_three_runtime_probe_status): real Object3D registration not confirmed")
+			} else {
+				for _, ts := range threeReports {
+					if !ts.Available {
+						techFail = true
+						reason := ts.Reason
+						if reason == "" {
+							reason = "three_runtime_unavailable"
+						}
+						failReasons = append(failReasons, fmt.Sprintf("three_object runtime verification failed (%s): %s", reason, ts.Error))
+					}
+					if len(ts.DuplicatePartIDs) > 0 {
+						techFail = true
+						failReasons = append(failReasons, fmt.Sprintf("duplicate Three.js Object3D registrations rejected: %v", ts.DuplicatePartIDs))
+					}
+					if len(ts.AliasPartIDs) > 0 {
+						techFail = true
+						failReasons = append(failReasons, fmt.Sprintf("aliased Three.js Object3D registrations rejected (distinct IDs sharing one Object3D): %v", ts.AliasPartIDs))
+					}
+					if len(ts.DetachedPartIDs) > 0 {
+						techFail = true
+						failReasons = append(failReasons, fmt.Sprintf("detached Three.js Object3D registrations rejected (not attached to active Scene): %v", ts.DetachedPartIDs))
+					}
+					if len(ts.InvalidPartRegistrations) > 0 {
+						techFail = true
+						failReasons = append(failReasons, fmt.Sprintf("invalid Three.js Object3D registrations rejected: %+v", ts.InvalidPartRegistrations))
+					}
+					regSet := make(map[string]bool, len(ts.PartIDs))
+					for _, pid := range ts.PartIDs {
+						regSet[strings.TrimSpace(pid)] = true
+					}
+					for _, reqID := range declaredThreeIDs {
+						if !regSet[reqID] {
+							techFail = true
+							failReasons = append(failReasons, fmt.Sprintf("required three_object %q was NOT registered as a real Scene-attached Object3D in Runtime (registered=%v)", reqID, ts.PartIDs))
+						}
+					}
+				}
+			}
 		}
 		if len(afterList) == 0 {
 			failReasons = append(failReasons, "missing afterProbe/afterProbes snapshot for runtime verification")
@@ -924,6 +1223,8 @@ func (h *Handlers) RollbackMotionRun(c *gin.Context) {
 	run.ObjectBindingReport = critic.AuditHTMLObjectBindings(target.HTML, restoredSpec)
 	run.SelectionReason = fmt.Sprintf("user rolled back to immutable revision %s", target.RevisionID)
 
+	restoredManifest := make([]spec.MotionAssetManifestEntry, len(target.AssetManifest))
+	copy(restoredManifest, target.AssetManifest)
 	rep := run.BuildRunReportLocked()
 	c.JSON(http.StatusOK, gin.H{
 		"runId":               run.RunID,
@@ -935,6 +1236,7 @@ func (h *Handlers) RollbackMotionRun(c *gin.Context) {
 		"htmlSha256":          target.HTMLSHA256,
 		"spec":                restoredSpec,
 		"specSha256":          restoredSpecHash,
+		"assetManifest":       restoredManifest,
 		"objectBindingReport": run.ObjectBindingReport,
 		"runReport":           rep,
 	})

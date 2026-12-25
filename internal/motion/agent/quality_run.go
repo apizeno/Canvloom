@@ -45,51 +45,52 @@ const (
 
 // CandidateRevision is an immutable snapshot of an initial, user-patched, or repaired HTML candidate.
 type CandidateRevision struct {
-	RevisionID        string                       `json:"revisionId"`
-	ParentID          string                       `json:"parentId,omitempty"`
-	Round             int                          `json:"round"`
-	Source            string                       `json:"source,omitempty"`          // initial | user_edit | quality_loop_local | quality_loop_full | rollback
-	EditMode          string                       `json:"editMode,omitempty"`        // full_gen | local_patch | full_repair | rollback
-	TargetObjectIDs   []string                     `json:"targetObjectIds,omitempty"` // objects touched by local patch
-	PatchSummary      string                       `json:"patchSummary,omitempty"`
-	HTML              string                       `json:"-"`
-	HTMLSHA256        string                       `json:"htmlSha256"`
-	Spec              *spec.MotionSpec             `json:"-"`
-	SpecSHA256        string                       `json:"specSha256,omitempty"`
-	Truncated         bool                         `json:"truncated"`
-	Technical         critic.TechnicalReport       `json:"technical"`
-	RenderStatus      string                       `json:"renderStatus"`                // not_rendered | succeeded | partial | capture_failed | render_failed | timeout
-	RuntimeVerified   bool                         `json:"runtimeVerified,omitempty"`   // true ONLY after real browser runtime verification passes
-	VerificationState string                       `json:"verificationState,omitempty"` // pending_runtime_verification | runtime_verified | user_accepted_unverified | promoted_auto_repair | verification_failed_rolled_back
-	VerificationNote  string                       `json:"verificationNote,omitempty"`
-	Capture           *critic.RenderCaptureResult  `json:"capture,omitempty"`
-	IntegrityReport   *critic.IntegrityReport      `json:"integrityReport,omitempty"`
-	Critique          *critic.VisualCritiqueReport `json:"critique,omitempty"`
-	RepairPlan        *RepairPlan                  `json:"repairPlan,omitempty"`
-	Eligible          bool                         `json:"eligible"`
+	RevisionID        string                          `json:"revisionId"`
+	ParentID          string                          `json:"parentId,omitempty"`
+	Round             int                             `json:"round"`
+	Source            string                          `json:"source,omitempty"`          // initial | user_edit | quality_loop_local | quality_loop_full | rollback
+	EditMode          string                          `json:"editMode,omitempty"`        // full_gen | local_patch | full_repair | rollback
+	TargetObjectIDs   []string                        `json:"targetObjectIds,omitempty"` // objects touched by local patch
+	PatchSummary      string                          `json:"patchSummary,omitempty"`
+	HTML              string                          `json:"-"`
+	HTMLSHA256        string                          `json:"htmlSha256"`
+	Spec              *spec.MotionSpec                `json:"-"`
+	SpecSHA256        string                          `json:"specSha256,omitempty"`
+	AssetManifest     []spec.MotionAssetManifestEntry `json:"assetManifest,omitempty"`
+	Truncated         bool                            `json:"truncated"`
+	Technical         critic.TechnicalReport          `json:"technical"`
+	RenderStatus      string                          `json:"renderStatus"`                // not_rendered | succeeded | partial | capture_failed | render_failed | timeout
+	RuntimeVerified   bool                            `json:"runtimeVerified,omitempty"`   // true ONLY after real browser runtime verification passes
+	VerificationState string                          `json:"verificationState,omitempty"` // pending_runtime_verification | runtime_verified | user_accepted_unverified | promoted_auto_repair | verification_failed_rolled_back
+	VerificationNote  string                          `json:"verificationNote,omitempty"`
+	Capture           *critic.RenderCaptureResult     `json:"capture,omitempty"`
+	IntegrityReport   *critic.IntegrityReport         `json:"integrityReport,omitempty"`
+	Critique          *critic.VisualCritiqueReport    `json:"critique,omitempty"`
+	RepairPlan        *RepairPlan                     `json:"repairPlan,omitempty"`
+	Eligible          bool                            `json:"eligible"`
 }
 
 // QualityLoopRevisionSummary is the sanitized per-revision summary embedded in RunReport.
 type QualityLoopRevisionSummary struct {
-	RevisionID        string   `json:"revisionId"`
-	ParentID          string   `json:"parentId,omitempty"`
-	Round             int      `json:"round"`
-	Source            string   `json:"source,omitempty"`
-	EditMode          string   `json:"editMode,omitempty"`
-	HTMLSHA256        string   `json:"htmlSha256"`
-	SpecSHA256        string   `json:"specSha256,omitempty"`
-	Truncated         bool     `json:"truncated"`
-	TechnicalPassed   bool     `json:"technicalPassed"`
+	RevisionID               string   `json:"revisionId"`
+	ParentID                 string   `json:"parentId,omitempty"`
+	Round                    int      `json:"round"`
+	Source                   string   `json:"source,omitempty"`
+	EditMode                 string   `json:"editMode,omitempty"`
+	HTMLSHA256               string   `json:"htmlSha256"`
+	SpecSHA256               string   `json:"specSha256,omitempty"`
+	Truncated                bool     `json:"truncated"`
+	TechnicalPassed          bool     `json:"technicalPassed"`
 	RenderStatus             string   `json:"renderStatus"`
 	RuntimeVerified          bool     `json:"runtimeVerified,omitempty"`
 	VerificationState        string   `json:"verificationState,omitempty"`
 	IntegrityStatus          string   `json:"integrityStatus,omitempty"`
 	IntegrityFailureCategory string   `json:"integrityFailureCategory,omitempty"`
 	EvaluationStatus         string   `json:"evaluationStatus"`
-	ArtisticScore     *float64 `json:"artisticScore,omitempty"`
-	CriticalDefects   int      `json:"criticalDefects"`
-	MajorDefects      int      `json:"majorDefects"`
-	Eligible          bool     `json:"eligible"`
+	ArtisticScore            *float64 `json:"artisticScore,omitempty"`
+	CriticalDefects          int      `json:"criticalDefects"`
+	MajorDefects             int      `json:"majorDefects"`
+	Eligible                 bool     `json:"eligible"`
 }
 
 // QualityLoopReport records the Q2 closed-loop execution summary inside RunReport.
@@ -772,10 +773,10 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 			IntegrityStatus:          intSt,
 			IntegrityFailureCategory: intCat,
 			EvaluationStatus:         evalSt,
-			ArtisticScore:     artScore,
-			CriticalDefects:   critCnt,
-			MajorDefects:      majCnt,
-			Eligible:          rev.Eligible,
+			ArtisticScore:            artScore,
+			CriticalDefects:          critCnt,
+			MajorDefects:             majCnt,
+			Eligible:                 rev.Eligible,
 		})
 	}
 

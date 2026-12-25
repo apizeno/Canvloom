@@ -12,6 +12,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/config"
 	"github.com/apizeno/Canvloom/internal/credential"
 	"github.com/apizeno/Canvloom/internal/model"
+	motionblender "github.com/apizeno/Canvloom/internal/motion/blender"
 	"github.com/apizeno/Canvloom/internal/motion/knowledge"
 	"github.com/apizeno/Canvloom/internal/project"
 	"github.com/apizeno/Canvloom/internal/provider"
@@ -52,6 +53,7 @@ func NewRouter(
 		sched = scheduler.New(db, providerSvc, assetSvc, nil)
 	}
 	h := NewHandlers(db, projectSvc, providerSvc, modelSvc, routingEng, usageSvc, assetSvc, subjectSvc, sched, knowledge.NewStore(db))
+	h.blenderWorker = motionblender.NewWorker(cfg.DataDir)
 
 	v1 := r.Group("/api/v1")
 	{
@@ -117,9 +119,19 @@ func NewRouter(
 		// Local Assets
 		v1.GET("/assets", h.ListAssets)
 		v1.POST("/assets", h.UploadAsset)
+		v1.POST("/assets/glb", h.UploadGLBAsset)
 		v1.POST("/assets/import", h.ImportAsset)
 		v1.GET("/assets/:id/content", h.GetAssetContent)
 		v1.DELETE("/assets/:id", h.DeleteAsset)
+
+		// Optional External Extensions (M4.5-C2 / M5 Blender Worker & Managed Extension Contract)
+		v1.GET("/extensions/blender", h.GetBlenderExtension)
+		v1.POST("/extensions/blender/detect", h.DetectBlenderExtension)
+		v1.PUT("/extensions/blender/config", h.ConfigureBlenderExtension)
+		v1.POST("/extensions/blender/install", h.StartBlenderInstall)
+		v1.POST("/extensions/blender/install/cancel", h.CancelBlenderInstall)
+		v1.DELETE("/extensions/blender/install", h.UninstallManagedBlender)
+		v1.POST("/extensions/blender/export-assembly", h.ExportBlenderAssemblyGLB)
 
 		// Providers & Channels
 		v1.GET("/providers", h.ListProviders)

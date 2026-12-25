@@ -65,6 +65,104 @@ type StyleframeRef struct {
 	UserConfirmed      bool    `json:"userConfirmed,omitempty"`
 }
 
+// MotionAssetManifestEntry is a server-authoritative entry describing an asset authorized
+// (or explicitly restricted, e.g., reference_only) for a specific motion run/artifact (Q7 M2).
+// Models and generated HTML MUST NEVER self-authorize asset references.
+type MotionAssetManifestEntry struct {
+	AssetID                  string   `json:"assetId"`
+	URL                      string   `json:"url"`
+	MimeType                 string   `json:"mimeType"`
+	Width                    int      `json:"width,omitempty"`
+	Height                   int      `json:"height,omitempty"`
+	SHA256                   string   `json:"sha256,omitempty"`
+	DerivedAttachmentSHA256s []string `json:"derivedAttachmentSha256s,omitempty"`
+	HasAlpha                 bool     `json:"hasAlpha,omitempty"`
+	UsageClass               string   `json:"usageClass"`              // production_asset | reference_only | subject_anchor
+	OriginKind               string   `json:"originKind"`              // ai_generated | user_upload | subject_library
+	SemanticRole             string   `json:"semanticRole,omitempty"`  // hero_subject | background | material_texture | decorative_layer | detail_asset | glb_3d_assembly
+	PartNodeNames            []string `json:"partNodeNames,omitempty"` // verified GLB 2.0 named 3D part nodes (M4.5-C2)
+	AuthorizedForProduction  bool     `json:"authorizedForProduction"` // true ONLY when explicitly authorized by trusted server
+	ObjectID                 string   `json:"objectId,omitempty"`
+	Label                    string   `json:"label,omitempty"`
+}
+
+// ObjectAssetBinding binds a MotionSpec 2.0 SceneObject to a persisted local asset ID.
+// ImageFrameConfig holds strictly bounded, declarative framing & crop parameters
+// for an image_layer object (M4 set_image_frame). Controls internal image framing
+// without altering the object's outer canvas trajectory or timeline.
+type ImageFrameConfig struct {
+	Fit       string      `json:"fit,omitempty"`       // contain | cover | fill
+	Zoom      *float64    `json:"zoom,omitempty"`      // 0.25 .. 4.0
+	PosX      *float64    `json:"posX,omitempty"`      // 0 .. 100 (%)
+	PosY      *float64    `json:"posY,omitempty"`      // 0 .. 100 (%)
+	CropInset *[4]float64 `json:"cropInset,omitempty"` // [top, right, bottom, left] % (0..45 each)
+}
+
+type ObjectAssetBinding struct {
+	AssetID                string            `json:"assetId"`
+	AssetSHA256            string            `json:"assetSha256,omitempty"`
+	URL                    string            `json:"url,omitempty"`
+	MimeType               string            `json:"mimeType,omitempty"`
+	Width                  int               `json:"width,omitempty"`
+	Height                 int               `json:"height,omitempty"`
+	UsageClass             string            `json:"usageClass"`           // production_asset
+	OriginKind             string            `json:"originKind,omitempty"` // ai_generated | user_upload | legacy_unclassified
+	LayerKind              string            `json:"layerKind,omitempty"`  // html_img | svg_image | canvas_limited
+	FitMode                string            `json:"fitMode,omitempty"`    // contain | cover | fill
+	HasAlpha               bool              `json:"hasAlpha,omitempty"`
+	Frame                  *ImageFrameConfig `json:"frame,omitempty"`
+	InternalPixelsEditable bool              `json:"internalPixelsEditable"` // always false for raster layers
+}
+
+// VisualStylePaletteEntry maps a color hex from the visual styleframe to its intended design role.
+type VisualStylePaletteEntry struct {
+	Hex  string `json:"hex"`
+	Role string `json:"role"` // e.g. background | primary_surface | hero_accent | secondary_accent | ink_text
+}
+
+// VisualStyleSceneMapping maps styleframe visual motifs and motion intent to concrete MotionSpec scenes and objects.
+type VisualStyleSceneMapping struct {
+	SceneID      string   `json:"sceneId"`
+	ObjectIDs    []string `json:"objectIds,omitempty"`
+	MotifRef     string   `json:"motifRef"`
+	MotionIntent string   `json:"motionIntent"`
+}
+
+// VisualStyleContract is the lightweight, optional, version-compatible visual design contract
+// extracted by a vision-aware Planner from a reference_only native styleframe (Q7 M4.5-A).
+// It NEVER overrides user hard constraints, authorized AssetManifest, or CSP/security rules.
+type VisualStyleContract struct {
+	SourceStyleframeAssetID string                    `json:"sourceStyleframeAssetId,omitempty"`
+	SourceStyleframeSHA256  string                    `json:"sourceStyleframeSha256,omitempty"`
+	Palette                 []VisualStylePaletteEntry `json:"palette"`
+	Composition             string                    `json:"composition"`
+	NegativeSpace           string                    `json:"negativeSpace"`
+	PrimaryMotifs           []string                  `json:"primaryMotifs"`
+	TypographyHierarchy     string                    `json:"typographyHierarchy"`
+	SceneMappings           []VisualStyleSceneMapping `json:"sceneMappings"`
+}
+
+// AssetChoreographyItem defines how a single verified production_asset collaborates
+// with procedural typography, diagrams, and camera motion inside MotionSpec 2.0 (Q7 M4.5-B).
+type AssetChoreographyItem struct {
+	AssetID                string   `json:"assetId"`
+	ObjectID               string   `json:"objectId"`
+	SemanticRole           string   `json:"semanticRole"` // hero_subject | background | material_texture | decorative_layer | detail_asset
+	SceneIDs               []string `json:"sceneIds"`
+	MotionRole             string   `json:"motionRole"`                       // e.g. mask_reveal_with_parallax | ambient_backdrop_drift | detail_focus_callout
+	ProceduralCompanionIDs []string `json:"proceduralCompanionIds,omitempty"` // independent procedural text/SVG objects choreographed with this asset
+	InternalPixelsEditable bool     `json:"internalPixelsEditable"`           // MUST always be false for 2D raster bitmaps
+}
+
+// AssetChoreographyContract is the lightweight, optional, version-compatible multi-layer
+// choreography plan derived by a vision-aware Planner from verified production_asset images (Q7 M4.5-B).
+// Strictly enforces 1:1 raster-to-object honesty and NEVER overrides user hard constraints or CSP.
+type AssetChoreographyContract struct {
+	Items             []AssetChoreographyItem `json:"items"`
+	CameraSynergyNote string                  `json:"cameraSynergyNote"`
+	ProceduralBalance string                  `json:"proceduralBalance"`
+}
+
 // MotionSpec is the versioned intermediate protocol connecting creative direction,
 // deterministic code implementation, visual critique, and localized scene refinement.
 type MotionSpec struct {
@@ -79,6 +177,9 @@ type MotionSpec struct {
 	ArtDirectionHash     string                     `json:"artDirectionHash,omitempty"`
 	CreativeBriefVersion int                        `json:"creativeBriefVersion,omitempty"`
 	StyleframeRefs       []StyleframeRef            `json:"styleframeRefs,omitempty"`
+	StyleframeContract   *VisualStyleContract       `json:"styleframeContract,omitempty"`
+	AssetChoreography    *AssetChoreographyContract `json:"assetChoreography,omitempty"`
+	AssetManifest        []MotionAssetManifestEntry `json:"assetManifest,omitempty"`
 	Scenes               []Scene                    `json:"scenes"`
 	QualityRequirements  []string                   `json:"qualityRequirements,omitempty"`
 	SkillRefs            []string                   `json:"skillRefs,omitempty"`
@@ -87,10 +188,11 @@ type MotionSpec struct {
 }
 
 var allowedEngines = map[string]bool{
-	"":            true,
-	"gsap-svg":    true,
-	"gsap-html":   true,
-	"gsap-canvas": true,
+	"":             true,
+	"gsap-svg":     true,
+	"gsap-html":    true,
+	"gsap-canvas":  true,
+	"three-hybrid": true,
 }
 
 var knownBuiltinPrimitives = map[string]bool{

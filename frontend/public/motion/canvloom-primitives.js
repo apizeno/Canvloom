@@ -537,15 +537,68 @@
     var dur = clampNum(cfg.duration, 0.05, 10, 0.85);
     var stag = clampNum(cfg.stagger, 0, 2, 0.08);
     var t0 = clampNum(startAt, 0, 300, 0);
-    tl.fromTo(
-      els,
-      horizontal ? { scaleX: 0, transformOrigin: 'left center', opacity: 0.4 } : { scaleY: 0, transformOrigin: 'center bottom', opacity: 0.4 },
-      horizontal
-        ? { scaleX: 1, opacity: 1, duration: dur, stagger: stag, ease: cfg.ease || 'power3.out' }
-        : { scaleY: 1, opacity: 1, duration: dur, stagger: stag, ease: cfg.ease || 'power3.out' },
-      t0,
-    );
-    recordExecution('barChartGrow', els.length, true, false, '');
+    var hasExplicitBaseline = cfg.baseline !== undefined && cfg.baseline !== null && isFinite(Number(cfg.baseline));
+    var explicitBaseline = hasExplicitBaseline ? Number(cfg.baseline) : null;
+    var fromOpacity = clampNum(cfg.fromOpacity, 0, 1, hasExplicitBaseline ? 1 : 0.4);
+    var ease = cfg.ease || 'power3.out';
+    var anchorMode = cfg.anchorMode || 'auto';
+
+    var svgAnchored = 0;
+    var htmlEls = [];
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var offset = t0 + i * stag;
+      if (isSvgNode(el) && anchorMode !== 'css' && typeof el.getBBox === 'function') {
+        var bbox = null;
+        try {
+          bbox = el.getBBox();
+        } catch (e) {
+          bbox = null;
+        }
+        if (bbox && (bbox.width > 0 || bbox.height > 0)) {
+          var ox = horizontal
+            ? (hasExplicitBaseline ? explicitBaseline : bbox.x)
+            : (bbox.x + bbox.width * 0.5);
+          var oy = horizontal
+            ? (bbox.y + bbox.height * 0.5)
+            : (hasExplicitBaseline ? explicitBaseline : (bbox.y + bbox.height));
+          var svgOrigin = ox.toFixed(2) + ' ' + oy.toFixed(2);
+          tl.fromTo(
+            el,
+            horizontal
+              ? { scaleX: 0, svgOrigin: svgOrigin, opacity: fromOpacity }
+              : { scaleY: 0, svgOrigin: svgOrigin, opacity: fromOpacity },
+            horizontal
+              ? { scaleX: 1, svgOrigin: svgOrigin, opacity: 1, duration: dur, ease: ease, immediateRender: true }
+              : { scaleY: 1, svgOrigin: svgOrigin, opacity: 1, duration: dur, ease: ease, immediateRender: true },
+            offset,
+          );
+          svgAnchored += 1;
+          continue;
+        }
+      }
+      htmlEls.push({ el: el, offset: offset });
+    }
+
+    for (var j = 0; j < htmlEls.length; j++) {
+      var item = htmlEls[j];
+      tl.fromTo(
+        item.el,
+        horizontal
+          ? { scaleX: 0, transformOrigin: '0% 50%', opacity: fromOpacity }
+          : { scaleY: 0, transformOrigin: '50% 100%', opacity: fromOpacity },
+        horizontal
+          ? { scaleX: 1, opacity: 1, duration: dur, ease: ease, immediateRender: true }
+          : { scaleY: 1, opacity: 1, duration: dur, ease: ease, immediateRender: true },
+        item.offset,
+      );
+    }
+
+    recordExecution('barChartGrow', els.length, true, false, '', {
+      svgAnchoredCount: svgAnchored,
+      axis: horizontal ? 'x' : 'y',
+      baselineAnchored: true,
+    });
     return tl;
   }
 

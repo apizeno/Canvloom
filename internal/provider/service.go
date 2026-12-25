@@ -21,20 +21,20 @@ var (
 
 // Channel represents a protocol-specific endpoint configuration under a provider.
 type Channel struct {
-	ID             string            `json:"id"`
-	ProviderID     string            `json:"providerId"`
-	ProtocolType   string            `json:"protocolType"`
-	BaseURLOverride string           `json:"baseUrlOverride"`
-	BaseURLMode    protocol.URLMode  `json:"baseUrlMode"`
-	HasCredential  bool              `json:"hasCredential"`
-	CredentialHint string            `json:"credentialHint"`
-	Headers        map[string]string `json:"headers"`
-	TimeoutMs      int               `json:"timeoutMs"`
-	MaxConcurrency int               `json:"maxConcurrency"`
-	Enabled        bool              `json:"enabled"`
-	FinalURL       string            `json:"finalUrl"`
-	CreatedAt      string            `json:"createdAt"`
-	UpdatedAt      string            `json:"updatedAt"`
+	ID              string            `json:"id"`
+	ProviderID      string            `json:"providerId"`
+	ProtocolType    string            `json:"protocolType"`
+	BaseURLOverride string            `json:"baseUrlOverride"`
+	BaseURLMode     protocol.URLMode  `json:"baseUrlMode"`
+	HasCredential   bool              `json:"hasCredential"`
+	CredentialHint  string            `json:"credentialHint"`
+	Headers         map[string]string `json:"headers"`
+	TimeoutMs       int               `json:"timeoutMs"`
+	MaxConcurrency  int               `json:"maxConcurrency"`
+	Enabled         bool              `json:"enabled"`
+	FinalURL        string            `json:"finalUrl"`
+	CreatedAt       string            `json:"createdAt"`
+	UpdatedAt       string            `json:"updatedAt"`
 }
 
 // Provider represents a user-configured AI model vendor or gateway.
@@ -295,54 +295,61 @@ func (s *Service) ResolveChannelConfig(ctx context.Context, providerID, channelI
 
 // ResolveChannelByProtocol resolves a specific channel or selects the enabled channel matching protocolType.
 func (s *Service) ResolveChannelByProtocol(ctx context.Context, providerID, channelID, protocolType string) (protocol.ChannelConfig, string, error) {
+	_, cfg, protoType, err := s.ResolveChannelWithID(ctx, providerID, channelID, protocolType)
+	return cfg, protoType, err
+}
+
+// ResolveChannelWithID resolves a specific channel (or matching protocolType) and returns
+// the concrete resolved channel ID alongside the decrypted ChannelConfig and protocol type.
+func (s *Service) ResolveChannelWithID(ctx context.Context, providerID, channelID, protocolType string) (string, protocol.ChannelConfig, string, error) {
 	var baseURL, provCredRef string
 	var provEnabled int
 	err := s.db.QueryRowContext(ctx, `
 		SELECT base_url, credential_ref, enabled FROM providers WHERE id = ?
 	`, providerID).Scan(&baseURL, &provCredRef, &provEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
-		return protocol.ChannelConfig{}, "", ErrNotFound
+		return "", protocol.ChannelConfig{}, "", ErrNotFound
 	}
 	if err != nil {
-		return protocol.ChannelConfig{}, "", err
+		return "", protocol.ChannelConfig{}, "", err
 	}
 	if provEnabled == 0 {
-		return protocol.ChannelConfig{}, "", errors.New("provider is disabled")
+		return "", protocol.ChannelConfig{}, "", errors.New("provider is disabled")
 	}
 
-	var protoType, urlOverride, urlMode, chCredRef, headersJSON string
+	var resolvedChID, protoType, urlOverride, urlMode, chCredRef, headersJSON string
 	var timeoutMs, chEnabled int
 	if channelID != "" {
 		err = s.db.QueryRowContext(ctx, `
-			SELECT protocol_type, base_url_override, base_url_mode, credential_ref_override, headers_json, timeout_ms, enabled
+			SELECT id, protocol_type, base_url_override, base_url_mode, credential_ref_override, headers_json, timeout_ms, enabled
 			FROM provider_channels WHERE id = ? AND provider_id = ?
-		`, channelID, providerID).Scan(&protoType, &urlOverride, &urlMode, &chCredRef, &headersJSON, &timeoutMs, &chEnabled)
+		`, channelID, providerID).Scan(&resolvedChID, &protoType, &urlOverride, &urlMode, &chCredRef, &headersJSON, &timeoutMs, &chEnabled)
 	} else if protocolType != "" {
 		err = s.db.QueryRowContext(ctx, `
-			SELECT protocol_type, base_url_override, base_url_mode, credential_ref_override, headers_json, timeout_ms, enabled
+			SELECT id, protocol_type, base_url_override, base_url_mode, credential_ref_override, headers_json, timeout_ms, enabled
 			FROM provider_channels WHERE provider_id = ? AND protocol_type = ? AND enabled = 1 ORDER BY created_at ASC LIMIT 1
-		`, providerID, protocolType).Scan(&protoType, &urlOverride, &urlMode, &chCredRef, &headersJSON, &timeoutMs, &chEnabled)
+		`, providerID, protocolType).Scan(&resolvedChID, &protoType, &urlOverride, &urlMode, &chCredRef, &headersJSON, &timeoutMs, &chEnabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			// Fallback to first enabled channel's base URL mode if user configured a unified OpenAI-compatible gateway.
 			err = s.db.QueryRowContext(ctx, `
-				SELECT protocol_type, base_url_override, base_url_mode, credential_ref_override, headers_json, timeout_ms, enabled
+				SELECT id, protocol_type, base_url_override, base_url_mode, credential_ref_override, headers_json, timeout_ms, enabled
 				FROM provider_channels WHERE provider_id = ? AND enabled = 1 ORDER BY created_at ASC LIMIT 1
-			`, providerID).Scan(&protoType, &urlOverride, &urlMode, &chCredRef, &headersJSON, &timeoutMs, &chEnabled)
+			`, providerID).Scan(&resolvedChID, &protoType, &urlOverride, &urlMode, &chCredRef, &headersJSON, &timeoutMs, &chEnabled)
 		}
 	} else {
 		err = s.db.QueryRowContext(ctx, `
-			SELECT protocol_type, base_url_override, base_url_mode, credential_ref_override, headers_json, timeout_ms, enabled
+			SELECT id, protocol_type, base_url_override, base_url_mode, credential_ref_override, headers_json, timeout_ms, enabled
 			FROM provider_channels WHERE provider_id = ? AND enabled = 1 ORDER BY created_at ASC LIMIT 1
-		`, providerID).Scan(&protoType, &urlOverride, &urlMode, &chCredRef, &headersJSON, &timeoutMs, &chEnabled)
+		`, providerID).Scan(&resolvedChID, &protoType, &urlOverride, &urlMode, &chCredRef, &headersJSON, &timeoutMs, &chEnabled)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return protocol.ChannelConfig{}, "", ErrChannelNotFound
+		return "", protocol.ChannelConfig{}, "", ErrChannelNotFound
 	}
 	if err != nil {
-		return protocol.ChannelConfig{}, "", err
+		return "", protocol.ChannelConfig{}, "", err
 	}
 	if chEnabled == 0 {
-		return protocol.ChannelConfig{}, "", errors.New("provider channel is disabled")
+		return "", protocol.ChannelConfig{}, "", errors.New("provider channel is disabled")
 	}
 
 	effectiveURL := baseURL
@@ -359,14 +366,14 @@ func (s *Service) ResolveChannelByProtocol(ctx context.Context, providerID, chan
 	if effectiveCredRef != "" {
 		apiKey, err = s.creds.Get(ctx, effectiveCredRef)
 		if err != nil && !errors.Is(err, credential.ErrNotFound) {
-			return protocol.ChannelConfig{}, "", err
+			return "", protocol.ChannelConfig{}, "", err
 		}
 	}
 
 	headers := map[string]string{}
 	_ = json.Unmarshal([]byte(headersJSON), &headers)
 
-	return protocol.ChannelConfig{
+	return resolvedChID, protocol.ChannelConfig{
 		BaseURL:     effectiveURL,
 		BaseURLMode: protocol.URLMode(urlMode),
 		APIKey:      apiKey,

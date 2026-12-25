@@ -20,24 +20,359 @@
     };
   }
 
+  let lastAssetStatus = { total: 0, loaded: 0, failed: [] };
+  let lastViewportState = {
+    mode: 'responsive_native',
+    adapted: false,
+    viewportWidth: 960,
+    viewportHeight: 540,
+    logicalDesignWidth: 960,
+    logicalDesignHeight: 540,
+    scaleX: 1,
+    scaleY: 1,
+    offsetX: 0,
+    offsetY: 0,
+    diagnostic: 'not_measured',
+  };
+  let savedViewportStyleSnapshot = null;
+  let lockedLogicalCanvas = null;
+
+  function restoreViewportStyles() {
+    if (!savedViewportStyleSnapshot || !document.body || !document.documentElement) return;
+    if (document.body.getAttribute('data-cv-viewport-adapted') === 'true') {
+      document.documentElement.style.width = savedViewportStyleSnapshot.htmlWidth;
+      document.documentElement.style.height = savedViewportStyleSnapshot.htmlHeight;
+      document.documentElement.style.overflow = savedViewportStyleSnapshot.htmlOverflow;
+      document.body.style.transform = savedViewportStyleSnapshot.bodyTransform;
+      document.body.style.transformOrigin = savedViewportStyleSnapshot.bodyTransformOrigin;
+      document.body.style.width = savedViewportStyleSnapshot.bodyWidth;
+      document.body.style.height = savedViewportStyleSnapshot.bodyHeight;
+      document.body.style.margin = savedViewportStyleSnapshot.bodyMargin;
+      document.body.removeAttribute('data-cv-viewport-adapted');
+    }
+  }
+
+  function isDecorativeOrAuxiliaryElement(el, cs) {
+    if (!el || el.nodeType !== 1) return true;
+    var role = String(el.getAttribute('data-cv-role') || '').toLowerCase();
+    if (role === 'background' || role === 'decoration' || role === 'decorative' || role === 'mask' || role === 'overlay') {
+      return true;
+    }
+    var hasManagedContent = Boolean(
+      el.hasAttribute('data-cv-stage') ||
+      el.hasAttribute('data-cv-scene') ||
+      (el.querySelector && el.querySelector('[data-cv-scene], [data-cv-obj], [data-cv-three-canvas]'))
+    );
+    if (cs.pointerEvents === 'none' && !hasManagedContent) {
+      return true;
+    }
+    var ident = (String(el.id || '') + ' ' + String(el.className || '')).toLowerCase();
+    if (!hasManagedContent && /(?:^|[\s_-])(bg|background|glow|ambient|vignette|mask|wipe|transition|overlay|decor|particle|blur)(?:$|[\s_-])/.test(ident)) {
+      return true;
+    }
+    return false;
+  }
+
+  function isReliableFixedStageCandidate(el, cs) {
+    if (isDecorativeOrAuxiliaryElement(el, cs)) return false;
+    // Never treat an element that already carries an author/animation CSS transform as a fixed logical canvas.
+    if (cs.transform && cs.transform !== 'none') return false;
+    var ident = (String(el.id || '') + ' ' + String(el.className || '')).toLowerCase();
+    var isNamedStage =
+      el.hasAttribute('data-cv-stage') ||
+      /(?:^|[\s_-])(stage|canvas-root|motion-root)(?:$|[\s_-])/.test(ident);
+    var hasSceneRoot =
+      el.hasAttribute('data-cv-scene') ||
+      Boolean(el.querySelector && el.querySelector('[data-cv-scene], [data-cv-obj]'));
+    var clipsStage =
+      cs.overflow === 'hidden' || cs.overflow === 'clip' ||
+      (cs.overflowX === 'hidden' && cs.overflowY === 'hidden');
+    return isNamedStage || (hasSceneRoot && clipsStage);
+  }
+
+  // Resolve and lock the document's logical design canvas ONCE (before timeline seeks animate elements).
+  function resolveLogicalCanvasOnce(vw, vh) {
+    if (lockedLogicalCanvas) return lockedLogicalCanvas;
+
+    if (findStandaloneRootSvg()) {
+      lockedLogicalCanvas = { kind: 'responsive', width: vw, height: vh, source: 'standalone_svg', diagnostic: 'ok_standalone_svg' };
+      return lockedLogicalCanvas;
+    }
+
+    var bodyCs = getComputedStyle(document.body);
+    // Never overwrite an author's own non-empty transform on <body>.
+    if ((document.body.style.transform && document.body.style.transform !== 'none') || (bodyCs.transform && bodyCs.transform !== 'none')) {
+      lockedLogicalCanvas = { kind: 'author_transform', width: vw, height: vh, source: 'author_body_transform', diagnostic: 'author_body_transform_preserved' };
+      return lockedLogicalCanvas;
+    }
+
+    var explicitW = Number(document.documentElement.getAttribute('data-cv-design-width') || document.body.getAttribute('data-cv-design-width') || 0);
+    var explicitH = Number(document.documentElement.getAttribute('data-cv-design-height') || document.body.getAttribute('data-cv-design-height') || 0);
+    if (explicitW >= 240 && explicitH >= 240) {
+      lockedLogicalCanvas = { kind: 'explicit', width: explicitW, height: explicitH, source: 'explicit_attr', diagnostic: 'explicit_design_canvas' };
+      return lockedLogicalCanvas;
+    }
+
+    var ignored = { SCRIPT: 1, STYLE: 1, LINK: 1, TEMPLATE: 1, NOSCRIPT: 1 };
+    var candidateW = 0;
+    var candidateH = 0;
+    var candidateSource = '';
+
+    var bodyCssW = parseFloat(bodyCs.width) || 0;
+    var bodyCssH = parseFloat(bodyCs.height) || 0;
+    if (bodyCssW > vw * 1.04 || bodyCssH > vh * 1.04) {
+      candidateW = Math.round(bodyCssW);
+      candidateH = Math.round(bodyCssH);
+      candidateSource = 'body_fixed_css';
+    }
+
+    // Legacy compatibility: inspect only reliable root stage wrappers (depth 1 & depth 2)
+    // and ignore decorative glows, transition masks, and author-transformed elements.
+    var scanQueue = [];
+    var topChildren = Array.from(document.body.children || []);
+    for (var ti = 0; ti < topChildren.length; ti++) {
+      scanQueue.push(topChildren[ti]);
+      var subChildren = Array.from((topChildren[ti] && topChildren[ti].children) || []);
+      for (var si = 0; si < subChildren.length; si++) {
+        scanQueue.push(subChildren[si]);
+      }
+    }
+    for (var i = 0; i < scanQueue.length; i++) {
+      var el = scanQueue[i];
+      if (!el || el.nodeType !== 1) continue;
+      if (ignored[(el.tagName || '').toUpperCase()]) continue;
+      if (el.getAttribute('data-cv-editor-overlay') === 'true') continue;
+      var elCs = getComputedStyle(el);
+      if (elCs.display === 'none') continue;
+      if (!isReliableFixedStageCandidate(el, elCs)) continue;
+      var rect = el.getBoundingClientRect();
+      var rw = Math.round(rect.width || 0);
+      var rh = Math.round(rect.height || 0);
+      if (rw > vw * 1.04 || rh > vh * 1.04) {
+        var ew = Math.round(el.offsetWidth || rw);
+        var eh = Math.round(el.offsetHeight || rh);
+        if (ew * eh > candidateW * candidateH) {
+          candidateW = ew;
+          candidateH = eh;
+          candidateSource = 'root_stage:' + (el.id || el.className || el.tagName.toLowerCase());
+        }
+      }
+    }
+
+    if (!(candidateW > vw * 1.04 || candidateH > vh * 1.04)) {
+      lockedLogicalCanvas = { kind: 'responsive', width: vw, height: vh, source: 'responsive_native', diagnostic: 'ok_responsive' };
+      return lockedLogicalCanvas;
+    }
+
+    var vpRatio = vw / vh;
+    var candRatio = candidateH > 0 ? (candidateW / candidateH) : 0;
+    var ratioDelta = vpRatio > 0 ? Math.abs(candRatio / vpRatio - 1) : 1;
+    if (candidateW < 240 || candidateH < 240 || ratioDelta > 0.35) {
+      lockedLogicalCanvas = {
+        kind: 'ambiguous',
+        width: candidateW,
+        height: candidateH,
+        source: candidateSource,
+        diagnostic: 'ambiguous_canvas_overflow:' + candidateW + 'x' + candidateH + '_vs_' + vw + 'x' + vh + ' (' + candidateSource + ')',
+      };
+      return lockedLogicalCanvas;
+    }
+
+    lockedLogicalCanvas = { kind: 'fixed_stage', width: candidateW, height: candidateH, source: candidateSource, diagnostic: 'locked_fixed_stage' };
+    return lockedLogicalCanvas;
+  }
+
+  // P0-29: Unified logical design canvas vs output viewport adapter.
+  // Uses time-invariant locked logical dimensions, full html/body style restore,
+  // author transform protection, and zero double-scaling on responsive works.
+  function applyLogicalViewportAdaptation() {
+    if (!document.body || !document.documentElement) {
+      return lastViewportState;
+    }
+    var vw = Math.max(64, Math.round(window.innerWidth || document.documentElement.clientWidth || 960));
+    var vh = Math.max(64, Math.round(window.innerHeight || document.documentElement.clientHeight || 540));
+
+    restoreViewportStyles();
+    var locked = resolveLogicalCanvasOnce(vw, vh);
+
+    if (locked.kind === 'responsive' || locked.kind === 'author_transform') {
+      lastViewportState = {
+        mode: 'responsive_native',
+        adapted: false,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        logicalDesignWidth: vw,
+        logicalDesignHeight: vh,
+        scaleX: 1,
+        scaleY: 1,
+        offsetX: 0,
+        offsetY: 0,
+        diagnostic: locked.diagnostic,
+      };
+      window.__canvloomViewportState = lastViewportState;
+      return lastViewportState;
+    }
+
+    if (locked.kind === 'ambiguous') {
+      lastViewportState = {
+        mode: 'ambiguous_overflow',
+        adapted: false,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        logicalDesignWidth: locked.width,
+        logicalDesignHeight: locked.height,
+        scaleX: 1,
+        scaleY: 1,
+        offsetX: 0,
+        offsetY: 0,
+        diagnostic: locked.diagnostic,
+      };
+      window.__canvloomViewportState = lastViewportState;
+      return lastViewportState;
+    }
+
+    var scale = Math.min(vw / locked.width, vh / locked.height);
+    if (Math.abs(scale - 1) <= 0.01 && vw >= locked.width * 0.99 && vh >= locked.height * 0.99) {
+      lastViewportState = {
+        mode: 'responsive_native',
+        adapted: false,
+        viewportWidth: vw,
+        viewportHeight: vh,
+        logicalDesignWidth: locked.width,
+        logicalDesignHeight: locked.height,
+        scaleX: 1,
+        scaleY: 1,
+        offsetX: 0,
+        offsetY: 0,
+        diagnostic: 'ok_native_1to1_' + locked.width + 'x' + locked.height,
+      };
+      window.__canvloomViewportState = lastViewportState;
+      return lastViewportState;
+    }
+
+    var offsetX = Math.round(((vw - locked.width * scale) / 2) * 100) / 100;
+    var offsetY = Math.round(((vh - locked.height * scale) / 2) * 100) / 100;
+
+    if (!savedViewportStyleSnapshot) {
+      savedViewportStyleSnapshot = {
+        htmlWidth: document.documentElement.style.width || '',
+        htmlHeight: document.documentElement.style.height || '',
+        htmlOverflow: document.documentElement.style.overflow || '',
+        bodyTransform: document.body.style.transform || '',
+        bodyTransformOrigin: document.body.style.transformOrigin || '',
+        bodyWidth: document.body.style.width || '',
+        bodyHeight: document.body.style.height || '',
+        bodyMargin: document.body.style.margin || '',
+      };
+    }
+
+    document.documentElement.style.width = vw + 'px';
+    document.documentElement.style.height = vh + 'px';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.margin = '0';
+    document.body.style.width = locked.width + 'px';
+    document.body.style.height = locked.height + 'px';
+    document.body.style.transformOrigin = '0 0';
+    document.body.style.transform = 'translate(' + offsetX + 'px, ' + offsetY + 'px) scale(' + scale + ')';
+    document.body.setAttribute('data-cv-viewport-adapted', 'true');
+
+    lastViewportState = {
+      mode: 'fixed_design_scaled',
+      adapted: true,
+      viewportWidth: vw,
+      viewportHeight: vh,
+      logicalDesignWidth: locked.width,
+      logicalDesignHeight: locked.height,
+      scaleX: Math.round(scale * 10000) / 10000,
+      scaleY: Math.round(scale * 10000) / 10000,
+      offsetX: offsetX,
+      offsetY: offsetY,
+      diagnostic: 'adapted_' + locked.source + '_' + locked.width + 'x' + locked.height + '_to_' + vw + 'x' + vh,
+    };
+    window.__canvloomViewportState = lastViewportState;
+    return lastViewportState;
+  }
+
+  window.addEventListener('resize', function () {
+    try { applyLogicalViewportAdaptation(); } catch (_e) {}
+  });
+  window.addEventListener('DOMContentLoaded', function () {
+    try { applyLogicalViewportAdaptation(); } catch (_e) {}
+  });
+  window.addEventListener('load', function () {
+    try { applyLogicalViewportAdaptation(); } catch (_e) {}
+  });
+
+  function inspectImageAssetsStatus() {
+    const imgs = Array.from(document.querySelectorAll('img'));
+    const failed = [];
+    let loaded = 0;
+    for (let i = 0; i < imgs.length; i++) {
+      const img = imgs[i];
+      const objId = String(img.getAttribute('data-cv-obj') || img.id || ('img-' + i));
+      const assetId = String(img.getAttribute('data-cv-asset-id') || '');
+      const src = String(img.getAttribute('src') || '');
+      if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        loaded++;
+      } else {
+        failed.push({
+          objectId: objId,
+          assetId: assetId,
+          reason: !src ? 'empty_src' : (!img.complete ? 'load_timeout' : 'decode_or_broken_image'),
+        });
+      }
+    }
+    lastAssetStatus = { total: imgs.length, loaded: loaded, failed: failed };
+    return lastAssetStatus;
+  }
+
   function waitReady() {
     const fontsReady =
       document.fonts && document.fonts.ready
         ? document.fonts.ready.catch(function () {})
         : Promise.resolve();
-    const imgs = Array.from(document.images || []);
+    const imgs = Array.from(document.querySelectorAll('img'));
     const imgPromises = imgs.map(function (img) {
-      if (img.complete) return Promise.resolve();
+      if (img.complete && img.naturalWidth > 0) {
+        if (typeof img.decode === 'function') {
+          return img.decode().catch(function () {});
+        }
+        return Promise.resolve();
+      }
+      if (img.complete && img.naturalWidth === 0) {
+        return Promise.resolve();
+      }
       return new Promise(function (resolve) {
+        let settled = false;
         const done = function () {
+          if (settled) return;
+          settled = true;
           resolve();
         };
-        img.addEventListener('load', done, { once: true });
+        img.addEventListener('load', function () {
+          if (typeof img.decode === 'function') {
+            img.decode().catch(function () {}).then(done);
+          } else {
+            done();
+          }
+        }, { once: true });
         img.addEventListener('error', done, { once: true });
-        setTimeout(done, 3000);
+        setTimeout(done, 4000);
       });
     });
-    return Promise.all([fontsReady].concat(imgPromises)).then(function () {});
+    var threePending = Array.isArray(window.__canvloomThreePendingPromises)
+      ? window.__canvloomThreePendingPromises.slice()
+      : [];
+    var threeReady = threePending.length > 0
+      ? Promise.race([
+          Promise.all(threePending).catch(function () {}),
+          new Promise(function (resolve) { setTimeout(resolve, 6000); }),
+        ])
+      : Promise.resolve();
+    return Promise.all([fontsReady, threeReady].concat(imgPromises)).then(function () {
+      try { applyLogicalViewportAdaptation(); } catch (_e) {}
+      return inspectImageAssetsStatus();
+    });
   }
 
   function twoFrames() {
@@ -106,6 +441,7 @@
   function captureSnapshot(width, height, quality) {
     return new Promise(function (resolve, reject) {
       try {
+        try { applyLogicalViewportAdaptation(); } catch (_e) {}
         const w = Math.max(64, Math.min(1920, width || window.innerWidth || 960));
         const h = Math.max(64, Math.min(1920, height || window.innerHeight || 540));
         const rootSvg = findStandaloneRootSvg();
@@ -491,6 +827,7 @@
   }
 
   function inspectBoundObjects(maxObjects) {
+    try { applyLogicalViewportAdaptation(); } catch (_e) {}
     const cap = Math.max(1, Math.min(64, Number(maxObjects) || 64));
     const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 960);
     const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 540);
@@ -612,6 +949,86 @@
     return { viewportWidth: vw, viewportHeight: vh, objects: out, unregisteredLandmarks: landmarks, truncatedObjects: truncated };
   }
 
+  function getThreeRuntimeStatus() {
+    var isThreeDoc = Boolean(
+      window.__canvloomThreeStatus ||
+      document.querySelector('[data-cv-three-part], [data-cv-three-canvas], script[data-canvloom-trusted*="three"], script[src*="/motion/vendor/three/"], script[src*="canvloom-three-bridge"]')
+    );
+    if (!isThreeDoc) {
+      return { isThreePiece: false, available: true, reason: 'not_three_piece', partIds: [] };
+    }
+    if (typeof window.THREE === 'undefined') {
+      return { isThreePiece: true, available: false, reason: 'three_library_missing', error: 'window.THREE is not loaded', partIds: [] };
+    }
+    var st = window.__canvloomThreeStatus;
+    if (!st || typeof st !== 'object') {
+      return { isThreePiece: true, available: false, reason: 'three_stage_not_initialized', error: 'CanvloomThree stage was not initialized', partIds: [] };
+    }
+    if (!st.available || st.contextLost || st.disposed) {
+      return {
+        isThreePiece: true,
+        available: false,
+        reason: st.reason || (st.contextLost ? 'webgl_context_lost' : 'three_unavailable'),
+        error: st.error || 'Three.js runtime unavailable',
+        contextLost: Boolean(st.contextLost),
+        disposed: Boolean(st.disposed),
+        partIds: Array.isArray(st.partIds) ? st.partIds : [],
+        duplicatePartIds: Array.isArray(st.duplicatePartIds) ? st.duplicatePartIds : [],
+        aliasPartIds: Array.isArray(st.aliasPartIds) ? st.aliasPartIds : [],
+        detachedPartIds: Array.isArray(st.detachedPartIds) ? st.detachedPartIds : [],
+        invalidPartRegistrations: Array.isArray(st.invalidPartRegistrations) ? st.invalidPartRegistrations : [],
+      };
+    }
+    var parts = Array.isArray(st.partIds) ? st.partIds : [];
+    var dups = Array.isArray(st.duplicatePartIds) ? st.duplicatePartIds : [];
+    var aliases = Array.isArray(st.aliasPartIds) ? st.aliasPartIds : [];
+    var detached = Array.isArray(st.detachedPartIds) ? st.detachedPartIds : [];
+    var invalidRegs = Array.isArray(st.invalidPartRegistrations) ? st.invalidPartRegistrations : [];
+    if (dups.length > 0 || aliases.length > 0 || detached.length > 0 || invalidRegs.length > 0) {
+      return {
+        isThreePiece: true,
+        available: false,
+        reason: st.reason || (dups.length > 0 ? 'duplicate_three_part_id' : aliases.length > 0 ? 'aliased_three_object' : detached.length > 0 ? 'detached_three_part' : 'invalid_three_part_registration'),
+        error: st.error || 'Three.js Object3D registration integrity check failed',
+        partIds: parts,
+        duplicatePartIds: dups,
+        aliasPartIds: aliases,
+        detachedPartIds: detached,
+        invalidPartRegistrations: invalidRegs,
+      };
+    }
+    if (parts.length === 0) {
+      return {
+        isThreePiece: true,
+        available: false,
+        reason: 'no_three_parts_registered',
+        error: 'Three.js stage has zero registered 3D parts',
+        partIds: [],
+        duplicatePartIds: [],
+        aliasPartIds: [],
+        detachedPartIds: [],
+        invalidPartRegistrations: [],
+      };
+    }
+    return {
+      isThreePiece: true,
+      available: true,
+      reason: 'ok',
+      error: '',
+      webglVersion: st.webglVersion || 'WebGL2',
+      rendererInfo: st.rendererInfo || '',
+      partIds: parts,
+      duplicatePartIds: [],
+      aliasPartIds: [],
+      detachedPartIds: [],
+      invalidPartRegistrations: [],
+      partStates: st.partStates || {},
+      appliedOverrides: st.appliedOverrides || {},
+      renderCount: Number(st.renderCount || 0),
+      memoryInfo: st.memoryInfo || null,
+    };
+  }
+
   window.addEventListener('message', function (e) {
     const d = e.data;
     if (!d || typeof d !== 'object') return;
@@ -666,6 +1083,8 @@
               objects: result.objects,
               unregisteredLandmarks: result.unregisteredLandmarks || [],
               truncatedObjects: result.truncatedObjects,
+              threeStatus: getThreeRuntimeStatus(),
+              viewportState: lastViewportState,
               restoredState: prevState,
             },
             '*',
@@ -688,13 +1107,16 @@
       return;
     }
     if (d.type === 'canvloom-dispose') {
+      if (typeof window.__canvloomThreeDisposeAll === 'function') {
+        try { window.__canvloomThreeDisposeAll(); } catch (_e) {}
+      }
       if (window.__canvloomMotion && typeof window.__canvloomMotion.dispose === 'function') {
         window.__canvloomMotion.dispose();
       }
       return;
     }
     if (d.type === 'canvloom-ping') {
-      waitReady().then(function () {
+      waitReady().then(function (assetStatus) {
         var ev = getPrimitivesEvidence();
         window.parent.postMessage(
           {
@@ -705,6 +1127,9 @@
             primitivesVersion: (window.CanvloomPrimitives && window.CanvloomPrimitives.version) || '',
             primitivesExecuted: ev.executed,
             runtimeWarnings: ev.warnings,
+            assetStatus: assetStatus || lastAssetStatus,
+            threeStatus: getThreeRuntimeStatus(),
+            viewportState: lastViewportState,
           },
           '*',
         );
@@ -718,13 +1143,31 @@
       const h = Number(d.height) || 540;
       const q = Number(d.quality) || 0.88;
       waitReady()
-        .then(function () {
+        .then(function (assetStatus) {
+          const st = assetStatus || inspectImageAssetsStatus();
+          if (st && st.failed && st.failed.length > 0) {
+            const detail = st.failed
+              .map(function (f) { return (f.objectId || f.assetId || 'img') + ':' + (f.reason || 'failed'); })
+              .join(', ');
+            throw new Error('asset_load_failed (' + st.failed.length + '): ' + detail);
+          }
           if (window.__canvloomMotion && typeof window.__canvloomMotion.seek === 'function') {
             window.__canvloomMotion.seek(t);
           }
           return twoFrames();
         })
         .then(function () {
+          const stAfter = inspectImageAssetsStatus();
+          if (stAfter && stAfter.failed && stAfter.failed.length > 0) {
+            const detail = stAfter.failed
+              .map(function (f) { return (f.objectId || f.assetId || 'img') + ':' + (f.reason || 'failed'); })
+              .join(', ');
+            throw new Error('asset_load_failed_at_capture (' + stAfter.failed.length + '): ' + detail);
+          }
+          const threeSt = getThreeRuntimeStatus();
+          if (threeSt && threeSt.isThreePiece && !threeSt.available) {
+            throw new Error('three_runtime_failed (' + (threeSt.reason || 'unavailable') + '): ' + (threeSt.error || 'Three.js stage failed'));
+          }
           return captureSnapshot(w, h, q);
         })
         .then(function (dataUrl) {

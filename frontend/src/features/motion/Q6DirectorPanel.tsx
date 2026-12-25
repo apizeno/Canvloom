@@ -9,6 +9,7 @@ import {
   Wand2,
 } from 'lucide-react'
 import type {
+  MotionAssetManifestEntry,
   MotionNarrativeOverride,
   MotionObjectBindingAuditItem,
   MotionObjectBindingReport,
@@ -20,6 +21,7 @@ import { useI18nStore } from '../../i18n'
 
 interface Q6DirectorPanelProps {
   spec: MotionSpec | null
+  assetManifest?: MotionAssetManifestEntry[]
   bindingReport: MotionObjectBindingReport | null
   canPatch: boolean
   patching: boolean
@@ -56,6 +58,7 @@ interface Q6DirectorPanelProps {
 
 export function Q6DirectorPanel({
   spec,
+  assetManifest,
   bindingReport,
   canPatch,
   patching,
@@ -124,6 +127,12 @@ export function Q6DirectorPanel({
   const [zVal, setZVal] = useState(10)
   const [startVal, setStartVal] = useState(0)
   const [endVal, setEndVal] = useState(4)
+  // M6 real 3D part controls (only rendered & submitted when set_three_part is deterministically verified).
+  const [threeColorVal, setThreeColorVal] = useState('#38BDF8')
+  const [threeScaleVal, setThreeScaleVal] = useState(1)
+  const [threeRotYVal, setThreeRotYVal] = useState(0)
+  const [threeExplodeVal, setThreeExplodeVal] = useState(1)
+  const [threeVisibleVal, setThreeVisibleVal] = useState(true)
 
   useEffect(() => {
     if (!selectedEntry) return
@@ -135,12 +144,23 @@ export function Q6DirectorPanel({
     setZVal(selectedEntry.obj.zIndex ?? 10)
     setStartVal(selectedEntry.obj.lifecycle?.[0] ?? 0)
     setEndVal(selectedEntry.obj.lifecycle?.[1] ?? 4)
+    const tp = selectedEntry.obj.threeProps
+    setThreeColorVal(tp?.color ?? '#38BDF8')
+    setThreeScaleVal(tp?.scale ?? 1)
+    setThreeRotYVal(tp?.rotationYDeg ?? 0)
+    setThreeExplodeVal(tp?.explodeScale ?? 1)
+    setThreeVisibleVal(tp?.visible ?? true)
   }, [
     selectedEntry?.obj.id,
     selectedEntry?.obj.copyText,
     selectedEntry?.obj.zIndex,
     selectedEntry?.obj.lifecycle?.[0],
     selectedEntry?.obj.lifecycle?.[1],
+    selectedEntry?.obj.threeProps?.color,
+    selectedEntry?.obj.threeProps?.scale,
+    selectedEntry?.obj.threeProps?.rotationYDeg,
+    selectedEntry?.obj.threeProps?.explodeScale,
+    selectedEntry?.obj.threeProps?.visible,
   ])
 
   if (!narrative && allObjects.length === 0) {
@@ -158,6 +178,19 @@ export function Q6DirectorPanel({
     if (!selectedEntry) return
     const oid = selectedEntry.obj.id
     const ops: MotionPatchOp[] = []
+    if (isPropVerified('set_three_part')) {
+      ops.push({
+        op: 'set_three_part',
+        objectId: oid,
+        color: threeColorVal,
+        scale: threeScaleVal,
+        rotationYDeg: threeRotYVal,
+        explodeScale: threeExplodeVal,
+        visible: threeVisibleVal,
+      })
+      await onApplyPatchOps(oid, ops)
+      return
+    }
     if (isPropVerified('text') && textVal.trim() !== (selectedEntry.obj.copyText ?? '')) {
       ops.push({ op: 'set_text', objectId: oid, text: textVal })
     }
@@ -203,6 +236,10 @@ export function Q6DirectorPanel({
         return 'HTML'
       case 'svg_vector':
         return 'SVG'
+      case 'three_object':
+        return zh ? '3D 零件 (Three.js)' : '3D Part (Three.js)'
+      case 'image_layer':
+        return zh ? '图像图层' : 'Image Layer'
       case 'canvas_custom':
         return zh ? 'Canvas 自定义(不可直调)' : 'Canvas (not DOM-editable)'
       case 'partial_bound':
@@ -381,6 +418,101 @@ export function Q6DirectorPanel({
                 </div>
               ) : (
                 <div className="space-y-1.5">
+                  {isPropVerified('set_three_part') && (
+                    <div
+                      data-testid="m6-three-part-controls"
+                      className="space-y-1.5 rounded border border-sky-500/30 bg-sky-500/5 p-1.5"
+                    >
+                      <div className="text-[9px] font-medium text-sky-300">
+                        {zh
+                          ? '3D 零件实时参数（复用现有 GLB/场景 · 0 次模型调用 · 0 次重启 Blender）'
+                          : '3D Part Controls (Reuses existing GLB · 0 LLM calls · 0 Blender restarts)'}
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        <label className="text-[9px] text-[var(--cv-text-muted)]">
+                          {zh ? '缩放' : 'Scale'}
+                          <input
+                            type="number"
+                            data-testid="m6-three-scale-input"
+                            step="0.05"
+                            min="0.25"
+                            max="2.5"
+                            value={threeScaleVal}
+                            onChange={(e) => setThreeScaleVal(Number(e.target.value))}
+                            className="mt-0.5 w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1 py-0.5 text-[10px] text-[var(--cv-text)]"
+                          />
+                        </label>
+                        <label className="text-[9px] text-[var(--cv-text-muted)]">
+                          {zh ? 'Y 旋转(°)' : 'Rot Y (°)'}
+                          <input
+                            type="number"
+                            data-testid="m6-three-roty-input"
+                            step="5"
+                            min="-180"
+                            max="180"
+                            value={threeRotYVal}
+                            onChange={(e) => setThreeRotYVal(Number(e.target.value))}
+                            className="mt-0.5 w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1 py-0.5 text-[10px] text-[var(--cv-text)]"
+                          />
+                        </label>
+                        <label className="text-[9px] text-[var(--cv-text-muted)]">
+                          {zh ? '爆炸距离' : 'Explode'}
+                          <input
+                            type="number"
+                            data-testid="m6-three-explode-input"
+                            step="0.1"
+                            min="0"
+                            max="3"
+                            value={threeExplodeVal}
+                            onChange={(e) => setThreeExplodeVal(Number(e.target.value))}
+                            className="mt-0.5 w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1 py-0.5 text-[10px] text-[var(--cv-text)]"
+                          />
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1 text-[9px] text-[var(--cv-text-muted)]">
+                          {zh ? '材质颜色' : 'Material Color'}
+                          <input
+                            type="color"
+                            data-testid="m6-three-color-input"
+                            value={threeColorVal}
+                            onChange={(e) => setThreeColorVal(e.target.value)}
+                            className="h-5 w-6 cursor-pointer rounded border border-[var(--cv-border)] bg-transparent"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          data-testid="m6-three-visible-btn"
+                          onClick={() => setThreeVisibleVal((v) => !v)}
+                          className="inline-flex items-center gap-1 rounded border border-[var(--cv-border)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text)]"
+                        >
+                          {threeVisibleVal ? <Eye className="h-2.5 w-2.5" /> : <EyeOff className="h-2.5 w-2.5" />}
+                          {threeVisibleVal ? (zh ? '显示零件' : 'Visible') : zh ? '隐藏零件' : 'Hidden'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {assetManifest &&
+                    assetManifest.some((a) => a.mimeType === 'model/gltf-binary') && (
+                      <div
+                        data-testid="m6-glb-manifest-badge"
+                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-panel)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
+                      >
+                        {assetManifest
+                          .filter((a) => a.mimeType === 'model/gltf-binary')
+                          .map((g) => (
+                            <div key={g.assetId}>
+                              {zh ? '已绑定受治理 GLB 资产：' : 'Bound Governed GLB: '}
+                              <code className="text-[var(--cv-text-secondary)]">
+                                {g.label || g.assetId}
+                              </code>
+                              {g.sha256 ? ` · sha256:${g.sha256.slice(0, 10)}` : ''}
+                            </div>
+                          ))}
+                      </div>
+                    )}
+
                   {isPropVerified('text') && (
                     <div>
                       <label className="block text-[9px] text-[var(--cv-text-muted)]">

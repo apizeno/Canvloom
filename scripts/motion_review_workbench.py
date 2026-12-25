@@ -1,0 +1,1048 @@
+#!/usr/bin/env python3
+"""Canvloom Motion Agent 2.5 — Reusable Local Interactive Human Review & Blind Scoring Workbench.
+
+Tracked, non-sensitive launcher for local side-by-side video/styleframe review and structured JSON scoring.
+Reads local gitignored media under `data/motion-quality/` (never commits private videos or raw user data)
+and persists new review batches to separate JSON files without ever overwriting historical frozen scores.
+
+Usage:
+    python scripts/motion_review_workbench.py --port 8765
+"""
+
+import argparse
+import hashlib
+import http.server
+import json
+import mimetypes
+import os
+import socketserver
+import tempfile
+import threading
+from pathlib import Path
+from urllib.parse import urlparse
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def sha256_or_missing(fp: Path) -> str | None:
+    if not fp.exists() or not fp.is_file():
+        return None
+    h = hashlib.sha256()
+    with fp.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221") -> dict[str, Path]:
+    m45a = root / "q7-m45a-offline-defect-evidence"
+    m45c1 = root / "q7-m45c1-prod-6s-evidence"
+    m45c2 = root / "q7-m45c2-glb-6s-evidence"
+    m45c2_real = root / "q7-m45c2-real-blender-6s-evidence"
+    m7_blind = root / m7_batch_id / "blind-review"
+    m7_live = root / m7_batch_id
+    m7_rec = root / "q7-m7-render-recovery"
+    return {
+        "m7_a_1.mp4": m7_blind / "M7_A_1.mp4",
+        "m7_a_2.mp4": m7_blind / "M7_A_2.mp4",
+        "m7_b_1.mp4": m7_blind / "M7_B_1.mp4",
+        "m7_b_2.mp4": m7_blind / "M7_B_2.mp4",
+        "m7_c_1.mp4": m7_blind / "M7_C_1.mp4",
+        "m7_c_2.mp4": m7_blind / "M7_C_2.mp4",
+        "m7_c_3.mp4": m7_blind / "M7_C_3.mp4",
+        "rec_orig_A1.mp4": m7_live / "A1" / "export.mp4",
+        "rec_new_A1.mp4": m7_rec / "A1" / "recovered.mp4",
+        "rec_orig_A2.mp4": m7_live / "A2" / "export.mp4",
+        "rec_new_A2.mp4": m7_rec / "A2" / "recovered.mp4",
+        "rec_orig_B1.mp4": m7_live / "B1" / "export.mp4",
+        "rec_new_B1.mp4": m7_rec / "B1" / "recovered.mp4",
+        "rec_orig_B2.mp4": m7_live / "B2" / "export.mp4",
+        "rec_new_B2.mp4": m7_rec / "B2" / "recovered.mp4",
+        "rec_orig_C1.mp4": m7_live / "C1" / "export.mp4",
+        "rec_new_C1.mp4": m7_rec / "C1" / "recovered.mp4",
+        "rec_orig_C2.mp4": m7_live / "C2" / "export.mp4",
+        "rec_new_C2.mp4": m7_rec / "C2" / "recovered.mp4",
+        "alpha.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Alpha.mp4",
+        "beta.mp4": root / "q7-live-smoke-20261219" / "blind-review" / "Clip_Beta.mp4",
+        "s04.mp4": root / "q7-live-smoke-20261219" / "S04" / "export.mp4",
+        "s03_styleframe.png": root / "q7-s03-reuse-smoke-s03-reuse-verify-02" / "S03" / "assets" / "0_ast_f5b2b56d-3698-4559-bc2b-fa368884227f_reference_only.png",
+        "s03.mp4": root / "q7-s03-reuse-smoke-s03-reuse-verify-02" / "S03" / "export.mp4",
+        "m4_before.mp4": root / "q7-real-s02-offline-m4-evidence" / "before_original" / "original.mp4",
+        "m4_after.mp4": root / "q7-real-s02-offline-m4-evidence" / "m4_cycle" / "patched_render" / "patched.mp4",
+        "m4_undo.mp4": root / "q7-real-s02-offline-m4-evidence" / "m4_cycle" / "undo_render" / "undo_restored.mp4",
+        "m45a_s03_before.mp4": m45a / "s03_before.mp4",
+        "m45a_s03_after.mp4": m45a / "s03_after.mp4",
+        "m45a_s03_before_kf.png": m45a / "s03_before_5.0s.png",
+        "m45c1_orig.mp4": m45c1 / "m45c1_prod_6s_original.mp4",
+        "m45c1_patched.mp4": m45c1 / "m45c1_prod_6s_patched.mp4",
+        "m45c1_undo.mp4": m45c1 / "m45c1_prod_6s_undo.mp4",
+        "m45c2_orig.mp4": m45c2 / "m45c2_glb_6s_original.mp4",
+        "m45c2_patched.mp4": m45c2 / "m45c2_glb_6s_patched.mp4",
+        "m45c2_undo.mp4": m45c2 / "m45c2_glb_6s_undo.mp4",
+        "m45c2_real_orig.mp4": m45c2_real / "m45c2_real_blender_6s_original.mp4",
+        "m45c2_real_patched.mp4": m45c2_real / "m45c2_real_blender_6s_patched.mp4",
+        "m45c2_real_undo.mp4": m45c2_real / "m45c2_real_blender_6s_undo.mp4",
+        "m45a_s03_after_kf.png": m45a / "s03_after_5.0s.png",
+        "m45a_s04_before.mp4": m45a / "s04_before.mp4",
+        "m45a_s04_after.mp4": m45a / "s04_after.mp4",
+        "m45a_s04_before_kf.png": m45a / "s04_before_1.85s.png",
+        "m45a_s04_after_kf.png": m45a / "s04_after_1.85s.png",
+    }
+
+
+HTML = r"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Canvloom Motion Agent 2.5 · 人工审片与评分工作台</title>
+<style>
+  :root {
+    --bg: #0f1117; --panel: #171b24; --panel-2: #1e2430;
+    --border: #2a3142; --text: #e8ecf4; --muted: #98a2b3;
+    --accent: #4f8cff; --accent-2: #22c55e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  header { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px; background: rgba(15, 17, 23, 0.92); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
+  .brand h1 { margin: 0; font-size: 16px; font-weight: 650; }
+  .brand span { font-size: 12px; color: var(--muted); }
+  .tabs, .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .tab, .btn { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 500; }
+  .tab { background: var(--panel); color: var(--muted); }
+  .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent-2); border-color: var(--accent-2); color: #08120b; font-weight: 650; }
+  .status-pill { font-size: 12px; color: var(--accent-2); }
+  main { max-width: 1480px; margin: 0 auto; padding: 20px 24px 48px; }
+  .section { display: none; }
+  .section.active { display: block; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; margin-bottom: 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--border); }
+  .toolbar-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+  @media (max-width: 980px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--panel-2); border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(79, 140, 255, 0.16); color: #93b8ff; border: 1px solid rgba(79, 140, 255, 0.35); }
+  .media-wrap { background: #000; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
+  .media-wrap video, .media-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .score-box { margin-top: 16px; padding: 18px 20px; border-radius: 12px; background: var(--panel); border: 1px solid var(--border); }
+  .score-box h3 { margin: 0 0 12px; font-size: 15px; }
+  .score-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+  .metric { padding: 12px 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border); }
+  .metric label { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
+  .stars { display: flex; gap: 6px; }
+  .star-btn { flex: 1; padding: 6px 0; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); cursor: pointer; font-size: 13px; font-weight: 600; }
+  .star-btn.selected { background: var(--accent); color: #fff; border-color: var(--accent); }
+  textarea { width: 100%; min-height: 76px; margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-family: inherit; font-size: 13px; }
+  input[type="range"] { width: 200px; accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>Canvloom Motion Agent 2.5 · 可复用本地审片与评分工作台</h1>
+    <span>零付费本地预览 · 独立保存当前批次评分（绝不覆盖历史冻结评分 JSON）</span>
+  </div>
+  <div class="tabs">
+    <button class="tab" onclick="switchTab('ab', this)">1. S01/S02 历史盲评只读</button>
+    <button class="tab" onclick="switchTab('s03', this)">2. S03 样稿 vs 成片</button>
+    <button class="tab" onclick="switchTab('m4', this)">3. M4 替换撤销 & S04</button>
+    <button class="tab" onclick="switchTab('m45a', this)">4. M4.5-A S03/S04 离线修正对照</button>
+    <button class="tab" onclick="switchTab('m45c1', this)">5. M4.5-C1 真三维拆解 (Three.js)</button>
+    <button class="tab" onclick="switchTab('m45c2', this)">6. M4.5-C2 真实 Blender GLB 对比</button>
+    <button class="tab" onclick="switchTab('m7', this)">7. M7 原始盲评（只读留档）</button>
+    <button class="tab active" onclick="switchTab('m7rec', this)">8. M7 渲染恢复对照复评（非盲评）</button>
+  </div>
+  <div class="actions">
+    <span class="status-pill" id="saveStatus"></span>
+    <button class="btn" onclick="copyMarkdown()">复制评分汇总</button>
+    <button class="btn" onclick="exportScoresJson()">导出评分 JSON</button>
+    <button class="btn primary" onclick="saveScores()">保存评分</button>
+  </div>
+</header>
+
+<main>
+  <section id="tab-ab" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-alpha','v-beta'])">▶ 同步播放</button>
+        <button class="btn" onclick="syncPause(['v-alpha','v-beta'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(['v-alpha','v-beta'])">⏮ 回到 0.0s</button>
+        <span style="font-size:12px;color:var(--muted)">历史冻结盲评对照（只读参考，不覆写 q7-human-review-scores.json）</span>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><div class="card-head"><span>Clip Alpha（匿名 A）</span><span class="badge">960×540 · 24fps</span></div><div class="media-wrap"><video id="v-alpha" src="/media/alpha.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>Clip Beta（匿名 B）</span><span class="badge">960×540 · 24fps</span></div><div class="media-wrap"><video id="v-beta" src="/media/beta.mp4" controls loop playsinline></video></div></div>
+    </div>
+  </section>
+
+  <section id="tab-s03" class="section">
+    <div class="grid-2">
+      <div class="card"><div class="card-head"><span>原始视觉样稿（reference_only）</span><span class="badge">1672×941</span></div><div class="media-wrap"><img src="/media/s03_styleframe.png" alt="S03 Styleframe" /></div></div>
+      <div class="card"><div class="card-head"><span>S03 成片（s03-reuse-verify-02）</span><span class="badge">960×540 · 24fps</span></div><div class="media-wrap"><video id="v-s03" src="/media/s03.mp4" controls loop playsinline></video></div></div>
+    </div>
+  </section>
+
+  <section id="tab-m4" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-m4-before','v-m4-after','v-m4-undo'])">▶ 三路同步播放</button>
+        <button class="btn" onclick="syncPause(['v-m4-before','v-m4-after','v-m4-undo'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(['v-m4-before','v-m4-after','v-m4-undo'])">⏮ 回到 0.0s</button>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card"><div class="card-head"><span>1. 编辑前原片（S02）</span><span class="badge">original.mp4</span></div><div class="media-wrap"><video id="v-m4-before" src="/media/m4_before.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>2. 替换素材 + 构图调整后</span><span class="badge">patched.mp4</span></div><div class="media-wrap"><video id="v-m4-after" src="/media/m4_after.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>3. Undo 撤销恢复后</span><span class="badge">SHA-256 = 原片</span></div><div class="media-wrap"><video id="v-m4-undo" src="/media/m4_undo.mp4" controls loop playsinline></video></div></div>
+    </div>
+  </section>
+
+  <section id="tab-m45a" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-m45a-s03-b','v-m45a-s03-a'])">▶ S03 同步播放</button>
+        <button class="btn" onclick="syncPause(['v-m45a-s03-b','v-m45a-s03-a'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncSeek(['v-m45a-s03-b','v-m45a-s03-a'], 5.0)">🎯 定位 5.0s</button>
+        <button class="btn" onclick="syncPlay(['v-m45a-s04-b','v-m45a-s04-a'])">▶ S04 同步播放</button>
+        <button class="btn" onclick="syncSeek(['v-m45a-s04-b','v-m45a-s04-a'], 1.85)">🎯 定位 1.85s</button>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><div class="card-head"><span>S03 修正前（5.1s 槽位越界）</span><span class="badge">s03_before.mp4</span></div><div class="media-wrap"><video id="v-m45a-s03-b" src="/media/m45a_s03_before.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>S03 修正后（5.1s 居中落入槽位）</span><span class="badge">s03_after.mp4</span></div><div class="media-wrap"><video id="v-m45a-s03-a" src="/media/m45a_s03_after.mp4" controls loop playsinline></video></div></div>
+    </div>
+    <div class="grid-2" style="margin-top:14px">
+      <div class="card"><div class="card-head"><span>S04 修正前（1.80s 柱底偏离 52.75px）</span><span class="badge">s04_before.mp4</span></div><div class="media-wrap"><video id="v-m45a-s04-b" src="/media/m45a_s04_before.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>S04 修正后（Q5 barChartGrow · 0.0px 漂移）</span><span class="badge">s04_after.mp4</span></div><div class="media-wrap"><video id="v-m45a-s04-a" src="/media/m45a_s04_after.mp4" controls loop playsinline></video></div></div>
+    </div>
+    <div class="score-box">
+      <h3>M4.5-A S03 / S04 离线缺陷修正人工核验（1～5 分）</h3>
+      <div class="score-grid">
+        <div class="metric"><label><span>S03 旋转锚点与槽位边界修正</span><strong id="val-m45a_s03_fix">-</strong></label><div class="stars" data-key="m45a_s03_fix"></div></div>
+        <div class="metric"><label><span>S04 基准线生长动效修正</span><strong id="val-m45a_s04_fix">-</strong></label><div class="stars" data-key="m45a_s04_fix"></div></div>
+      </div>
+      <textarea id="note-m45a" placeholder="填写 M4.5-A S03/S04 离线缺陷修正核验评语..." oninput="state.notes.m45a=this.value"></textarea>
+    </div>
+  </section>
+
+  <section id="tab-m45c1" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-c1-orig','v-c1-patched','v-c1-undo'])">▶ 三路同步播放</button>
+        <button class="btn" onclick="syncPause(['v-c1-orig','v-c1-patched','v-c1-undo'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(['v-c1-orig','v-c1-patched','v-c1-undo'])">⏮ 回到 0.0s</button>
+        <button class="btn" onclick="syncSeek(['v-c1-orig','v-c1-patched','v-c1-undo'], 2.2)">🎯 定位爆炸峰值 (2.2s)</button>
+        <span style="font-size:12px;color:var(--muted)">M4.5-C1 正式生产前端链路导出（6.0s · 144 帧 · 960×540 · 24fps · Three.js 0.187.0 + motionExporter.ts）</span>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card"><div class="card-head"><span>1. 真三维原片（B01 光学/芯片/电池拆解）</span><span class="badge">960×540 · 24fps</span></div><div class="media-wrap"><video id="v-c1-orig" src="/media/m45c1_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>2. 零调用 3D 部件编辑后（set_three_part）</span><span class="badge">SoC 变色 + 爆炸偏移</span></div><div class="media-wrap"><video id="v-c1-patched" src="/media/m45c1_patched.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>3. Undo 撤销恢复后</span><span class="badge">SHA-256 = 原片</span></div><div class="media-wrap"><video id="v-c1-undo" src="/media/m45c1_undo.mp4" controls loop playsinline></video></div></div>
+    </div>
+    <div class="score-box">
+      <h3>M4.5-C1 真三维垂直切片人工核验（1～5 分，独立记录，不覆盖历史评分）</h3>
+      <div class="score-grid">
+        <div class="metric"><label><span>真三维质感与爆炸拆解运动</span><strong id="val-m45c1_3d_motion">-</strong></label><div class="stars" data-key="m45c1_3d_motion"></div></div>
+        <div class="metric"><label><span>3D→2D HUD 标注协同</span><strong id="val-m45c1_hud_sync">-</strong></label><div class="stars" data-key="m45c1_hud_sync"></div></div>
+        <div class="metric"><label><span>零调用 3D 部件编辑与 Undo 一致性</span><strong id="val-m45c1_patch_undo">-</strong></label><div class="stars" data-key="m45c1_patch_undo"></div></div>
+      </div>
+      <textarea id="note-m45c1" placeholder="填写 M4.5-C1 真三维切片核验评语..." oninput="state.notes.m45c1=this.value"></textarea>
+    </div>
+  </section>
+
+  <section id="tab-m45c2" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'])">▶ 真实 Blender 三路同步播放</button>
+        <button class="btn" onclick="syncPause(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'])">⏮ 回到 0.0s</button>
+        <input type="range" min="0" max="6" step="0.1" value="0" oninput="syncSeek(['v-c2-real-orig','v-c2-real-patch','v-c2-real-undo'], this.value)" />
+        <span style="font-size:12px;color:var(--muted)">真实 Blender 4.2.23 LTS CLI → 受治理 GLB → 官方服务端 AssetManifest → Three.js GLTFLoader 6.0s / 144 帧导出（0 付费调用）</span>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card"><div class="card-head"><span>1. 真实 Blender 原片（4 独立节点）</span><span class="badge">Blender 4.2.23 LTS</span></div><div class="media-wrap"><video id="v-c2-real-orig" src="/media/m45c2_real_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>2. set_three_part 编辑后</span><span class="badge">SoC 变色+放大</span></div><div class="media-wrap"><video id="v-c2-real-patch" src="/media/m45c2_real_patched.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>3. Undo 撤销恢复后</span><span class="badge">SHA-256 = 原片</span></div><div class="media-wrap"><video id="v-c2-real-undo" src="/media/m45c2_real_undo.mp4" controls loop playsinline></video></div></div>
+    </div>
+    <div class="toolbar" style="margin-top:16px">
+      <div class="toolbar-left">
+        <button class="btn" onclick="syncPlay(['v-c1-cmp','v-c2-cmp','v-c2-fix-cmp'])">▶ C1 程序化 vs C2 真实 Blender vs 历史夹具 同步对照</button>
+        <button class="btn" onclick="syncPause(['v-c1-cmp','v-c2-cmp','v-c2-fix-cmp'])">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(['v-c1-cmp','v-c2-cmp','v-c2-fix-cmp'])">⏮ 回到 0.0s</button>
+      </div>
+    </div>
+    <div class="grid-3">
+      <div class="card"><div class="card-head"><span>C1 Three.js 程序化三维</span><span class="badge">C1 对照</span></div><div class="media-wrap"><video id="v-c1-cmp" src="/media/m45c1_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>C2 真实 Blender 4.2.23 GLB</span><span class="badge">真实 Blender</span></div><div class="media-wrap"><video id="v-c2-cmp" src="/media/m45c2_real_orig.mp4" controls loop playsinline></video></div></div>
+      <div class="card"><div class="card-head"><span>历史 GLB 夹具产物（非 Blender）</span><span class="badge">历史夹具参考</span></div><div class="media-wrap"><video id="v-c2-fix-cmp" src="/media/m45c2_orig.mp4" controls loop playsinline></video></div></div>
+    </div>
+    <div class="score-box">
+      <h3>M4.5-C2 真实 Blender GLB 三维垂直切片人工核验（1～5 分，独立记录，不覆盖历史评分）</h3>
+      <div class="score-grid">
+        <div class="metric"><label><span>真实 Blender GLB 质感与爆炸拆解</span><strong id="val-m45c2_glb_motion">-</strong></label><div class="stars" data-key="m45c2_glb_motion"></div></div>
+        <div class="metric"><label><span>GLB 节点绑定与 HUD 标注协同</span><strong id="val-m45c2_hud_sync">-</strong></label><div class="stars" data-key="m45c2_hud_sync"></div></div>
+        <div class="metric"><label><span>零调用 3D 编辑与 Undo 比特一致性</span><strong id="val-m45c2_patch_undo">-</strong></label><div class="stars" data-key="m45c2_patch_undo"></div></div>
+      </div>
+      <textarea id="note-m45c2" placeholder="填写 M4.5-C2 真实 Blender GLB 切片核验评语..." oninput="state.notes.m45c2=this.value"></textarea>
+    </div>
+  </section>
+
+  <section id="tab-m7" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">M7 正式盲评工作台（严格匿名 · 解盲前不显示任何实验组身份）</strong>
+        <span style="font-size:12px;color:var(--muted)">批次：q7-m7-live-20261221 · 独立保存至 q7-m7-human-blind-scores.json</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" onclick="copyM7Markdown()">复制 M7 评分汇总</button>
+        <button class="btn" onclick="exportM7Json()">导出 M7 评分 JSON</button>
+        <button class="btn primary" onclick="saveM7Scores(false)">保存 M7 盲评</button>
+      </div>
+    </div>
+
+    <div class="score-box" style="margin-top:0;margin-bottom:18px">
+      <h3>组 A：品牌极简几何叙事（B03 · 双路匿名对照）</h3>
+      <div class="toolbar" style="margin-top:10px">
+        <div class="toolbar-left">
+          <button class="btn" onclick="syncPlay(['v-m7-a1','v-m7-a2'])">▶ 同步播放 A 组</button>
+          <button class="btn" onclick="syncPause(['v-m7-a1','v-m7-a2'])">⏸ 暂停</button>
+          <button class="btn" onclick="syncReset(['v-m7-a1','v-m7-a2'])">⏮ 回到 0.0s</button>
+          <input type="range" min="0" max="8" step="0.1" value="0" oninput="syncSeek(['v-m7-a1','v-m7-a2'], this.value)" />
+          <span style="font-size:12px;color:var(--muted)">统一 8s · 16:9 · 960×540 · 24fps</span>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-head"><span>匿名样本 M7_A_1</span><span class="badge">Blind A-1</span></div><div class="media-wrap"><video id="v-m7-a1" src="/media/m7_a_1.mp4" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>匿名样本 M7_A_2</span><span class="badge">Blind A-2</span></div><div class="media-wrap"><video id="v-m7-a2" src="/media/m7_a_2.mp4" controls loop playsinline></video></div></div>
+      </div>
+      <div class="grid-2" style="margin-top:12px" id="m7-group-a-scores"></div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted)">组 A 综合偏好：</span>
+        <button class="btn m7-pref" data-group="groupA" data-val="M7_A_1" onclick="setM7Pref('groupA','M7_A_1')">偏好 M7_A_1</button>
+        <button class="btn m7-pref" data-group="groupA" data-val="M7_A_2" onclick="setM7Pref('groupA','M7_A_2')">偏好 M7_A_2</button>
+        <button class="btn m7-pref" data-group="groupA" data-val="tie" onclick="setM7Pref('groupA','tie')">平局 (Tie)</button>
+      </div>
+      <textarea id="note-m7-groupA" placeholder="填写组 A 盲评审片评语..." oninput="m7State.notes.groupA=this.value;saveM7Scores(true)"></textarea>
+    </div>
+
+    <div class="score-box" style="margin-bottom:18px">
+      <h3>组 B：高端耳机产品宣传（Q7-P01 · 双路匿名对照）</h3>
+      <div class="toolbar" style="margin-top:10px">
+        <div class="toolbar-left">
+          <button class="btn" onclick="syncPlay(['v-m7-b1','v-m7-b2'])">▶ 同步播放 B 组</button>
+          <button class="btn" onclick="syncPause(['v-m7-b1','v-m7-b2'])">⏸ 暂停</button>
+          <button class="btn" onclick="syncReset(['v-m7-b1','v-m7-b2'])">⏮ 回到 0.0s</button>
+          <input type="range" min="0" max="8" step="0.1" value="0" oninput="syncSeek(['v-m7-b1','v-m7-b2'], this.value)" />
+          <span style="font-size:12px;color:var(--muted)">统一 8s · 16:9 · 960×540 · 24fps</span>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-head"><span>匿名样本 M7_B_1</span><span class="badge">Blind B-1</span></div><div class="media-wrap"><video id="v-m7-b1" src="/media/m7_b_1.mp4" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>匿名样本 M7_B_2</span><span class="badge">Blind B-2</span></div><div class="media-wrap"><video id="v-m7-b2" src="/media/m7_b_2.mp4" controls loop playsinline></video></div></div>
+      </div>
+      <div class="grid-2" style="margin-top:12px" id="m7-group-b-scores"></div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted)">组 B 综合偏好：</span>
+        <button class="btn m7-pref" data-group="groupB" data-val="M7_B_1" onclick="setM7Pref('groupB','M7_B_1')">偏好 M7_B_1</button>
+        <button class="btn m7-pref" data-group="groupB" data-val="M7_B_2" onclick="setM7Pref('groupB','M7_B_2')">偏好 M7_B_2</button>
+        <button class="btn m7-pref" data-group="groupB" data-val="tie" onclick="setM7Pref('groupB','tie')">平局 (Tie)</button>
+      </div>
+      <textarea id="note-m7-groupB" placeholder="填写组 B 盲评审片评语..." oninput="m7State.notes.groupB=this.value;saveM7Scores(true)"></textarea>
+    </div>
+
+    <div class="score-box">
+      <h3>组 C：智能硬件结构拆解（B01 · 三路匿名对照 · 含三维专项维度）</h3>
+      <div class="toolbar" style="margin-top:10px">
+        <div class="toolbar-left">
+          <button class="btn" onclick="syncPlay(['v-m7-c1','v-m7-c2','v-m7-c3'])">▶ 三路同步播放 C 组</button>
+          <button class="btn" onclick="syncPause(['v-m7-c1','v-m7-c2','v-m7-c3'])">⏸ 暂停</button>
+          <button class="btn" onclick="syncReset(['v-m7-c1','v-m7-c2','v-m7-c3'])">⏮ 回到 0.0s</button>
+          <input type="range" min="0" max="8" step="0.1" value="0" oninput="syncSeek(['v-m7-c1','v-m7-c2','v-m7-c3'], this.value)" />
+          <span style="font-size:12px;color:var(--muted)">统一 8s · 16:9 · 960×540 · 24fps</span>
+        </div>
+      </div>
+      <div class="grid-3">
+        <div class="card"><div class="card-head"><span>匿名样本 M7_C_1</span><span class="badge">Blind C-1</span></div><div class="media-wrap"><video id="v-m7-c1" src="/media/m7_c_1.mp4" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>匿名样本 M7_C_2</span><span class="badge">Blind C-2</span></div><div class="media-wrap"><video id="v-m7-c2" src="/media/m7_c_2.mp4" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>匿名样本 M7_C_3</span><span class="badge">Blind C-3</span></div><div class="media-wrap"><video id="v-m7-c3" src="/media/m7_c_3.mp4" controls loop playsinline></video></div></div>
+      </div>
+      <div class="grid-3" style="margin-top:12px" id="m7-group-c-scores"></div>
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <span style="font-size:13px;color:var(--muted)">组 C 综合偏好：</span>
+        <button class="btn m7-pref" data-group="groupC" data-val="M7_C_1" onclick="setM7Pref('groupC','M7_C_1')">偏好 M7_C_1</button>
+        <button class="btn m7-pref" data-group="groupC" data-val="M7_C_2" onclick="setM7Pref('groupC','M7_C_2')">偏好 M7_C_2</button>
+        <button class="btn m7-pref" data-group="groupC" data-val="M7_C_3" onclick="setM7Pref('groupC','M7_C_3')">偏好 M7_C_3</button>
+        <button class="btn m7-pref" data-group="groupC" data-val="tie" onclick="setM7Pref('groupC','tie')">平局 (Tie)</button>
+      </div>
+      <textarea id="note-m7-groupC" placeholder="填写组 C 盲评审片评语（含三维空间/拆解/镜头评价）..." oninput="m7State.notes.groupC=this.value;saveM7Scores(true)"></textarea>
+    </div>
+  </section>
+
+  <section id="tab-m7rec" class="section active">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">M7 离线渲染恢复对照复评（非盲评 · 维护者已知原实验分组，绝不冒充全新独立盲评）</strong>
+        <span style="font-size:12px;color:var(--muted)">P0-29 视口适配修复后零付费重渲染（冻结原稿 0 修改） · 独立保存至 q7-m7-recovery-rereview-scores.json</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" onclick="copyRecMarkdown()">复制复评汇总</button>
+        <button class="btn" onclick="exportRecJson()">导出复评 JSON</button>
+        <button class="btn primary" onclick="saveRecScores(false)">保存复评</button>
+      </div>
+    </div>
+    <div id="m7-recovery-list"></div>
+  </section>
+</main>
+
+<script>
+const state = { scores: {}, notes: { m45a: "", m45c1: "", m45c2: "" }, artifactMeta: {} };
+const M7_BASE_DIMS = [
+  ["visual", "视觉质感"],
+  ["motion", "动效流畅与编排"],
+  ["narrative", "叙事与节奏"],
+  ["consistency", "画面与文字一致性"],
+  ["craft", "整体工艺完成度"],
+  ["overall", "综合表现"]
+];
+const M7_3D_DIMS = [
+  ["space", "空间透视与立体感"],
+  ["teardown", "部件拆解清晰度"],
+  ["camera", "镜头运动表现"]
+];
+const M7_SAMPLES = [
+  { id: "M7_A_1", group: "A", mediaKey: "m7_a_1.mp4", dims: M7_BASE_DIMS },
+  { id: "M7_A_2", group: "A", mediaKey: "m7_a_2.mp4", dims: M7_BASE_DIMS },
+  { id: "M7_B_1", group: "B", mediaKey: "m7_b_1.mp4", dims: M7_BASE_DIMS },
+  { id: "M7_B_2", group: "B", mediaKey: "m7_b_2.mp4", dims: M7_BASE_DIMS },
+  { id: "M7_C_1", group: "C", mediaKey: "m7_c_1.mp4", dims: [...M7_BASE_DIMS, ...M7_3D_DIMS] },
+  { id: "M7_C_2", group: "C", mediaKey: "m7_c_2.mp4", dims: [...M7_BASE_DIMS, ...M7_3D_DIMS] },
+  { id: "M7_C_3", group: "C", mediaKey: "m7_c_3.mp4", dims: [...M7_BASE_DIMS, ...M7_3D_DIMS] }
+];
+const m7State = {
+  scores: {},
+  preferences: { groupA: null, groupB: null, groupC: null },
+  notes: { groupA: "", groupB: "", groupC: "" }
+};
+
+function renderM7Controls() {
+  const containers = { A: document.getElementById('m7-group-a-scores'), B: document.getElementById('m7-group-b-scores'), C: document.getElementById('m7-group-c-scores') };
+  Object.values(containers).forEach(c => { if (c) c.innerHTML = ''; });
+  M7_SAMPLES.forEach(s => {
+    const host = containers[s.group];
+    if (!host) return;
+    const panel = document.createElement('div');
+    panel.className = 'metric';
+    const title = document.createElement('div');
+    title.style.cssText = 'font-weight:650;font-size:13px;margin-bottom:10px;color:#93b8ff';
+    title.textContent = s.id + ' 评分（1～5 分）';
+    panel.appendChild(title);
+    const sScores = m7State.scores[s.id] || {};
+    s.dims.forEach(([dk, label]) => {
+      const row = document.createElement('div');
+      row.style.marginBottom = '8px';
+      const lbl = document.createElement('label');
+      lbl.innerHTML = `<span>${label}</span><strong>${sScores[dk] ? sScores[dk] + ' / 5' : '-'}</strong>`;
+      row.appendChild(lbl);
+      const stars = document.createElement('div');
+      stars.className = 'stars m7-stars';
+      for (let i = 1; i <= 5; i++) {
+        const b = document.createElement('button');
+        b.className = 'star-btn' + (sScores[dk] === i ? ' selected' : '');
+        b.textContent = i;
+        b.onclick = () => {
+          m7State.scores[s.id] = m7State.scores[s.id] || {};
+          m7State.scores[s.id][dk] = i;
+          renderM7Controls();
+          saveM7Scores(true);
+        };
+        stars.appendChild(b);
+      }
+      row.appendChild(stars);
+      panel.appendChild(row);
+    });
+    host.appendChild(panel);
+  });
+  document.querySelectorAll('.m7-pref').forEach(btn => {
+    const g = btn.dataset.group, v = btn.dataset.val;
+    btn.classList.toggle('primary', m7State.preferences[g] === v);
+  });
+  ['groupA', 'groupB', 'groupC'].forEach(g => {
+    const ta = document.getElementById('note-m7-' + g);
+    if (ta) ta.value = m7State.notes[g] || '';
+  });
+}
+
+function setM7Pref(group, val) {
+  m7State.preferences[group] = val;
+  renderM7Controls();
+  saveM7Scores(true);
+}
+
+function buildM7StructuredPayload() {
+  const samples = M7_SAMPLES.map(s => {
+    const dims = {};
+    s.dims.forEach(([dk]) => { dims[dk] = (m7State.scores[s.id] && m7State.scores[s.id][dk]) || null; });
+    return {
+      anonymousId: s.id,
+      group: s.group,
+      dimensions: dims,
+      artifact: { file: s.id + ".mp4", sha256: state.artifactMeta[s.mediaKey] || null }
+    };
+  });
+  const completed = samples
+    .filter(s => Boolean(state.artifactMeta[s.mediaKey]))
+    .every(s => Object.values(s.dimensions).every(v => typeof v === 'number' && v >= 1 && v <= 5));
+  return {
+    schemaVersion: "1.0",
+    batchId: "q7-m7-live-20261221",
+    blindMode: true,
+    samples,
+    preferences: { ...m7State.preferences },
+    notes: { ...m7State.notes },
+    completed,
+    ratedAtUtc: new Date().toISOString()
+  };
+}
+
+async function saveM7Scores(silent) {
+  const res = await fetch('/api/m7-scores', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildM7StructuredPayload())
+  });
+  document.getElementById('saveStatus').textContent = res.ok
+    ? (silent ? 'M7 盲评已自动保存 ' + new Date().toLocaleTimeString() : '✅ M7 盲评已保存至 q7-m7-human-blind-scores.json')
+    : '❌ M7 盲评保存失败';
+}
+
+function exportM7Json() {
+  const blob = new Blob([JSON.stringify(buildM7StructuredPayload(), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'q7-m7-human-blind-scores.json'; a.click();
+  URL.revokeObjectURL(url);
+  document.getElementById('saveStatus').textContent = '⬇ 已导出 M7 评分 JSON';
+}
+
+function copyM7Markdown() {
+  const p = buildM7StructuredPayload();
+  const lines = ["### Q7 M7 正式人工盲评汇总（匿名 ID）"];
+  p.samples.forEach(s => {
+    const dStr = Object.entries(s.dimensions).map(([k, v]) => `${k}=${v ?? '-'}`).join(', ');
+    lines.push(`- ${s.anonymousId} (组 ${s.group}): ${dStr}`);
+  });
+  lines.push(`- 偏好：组 A=${p.preferences.groupA || '-'}，组 B=${p.preferences.groupB || '-'}，组 C=${p.preferences.groupC || '-'}`);
+  lines.push(`- 评语 A：${p.notes.groupA || '无'}`);
+  lines.push(`- 评语 B：${p.notes.groupB || '无'}`);
+  lines.push(`- 评语 C：${p.notes.groupC || '无'}`);
+  navigator.clipboard.writeText(lines.join("\n")).then(() => {
+    document.getElementById('saveStatus').textContent = '📋 已复制 M7 盲评汇总';
+  });
+}
+
+const REC_ITEMS = [
+  { id: "B2", anonCode: "REC_01", title: "B2 · Q7-P01 耳机（Q7-B 生产素材 · 原 1920x1080 裁切重点修复）", origKey: "rec_orig_B2.mp4", newKey: "rec_new_B2.mp4" },
+  { id: "C2", anonCode: "REC_02", title: "C2 · B01 硬件拆解（M4.5-C1 自主 Three.js · 原 1920x1080 裁切重点修复）", origKey: "rec_orig_C2.mp4", newKey: "rec_new_C2.mp4" },
+  { id: "B1", anonCode: "REC_03", title: "B1 · Q7-P01 耳机（Q7-OFF 纯程序化对照）", origKey: "rec_orig_B1.mp4", newKey: "rec_new_B1.mp4" },
+  { id: "A2", anonCode: "REC_04", title: "A2 · B03 品牌叙事（Q7-A 原生样稿复用）", origKey: "rec_orig_A2.mp4", newKey: "rec_new_A2.mp4" },
+  { id: "A1", anonCode: "REC_05", title: "A1 · B03 品牌叙事（Q7-OFF 纯程序化对照）", origKey: "rec_orig_A1.mp4", newKey: "rec_new_A1.mp4" },
+  { id: "C1", anonCode: "REC_06", title: "C1 · B01 硬件拆解（Q7-OFF 纯程序化 2D 对照）", origKey: "rec_orig_C1.mp4", newKey: "rec_new_C1.mp4" }
+];
+const REC_DIMS = [
+  ["framing", "构图完整性与视口适配"],
+  ["visual", "视觉质感"],
+  ["motion", "动效与节奏"],
+  ["overall", "恢复后综合表现"]
+];
+const recState = { scores: {}, notes: {} };
+
+function updateRecScoresUI() {
+  REC_ITEMS.forEach(item => {
+    const curScores = recState.scores[item.id] || {};
+    REC_DIMS.forEach(([dk]) => {
+      const val = curScores[dk];
+      const lbl = document.getElementById(`rec-val-${item.id}-${dk}`);
+      if (lbl) lbl.textContent = val ? `${val} / 5` : '-';
+      const stars = document.getElementById(`rec-stars-${item.id}-${dk}`);
+      if (stars) {
+        Array.from(stars.children).forEach((btn, idx) => {
+          btn.classList.toggle('selected', val === idx + 1);
+        });
+      }
+    });
+    const ta = document.getElementById(`rec-note-${item.id}`);
+    if (ta && document.activeElement !== ta) {
+      ta.value = recState.notes[item.id] || '';
+    }
+  });
+}
+
+function renderRecControls() {
+  const host = document.getElementById('m7-recovery-list');
+  if (!host) return;
+  if (host.childElementCount > 0) {
+    updateRecScoresUI();
+    return;
+  }
+  REC_ITEMS.forEach(item => {
+    const box = document.createElement('div');
+    box.className = 'score-box';
+    box.style.marginBottom = '18px';
+    const vOrig = 'v-rec-o-' + item.id;
+    const vNew = 'v-rec-n-' + item.id;
+    box.innerHTML = `
+      <h3>${item.title}</h3>
+      <div class="toolbar" style="margin-top:10px">
+        <div class="toolbar-left">
+          <button class="btn" type="button" onclick="syncPlay(['${vOrig}','${vNew}'])">▶ 修复前后同步播放</button>
+          <button class="btn" type="button" onclick="syncPause(['${vOrig}','${vNew}'])">⏸ 暂停</button>
+          <button class="btn" type="button" onclick="syncReset(['${vOrig}','${vNew}'])">⏮ 回到 0.0s</button>
+          <input type="range" min="0" max="8" step="0.1" value="0" oninput="syncSeek(['${vOrig}','${vNew}'], this.value)" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="card"><div class="card-head"><span>修复前原片（q7-m7-live-20261221）</span><span class="badge">Before</span></div><div class="media-wrap"><video id="${vOrig}" src="/media/${item.origKey}" controls loop playsinline></video></div></div>
+        <div class="card"><div class="card-head"><span>P0-29 修复后重渲染（q7-m7-render-recovery）</span><span class="badge">After (0 修改原稿)</span></div><div class="media-wrap"><video id="${vNew}" src="/media/${item.newKey}" controls loop playsinline></video></div></div>
+      </div>
+    `;
+    const grid = document.createElement('div');
+    grid.className = 'score-grid';
+    grid.style.marginTop = '12px';
+    REC_DIMS.forEach(([dk, label]) => {
+      const m = document.createElement('div');
+      m.className = 'metric';
+      const lbl = document.createElement('label');
+      lbl.innerHTML = `<span>${label}</span><strong id="rec-val-${item.id}-${dk}">-</strong>`;
+      m.appendChild(lbl);
+      const stars = document.createElement('div');
+      stars.className = 'stars rec-stars';
+      stars.id = `rec-stars-${item.id}-${dk}`;
+      for (let i = 1; i <= 5; i++) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'star-btn';
+        b.textContent = i;
+        b.onclick = () => {
+          recState.scores[item.id] = recState.scores[item.id] || {};
+          recState.scores[item.id][dk] = i;
+          updateRecScoresUI();
+          saveRecScores(true);
+        };
+        stars.appendChild(b);
+      }
+      m.appendChild(stars);
+      grid.appendChild(m);
+    });
+    box.appendChild(grid);
+    const ta = document.createElement('textarea');
+    ta.id = `rec-note-${item.id}`;
+    ta.placeholder = `填写 ${item.id} 渲染恢复前后对照评语...`;
+    ta.value = recState.notes[item.id] || '';
+    ta.oninput = (e) => { recState.notes[item.id] = e.target.value; saveRecScores(true); };
+    box.appendChild(ta);
+    host.appendChild(box);
+  });
+  updateRecScoresUI();
+}
+
+function buildRecStructuredPayload() {
+  const samples = REC_ITEMS.map(item => {
+    const dims = {};
+    REC_DIMS.forEach(([dk]) => { dims[dk] = (recState.scores[item.id] && recState.scores[item.id][dk]) || null; });
+    return {
+      sampleId: item.id,
+      anonymousRefId: item.anonCode,
+      dimensions: dims,
+      note: recState.notes[item.id] || "",
+      artifacts: {
+        before: { file: item.id + "/export.mp4", sha256: state.artifactMeta[item.origKey] || null },
+        after: { file: item.id + "/recovered.mp4", sha256: state.artifactMeta[item.newKey] || null }
+      }
+    };
+  });
+  const completed = samples.every(s => Object.values(s.dimensions).every(v => typeof v === 'number' && v >= 1 && v <= 5));
+  return {
+    schemaVersion: "1.0",
+    batchId: "q7-m7-render-recovery",
+    reviewType: "offline_render_recovery_rereview_non_blind",
+    blindMode: false,
+    samples,
+    completed,
+    ratedAtUtc: new Date().toISOString()
+  };
+}
+
+async function saveRecScores(silent) {
+  const res = await fetch('/api/m7-recovery-scores', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildRecStructuredPayload())
+  });
+  document.getElementById('saveStatus').textContent = res.ok
+    ? (silent ? '渲染恢复复评已自动保存 ' + new Date().toLocaleTimeString() : '✅ 复评已保存至 q7-m7-recovery-rereview-scores.json')
+    : '❌ 复评保存失败';
+}
+
+function exportRecJson() {
+  const blob = new Blob([JSON.stringify(buildRecStructuredPayload(), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'q7-m7-recovery-rereview-scores.json'; a.click();
+  URL.revokeObjectURL(url);
+  document.getElementById('saveStatus').textContent = '⬇ 已导出渲染恢复复评 JSON';
+}
+
+function copyRecMarkdown() {
+  const p = buildRecStructuredPayload();
+  const lines = ["### Q7 M7 离线渲染恢复对照复评汇总（非盲评）"];
+  p.samples.forEach(s => {
+    const dStr = Object.entries(s.dimensions).map(([k, v]) => `${k}=${v ?? '-'}`).join(', ');
+    lines.push(`- ${s.sampleId} (${s.anonymousRefId}): ${dStr} | 评语: ${s.note || '无'}`);
+  });
+  lines.push(`- 完成状态：completed=${p.completed}`);
+  navigator.clipboard.writeText(lines.join("\n")).then(() => {
+    document.getElementById('saveStatus').textContent = '📋 已复制复评汇总';
+  });
+}
+
+function switchTab(id, btn) {
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('tab-' + id).classList.add('active');
+  btn.classList.add('active');
+}
+function syncPlay(ids) {
+  const vids = ids.map(id => document.getElementById(id)).filter(Boolean);
+  if (vids.length === 0) return;
+  const anchorTime = Number(vids[0].currentTime || 0);
+  vids.forEach(v => { v.currentTime = anchorTime; });
+  Promise.all(vids.map(v => v.play().catch(() => {})));
+}
+function syncPause(ids) { ids.forEach(id => { const v = document.getElementById(id); if (v) v.pause(); }); }
+function syncReset(ids) { ids.forEach(id => { const v = document.getElementById(id); if (v) { v.pause(); v.currentTime = 0; } }); }
+function syncSeek(ids, t) { ids.forEach(id => { const v = document.getElementById(id); if (v) v.currentTime = Number(t); }); }
+
+function buildStructuredPayload() {
+  return {
+    schemaVersion: "1.1",
+    batchId: "q7-m45a-offline-defect-review",
+    samples: [
+      {
+        anonymousId: "m45a_s03_pair",
+        dimensions: { fixQuality: state.scores.m45a_s03_fix || null },
+        artifacts: {
+          before: { file: "s03_before.mp4", sha256: state.artifactMeta["m45a_s03_before.mp4"] || null },
+          after: { file: "s03_after.mp4", sha256: state.artifactMeta["m45a_s03_after.mp4"] || null }
+        }
+      },
+      {
+        anonymousId: "m45a_s04_pair",
+        dimensions: { fixQuality: state.scores.m45a_s04_fix || null },
+        artifacts: {
+          before: { file: "s04_before.mp4", sha256: state.artifactMeta["m45a_s04_before.mp4"] || null },
+          after: { file: "s04_after.mp4", sha256: state.artifactMeta["m45a_s04_after.mp4"] || null }
+        }
+      }
+    ],
+    scores: {
+      m45a_s03_fix: state.scores.m45a_s03_fix || null,
+      m45a_s04_fix: state.scores.m45a_s04_fix || null,
+      m45c1_3d_motion: state.scores.m45c1_3d_motion || null,
+      m45c1_hud_sync: state.scores.m45c1_hud_sync || null,
+      m45c1_patch_undo: state.scores.m45c1_patch_undo || null,
+      m45c2_glb_motion: state.scores.m45c2_glb_motion || null,
+      m45c2_hud_sync: state.scores.m45c2_hud_sync || null,
+      m45c2_patch_undo: state.scores.m45c2_patch_undo || null
+    },
+    notes: { m45a: state.notes.m45a || "", m45c1: state.notes.m45c1 || "", m45c2: state.notes.m45c2 || "" },
+    completed: Boolean(state.scores.m45c2_glb_motion && state.scores.m45c2_hud_sync && state.scores.m45c2_patch_undo),
+    ratedAtUtc: new Date().toISOString()
+  };
+}
+
+function renderControls() {
+  document.querySelectorAll('.stars[data-key]').forEach(el => {
+    const key = el.dataset.key;
+    el.innerHTML = '';
+    for (let i = 1; i <= 5; i++) {
+      const b = document.createElement('button');
+      b.className = 'star-btn' + (state.scores[key] === i ? ' selected' : '');
+      b.textContent = i;
+      b.onclick = () => { state.scores[key] = i; renderControls(); saveScores(true); };
+      el.appendChild(b);
+    }
+    const lbl = document.getElementById('val-' + key);
+    if (lbl) lbl.textContent = state.scores[key] ? state.scores[key] + ' / 5' : '-';
+  });
+  document.getElementById('note-m45a').value = state.notes.m45a || '';
+}
+
+async function init() {
+  try {
+    const mRes = await fetch('/api/meta');
+    if (mRes.ok) state.artifactMeta = await mRes.json();
+    const sRes = await fetch('/api/m45a-scores');
+    if (sRes.ok) {
+      const d = await sRes.json();
+      if (d && d.scores) Object.assign(state.scores, d.scores);
+      if (d && d.notes) Object.assign(state.notes, d.notes);
+    }
+    const m7Res = await fetch('/api/m7-scores');
+    if (m7Res.ok) {
+      const m7d = await m7Res.json();
+      if (m7d && Array.isArray(m7d.samples)) {
+        m7d.samples.forEach(s => { if (s.anonymousId && s.dimensions) m7State.scores[s.anonymousId] = s.dimensions; });
+      }
+      if (m7d && m7d.preferences) Object.assign(m7State.preferences, m7d.preferences);
+      if (m7d && m7d.notes) Object.assign(m7State.notes, m7d.notes);
+    }
+    const recRes = await fetch('/api/m7-recovery-scores');
+    if (recRes.ok) {
+      const rd = await recRes.json();
+      if (rd && Array.isArray(rd.samples)) {
+        rd.samples.forEach(s => {
+          if (s.sampleId && s.dimensions) recState.scores[s.sampleId] = s.dimensions;
+          if (s.sampleId && typeof s.note === 'string') recState.notes[s.sampleId] = s.note;
+        });
+      }
+    }
+  } catch (e) {}
+  renderControls();
+  renderM7Controls();
+  renderRecControls();
+  M7_SAMPLES.forEach(s => {
+    if (!state.artifactMeta[s.mediaKey]) {
+      const vidMap = { "m7_a_1.mp4": "v-m7-a1", "m7_a_2.mp4": "v-m7-a2", "m7_b_1.mp4": "v-m7-b1", "m7_b_2.mp4": "v-m7-b2", "m7_c_1.mp4": "v-m7-c1", "m7_c_2.mp4": "v-m7-c2", "m7_c_3.mp4": "v-m7-c3" };
+      const vid = document.getElementById(vidMap[s.mediaKey]);
+      if (vid && vid.parentElement) {
+        vid.parentElement.innerHTML = '<div style="padding:24px;text-align:center;color:#98a2b3;font-size:13px">该匿名样本本轮未生成有效视频产物（无需评分）</div>';
+      }
+    }
+  });
+}
+
+async function saveScores(silent) {
+  const res = await fetch('/api/m45a-scores', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(buildStructuredPayload())
+  });
+  document.getElementById('saveStatus').textContent = res.ok
+    ? (silent ? '已自动保存 ' + new Date().toLocaleTimeString() : '✅ 评分已保存（历史冻结评分未改动）')
+    : '❌ 保存失败';
+}
+
+function exportScoresJson() {
+  const blob = new Blob([JSON.stringify(buildStructuredPayload(), null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'q7-m45a-defect-review-scores.json'; a.click();
+  URL.revokeObjectURL(url);
+  document.getElementById('saveStatus').textContent = '⬇ 已导出评分 JSON';
+}
+
+function copyMarkdown() {
+  const md = [
+    "### M4.5-A & M4.5-C1 人工核验汇总",
+    `- [M4.5-A] S03 旋转锚点与槽位边界修正：${state.scores.m45a_s03_fix || '-'}/5`,
+    `- [M4.5-A] S04 基准线生长动效修正：${state.scores.m45a_s04_fix || '-'}/5`,
+    `- [M4.5-C1] 真三维质感与爆炸拆解运动：${state.scores.m45c1_3d_motion || '-'}/5`,
+    `- [M4.5-C1] 3D→2D HUD 标注协同：${state.scores.m45c1_hud_sync || '-'}/5`,
+    `- [M4.5-C1] 零调用 3D 部件编辑与 Undo：${state.scores.m45c1_patch_undo || '-'}/5`,
+    `- M4.5-A 评语：${state.notes.m45a || '无'}`,
+    `- M4.5-C1 评语：${state.notes.m45c1 || '无'}`
+  ].join("\n");
+  navigator.clipboard.writeText(md).then(() => {
+    document.getElementById('saveStatus').textContent = '📋 已复制评分汇总';
+  });
+}
+
+init();
+</script>
+</body>
+</html>
+"""
+
+
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221"):
+    media_map = build_media_map(root, m7_batch_id=m7_batch_id)
+    m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
+    m7_scores_file = root / "q7-m7-human-blind-scores.json"
+    m7_rec_scores_file = root / "q7-m7-recovery-rereview-scores.json"
+    write_lock = threading.Lock()
+
+    def atomic_write_json(target: Path, obj: dict):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
+        with write_lock:
+            fd, tmp_name = tempfile.mkstemp(prefix=".scores_", suffix=".tmp", dir=str(target.parent))
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(payload)
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(tmp_name, target)
+            except Exception:
+                if os.path.exists(tmp_name):
+                    os.remove(tmp_name)
+                raise
+
+    class ReviewHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_GET(self):
+            parsed = urlparse(self.path)
+            if parsed.path in ("/", "/index.html"):
+                data = HTML.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+            if parsed.path == "/api/meta":
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_"))}
+                raw = json.dumps(meta).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/m7-scores":
+                raw = m7_scores_file.read_bytes() if m7_scores_file.exists() else b'{"samples":[],"preferences":{},"notes":{}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/m7-recovery-scores":
+                raw = m7_rec_scores_file.read_bytes() if m7_rec_scores_file.exists() else b'{"samples":[],"completed":false}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            if parsed.path == "/api/m45a-scores":
+                raw = m45a_scores_file.read_bytes() if m45a_scores_file.exists() else b'{"scores":{},"notes":{}}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path.startswith("/media/"):
+                key = parsed.path[len("/media/"):]
+                fp = media_map.get(key)
+                if not fp or not fp.exists():
+                    self.send_error(404)
+                    return
+                size = fp.stat().st_size
+                ctype, _ = mimetypes.guess_type(str(fp))
+                ctype = ctype or "application/octet-stream"
+                rng = self.headers.get("Range")
+                if rng and rng.startswith("bytes="):
+                    spec = rng[6:].split(",")[0]
+                    start_s, end_s = spec.split("-")
+                    start = int(start_s) if start_s else 0
+                    end = min(int(end_s) if end_s else size - 1, size - 1)
+                    length = end - start + 1
+                    self.send_response(206)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Accept-Ranges", "bytes")
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                    self.send_header("Content-Length", str(length))
+                    self.end_headers()
+                    with fp.open("rb") as f:
+                        f.seek(start)
+                        self.wfile.write(f.read(length))
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                with fp.open("rb") as f:
+                    self.wfile.write(f.read())
+                return
+            self.send_error(404)
+
+        def do_POST(self):
+            parsed = urlparse(self.path)
+            if parsed.path == "/api/m7-recovery-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(m7_rec_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
+            if parsed.path == "/api/m7-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(m7_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
+            if parsed.path == "/api/m45a-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(m45a_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
+            self.send_error(404)
+
+    return ReviewHandler
+
+
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Canvloom Motion Local Interactive Review Workbench")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "data" / "motion-quality")
+    parser.add_argument("--m7-batch-id", default="q7-m7-live-20261221")
+    args = parser.parse_args()
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id))
+    print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

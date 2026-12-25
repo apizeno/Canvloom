@@ -18,7 +18,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-// The 7 strictly typed declarative Patch operations (M4).
+// The 9 strictly typed declarative Patch operations (Q6 M4 + Q7 M4 image_layer ops).
 const (
 	OpSetText               = "set_text"
 	OpSetTransform          = "set_transform"
@@ -27,7 +27,11 @@ const (
 	OpSetVisibility         = "set_visibility"
 	OpSetTiming             = "set_timing"
 	OpReplaceObjectSubtree  = "replace_object_subtree"
+	OpReplaceAsset          = "replace_asset"
+	OpSetImageFrame         = "set_image_frame"
+	OpSetThreePart          = "set_three_part"
 	overrideStyleElementID  = "cv-patch-overrides"
+	threeOverridesScriptID  = "cv-three-overrides"
 	maxPatchOpsPerRequest   = 24
 	maxTextReplacementChars = 240
 )
@@ -41,24 +45,48 @@ var (
 	}
 )
 
+// ResolvedPatchAsset is populated EXCLUSIVELY by the trusted server after re-verifying
+// asset governance, MIME decode validity, and production authorization (never deserialized from client JSON).
+type ResolvedPatchAsset struct {
+	AssetID    string
+	URL        string
+	MimeType   string
+	Width      int
+	Height     int
+	SHA256     string
+	HasAlpha   bool
+	UsageClass string
+	OriginKind string
+	Label      string
+}
+
 // MotionPatchOp is a single strictly typed, parameter-validated declarative operation.
 type MotionPatchOp struct {
-	Op              string   `json:"op"`
-	ObjectID        string   `json:"objectId"`
-	Text            *string  `json:"text,omitempty"`
-	DX              *float64 `json:"dx,omitempty"`
-	DY              *float64 `json:"dy,omitempty"`
-	Scale           *float64 `json:"scale,omitempty"`
-	Color           *string  `json:"color,omitempty"`
-	BackgroundColor *string  `json:"backgroundColor,omitempty"`
-	Fill            *string  `json:"fill,omitempty"`
-	Stroke          *string  `json:"stroke,omitempty"`
-	Opacity         *float64 `json:"opacity,omitempty"`
-	ZIndex          *int     `json:"zIndex,omitempty"`
-	Visible         *bool    `json:"visible,omitempty"`
-	StartSec        *float64 `json:"startSec,omitempty"`
-	EndSec          *float64 `json:"endSec,omitempty"`
-	ReplacementHTML *string  `json:"replacementHtml,omitempty"`
+	Op              string              `json:"op"`
+	ObjectID        string              `json:"objectId"`
+	Text            *string             `json:"text,omitempty"`
+	DX              *float64            `json:"dx,omitempty"`
+	DY              *float64            `json:"dy,omitempty"`
+	Scale           *float64            `json:"scale,omitempty"`
+	Color           *string             `json:"color,omitempty"`
+	BackgroundColor *string             `json:"backgroundColor,omitempty"`
+	Fill            *string             `json:"fill,omitempty"`
+	Stroke          *string             `json:"stroke,omitempty"`
+	Opacity         *float64            `json:"opacity,omitempty"`
+	ZIndex          *int                `json:"zIndex,omitempty"`
+	Visible         *bool               `json:"visible,omitempty"`
+	StartSec        *float64            `json:"startSec,omitempty"`
+	EndSec          *float64            `json:"endSec,omitempty"`
+	ReplacementHTML *string             `json:"replacementHtml,omitempty"`
+	AssetID         *string             `json:"assetId,omitempty"`
+	Fit             *string             `json:"fit,omitempty"`          // contain | cover | fill
+	Zoom            *float64            `json:"zoom,omitempty"`         // 0.25 .. 4.0
+	PosX            *float64            `json:"posX,omitempty"`         // 0 .. 100 (%)
+	PosY            *float64            `json:"posY,omitempty"`         // 0 .. 100 (%)
+	CropInset       *[4]float64         `json:"cropInset,omitempty"`    // [top, right, bottom, left] %
+	ExplodeScale    *float64            `json:"explodeScale,omitempty"` // 0.0 .. 3.0 (three_object)
+	RotationYDeg    *float64            `json:"rotationYDeg,omitempty"` // -360 .. 360 (three_object)
+	ResolvedAsset   *ResolvedPatchAsset `json:"-"`                      // server-authoritative only
 }
 
 // MotionPatchRequest is the version-locked atomic patch input.
@@ -183,6 +211,8 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 
 	// Load existing override CSS rules (if previously patched) keyed by objectId.
 	overrideRules := parseExistingOverrideRules(doc)
+	threeOverrides := parseExistingThreeOverrides(doc)
+	threeOverridesChanged := false
 	timingUpdates := make(map[string][2]float64)
 
 	appliedCount := 0
@@ -406,6 +436,212 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 			objNode.Parent.RemoveChild(objNode)
 			appliedCount++
 
+		case OpReplaceAsset:
+			tagLower := strings.ToLower(objNode.Data)
+			if tagLower != "img" && tagLower != "image" {
+				res.FallbackReason = "target_not_image_layer"
+				return res, fmt.Errorf("op[%d]: object %q (<%s>) is not a controllable HTML <img> or SVG <image> layer", i, oid, objNode.Data)
+			}
+			if op.ResolvedAsset == nil || strings.TrimSpace(op.ResolvedAsset.AssetID) == "" {
+				res.FallbackReason = "unresolved_patch_asset"
+				return res, fmt.Errorf("op[%d]: replace_asset requires server-authoritative resolved production asset", i)
+			}
+			if op.ResolvedAsset.UsageClass != "production_asset" {
+				res.FallbackReason = "asset_not_authorized_for_production"
+				return res, fmt.Errorf("op[%d]: asset %q (usageClass=%q) is forbidden for production replace_asset", i, op.ResolvedAsset.AssetID, op.ResolvedAsset.UsageClass)
+			}
+			fitVal := "contain"
+			if op.Fit != nil && strings.TrimSpace(*op.Fit) != "" {
+				f := strings.ToLower(strings.TrimSpace(*op.Fit))
+				if f != "contain" && f != "cover" && f != "fill" {
+					res.FallbackReason = "invalid_image_fit"
+					return res, fmt.Errorf("op[%d]: invalid fit %q (allowed: contain|cover|fill)", i, f)
+				}
+				fitVal = f
+			}
+			setAttr(objNode, "data-cv-asset-id", op.ResolvedAsset.AssetID)
+			layerKind := "html_img"
+			if tagLower == "img" {
+				setAttr(objNode, "src", op.ResolvedAsset.URL)
+				props := ensureRuleMap(overrideRules, oid)
+				props["object-fit"] = fitVal + " !important"
+			} else {
+				layerKind = "svg_image"
+				setAttr(objNode, "href", op.ResolvedAsset.URL)
+				if hasAttr(objNode, "xlink:href") {
+					setAttr(objNode, "xlink:href", op.ResolvedAsset.URL)
+				}
+				setAttr(objNode, "preserveAspectRatio", svgPreserveAspectRatio(fitVal))
+			}
+			if warn := updateSpecObjectAssetBinding(workingSpec, oid, op.ResolvedAsset, layerKind, fitVal); warn != "" {
+				res.Warnings = append(res.Warnings, warn)
+			}
+			appliedCount++
+
+		case OpSetImageFrame:
+			tagLower := strings.ToLower(objNode.Data)
+			if tagLower != "img" && tagLower != "image" {
+				res.FallbackReason = "target_not_image_layer"
+				return res, fmt.Errorf("op[%d]: object %q (<%s>) is not a controllable HTML <img> or SVG <image> layer", i, oid, objNode.Data)
+			}
+			props := ensureRuleMap(overrideRules, oid)
+			changed := false
+			frameCfg := &spec.ImageFrameConfig{}
+			if op.Fit != nil {
+				f := strings.ToLower(strings.TrimSpace(*op.Fit))
+				if f != "contain" && f != "cover" && f != "fill" {
+					res.FallbackReason = "invalid_image_fit"
+					return res, fmt.Errorf("op[%d]: invalid fit %q (allowed: contain|cover|fill)", i, f)
+				}
+				frameCfg.Fit = f
+				if tagLower == "img" {
+					props["object-fit"] = f + " !important"
+				} else {
+					setAttr(objNode, "preserveAspectRatio", svgPreserveAspectRatio(f))
+				}
+				changed = true
+			}
+			if op.PosX != nil || op.PosY != nil {
+				if tagLower == "image" {
+					// P1-18: SVG <image> does not support CSS object-position; reject explicitly instead of mutating Spec only.
+					res.FallbackReason = "svg_image_position_unsupported"
+					return res, fmt.Errorf("op[%d]: SVG <image> object %q does not support continuous posX/posY framing; use fit, zoom, or cropInset", i, oid)
+				}
+				// P1-18: Preserve the unmodified axis from existing MotionSpec framing (default 50% only when unset)
+				// so sequential single-axis edits keep Spec and rendered object-position 100% consistent.
+				px, py := 50.0, 50.0
+				if existing := getSpecObjectImageFrame(workingSpec, oid); existing != nil {
+					if existing.PosX != nil {
+						px = *existing.PosX
+					}
+					if existing.PosY != nil {
+						py = *existing.PosY
+					}
+				}
+				if op.PosX != nil {
+					if math.IsNaN(*op.PosX) || math.IsInf(*op.PosX, 0) || *op.PosX < 0 || *op.PosX > 100 {
+						res.FallbackReason = "invalid_image_pos_x"
+						return res, fmt.Errorf("op[%d]: posX %.2f out of bounds [0, 100]", i, *op.PosX)
+					}
+					px = *op.PosX
+				}
+				if op.PosY != nil {
+					if math.IsNaN(*op.PosY) || math.IsInf(*op.PosY, 0) || *op.PosY < 0 || *op.PosY > 100 {
+						res.FallbackReason = "invalid_image_pos_y"
+						return res, fmt.Errorf("op[%d]: posY %.2f out of bounds [0, 100]", i, *op.PosY)
+					}
+					py = *op.PosY
+				}
+				pxCopy, pyCopy := px, py
+				frameCfg.PosX = &pxCopy
+				frameCfg.PosY = &pyCopy
+				props["object-position"] = fmt.Sprintf("%.1f%% %.1f%% !important", px, py)
+				changed = true
+			}
+			if op.Zoom != nil {
+				z := *op.Zoom
+				if math.IsNaN(z) || math.IsInf(z, 0) || z < 0.25 || z > 4.0 {
+					res.FallbackReason = "invalid_image_zoom"
+					return res, fmt.Errorf("op[%d]: zoom %.2f out of bounds [0.25, 4.0]", i, z)
+				}
+				frameCfg.Zoom = &z
+				props["scale"] = fmt.Sprintf("%.3f", z)
+				if tagLower == "image" {
+					props["transform-box"] = "fill-box"
+					props["transform-origin"] = "center"
+				}
+				changed = true
+			}
+			if op.CropInset != nil {
+				ins := *op.CropInset
+				for idx, v := range ins {
+					if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 45 {
+						res.FallbackReason = "invalid_image_crop_inset"
+						return res, fmt.Errorf("op[%d]: cropInset[%d]=%.2f out of bounds [0, 45]", i, idx, v)
+					}
+				}
+				if ins[0]+ins[2] > 85 || ins[1]+ins[3] > 85 {
+					res.FallbackReason = "invalid_image_crop_inset"
+					return res, fmt.Errorf("op[%d]: cropInset sum exceeds 85%%", i)
+				}
+				frameCfg.CropInset = &ins
+				props["clip-path"] = fmt.Sprintf("inset(%.1f%% %.1f%% %.1f%% %.1f%%) !important", ins[0], ins[1], ins[2], ins[3])
+				changed = true
+			}
+			if !changed {
+				res.FallbackReason = "empty_image_frame_op"
+				return res, fmt.Errorf("op[%d]: set_image_frame requires at least one of fit, zoom, posX, posY, cropInset", i)
+			}
+			updateSpecObjectImageFrame(workingSpec, oid, frameCfg)
+			appliedCount++
+
+		case OpSetThreePart:
+			if item.RenderKind != "three_object" {
+				res.FallbackReason = "target_not_three_object"
+				return res, fmt.Errorf("op[%d]: object %q (renderKind=%q) is not a controllable three_object", i, oid, item.RenderKind)
+			}
+			if item.Status != "unique_bound" || item.CapabilityTier != spec.CapabilityTierThreeObject {
+				res.FallbackReason = "target_missing_three_registration"
+				return res, fmt.Errorf("op[%d]: three_object %q lacks verified CanvloomThree.registerPart binding (status=%s tier=%s)", i, oid, item.Status, item.CapabilityTier)
+			}
+			ov := threeOverrides[oid]
+			if ov == nil {
+				ov = &spec.ThreeObjectProps{}
+				threeOverrides[oid] = ov
+			}
+			changed := false
+			if op.Color != nil {
+				c := strings.TrimSpace(*op.Color)
+				if !reValidColor.MatchString(c) {
+					res.FallbackReason = "invalid_color_value"
+					return res, fmt.Errorf("op[%d]: invalid three_object color %q", i, c)
+				}
+				ov.Color = c
+				changed = true
+			}
+			if op.ExplodeScale != nil {
+				v := *op.ExplodeScale
+				if math.IsNaN(v) || math.IsInf(v, 0) || v < 0.0 || v > 3.0 {
+					res.FallbackReason = "invalid_three_explode_scale"
+					return res, fmt.Errorf("op[%d]: explodeScale %.2f out of bounds [0, 3]", i, v)
+				}
+				vc := v
+				ov.ExplodeScale = &vc
+				changed = true
+			}
+			if op.Scale != nil {
+				v := *op.Scale
+				if math.IsNaN(v) || math.IsInf(v, 0) || v < 0.2 || v > 3.0 {
+					res.FallbackReason = "invalid_three_scale"
+					return res, fmt.Errorf("op[%d]: scale %.2f out of bounds [0.2, 3.0]", i, v)
+				}
+				vc := v
+				ov.Scale = &vc
+				changed = true
+			}
+			if op.RotationYDeg != nil {
+				v := *op.RotationYDeg
+				if math.IsNaN(v) || math.IsInf(v, 0) || v < -360 || v > 360 {
+					res.FallbackReason = "invalid_three_rotation"
+					return res, fmt.Errorf("op[%d]: rotationYDeg %.2f out of bounds [-360, 360]", i, v)
+				}
+				vc := v
+				ov.RotationYDeg = &vc
+				changed = true
+			}
+			if op.Visible != nil {
+				vc := *op.Visible
+				ov.Visible = &vc
+				changed = true
+			}
+			if !changed {
+				res.FallbackReason = "empty_three_part_op"
+				return res, fmt.Errorf("op[%d]: set_three_part requires at least one of color, explodeScale, scale, rotationYDeg, visible", i)
+			}
+			threeOverridesChanged = true
+			updateSpecThreeObjectProps(workingSpec, oid, ov)
+			appliedCount++
+
 		default:
 			res.FallbackReason = "unsupported_patch_op"
 			return res, fmt.Errorf("op[%d]: unsupported patch operation %q", i, op.Op)
@@ -414,6 +650,9 @@ func ApplyPatch(currentHTML string, currentSpec *spec.MotionSpec, req MotionPatc
 
 	// Write deterministic CSS overrides block into <head> (or <body> fallback).
 	upsertOverrideStyleBlock(doc, overrideRules)
+	if threeOverridesChanged {
+		upsertThreeOverridesScript(doc, threeOverrides)
+	}
 
 	// Verify non-target objects remained structurally and hash-wise untouched!
 	afterNonTarget := snapshotNonTargetSubtrees(doc, targetSet)
@@ -564,7 +803,7 @@ func snapshotNonTargetSubtrees(doc *html.Node, targetSet map[string]bool) map[st
 		if n.Type == html.ElementNode {
 			if oid := strings.TrimSpace(getAttr(n, "data-cv-obj")); oid != "" && !targetSet[oid] {
 				var buf bytes.Buffer
-				_ = html.Render(&buf, n)
+				renderSubtreeMaskingTargets(&buf, n, targetSet)
 				out[oid] = hashBytes(buf.Bytes())
 			}
 		}
@@ -574,6 +813,49 @@ func snapshotNonTargetSubtrees(doc *html.Node, targetSet map[string]bool) map[st
 	}
 	walk(doc)
 	return out
+}
+
+// renderSubtreeMaskingTargets deterministically serializes a non-target subtree while replacing
+// any nested descendant whose data-cv-obj is explicitly in targetSet with a stable placeholder.
+// This ensures editing a child object (e.g. an <img> nested inside a parent stage wrapper)
+// still strictly protects the wrapper's own attributes, text, and non-target siblings without
+// falsely flagging the wrapper as mutated.
+func renderSubtreeMaskingTargets(buf *bytes.Buffer, n *html.Node, targetSet map[string]bool) {
+	if n == nil {
+		return
+	}
+	if n.Type == html.ElementNode {
+		if oid := strings.TrimSpace(getAttr(n, "data-cv-obj")); oid != "" && targetSet[oid] {
+			buf.WriteString("<cv-target-placeholder data-cv-obj=\"")
+			buf.WriteString(oid)
+			buf.WriteString("\"/>")
+			return
+		}
+		buf.WriteByte('<')
+		buf.WriteString(n.Data)
+		for _, a := range n.Attr {
+			buf.WriteByte(' ')
+			if a.Namespace != "" {
+				buf.WriteString(a.Namespace)
+				buf.WriteByte(':')
+			}
+			buf.WriteString(a.Key)
+			buf.WriteString(`="`)
+			buf.WriteString(a.Val)
+			buf.WriteByte('"')
+		}
+		buf.WriteByte('>')
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			renderSubtreeMaskingTargets(buf, c, targetSet)
+		}
+		buf.WriteString("</")
+		buf.WriteString(n.Data)
+		buf.WriteByte('>')
+		return
+	}
+	if n.Type == html.TextNode {
+		buf.WriteString(n.Data)
+	}
 }
 
 func collectNonTargetElementIDs(doc, excludeSubtree *html.Node) map[string]bool {
@@ -778,6 +1060,281 @@ func updateSpecObjectLifecycle(sp *spec.MotionSpec, oid string, startS, endS flo
 		for oi := range sp.Scenes[si].Objects {
 			if sp.Scenes[si].Objects[oi].ID == oid {
 				sp.Scenes[si].Objects[oi].Lifecycle = [2]float64{startS, endS}
+				return
+			}
+		}
+	}
+}
+
+func setAttr(n *html.Node, key, val string) {
+	for i := range n.Attr {
+		if strings.EqualFold(n.Attr[i].Key, key) {
+			n.Attr[i].Val = val
+			return
+		}
+	}
+	n.Attr = append(n.Attr, html.Attribute{Key: key, Val: val})
+}
+
+func hasAttr(n *html.Node, key string) bool {
+	for _, a := range n.Attr {
+		if strings.EqualFold(a.Key, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func svgPreserveAspectRatio(fit string) string {
+	switch fit {
+	case "cover":
+		return "xMidYMid slice"
+	case "fill":
+		return "none"
+	default:
+		return "xMidYMid meet"
+	}
+}
+
+func updateSpecObjectAssetBinding(sp *spec.MotionSpec, oid string, ra *ResolvedPatchAsset, layerKind, fitVal string) string {
+	if sp == nil || ra == nil {
+		return ""
+	}
+	found := false
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid {
+				obj := &sp.Scenes[si].Objects[oi]
+				var prevFrame *spec.ImageFrameConfig
+				if obj.AssetBinding != nil && obj.AssetBinding.Frame != nil {
+					cp := *obj.AssetBinding.Frame
+					prevFrame = &cp
+				}
+				if prevFrame == nil {
+					prevFrame = &spec.ImageFrameConfig{Fit: fitVal}
+				} else if fitVal != "" {
+					prevFrame.Fit = fitVal
+				}
+				obj.RenderKind = "image_layer"
+				obj.CapabilityTier = spec.CapabilityTierImageLayer
+				obj.AssetBinding = &spec.ObjectAssetBinding{
+					AssetID:                ra.AssetID,
+					AssetSHA256:            ra.SHA256,
+					URL:                    ra.URL,
+					MimeType:               ra.MimeType,
+					Width:                  ra.Width,
+					Height:                 ra.Height,
+					UsageClass:             ra.UsageClass,
+					OriginKind:             ra.OriginKind,
+					LayerKind:              layerKind,
+					FitMode:                fitVal,
+					HasAlpha:               ra.HasAlpha,
+					Frame:                  prevFrame,
+					InternalPixelsEditable: false,
+				}
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	if !found || sp.AssetChoreography == nil {
+		return ""
+	}
+	// P0-20: Keep AssetChoreography strictly synchronized with replace_asset without mutating
+	// non-target items or procedural companions. If the replacement creates an overlapping-scene
+	// or conflicting-role single-raster collision, explicitly invalidate the stale choreography contract.
+	updated := false
+	for i := range sp.AssetChoreography.Items {
+		if strings.TrimSpace(sp.AssetChoreography.Items[i].ObjectID) == oid {
+			sp.AssetChoreography.Items[i].AssetID = ra.AssetID
+			sp.AssetChoreography.Items[i].InternalPixelsEditable = false
+			updated = true
+		}
+	}
+	if !updated {
+		return ""
+	}
+	// Check for overlapping-scene / conflicting-role collision across choreography items after replacement.
+	for i := range sp.AssetChoreography.Items {
+		a := sp.AssetChoreography.Items[i]
+		aid := strings.TrimSpace(a.AssetID)
+		aRole := spec.NormalizeProductionSemanticRole(a.SemanticRole)
+		aScenes := make(map[string]bool, len(a.SceneIDs))
+		for _, sid := range a.SceneIDs {
+			aScenes[strings.TrimSpace(sid)] = true
+		}
+		for j := i + 1; j < len(sp.AssetChoreography.Items); j++ {
+			b := sp.AssetChoreography.Items[j]
+			if strings.TrimSpace(b.AssetID) != aid {
+				continue
+			}
+			bRole := spec.NormalizeProductionSemanticRole(b.SemanticRole)
+			overlap := false
+			for _, sid := range b.SceneIDs {
+				if aScenes[strings.TrimSpace(sid)] {
+					overlap = true
+					break
+				}
+			}
+			if overlap || (aRole != "" && bRole != "" && aRole != bRole) {
+				sp.AssetChoreography = nil
+				return fmt.Sprintf("assetChoreography invalidated after replace_asset on %q due to multi-object asset collision on %q", oid, ra.AssetID)
+			}
+		}
+	}
+	return ""
+}
+
+func getSpecObjectImageFrame(sp *spec.MotionSpec, oid string) *spec.ImageFrameConfig {
+	if sp == nil {
+		return nil
+	}
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid && sp.Scenes[si].Objects[oi].AssetBinding != nil {
+				return sp.Scenes[si].Objects[oi].AssetBinding.Frame
+			}
+		}
+	}
+	return nil
+}
+
+func updateSpecObjectImageFrame(sp *spec.MotionSpec, oid string, frameCfg *spec.ImageFrameConfig) {
+	if sp == nil || frameCfg == nil {
+		return
+	}
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid {
+				obj := &sp.Scenes[si].Objects[oi]
+				if obj.AssetBinding == nil {
+					obj.AssetBinding = &spec.ObjectAssetBinding{
+						UsageClass:             "production_asset",
+						InternalPixelsEditable: false,
+					}
+				}
+				if obj.AssetBinding.Frame == nil {
+					obj.AssetBinding.Frame = &spec.ImageFrameConfig{}
+				}
+				if frameCfg.Fit != "" {
+					obj.AssetBinding.Frame.Fit = frameCfg.Fit
+					obj.AssetBinding.FitMode = frameCfg.Fit
+				}
+				if frameCfg.Zoom != nil {
+					z := *frameCfg.Zoom
+					obj.AssetBinding.Frame.Zoom = &z
+				}
+				if frameCfg.PosX != nil {
+					x := *frameCfg.PosX
+					obj.AssetBinding.Frame.PosX = &x
+				}
+				if frameCfg.PosY != nil {
+					y := *frameCfg.PosY
+					obj.AssetBinding.Frame.PosY = &y
+				}
+				if frameCfg.CropInset != nil {
+					ins := *frameCfg.CropInset
+					obj.AssetBinding.Frame.CropInset = &ins
+				}
+				return
+			}
+		}
+	}
+}
+
+func parseExistingThreeOverrides(doc *html.Node) map[string]*spec.ThreeObjectProps {
+	out := make(map[string]*spec.ThreeObjectProps)
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "script") {
+			for _, a := range n.Attr {
+				if strings.EqualFold(a.Key, "id") && a.Val == threeOverridesScriptID {
+					var raw strings.Builder
+					for c := n.FirstChild; c != nil; c = c.NextSibling {
+						if c.Type == html.TextNode {
+							raw.WriteString(c.Data)
+						}
+					}
+					_ = json.Unmarshal([]byte(strings.TrimSpace(raw.String())), &out)
+					return
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	return out
+}
+
+func upsertThreeOverridesScript(doc *html.Node, overrides map[string]*spec.ThreeObjectProps) {
+	raw, err := json.Marshal(overrides)
+	if err != nil {
+		return
+	}
+	payload := strings.ReplaceAll(string(raw), "</", `<\/`)
+	var existing *html.Node
+	var headNode, bodyNode *html.Node
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			if strings.EqualFold(n.Data, "head") && headNode == nil {
+				headNode = n
+			}
+			if strings.EqualFold(n.Data, "body") && bodyNode == nil {
+				bodyNode = n
+			}
+			if strings.EqualFold(n.Data, "script") {
+				for _, a := range n.Attr {
+					if strings.EqualFold(a.Key, "id") && a.Val == threeOverridesScriptID {
+						existing = n
+					}
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(doc)
+	if existing != nil {
+		for c := existing.FirstChild; c != nil; {
+			next := c.NextSibling
+			existing.RemoveChild(c)
+			c = next
+		}
+		existing.AppendChild(&html.Node{Type: html.TextNode, Data: payload})
+		return
+	}
+	node := &html.Node{
+		Type: html.ElementNode,
+		Data: "script",
+		Attr: []html.Attribute{
+			{Key: "id", Val: threeOverridesScriptID},
+			{Key: "type", Val: "application/json"},
+		},
+	}
+	node.AppendChild(&html.Node{Type: html.TextNode, Data: payload})
+	if headNode != nil {
+		headNode.AppendChild(node)
+	} else if bodyNode != nil {
+		bodyNode.InsertBefore(node, bodyNode.FirstChild)
+	}
+}
+
+func updateSpecThreeObjectProps(sp *spec.MotionSpec, oid string, props *spec.ThreeObjectProps) {
+	if sp == nil || props == nil {
+		return
+	}
+	for si := range sp.Scenes {
+		for oi := range sp.Scenes[si].Objects {
+			if sp.Scenes[si].Objects[oi].ID == oid {
+				cp := *props
+				sp.Scenes[si].Objects[oi].ThreeProps = &cp
 				return
 			}
 		}

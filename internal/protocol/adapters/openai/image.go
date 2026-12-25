@@ -41,6 +41,15 @@ type openAIImageRequest struct {
 }
 
 type openAIImageResponse struct {
+	Model        string `json:"model,omitempty"`
+	OutputFormat string `json:"output_format,omitempty"`
+	Quality      string `json:"quality,omitempty"`
+	Size         string `json:"size,omitempty"`
+	Usage        *struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+		TotalTokens  int `json:"total_tokens"`
+	} `json:"usage,omitempty"`
 	Data []struct {
 		B64JSON       string `json:"b64_json"`
 		URL           string `json:"url"`
@@ -249,10 +258,29 @@ func (a *ImageAdapter) Generate(
 	if err != nil {
 		return nil, err
 	}
+	result.Model = strings.TrimSpace(parsed.Model)
+	result.OutputFormat = strings.TrimSpace(parsed.OutputFormat)
 	for _, extra := range parsed.Data[1:] {
 		if dec, decErr := decodeItem(extra); decErr == nil {
+			dec.Model = result.Model
+			dec.OutputFormat = result.OutputFormat
 			result.Additional = append(result.Additional, *dec)
 		}
 	}
+	imgUsage := &protocol.ImageUsage{
+		ImagesReturned: 1 + len(result.Additional),
+		UsageReported:  false,
+		BillingStatus:  "unknown",
+	}
+	if parsed.Usage != nil {
+		imgUsage.InputTokens = parsed.Usage.InputTokens
+		imgUsage.OutputTokens = parsed.Usage.OutputTokens
+		imgUsage.TotalTokens = parsed.Usage.TotalTokens
+		if imgUsage.TotalTokens == 0 && (imgUsage.InputTokens > 0 || imgUsage.OutputTokens > 0) {
+			imgUsage.TotalTokens = imgUsage.InputTokens + imgUsage.OutputTokens
+		}
+		imgUsage.UsageReported = true
+	}
+	result.Usage = imgUsage
 	return result, nil
 }

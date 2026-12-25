@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/apizeno/Canvloom/internal/asset"
+	"github.com/apizeno/Canvloom/internal/imagegen"
 	"github.com/apizeno/Canvloom/internal/model"
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
+	motionblender "github.com/apizeno/Canvloom/internal/motion/blender"
 	"github.com/apizeno/Canvloom/internal/motion/knowledge"
 	"github.com/apizeno/Canvloom/internal/project"
 	"github.com/apizeno/Canvloom/internal/protocol"
@@ -49,12 +51,14 @@ type Handlers struct {
 	knowledgeSyncMu  sync.Mutex
 	knowledgeSyncGen atomic.Uint64
 	qualityRuns      *motionagent.QualityRunStore
+	blenderWorker    *motionblender.Worker
 	chat             *openai.ChatAdapter
 	responses        *openai.ResponsesAdapter
 	anthropic        *anthropic.MessagesAdapter
 	gemini           *gemini.GenerateAdapter
 	fal              *fal.QueueAdapter
 	images           *openai.ImageAdapter
+	imageGen         *imagegen.Service
 	audio            *openai.AudioAdapter
 }
 
@@ -70,25 +74,29 @@ func NewHandlers(
 	sched *scheduler.Scheduler,
 	knowledgeStore *knowledge.Store,
 ) *Handlers {
+	falAdapter := fal.NewQueueAdapter(nil)
+	imgAdapter := openai.NewImageAdapter(nil)
 	return &Handlers{
-		db:          db,
-		projects:    projects,
-		providers:   providers,
-		models:      models,
-		routing:     routing,
-		usage:       usageSvc,
-		assets:      assets,
-		subjects:    subjects,
-		scheduler:   sched,
-		knowledge:   knowledgeStore,
-		qualityRuns: motionagent.NewQualityRunStore(0, 0),
-		chat:        openai.NewChatAdapter(nil),
-		responses:   openai.NewResponsesAdapter(nil),
-		anthropic:   anthropic.NewMessagesAdapter(nil),
-		gemini:      gemini.NewGenerateAdapter(nil),
-		fal:         fal.NewQueueAdapter(nil),
-		images:      openai.NewImageAdapter(nil),
-		audio:       openai.NewAudioAdapter(nil),
+		db:            db,
+		projects:      projects,
+		providers:     providers,
+		models:        models,
+		routing:       routing,
+		usage:         usageSvc,
+		assets:        assets,
+		subjects:      subjects,
+		scheduler:     sched,
+		knowledge:     knowledgeStore,
+		qualityRuns:   motionagent.NewQualityRunStore(0, 0),
+		blenderWorker: motionblender.NewWorker(),
+		chat:          openai.NewChatAdapter(nil),
+		responses:     openai.NewResponsesAdapter(nil),
+		anthropic:     anthropic.NewMessagesAdapter(nil),
+		gemini:        gemini.NewGenerateAdapter(nil),
+		fal:           falAdapter,
+		images:        imgAdapter,
+		imageGen:      imagegen.NewService(routing, imgAdapter, falAdapter, assets, usageSvc),
+		audio:         openai.NewAudioAdapter(nil),
 	}
 }
 
@@ -660,8 +668,7 @@ func (h *Handlers) ImportAsset(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		client := protocol.NewSafeHTTPClient(false)
-		client.Timeout = 30 * time.Second
+		client := protocol.NewSafeAssetHTTPClient(false, 30*time.Second)
 
 		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, raw, nil)
 		if err != nil {
@@ -815,8 +822,14 @@ func (h *Handlers) GetAssetContent(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
+	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Type", a.MimeType)
 	c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	lowerMime := strings.ToLower(strings.TrimSpace(strings.Split(a.MimeType, ";")[0]))
+	if lowerMime == "image/svg+xml" || lowerMime == "text/html" || lowerMime == "application/xhtml+xml" || strings.Contains(lowerMime, "javascript") || strings.Contains(lowerMime, "xml") {
+		c.Header("Content-Security-Policy", "default-src 'none'; sandbox")
+		c.Header("Content-Disposition", "attachment")
+	}
 	c.File(path)
 }
 
@@ -824,6 +837,10 @@ func (h *Handlers) DeleteAsset(c *gin.Context) {
 	err := h.assets.Delete(c.Request.Context(), c.Param("id"))
 	if errors.Is(err, asset.ErrNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "asset not found"})
+		return
+	}
+	if errors.Is(err, asset.ErrAssetInUse) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "asset_in_use"})
 		return
 	}
 	if err != nil {
@@ -878,36 +895,26 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 		}
 	}
 
-	decision, err := h.routing.Resolve(c.Request.Context(), router.Request{
-		Modality:   "image",
-		RouteMode:  body.RouteMode,
-		ProviderID: body.ProviderID,
-		ChannelID:  body.ChannelID,
-		ModelID:    body.Model,
-	})
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-
 	runID := "run_" + uuid.NewString()
 	now := time.Now().UTC().Format(time.RFC3339)
-	start := time.Now()
 	inputJSON, _ := json.Marshal(map[string]any{
 		"prompt":    body.Prompt,
 		"size":      body.Size,
 		"quality":   body.Quality,
-		"routeMode": decision.RouteMode,
+		"routeMode": body.RouteMode,
 	})
-	_, _ = h.db.ExecContext(c.Request.Context(), `
-		INSERT INTO node_runs (
-			id, project_id, node_id, provider_id, channel_id, model_id, status,
-			input_json, output_text, usage_json, error_message, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, '', '{}', '', ?, ?)
-	`, runID, projectID, nodeID, decision.ProviderID, decision.ChannelID, decision.ProviderModelID, string(inputJSON), now, now)
 
-	imgReq := protocol.ImageRequest{
-		Model:       decision.ProviderModelID,
+	genOut, genErr := h.imageGen.Generate(c.Request.Context(), imagegen.GenerateInput{
+		ProjectID:   projectID,
+		NodeID:      nodeID,
+		OwnerType:   "project_node",
+		OwnerID:     projectID,
+		UsageClass:  asset.UsageProductionAsset,
+		Source:      "generated",
+		RouteMode:   body.RouteMode,
+		ProviderID:  body.ProviderID,
+		ChannelID:   body.ChannelID,
+		Model:       body.Model,
 		Prompt:      body.Prompt,
 		Size:        body.Size,
 		Quality:     body.Quality,
@@ -915,58 +922,44 @@ func (h *Handlers) RunImageNode(c *gin.Context) {
 		Background:  body.Background,
 		InputImages: inputImages,
 		MaskImage:   maskImage,
-	}
-	var imgRes *protocol.ImageResult
-	switch decision.ProtocolType {
-	case fal.ProtocolQueue:
-		imgRes, err = h.fal.GenerateImage(c.Request.Context(), decision.ChannelConfig, imgReq)
-	default:
-		imgRes, err = h.images.Generate(c.Request.Context(), decision.ChannelConfig, imgReq)
-	}
-	durationMs := time.Since(start).Milliseconds()
-	finishedAt := time.Now().UTC().Format(time.RFC3339)
-	if err != nil {
-		_, _ = h.db.Exec(`UPDATE node_runs SET status = 'failed', error_message = ?, updated_at = ? WHERE id = ?`, err.Error(), finishedAt, runID)
-		h.usage.Log(c.Request.Context(), usage.Input{
-			ProjectID: projectID, NodeID: nodeID, ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
-			ModelID: decision.ProviderModelID, Modality: "image", RouteMode: decision.RouteMode, Status: "failed", DurationMs: durationMs,
-		})
-		c.JSON(http.StatusBadGateway, gin.H{"runId": runID, "error": err.Error()})
-		return
-	}
-
-	persistImage := func(r protocol.ImageResult) (*asset.Asset, error) {
-		if len(r.Bytes) > 0 {
-			return h.assets.SaveFromBytes(c.Request.Context(), r.Bytes, "image.png", r.MimeType, "generated")
-		}
-		return h.assets.SaveFromURL(c.Request.Context(), r.UpstreamURL, ".png", "generated")
-	}
-
-	savedAsset, err := persistImage(*imgRes)
-	if err != nil {
-		_, _ = h.db.Exec(`UPDATE node_runs SET status = 'failed', error_message = ?, updated_at = ? WHERE id = ?`, err.Error(), finishedAt, runID)
-		c.JSON(http.StatusInternalServerError, gin.H{"runId": runID, "error": "failed to persist generated image: " + err.Error()})
-		return
-	}
-
-	savedAssets := []*asset.Asset{savedAsset}
-	for _, extra := range imgRes.Additional {
-		if extraAsset, extraErr := persistImage(extra); extraErr == nil {
-			savedAssets = append(savedAssets, extraAsset)
-		}
-	}
-
-	_, _ = h.db.Exec(`UPDATE node_runs SET status = 'succeeded', output_text = ?, updated_at = ? WHERE id = ?`, savedAsset.ID, finishedAt, runID)
-	h.usage.Log(c.Request.Context(), usage.Input{
-		ProjectID: projectID, NodeID: nodeID, ProviderID: decision.ProviderID, ChannelID: decision.ChannelID,
-		ModelID: decision.ProviderModelID, Modality: "image", RouteMode: decision.RouteMode, Status: "succeeded", DurationMs: durationMs,
 	})
+	finishedAt := time.Now().UTC().Format(time.RFC3339)
+	if genErr != nil {
+		if genOut == nil || genOut.Decision == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": genErr.Error()})
+			return
+		}
+		_, _ = h.db.ExecContext(c.Request.Context(), `
+			INSERT INTO node_runs (
+				id, project_id, node_id, provider_id, channel_id, model_id, status,
+				input_json, output_text, usage_json, error_message, created_at, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, 'failed', ?, '', '{}', ?, ?, ?)
+		`, runID, projectID, nodeID, genOut.Decision.ProviderID, genOut.Decision.ChannelID, genOut.Decision.ProviderModelID, string(inputJSON), genErr.Error(), now, finishedAt)
+		statusCode := http.StatusBadGateway
+		if genOut.LedgerStatus == "rejected_by_gate" {
+			statusCode = http.StatusInternalServerError
+		}
+		c.JSON(statusCode, gin.H{"runId": runID, "error": genErr.Error(), "ledgerStatus": genOut.LedgerStatus})
+		return
+	}
+
+	usageJSON, _ := json.Marshal(genOut.Usage)
+	_, _ = h.db.ExecContext(c.Request.Context(), `
+		INSERT INTO node_runs (
+			id, project_id, node_id, provider_id, channel_id, model_id, status,
+			input_json, output_text, usage_json, error_message, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'succeeded', ?, ?, ?, '', ?, ?)
+	`, runID, projectID, nodeID, genOut.Decision.ProviderID, genOut.Decision.ChannelID, genOut.Decision.ProviderModelID, string(inputJSON), genOut.Asset.ID, string(usageJSON), now, finishedAt)
+
 	c.JSON(http.StatusOK, gin.H{
 		"runId":         runID,
-		"asset":         savedAsset,
-		"assets":        savedAssets,
-		"revisedPrompt": imgRes.RevisedPrompt,
-		"model":         decision.ProviderModelID,
+		"asset":         genOut.Asset,
+		"assets":        genOut.Assets,
+		"revisedPrompt": genOut.RevisedPrompt,
+		"model":         genOut.ModelRequested,
+		"modelReturned": genOut.ModelReturned,
+		"usage":         genOut.Usage,
+		"ledgerStatus":  genOut.LedgerStatus,
 	})
 }
 

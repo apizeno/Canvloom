@@ -146,12 +146,27 @@ type ImageRequest struct {
 	MaskImage   *ImageInput  `json:"maskImage,omitempty"`
 }
 
-// ImageResult holds either raw decoded image bytes or an upstream URL to persist locally.
+// ImageUsage captures real upstream image-generation usage when reported by a provider.
+// Unreported fields remain zero/unknown rather than being forged.
+type ImageUsage struct {
+	InputTokens    int    `json:"inputTokens,omitempty"`
+	OutputTokens   int    `json:"outputTokens,omitempty"`
+	TotalTokens    int    `json:"totalTokens,omitempty"`
+	ImagesReturned int    `json:"imagesReturned,omitempty"`
+	UsageReported  bool   `json:"usageReported"`
+	BillingStatus  string `json:"billingStatus,omitempty"` // actual | estimated | unknown | submission_uncertain
+}
+
+// ImageResult holds either raw decoded image bytes or an upstream URL to persist locally,
+// along with honest provider-returned model identity and usage when available.
 type ImageResult struct {
 	Bytes         []byte
 	MimeType      string
 	UpstreamURL   string
 	RevisedPrompt string
+	Model         string        // Actual upstream model returned, empty when unreported
+	OutputFormat  string        // e.g. png | jpeg | webp when reported
+	Usage         *ImageUsage   // Non-nil when upstream returned usage or normalized image count
 	Additional    []ImageResult // Extra images when Count > 1
 }
 

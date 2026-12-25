@@ -31,7 +31,9 @@ var (
 	reUnseededRand     = regexp.MustCompile(`\bMath\.random\s*\(`)
 	reScriptOpen       = regexp.MustCompile(`(?i)<script\b`)
 	reScriptClose      = regexp.MustCompile(`(?i)</script>`)
-	reStyleframeVisual = regexp.MustCompile(`(?i)<(svg|canvas|path|rect|circle|polygon|ellipse|line|text|img|h1|h2|h3|p|div|section|main)\b`)
+	reStyleframeVisual     = regexp.MustCompile(`(?i)<(svg|canvas|path|rect|circle|polygon|ellipse|line|text|img|h1|h2|h3|p|div|section|main)\b`)
+	reLargePxTransformOrig = regexp.MustCompile(`(?i)transformOrigin\s*:\s*["'][^"']*\b([1-9]\d{2,})px`)
+	reZeroPxTransformOrig  = regexp.MustCompile(`(?i)transformOrigin\s*:\s*["']\s*0px\s+0px\s*["']`)
 )
 
 // RunTechnicalCheck executes deterministic hard-gate checks on motion HTML.
@@ -137,6 +139,23 @@ func RunTechnicalCheck(html string, sp *spec.MotionSpec) TechnicalReport {
 		"technical-determinism",
 		"Replace Math.random() with window.CanvloomMotion.createRng(2026).",
 	)
+
+	// 6b. Auxiliary (non-blocking) SVG transformOrigin risk signal (M4.5-A).
+	// Real Runtime geometry evidence takes priority; this lint only flags suspicious CSS px origins inside SVG scenes.
+	if strings.Contains(lower, "<svg") {
+		hasLargePxOrigin := reLargePxTransformOrig.MatchString(trimmed)
+		hasZeroPxWithRotOrScale := reZeroPxTransformOrig.MatchString(trimmed) && (strings.Contains(lower, "rotation") || strings.Contains(lower, "scale"))
+		if hasLargePxOrigin || hasZeroPxWithRotOrScale {
+			addCheck(
+				"svg-transform-origin-risk",
+				false,
+				false,
+				"Auxiliary risk signal: SVG scene uses CSS pixel transformOrigin (e.g. >=100px or 0px 0px with rotation/scale); verify real Runtime geometry or use svgOrigin / percentage origin / barChartGrow",
+				"svg-anchor-risk",
+				"Prefer GSAP svgOrigin (in SVG viewBox space), percentage transformOrigin (e.g. '50% 100%'), or CanvloomPrimitives.barChartGrow for SVG elements.",
+			)
+		}
+	}
 
 	// 7. Optional MotionSpec structural sanity
 	if sp != nil {

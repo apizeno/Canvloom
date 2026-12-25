@@ -842,8 +842,15 @@ export interface MotionSceneObject {
   id: string
   label: string
   role: string
-  renderKind: 'html' | 'svg' | 'canvas-custom' | 'hybrid' | string
-  capabilityTier?: 'html_dom' | 'svg_vector' | 'canvas_custom' | 'unbound' | 'partial_bound' | string
+  renderKind: 'html' | 'svg' | 'canvas-custom' | 'hybrid' | 'three_object' | string
+  capabilityTier?: 'html_dom' | 'svg_vector' | 'canvas_custom' | 'three_object' | 'image_layer' | 'unbound' | 'partial_bound' | string
+  threeProps?: {
+    color?: string
+    scale?: number
+    rotationYDeg?: number
+    explodeScale?: number
+    visible?: boolean
+  }
   parentId?: string
   zIndex?: number
   lifecycle: [number, number]
@@ -1177,6 +1184,9 @@ export interface MotionPatchOp {
     | 'set_visibility'
     | 'set_timing'
     | 'replace_object_subtree'
+    | 'replace_asset'
+    | 'set_image_frame'
+    | 'set_three_part'
   objectId: string
   text?: string
   dx?: number
@@ -1189,9 +1199,17 @@ export interface MotionPatchOp {
   opacity?: number
   zIndex?: number
   visible?: boolean
+  explodeScale?: number
+  rotationYDeg?: number
   startSec?: number
   endSec?: number
   replacementHtml?: string
+  assetId?: string
+  fit?: 'contain' | 'cover' | 'fill'
+  zoom?: number
+  posX?: number
+  posY?: number
+  cropInset?: [number, number, number, number]
 }
 
 export interface MotionPatchResponse {
@@ -1209,6 +1227,7 @@ export interface MotionPatchResponse {
   htmlSha256?: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   appliedOps?: number
   affectedObjectIds?: string[]
   nonTargetCheckPassed?: boolean
@@ -1219,6 +1238,7 @@ export interface MotionPatchResponse {
   fullRefineAvailable?: boolean
   autoFullRegenBlocked?: boolean
   llmCallsUsed?: number
+  imageCallsUsed?: number
 }
 
 export interface MotionPatchConflictDetail {
@@ -1244,6 +1264,7 @@ export interface MotionPatchVerifyResponse {
   conflictDetails?: MotionPatchConflictDetail[]
   verificationState: string
   verificationNote?: string
+  candidateRevisionId?: string
   revisionId: string
   selectedRevisionId: string
   activeRevisionId: string
@@ -1252,6 +1273,7 @@ export interface MotionPatchVerifyResponse {
   htmlSha256?: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   objectBindingReport?: MotionObjectBindingReport | null
   reasons?: string[]
 }
@@ -1265,7 +1287,23 @@ export interface MotionRollbackResponse {
   htmlSha256: string
   spec?: MotionSpec | null
   specSha256?: string
+  assetManifest?: MotionAssetManifestEntry[]
   objectBindingReport?: MotionObjectBindingReport | null
+}
+
+export interface MotionAssetManifestEntry {
+  assetId: string
+  url: string
+  mimeType: string
+  width?: number
+  height?: number
+  sha256?: string
+  hasAlpha?: boolean
+  usageClass: 'production_asset' | 'reference_only' | 'subject_anchor' | string
+  originKind?: string
+  authorizedForProduction: boolean
+  objectId?: string
+  label?: string
 }
 
 export interface MotionResult {
@@ -1296,6 +1334,7 @@ export interface MotionResult {
   qualityLoop?: MotionQualityLoopInfo
   q6Flags?: MotionQ6EffectiveFlags | null
   objectBindingReport?: MotionObjectBindingReport | null
+  assetManifest?: MotionAssetManifestEntry[] | null
 }
 
 export async function listMotionSkillsApi(): Promise<MotionSkillInfo[]> {
@@ -1379,6 +1418,20 @@ export async function generateMotionApi(
     disableQualityLoopV2?: boolean
     narrativeOverride?: MotionNarrativeOverride
     referenceIds?: string[]
+    enableNativeStyleframe?: boolean
+    disableNativeStyleframe?: boolean
+    enableMultimodalAssets?: boolean
+    disableMultimodalAssets?: boolean
+    enableThreeHybrid?: boolean
+    disableThreeHybrid?: boolean
+    authorizeImageGeneration?: boolean
+    maxImageCalls?: number
+    imageRouteMode?: RouteMode
+    imageProviderId?: string
+    imageChannelId?: string
+    imageModel?: string
+    imagePrompt?: string
+    authorizedAssetIds?: string[]
   },
   signal?: AbortSignal,
 ): Promise<MotionResult> {
@@ -1410,6 +1463,20 @@ export async function patchMotionRunApi(
   )
 }
 
+export interface MotionPatchVerifyThreeStatus {
+  isThreePiece: boolean
+  available: boolean
+  reason?: string
+  error?: string
+  partIds: string[]
+  duplicatePartIds?: string[]
+  aliasPartIds?: string[]
+  detachedPartIds?: string[]
+  invalidPartRegistrations?: Array<{ partId: string; reason: string }>
+  rendererInfo?: string
+  renderCount?: number
+}
+
 export async function verifyMotionPatchRunApi(
   runId: string,
   params: {
@@ -1424,6 +1491,7 @@ export async function verifyMotionPatchRunApi(
     afterProbe?: Record<string, unknown>
     beforeProbes?: Record<string, unknown>[]
     afterProbes?: Record<string, unknown>[]
+    threeStatus?: MotionPatchVerifyThreeStatus
     notes?: string
   },
 ): Promise<MotionPatchVerifyResponse> {
@@ -1913,6 +1981,99 @@ export function checkMotionIntegrityApi(
     method: 'POST',
     body: JSON.stringify(req),
     signal,
+  })
+}
+
+export interface BlenderInstallProgress {
+  status: 'idle' | 'downloading' | 'verifying' | 'extracting' | 'installed' | 'failed' | 'canceled' | string
+  progressPct: number
+  downloadedBytes: number
+  totalBytes: number
+  officialSha256?: string
+  error?: string
+}
+
+export interface BlenderDeploymentInfo {
+  mode: 'local_windows' | 'local_darwin' | 'local_linux' | 'docker_container' | 'remote_server' | string
+  onlineInstallSupported: boolean
+  adminGuidance: string
+}
+
+export interface BlenderOfficialInstallSpec {
+  recommendedVersion: string
+  license: string
+  officialDownloadUrl: string
+  officialReleaseBaseUrl: string
+  expectedDownloadMb: number
+  expectedDiskMb: number
+  sha256VerificationRequired: boolean
+  installScope: string
+  autoDownloadAllowed: boolean
+}
+
+export interface BlenderExtensionStatus {
+  id: string
+  name: string
+  installed: boolean
+  available: boolean
+  enabled: boolean
+  hostAdminAuthorized: boolean
+  executablePath?: string
+  executableSha256?: string
+  version?: string
+  compatible: boolean
+  managedInstall: boolean
+  source: string
+  reason?: string
+  trustBoundary: string
+  deployment: BlenderDeploymentInfo
+  installProgress: BlenderInstallProgress
+  officialInstallSpec: BlenderOfficialInstallSpec
+}
+
+export async function getBlenderExtensionApi(): Promise<BlenderExtensionStatus> {
+  return apiJson<BlenderExtensionStatus>('/api/v1/extensions/blender')
+}
+
+export async function detectBlenderExtensionApi(
+  executablePath?: string,
+): Promise<BlenderExtensionStatus> {
+  return apiJson<BlenderExtensionStatus>('/api/v1/extensions/blender/detect', {
+    method: 'POST',
+    body: JSON.stringify(executablePath ? { executablePath } : {}),
+  })
+}
+
+export async function configureBlenderExtensionApi(params: {
+  enabled?: boolean
+  executablePath?: string
+}): Promise<BlenderExtensionStatus> {
+  return apiJson<BlenderExtensionStatus>('/api/v1/extensions/blender/config', {
+    method: 'PUT',
+    body: JSON.stringify(params),
+  })
+}
+
+export async function startBlenderInstallApi(
+  confirmed: boolean,
+): Promise<{ installProgress: BlenderInstallProgress; status: BlenderExtensionStatus }> {
+  return apiJson('/api/v1/extensions/blender/install', {
+    method: 'POST',
+    body: JSON.stringify({ confirmed }),
+  })
+}
+
+export async function cancelBlenderInstallApi(): Promise<{
+  installProgress: BlenderInstallProgress
+}> {
+  return apiJson('/api/v1/extensions/blender/install/cancel', {
+    method: 'POST',
+  })
+}
+
+export async function uninstallManagedBlenderApi(): Promise<BlenderExtensionStatus> {
+  return apiJson<BlenderExtensionStatus>('/api/v1/extensions/blender/install', {
+    method: 'DELETE',
   })
 }
 

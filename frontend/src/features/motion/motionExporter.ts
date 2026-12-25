@@ -9,6 +9,13 @@ import {
   type MotionSpec,
 } from '../../api/client'
 import type { MotionAspectRatio } from './motionPresets'
+import {
+  materializeSandboxedMotionHtml,
+  TRUSTED_MOTION_SCRIPTS,
+  type AuthoritativeAssetManifestEntry,
+} from './sandboxMaterializer'
+
+export { TRUSTED_MOTION_SCRIPTS }
 
 export type MotionExportProfile = '540p24' | '1080p30'
 
@@ -66,16 +73,6 @@ export interface MotionExportOutcome {
   durationSec: number
 }
 
-const TRUSTED_MOTION_SCRIPTS = [
-  '/motion/gsap.min.js',
-  '/motion/canvloom-runtime.js',
-  '/motion/canvloom-primitives.js',
-] as const
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 function createAbortError(): Error {
   if (typeof DOMException !== 'undefined') {
     return new DOMException('Motion capture aborted', 'AbortError')
@@ -91,56 +88,23 @@ function throwIfAborted(signal?: AbortSignal): void {
   }
 }
 
-/**
- * Embeds the three pinned local motion scripts before creating the null-origin
- * sandbox. A sandboxed srcdoc document has an opaque origin, so a CSP of
- * `script-src 'self'` rejects a parent-origin script URL. Fetching the scripts
- * in the trusted parent and embedding their source keeps the iframe at
- * `sandbox="allow-scripts"` without widening the document's network policy.
- */
 async function prepareIsolatedHtml(
   html: string,
   signal?: AbortSignal,
+  assetManifest?: AuthoritativeAssetManifestEntry[] | null,
+  legacyLogoUrl?: string | null,
 ): Promise<string> {
   throwIfAborted(signal)
-  const origin = window.location.origin
-  let out = html
-    .replace(/(["'])\/api\/v1\/assets\//g, `$1${origin}/api/v1/assets/`)
-    .replace(/(["'])\/showcase\//g, `$1${origin}/showcase/`)
-
-  const scripts = await Promise.all(
-    TRUSTED_MOTION_SCRIPTS.map(async (path) => {
-      const response = await fetch(`${origin}${path}`, {
-        credentials: 'same-origin',
-        signal,
-      })
-      if (!response.ok) {
-        throw new Error(`Unable to load trusted motion runtime ${path} (${response.status})`)
-      }
-      return { path, source: await response.text() }
-    }),
-  )
-  throwIfAborted(signal)
-
-  for (const { path, source } of scripts) {
-    if (/<\/script/i.test(source)) {
-      throw new Error(`Trusted motion runtime contains an unsafe script terminator: ${path}`)
-    }
-    const filename = path.slice(path.lastIndexOf('/') + 1)
-    const scriptTag = new RegExp(
-      `<script\\b[^>]*\\bsrc=["'](?:${escapeRegExp(origin)})?${escapeRegExp(path)}["'][^>]*>\\s*<\\/script>`,
-      'gi',
-    )
-    const inlineTag = `<script data-canvloom-trusted="${filename}">\n${source}\n</script>`
-    if (scriptTag.test(out)) {
-      out = out.replace(scriptTag, inlineTag)
-    } else {
-      out = out.includes('</head>')
-        ? out.replace('</head>', `${inlineTag}\n</head>`)
-        : `${inlineTag}\n${out}`
-    }
+  const mat = await materializeSandboxedMotionHtml(html, {
+    assetManifest,
+    legacyLogoUrl,
+    signal,
+  })
+  if (mat.errors.length > 0) {
+    const summary = mat.errors.map((e) => `[${e.code}] ${e.detail}`).join('; ')
+    throw new Error(`Motion sandbox asset validation failed: ${summary}`)
   }
-  return out
+  return mat.html
 }
 
 interface IsolatedSession {
@@ -153,9 +117,11 @@ async function openIsolatedSandbox(
   width: number,
   height: number,
   signal?: AbortSignal,
+  assetManifest?: AuthoritativeAssetManifestEntry[] | null,
+  legacyLogoUrl?: string | null,
 ): Promise<IsolatedSession> {
   throwIfAborted(signal)
-  const isolatedHtml = await prepareIsolatedHtml(html, signal)
+  const isolatedHtml = await prepareIsolatedHtml(html, signal, assetManifest, legacyLogoUrl)
   throwIfAborted(signal)
 
   const iframe = document.createElement('iframe')
@@ -185,14 +151,50 @@ async function openIsolatedSandbox(
       requestId?: string
       dataUrl?: string
       error?: string
+      assetStatus?: {
+        total?: number
+        loaded?: number
+        failed?: Array<{ objectId?: string; assetId?: string; reason?: string }>
+      }
+      threeStatus?: {
+        isThreePiece?: boolean
+        available?: boolean
+        reason?: string
+        error?: string
+      }
     } | null
     if (!d || typeof d !== 'object') return
+    if (d.type === 'canvloom-three-error') {
+      const errMsg = `Three.js runtime error (${d.threeStatus?.reason || 'three_error'}): ${d.error || d.threeStatus?.error || 'WebGL2 unavailable or context lost'}`
+      pending.forEach((p) => {
+        window.clearTimeout(p.timer)
+        p.reject(new Error(errMsg))
+      })
+      pending.clear()
+      return
+    }
     const reqId = String(d.requestId || '')
     const entry = pending.get(reqId)
     if (!entry) return
     if (d.type === 'canvloom-ready') {
       pending.delete(reqId)
       window.clearTimeout(entry.timer)
+      if (d.threeStatus?.isThreePiece && !d.threeStatus?.available) {
+        entry.reject(
+          new Error(
+            `Three.js runtime failed (${d.threeStatus.reason || 'webgl_unavailable'}): ${d.threeStatus.error || 'WebGL2 unavailable or no 3D parts registered'}`,
+          ),
+        )
+        return
+      }
+      const failedAssets = d.assetStatus?.failed ?? []
+      if (failedAssets.length > 0) {
+        const detail = failedAssets
+          .map((f) => `${f.objectId || f.assetId || 'img'}:${f.reason || 'failed'}`)
+          .join(', ')
+        entry.reject(new Error(`Motion sandbox asset load failed (${failedAssets.length}): ${detail}`))
+        return
+      }
       entry.resolve('ready')
     } else if (d.type === 'canvloom-frame-data' && d.dataUrl) {
       pending.delete(reqId)
@@ -328,6 +330,8 @@ export async function exportMotionVideo(opts: {
   title: string
   audioAssetId?: string
   profile?: MotionExportProfile
+  assetManifest?: AuthoritativeAssetManifestEntry[] | null
+  legacyLogoUrl?: string | null
   signal?: AbortSignal
   onProgress?: (pct: number, stage: 'capture' | 'encode') => void
 }): Promise<MotionExportOutcome> {
@@ -338,7 +342,14 @@ export async function exportMotionVideo(opts: {
   const fps = profile === '1080p30' ? 30 : capDuration <= 10 ? 24 : 15
   const totalFrames = Math.max(2, Math.round(capDuration * fps))
 
-  const session = await openIsolatedSandbox(opts.html, width, height, opts.signal)
+  const session = await openIsolatedSandbox(
+    opts.html,
+    width,
+    height,
+    opts.signal,
+    opts.assetManifest,
+    opts.legacyLogoUrl,
+  )
   const frames: string[] = []
   try {
     for (let i = 0; i < totalFrames; i++) {

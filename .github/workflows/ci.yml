@@ -51,6 +51,9 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck & Build
         run: pnpm build
+      - name: Run MotionStudio version state tests (P1-11)
+        working-directory: .
+        run: node scripts/test_motion_version_state.mjs
 
   motion-q0:
     runs-on: ubuntu-latest
@@ -121,6 +124,24 @@ jobs:
         run: python scripts/test_q6_m4_m6_e2e.py
       - name: Run Q6 10-scenario piece integrity & multi-timestamp patch regression matrix
         run: python scripts/test_q6_integrity_and_patch_matrix.py
+      - name: Run Q7 M1-M2 production asset slice, SSRF/409/CSP & MP4 export E2E
+        run: python scripts/test_q7_m1_m2_e2e.py
+      - name: Run Q7 P0-04 official production frontend modules E2E (MotionPlayer + sandboxMaterializer + motionExporter)
+        run: python scripts/test_q7_production_frontend_e2e.py
+      - name: Run Q7 M4.5-A S03/S04 synthetic Chromium defect regression (zero-video CI mode)
+        run: python scripts/test_q7_m45a_s03_s04_offline_regression.py --no-video --synthetic-only
+      - name: Run Q7 M4.5-B hybrid production asset + procedural motion + M4 patch/undo Chromium E2E
+        run: |
+          python scripts/test_q7_m45b_evidence_aggregation.py
+          python scripts/test_q7_m45b_hybrid_motion_e2e.py --no-video --synthetic-only
+      - name: Run Q7 M4.5-C1 Three.js true-3D vertical slice Chromium E2E (zero-video CI mode)
+        run: |
+          python scripts/test_q7_m45c1_three_vertical_slice_e2e.py --no-video
+          python scripts/test_q7_m45c1_production_frontend_e2e.py --ci-light
+          python scripts/test_q7_m45c2_glb_vertical_slice_e2e.py --ci-light
+          python scripts/test_q7_m5_m6_studio_ui_e2e.py
+          python scripts/test_q7_p029_p030_render_validity.py
+          python scripts/test_motion_review_workbench.py
       - name: Run simulated 0.6.0 single-source version propagation test
         run: python scripts/test_version_simulation.py
       - name: Build Docker image and run container-level smoke test (CJK, Motion Runtime, FFmpeg, Q5 refs, healthy, restart persistence)

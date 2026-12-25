@@ -50,9 +50,26 @@ The optional browser smoke test needs `python -m pip install -r requirements-dev
 - Real model calls require explicit budget authorization. Mock or bundled examples must not be described as real generation.
 - Preserve `motion-m8-quality-baseline` and the historical Q0 archive. Do not edit Q0 to PASS without real evidence.
 
-## Branch & Version Governance
+## Branch, PR & Version Governance
 
-- `main` is the long-lived primary branch.
-- `antigravity/*`, `codex/*`, and `hotfix/*` are temporary feature/maintenance/fix branches and must be cleaned up promptly after PR merge (`delete_branch_on_merge` is enabled on GitHub).
+- `main` is the long-lived primary branch. Never implement feature work directly on `main`.
+- Create an isolated branch from the latest verified `main` (for example `antigravity/motion-q7-multimodal-assets`, `codex/*`, or `hotfix/*`). Do not force-push or rewrite shared history without explicit maintainer authorization.
+- **Simplified Chinese PR Standard (Mandatory)**:
+  - All PR titles, descriptions, change summaries, verification evidence, risks, and known limits MUST be written in **Simplified Chinese** (Conventional Commits prefixes such as `feat(motion):`, file paths, code identifiers, and technical terms may remain in English).
+  - Always create and update PR bodies via standalone UTF-8 Markdown files using `gh pr create --draft --title "..." --body-file pr_body.md` and `gh pr edit <PR#> --body-file pr_body.md`. Never rely on fragile shell string concatenation that corrupts Markdown line breaks, and always verify the rendered PR body on GitHub after updating.
+  - Formal PR descriptions MUST cover: (1) stage goals, (2) core architecture/code changes, (3) key engineering issues & fixes, (4) live evaluation & human review status (if executed), (5) automated tests & CI verification, (6) known limits, risks & unfinished items, and (7) final acceptance status & document index. At stage closeout, rewrite the final PR body cleanly instead of appending raw dev logs.
+- **PR Merge & Branch Cleanup Workflow**:
+  1. Open a Simplified Chinese **Draft PR** and pass all local automated checks.
+  2. Verify all five GitHub Actions CI checks (`backend`, `frontend`, `motion-q0`, `engineering-docs`, `browser-e2e`).
+  3. Complete independent technical review and address review feedback, then re-verify CI on the latest HEAD SHA.
+  4. Only after explicit maintainer authorization, mark the PR Ready for Review and perform **Squash Merge** (never auto-merge).
+  5. Sync local `main` and verify all five CI checks pass on the merged `main` commit.
+  6. **Safe Branch Cleanup**: Before deleting a merged feature branch (`antigravity/*`, `codex/*`, `hotfix/*`), verify that the PR is merged, `main` CI is green, no unmerged unique commits remain (for Squash Merge, verify via PR merge state and diff rather than ancestor checks alone), no other active PR depends on it, and the local working tree is clean. Verify GitHub `delete_branch_on_merge`, delete the local feature branch, prune remote-tracking refs, and record the cleanup result in the final report. Never delete `main`, `motion-m8-quality-baseline`, release tags, or unmerged branches.
 - Formal releases and frozen quality baselines are preserved long-term via Git Tags (`vX.Y.Z`, `motion-m8-quality-baseline`) rather than keeping merged feature branches alive.
 - The repository root `VERSION` file is the single source of truth for the application version. Run `python scripts/check_version_consistency.py` (and `--release-tag vX.Y.Z` before tagging a release) to verify synchronization across `VERSION`, `frontend/package.json`, `internal/version/version.go`, and `docs/development-status.md`.
+
+## Third-Party Dependencies, 3D Extensions, and License Compliance
+
+- Prefer reusing well-maintained open-source libraries and standard asset formats (e.g., on-demand Three.js for browser 3D rendering, standard GLB/glTF 2.0 interchange, CC0 textures/HDRIs) instead of reinventing core engines.
+- Never infer that model weights, sample assets, textures, fonts, or transitive dependencies are freely redistributable solely from a repository's top-level license. Never copy GPL source code into Canvloom's MIT core without explicit maintainer review and legal boundary isolation.
+- External heavy tools such as Blender must remain optional on-demand extensions (never bundled into Canvloom's default installer or base Docker image). Any future installation or execution bridge must run via the trusted backend/host after explicit user confirmation, enforce official allowlisted sources with SHA-256 verification, and prohibit arbitrary shell commands or unreviewed Python (`bpy`) execution.
