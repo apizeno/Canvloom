@@ -26,6 +26,20 @@ Repository: https://github.com/apizeno/Canvloom | Architecture: [docs/design.md]
 
 ---
 
+## 💗 项目赞助 | Sponsor
+
+> **api-zeno** — 面向开发者、创作者和团队的大模型 API 聚合服务平台 · LLM API Aggregation Platform
+>
+> 感谢 [**api-zeno**](https://api-zeno.com) 对 Canvloom 开源项目的赞助与支持。api-zeno 通过统一入口接入 GPT、Claude、Gemini、DeepSeek 等模型，支持统一 API Key、模型路由、备用渠道切换、额度与用量管理、OpenAI SDK 兼容接入，以及按 Token 计费、按量计费和套餐订阅（具体价格与模型可用性以官网当前展示为准）。
+>
+> Thanks to [**api-zeno**](https://api-zeno.com) for sponsoring and supporting the Canvloom open-source project. api-zeno is an LLM API aggregation platform for developers, creators, and teams, offering unified access to GPT, Claude, Gemini, DeepSeek, and other models with a single API key, model routing, fallback channel switching, quota/usage management, OpenAI SDK compatibility, and token-based, pay-as-you-go, or subscription plans (pricing and model availability are subject to the official website).
+>
+> - 🌐 官网 / Website: [https://api-zeno.com](https://api-zeno.com)
+> - 🔌 OpenAI 兼容 Base URL / OpenAI-Compatible Base URL: `https://api-zeno.com/v1`
+> - ℹ️ 说明 / Note: api-zeno 仅为 Canvloom 项目赞助支持方，**并非 Canvloom 的内置依赖或强制供应商**；Canvloom 始终保持供应商无关与 BYOK（自带 API Key）定位。 / api-zeno is a project sponsor only and is **not** a built-in dependency or required provider; Canvloom remains vendor-agnostic and BYOK.
+
+---
+
 ## 简体中文
 
 [English](#english)
