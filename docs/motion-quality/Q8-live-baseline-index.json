@@ -1,0 +1,416 @@
+{
+  "schemaVersion": "1.0",
+  "batchId": "q8-m4-live-20261226",
+  "archivedAtUtc": "2026-12-26T12:10:00Z",
+  "evaluatedCommitSha": "4207fe9f34c82be0f393ab4ea79981f71ed548ad",
+  "branch": "antigravity/motion-q8-integration",
+  "prNumber": 51,
+  "prState": "OPEN_DRAFT",
+  "productVersion": "0.5.0",
+  "protectedBaselineTag": "motion-m8-quality-baseline",
+  "protectedBaselineSha": "95592a3403943779755f6af807ec2935e3f146df",
+  "defaultStrategy": "static_compatibility",
+  "conclusions": {
+    "Q8_4_releaseGate": "NOT_ACHIEVED",
+    "artisticQuality": "NOT_PROVEN",
+    "commercialUsability": "FAIL",
+    "C3_autonomousGLB_thisRun": "VERIFIED_ENGINEERING_ONLY",
+    "C3_historicalQ7Conclusion": "NOT_VERIFIED",
+    "blindDiscipline": "unblinded_only_after_all_scores_saved",
+    "historicalQ0ToQ7FrozenEvidenceModified": false
+  },
+  "budgetAndCalls": {
+    "totalMaxTextCalls": 18,
+    "totalTextCallsUsed": 15,
+    "totalImageCallsUsed": 0,
+    "totalTokens": 261259,
+    "costUsd": "unknown",
+    "validVideoRate": "4/8 (50.0%)",
+    "blindScoredMean": 1.85,
+    "commercialUsabilityRate": "0/4 (0.0%)"
+  },
+  "batchFiles": {
+    "run_manifest.json": {
+      "sha256": "857af283fc482bc65c28ed74b9d0b069622da82232dd8a597423cf7536456bc0",
+      "sizeBytes": 4466
+    },
+    "call_ledger.json": {
+      "sha256": "5b7b056c369a61397a79a30d19ed75b5fe8996e3104656844a581d743cb23f14",
+      "sizeBytes": 48866
+    },
+    "blind-mapping-sealed.json": {
+      "sha256": "b17eecb7acbb04ab94bf3803eb4032b631b7e2b6e8f44701413b3e47e4273535",
+      "sizeBytes": 2665
+    },
+    "q8-m4-human-review-scores.json": {
+      "sha256": "0d4d6874b4f7699ef2d5e3f910a6fcf6ea589751a5fa8decf31c555ea99998d2",
+      "sizeBytes": 2225
+    },
+    "blind-review/Q8M4_G2_1.mp4": {
+      "sha256": "641a76c0425f736dbfa6ebf89fa70733e31b27456bcefc46ea75fffec83a355b",
+      "sizeBytes": 390526
+    },
+    "blind-review/Q8M4_G2_2.mp4": {
+      "sha256": "bb114ffd0df18aeca615781da7d3121e75ab58157136b233e22c300872be4e7a",
+      "sizeBytes": 336502
+    },
+    "blind-review/Q8M4_G4_1.mp4": {
+      "sha256": "0f2227261c891aad333dd2e04b0a6ae257760e3e52f92cceaca7e65218bde524",
+      "sizeBytes": 174030
+    },
+    "blind-review/Q8M4_G4_2.mp4": {
+      "sha256": "6827efbfd90dfbe99c2f1621418e3b40bf7a054231d245063bfa553a17ed29ce",
+      "sizeBytes": 242659
+    }
+  },
+  "samples": [
+    {
+      "sampleId": "M4-A1",
+      "group": "G1",
+      "task": "B03_brand_narrative",
+      "condition": "G1_StaticCompat_Baseline",
+      "anonymousId": "Q8M4_G1_3",
+      "model": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "httpStatus": 200,
+      "textCallsUsed": 2,
+      "imageCallsUsed": 0,
+      "totalTokens": 45147,
+      "costUsd": "unknown",
+      "technicalPassed": true,
+      "usesThreeJS": false,
+      "usesGLTFLoader": false,
+      "renderStatus": "INVALID_RENDER",
+      "geometryStatus": null,
+      "error": null,
+      "renderError": "Page.evaluate: Error: SVG snapshot render failed\n    at i (http://127.0.0.1:63587/assets/Q7ProductionHarness-BLAx0weR.js:1:2432)",
+      "hasValidVideo": false,
+      "videoSha256": null,
+      "videoSizeBytes": null,
+      "motionHtmlSha256": "22ea7be099560e810ab8e58e77df24b3bb61a1adc07790f03223d7282437b9a3",
+      "sampleEvidenceSha256": "214cccbfbecda17010c6e90394866f23a70458643b6f1baf6daf3a0d912234cf",
+      "keyframes": {},
+      "blindReview": null
+    },
+    {
+      "sampleId": "M4-A2",
+      "group": "G1",
+      "task": "B03_brand_narrative",
+      "condition": "G1_Template_ExplicitRecipe",
+      "anonymousId": "Q8M4_G1_1",
+      "model": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "httpStatus": 200,
+      "textCallsUsed": 2,
+      "imageCallsUsed": 0,
+      "totalTokens": 43985,
+      "costUsd": "unknown",
+      "technicalPassed": true,
+      "usesThreeJS": false,
+      "usesGLTFLoader": false,
+      "renderStatus": "INVALID_RENDER",
+      "geometryStatus": null,
+      "error": null,
+      "renderError": "Page.evaluate: Error: SVG snapshot render failed\n    at i (http://127.0.0.1:63587/assets/Q7ProductionHarness-BLAx0weR.js:1:2432)",
+      "hasValidVideo": false,
+      "videoSha256": null,
+      "videoSizeBytes": null,
+      "motionHtmlSha256": "b6bf804b12a67342e779f881f1b3dbc75da785bf598def5841951f6c1497631a",
+      "sampleEvidenceSha256": "f0f08f363ecddc44600e0b971ac3b152bcdd6a91ab57b31dad8e7326a74ebec6",
+      "keyframes": {},
+      "blindReview": null
+    },
+    {
+      "sampleId": "M4-A3",
+      "group": "G1",
+      "task": "B03_brand_narrative",
+      "condition": "G1_Pro_Q7A_FrozenStyleframeReuse",
+      "anonymousId": "Q8M4_G1_2",
+      "model": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "httpStatus": 502,
+      "textCallsUsed": 1,
+      "imageCallsUsed": 0,
+      "totalTokens": 13291,
+      "costUsd": "unknown",
+      "technicalPassed": false,
+      "usesThreeJS": false,
+      "usesGLTFLoader": false,
+      "renderStatus": "NOT_RENDERED",
+      "geometryStatus": null,
+      "error": "motion planning failed with disableRetries=true; stopped before implementing: planning degraded after 1 attempt(s): object \"obj-s04-horizon-sun\" lifecycle [5.50, 8.00] exceeds owning scene \"s04\" [6.00, 8.00] without persistsAcrossScenes",
+      "renderError": null,
+      "hasValidVideo": false,
+      "videoSha256": null,
+      "videoSizeBytes": null,
+      "motionHtmlSha256": null,
+      "sampleEvidenceSha256": "7a6e951b61c9b989f72b18cae8a0f6353045a5c5e2d4a00fecf915cd8c099fa1",
+      "keyframes": {},
+      "blindReview": null
+    },
+    {
+      "sampleId": "M4-B1",
+      "group": "G2",
+      "task": "B01_hardware_breakdown",
+      "condition": "G2_StaticCompat_2D_Baseline",
+      "anonymousId": "Q8M4_G2_1",
+      "model": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "httpStatus": 200,
+      "textCallsUsed": 2,
+      "imageCallsUsed": 0,
+      "totalTokens": 51928,
+      "costUsd": "unknown",
+      "technicalPassed": true,
+      "usesThreeJS": false,
+      "usesGLTFLoader": false,
+      "renderStatus": "RENDERED_OK",
+      "geometryStatus": "PASS",
+      "error": null,
+      "renderError": null,
+      "hasValidVideo": true,
+      "videoSha256": "641a76c0425f736dbfa6ebf89fa70733e31b27456bcefc46ea75fffec83a355b",
+      "videoSizeBytes": 390526,
+      "motionHtmlSha256": "c7c9b46797ca43cf87f110606a85557ecf053b361e1e8754439d84b5005b00a2",
+      "sampleEvidenceSha256": "7347c5a165d9ddedbca4b133e92f9098aaafb710345cbbcb75dec7c67326d5be",
+      "keyframes": {
+        "kf_00_0.0s.png": {
+          "sizeBytes": 34780,
+          "sha256": "da4361a1632e63f5fcc9a7184e72265578eccf0be41bc28580d20ad2d8d2cd42"
+        },
+        "kf_01_2.0s.png": {
+          "sizeBytes": 88757,
+          "sha256": "8b48463852f29180ceac33311f55210464b29e3fa76a96f23118f1ec6a8260a6"
+        },
+        "kf_02_4.0s.png": {
+          "sizeBytes": 157018,
+          "sha256": "93a5792dbd6e4d603bed7b474d2dda22d65adbb8e9815c6cb5d380a13257cec6"
+        },
+        "kf_03_6.0s.png": {
+          "sizeBytes": 158863,
+          "sha256": "74611a2efbe8ef211156ba09a24e9f338b7bb6969500d68070e24fc3cc4d6115"
+        },
+        "kf_04_7.8s.png": {
+          "sizeBytes": 145483,
+          "sha256": "0f361e7a93af05b335f727b707cb5eecd0938bfeaf66163ab2de67cf56036e03"
+        }
+      },
+      "blindReview": {
+        "scores": {
+          "visualQuality": 2,
+          "layoutTypography": 2,
+          "motionPacing": 4,
+          "promptFit": 4,
+          "commercialUsability": 1
+        },
+        "meanScore": 2.6,
+        "note": "这是什么玩意？为什么看起来还是两边镂空的？这么奇怪？感觉比之前做的还差了"
+      }
+    },
+    {
+      "sampleId": "M4-B2",
+      "group": "G2",
+      "task": "B01_hardware_breakdown",
+      "condition": "G2_Pro_ThreeHybrid_RealBlenderGLB",
+      "anonymousId": "Q8M4_G2_2",
+      "model": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "httpStatus": 200,
+      "textCallsUsed": 2,
+      "imageCallsUsed": 0,
+      "totalTokens": 52192,
+      "costUsd": "unknown",
+      "technicalPassed": true,
+      "usesThreeJS": true,
+      "usesGLTFLoader": true,
+      "renderStatus": "RENDERED_OK",
+      "geometryStatus": "PASS",
+      "error": null,
+      "renderError": null,
+      "hasValidVideo": true,
+      "videoSha256": "bb114ffd0df18aeca615781da7d3121e75ab58157136b233e22c300872be4e7a",
+      "videoSizeBytes": 336502,
+      "motionHtmlSha256": "eab4813501ddf467f3d8dc50234d52d33a62f90fa15eaa2b585a10dd4e19c525",
+      "sampleEvidenceSha256": "55cd82fadc4bce3b6e8a2288ec4135b5eafad03399bd11e882f210de1c5aa80f",
+      "keyframes": {
+        "kf_00_0.0s.png": {
+          "sizeBytes": 47992,
+          "sha256": "37070ccfe475b5871a5fb4990f78c0735d6149e3be43085f74d989709f431d1d"
+        },
+        "kf_01_2.0s.png": {
+          "sizeBytes": 106377,
+          "sha256": "9f8724422f7833058344da68da4fcc1dd18103a1bb44f1e97d6292d29d623c9f"
+        },
+        "kf_02_4.0s.png": {
+          "sizeBytes": 149395,
+          "sha256": "ca990d798b2c25dcec2349933b775e8aa9fb391ded8b01e9336c7aa2cdf8f2f8"
+        },
+        "kf_03_6.0s.png": {
+          "sizeBytes": 146991,
+          "sha256": "fd27b7561c9201e1921114d67bfea9f8b3b1cf40b8c664d62099622d0e7ada02"
+        },
+        "kf_04_7.8s.png": {
+          "sizeBytes": 113906,
+          "sha256": "42015fdf49531950763ec56dc0aeb5735a32e3081077a42b974620a77f9d1ae1"
+        }
+      },
+      "blindReview": {
+        "scores": {
+          "visualQuality": 1,
+          "layoutTypography": 1,
+          "motionPacing": 1,
+          "promptFit": 1,
+          "commercialUsability": 1
+        },
+        "meanScore": 1.0,
+        "note": "这个是目前来说看见过最差的一段视频了，是个什么东西都看不出来，这么久以来开发了这么多东西一点成效都没有？\n"
+      }
+    },
+    {
+      "sampleId": "M4-C1",
+      "group": "G3",
+      "task": "B02_ink_knowledge",
+      "condition": "G3_Standard_QualityLoop_1RepairMax",
+      "anonymousId": "Q8M4_G3_1",
+      "model": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "httpStatus": 502,
+      "textCallsUsed": 2,
+      "imageCallsUsed": 0,
+      "totalTokens": 11103,
+      "costUsd": "unknown",
+      "technicalPassed": false,
+      "usesThreeJS": false,
+      "usesGLTFLoader": false,
+      "renderStatus": "NOT_RENDERED",
+      "geometryStatus": null,
+      "error": "motion implementation stage failed: read gemini stream: unexpected EOF",
+      "renderError": null,
+      "hasValidVideo": false,
+      "videoSha256": null,
+      "videoSizeBytes": null,
+      "motionHtmlSha256": null,
+      "sampleEvidenceSha256": "2e3c3822c44f597a4fd2e87c90c489bf579143bbd3c61bf9b0763906bd156e06",
+      "keyframes": {},
+      "blindReview": null
+    },
+    {
+      "sampleId": "M4-D1",
+      "group": "G4",
+      "task": "B03_brand_narrative",
+      "condition": "G4_GPT62Sol_StaticCompat_Baseline",
+      "anonymousId": "Q8M4_G4_1",
+      "model": "gpt-6.2-sol",
+      "protocol": "openai.responses",
+      "httpStatus": 200,
+      "textCallsUsed": 2,
+      "imageCallsUsed": 0,
+      "totalTokens": 20517,
+      "costUsd": "unknown",
+      "technicalPassed": true,
+      "usesThreeJS": false,
+      "usesGLTFLoader": false,
+      "renderStatus": "RENDERED_OK",
+      "geometryStatus": "PASS",
+      "error": null,
+      "renderError": null,
+      "hasValidVideo": true,
+      "videoSha256": "0f2227261c891aad333dd2e04b0a6ae257760e3e52f92cceaca7e65218bde524",
+      "videoSizeBytes": 174030,
+      "motionHtmlSha256": "87c064ede15355a69bdd3590101d309c6f1477ef7f3114c6df51bb44ff9ee91e",
+      "sampleEvidenceSha256": "6a3c6137e780cc33edec31c7fb4e0d62aaa6c251bf65f7bd65a7ff2dae7187ef",
+      "keyframes": {
+        "kf_00_0.0s.png": {
+          "sizeBytes": 13530,
+          "sha256": "6a4f0d2662be089ebcc423ab2f697dc11273b5e7d512b61501addd1bbc4cb455"
+        },
+        "kf_01_2.0s.png": {
+          "sizeBytes": 67908,
+          "sha256": "7122cf4a1b025285432327d9f25dfec315cff4a20fda5c77794a0bcac1244962"
+        },
+        "kf_02_4.0s.png": {
+          "sizeBytes": 74908,
+          "sha256": "337067ea6b88f08bbbd85570a1c3d504acc1fca158a5fca9043ec8c8dc9da200"
+        },
+        "kf_03_6.0s.png": {
+          "sizeBytes": 89147,
+          "sha256": "3967ade2cde22c6253551da1faa7ce9bea39b4d3f2032599ad45ad97c11d3bc6"
+        },
+        "kf_04_7.8s.png": {
+          "sizeBytes": 82582,
+          "sha256": "8970376c121c9c7c62f80e91e24004937802f693b43e49059f9b767e1a53e661"
+        }
+      },
+      "blindReview": {
+        "scores": {
+          "visualQuality": 1,
+          "motionPacing": 3,
+          "layoutTypography": 1,
+          "promptFit": 1,
+          "commercialUsability": 1
+        },
+        "meanScore": 1.4,
+        "note": "色块挡住了文字，色块想表达的东西看不出来，没有任何的内容支撑+"
+      }
+    },
+    {
+      "sampleId": "M4-D2",
+      "group": "G4",
+      "task": "B03_brand_narrative",
+      "condition": "G4_GPT62Sol_Template_ExplicitRecipe",
+      "anonymousId": "Q8M4_G4_2",
+      "model": "gpt-6.2-sol",
+      "protocol": "openai.responses",
+      "httpStatus": 200,
+      "textCallsUsed": 2,
+      "imageCallsUsed": 0,
+      "totalTokens": 23096,
+      "costUsd": "unknown",
+      "technicalPassed": true,
+      "usesThreeJS": false,
+      "usesGLTFLoader": false,
+      "renderStatus": "RENDERED_OK",
+      "geometryStatus": "PASS",
+      "error": null,
+      "renderError": null,
+      "hasValidVideo": true,
+      "videoSha256": "6827efbfd90dfbe99c2f1621418e3b40bf7a054231d245063bfa553a17ed29ce",
+      "videoSizeBytes": 242659,
+      "motionHtmlSha256": "2db7fb5c537523f4c88a056ec43e2646d761af70354b42e6f46228641a52ecc3",
+      "sampleEvidenceSha256": "9126715aeabd2cc77e501d3b930b4fd0e980936281c10ad884cae937060242cd",
+      "keyframes": {
+        "kf_00_0.0s.png": {
+          "sizeBytes": 53787,
+          "sha256": "cbe50dfa3005b6704784eafdba14f2bc3af79ee7f41996e854a7a5ca3718210e"
+        },
+        "kf_01_2.0s.png": {
+          "sizeBytes": 149700,
+          "sha256": "2986943dd2cbac1a74d23c5b9655a2a73995ddb97e1287c37115154451b05694"
+        },
+        "kf_02_4.0s.png": {
+          "sizeBytes": 114927,
+          "sha256": "974748a083fdb3603d09e4c3a9fca0c05e1122fb2ee4cf2571eabcb44bdeea52"
+        },
+        "kf_03_6.0s.png": {
+          "sizeBytes": 137916,
+          "sha256": "6048f4434fc93039a067c53f9d3974276471769fdf120160a427bacf0a122d2a"
+        },
+        "kf_04_7.8s.png": {
+          "sizeBytes": 95668,
+          "sha256": "0ee65cad3d23438110f9ab82a6c455497c47f9de963cb3f0a450799082749bf0"
+        }
+      },
+      "blindReview": {
+        "scores": {
+          "visualQuality": 3,
+          "layoutTypography": 3,
+          "motionPacing": 2,
+          "promptFit": 2,
+          "commercialUsability": 2
+        },
+        "meanScore": 2.4,
+        "note": "完全看不出来这个视频想表达什么,又空洞，又没有文字描述"
+      }
+    }
+  ]
+}

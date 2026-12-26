@@ -322,6 +322,9 @@ func (s *MotionSpec) NormalizeV2() {
 			}
 		}
 	}
+	// Safely clamp minor local scene-boundary overlaps (<=1.0s, overlapping owning scene)
+	// while leaving structural errors intact for ValidateV2 to reject with structured context.
+	ClassifyAndRepairV2Lifecycles(s)
 }
 
 type objectNodeRef struct {
@@ -384,7 +387,7 @@ func (s *MotionSpec) ValidateV2() []string {
 			// Non-persistent objects should stay within their owning scene bounds (with 0.25s transition tolerance).
 			if !obj.PersistsAcrossScenes && obj.CrossSceneID == "" {
 				if obj.Lifecycle[0] < sc.Start-0.25 || obj.Lifecycle[1] > sc.End+0.25 {
-					errs = append(errs, fmt.Sprintf("object %q lifecycle [%.2f, %.2f] exceeds owning scene %q [%.2f, %.2f] without persistsAcrossScenes", obj.ID, obj.Lifecycle[0], obj.Lifecycle[1], sc.ID, sc.Start, sc.End))
+					errs = append(errs, fmt.Sprintf("object %q lifecycle [%.2f, %.2f] exceeds owning scene %q [%.2f, %.2f] without persistsAcrossScenes (suggestedAction=set_persistsAcrossScenes_true_or_align_lifecycle_to_scene)", obj.ID, obj.Lifecycle[0], obj.Lifecycle[1], sc.ID, sc.Start, sc.End))
 				}
 			}
 			for _, anc := range obj.MotionAnchors {
@@ -592,4 +595,99 @@ func (s MotionSpec) MarshalJSON() ([]byte, error) {
 		}
 	}
 	return json.Marshal(merged)
+}
+
+// LifecycleIssue records a structured MotionSpec v2 object lifecycle diagnostic.
+type LifecycleIssue struct {
+	Category        string     `json:"category"` // "repairable_local_window" | "structural_error"
+	ObjectID        string     `json:"objectId"`
+	SceneID         string     `json:"sceneId"`
+	ObjectWindow    [2]float64 `json:"objectWindow"`
+	SceneWindow     [2]float64 `json:"sceneWindow"`
+	RepairedWindow  [2]float64 `json:"repairedWindow,omitempty"`
+	SuggestedAction string     `json:"suggestedAction"`
+	Message         string     `json:"message"`
+}
+
+// ClassifyAndRepairV2Lifecycles distinguishes legal transitions (<=0.25s or persistent),
+// safely repairable local scene boundary overlaps (<=1.0s overshoot overlapping the owning scene),
+// and structural errors that MUST be rejected with structured diagnostic context.
+func ClassifyAndRepairV2Lifecycles(s *MotionSpec) (repairs []LifecycleIssue, structuralErrs []LifecycleIssue) {
+	if s == nil {
+		return nil, nil
+	}
+	dur := float64(s.Canvas.Duration)
+	for si := range s.Scenes {
+		sc := &s.Scenes[si]
+		for oi := range sc.Objects {
+			obj := &sc.Objects[oi]
+			if obj.Lifecycle[0] < 0 || obj.Lifecycle[1] <= obj.Lifecycle[0] {
+				structuralErrs = append(structuralErrs, LifecycleIssue{
+					Category:        "structural_error",
+					ObjectID:        obj.ID,
+					SceneID:         sc.ID,
+					ObjectWindow:    obj.Lifecycle,
+					SceneWindow:     [2]float64{sc.Start, sc.End},
+					SuggestedAction: "fix_invalid_lifecycle_order_or_negative_start",
+					Message:         fmt.Sprintf("object %q has invalid lifecycle [%.2f, %.2f] in scene %q [%.2f, %.2f]", obj.ID, obj.Lifecycle[0], obj.Lifecycle[1], sc.ID, sc.Start, sc.End),
+				})
+				continue
+			}
+			if dur > 0 && obj.Lifecycle[1] > dur+0.5 {
+				structuralErrs = append(structuralErrs, LifecycleIssue{
+					Category:        "structural_error",
+					ObjectID:        obj.ID,
+					SceneID:         sc.ID,
+					ObjectWindow:    obj.Lifecycle,
+					SceneWindow:     [2]float64{sc.Start, sc.End},
+					SuggestedAction: "clamp_or_reduce_lifecycle_within_canvas_duration",
+					Message:         fmt.Sprintf("object %q lifecycle end %.2f exceeds canvas duration %.0f", obj.ID, obj.Lifecycle[1], dur),
+				})
+				continue
+			}
+			if obj.PersistsAcrossScenes || obj.CrossSceneID != "" {
+				continue
+			}
+			// Legal entrance/exit transition tolerance (<=0.25s).
+			if obj.Lifecycle[0] >= sc.Start-0.25 && obj.Lifecycle[1] <= sc.End+0.25 {
+				continue
+			}
+			// Safely repairable local boundary overlap (<=1.0s and overlaps owning scene).
+			preOvershoot := sc.Start - obj.Lifecycle[0]
+			postOvershoot := obj.Lifecycle[1] - sc.End
+			clampedStart := obj.Lifecycle[0]
+			if clampedStart < sc.Start {
+				clampedStart = sc.Start
+			}
+			clampedEnd := obj.Lifecycle[1]
+			if clampedEnd > sc.End {
+				clampedEnd = sc.End
+			}
+			if preOvershoot <= 1.0 && postOvershoot <= 1.0 && clampedEnd > clampedStart {
+				orig := obj.Lifecycle
+				obj.Lifecycle = [2]float64{clampedStart, clampedEnd}
+				repairs = append(repairs, LifecycleIssue{
+					Category:        "repairable_local_window",
+					ObjectID:        obj.ID,
+					SceneID:         sc.ID,
+					ObjectWindow:    orig,
+					SceneWindow:     [2]float64{sc.Start, sc.End},
+					RepairedWindow:  obj.Lifecycle,
+					SuggestedAction: "clamped_to_owning_scene_bounds",
+					Message:         fmt.Sprintf("object %q local lifecycle [%.2f, %.2f] safely clamped to owning scene %q [%.2f, %.2f]", obj.ID, orig[0], orig[1], sc.ID, clampedStart, clampedEnd),
+				})
+			} else {
+				structuralErrs = append(structuralErrs, LifecycleIssue{
+					Category:        "structural_error",
+					ObjectID:        obj.ID,
+					SceneID:         sc.ID,
+					ObjectWindow:    obj.Lifecycle,
+					SceneWindow:     [2]float64{sc.Start, sc.End},
+					SuggestedAction: "set_persistsAcrossScenes_true_or_align_lifecycle_to_scene",
+					Message:         fmt.Sprintf("object %q lifecycle [%.2f, %.2f] exceeds owning scene %q [%.2f, %.2f] without persistsAcrossScenes (suggestedAction=set_persistsAcrossScenes_true_or_align_lifecycle_to_scene)", obj.ID, obj.Lifecycle[0], obj.Lifecycle[1], sc.ID, sc.Start, sc.End),
+				})
+			}
+		}
+	}
+	return repairs, structuralErrs
 }

@@ -1,11 +1,11 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q8-integration` (Draft PR #51, kept `DRAFT`; Q8-M1/M2/M3 zero-paid integration & full production regression completed, awaiting independent technical advisor review & maintainer budget authorization for Q8-M4; Q8-M4/M5 NOT started)
+- Current branch: `antigravity/motion-q8-integration` (Draft PR #51, kept `DRAFT`; Q8-M1/M2/M3 zero-paid engineering complete; Q8-M4 controlled 8-sample live eval archived with honest `Q8.4=NOT_ACHIEVED`, `artisticQuality=NOT_PROVEN`, `C3=VERIFIED_ENGINEERING_ONLY (visual 1.00/5 FAIL)`, plus zero-paid SVG/MotionSpec-lifecycle/Gemini-EOF diagnostics & fixes; awaiting independent technical advisor review; NO new paid evaluation authorized)
 - Base main commit: `483447d94f1366b0f562b9320a51356c3ba63eba` (PR #50 Q7 closeout Squash Merged; CI Run `51753723959` 5/5 green; local/remote Q7 branches cleaned)
 - Product version: `0.5.0`
 - Current initiative: Motion Agent 2.5 Quality Enhancement — **Q8 Integration, Quality Regression & Release Acceptance (M1–M3 Zero-Paid Engineering Complete on Draft PR #51)** (all Q3–Q7, `enableThreeHybrid`, and Blender extension remain default OFF under `Static Compatibility`; Q7 historical conclusions remain untouched: `humanQualityImproved=NOT_PROVEN`, `C3` real autonomous GLB `NOT_VERIFIED`, `costUsd=unknown`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49) / Q7 CLOSED (PR #50 merged at `483447d9`, Q7 artistic quality gain `NOT_PROVEN`, C3 real GLB `NOT_VERIFIED`) / **Q8-M1/M2/M3 ZERO-PAID ENGINEERING COMPLETE ON DRAFT PR #51 (NOT READY / NOT MERGED)**
-- Status: Completed Q8-M1 (`ModePolicy`, cross-model degradation, `P0-30` single-hero clipping gate + verified transient entrance positive test), Q8-M2 (three unified Studio entrypoints, Auto Style, backend-verified Q7-A `reference_only` styleframe upload/reuse governance, per-run paid image-gen authorization lifecycle + multi-channel BYOK image routing UI, `1920x1080` layout fix, real-backend Studio + MP4 E2E), and Q8-M3 (4 pre-M3 fixes, unified Q4 Creative Design + Q7-A/B `QualityRun` integration with strict fail-closed `production_asset` governance requiring existing readable governance, `usageClass=production_asset`, `verified=true`, and SHA-256 integrity, strict M8 manifest negative tests, full zero-paid production regression suite, feature-flag/rollback runbook, and Q8-M4 minimal live evaluation proposal in `docs/motion-quality/Q8-M3-engineering-acceptance-report.md`); zero paid model calls (`0` text, `0` image); artistic quality remains `NOT_PROVEN`, C3 real GLB remains `NOT_VERIFIED`, Q8-M4/M5, M9, Audio & Advanced AI 3D Modeling NOT executed; all frozen historical evidence & scores preserved untouched
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49) / Q7 CLOSED (PR #50 merged at `483447d9`, Q7 artistic quality gain `NOT_PROVEN`, C3 real GLB `NOT_VERIFIED`) / **Q8-M1/M2/M3 ENGINEERING COMPLETE + Q8-M4 HONEST ARCHIVE (`Q8.4=NOT_ACHIEVED`, `artisticQuality=NOT_PROVEN`) ON DRAFT PR #51 (NOT READY / NOT MERGED)**
+- Status: Completed Q8-M1/M2/M3 zero-paid integration, Canvloom Brand Logo & README api-zeno sponsor integration, maintainer-authorized Q8-M4 controlled 8-sample live evaluation (`q8-m4-live-20261226`, executed on `4207fe9f34c82be0f393ab4ea79981f71ed548ad`: `15/18` text calls, `0` image calls, `257,359` tokens, `costUsd=unknown`, `4/8` valid MP4s, blind mean `1.85/5`, commercial usability `0/4`, `Q8.4=NOT_ACHIEVED`, `artisticQuality=NOT_PROVEN`, `C3=VERIFIED_ENGINEERING_ONLY` with placeholder GLB visual `1.00/5 FAIL`), archived SHA-256 index (`docs/motion-quality/Q8-live-baseline-index.json`) & report (`docs/motion-quality/Q8-M4-live-evaluation-report.md`), and completed zero-paid root-cause diagnostics & fixes for SVG Markdown-xmlns snapshot serialization, MotionSpec v2 3-tier lifecycle clamping/errors, and Gemini stream EOF boundaries; all Q0–Q7 frozen evidence untouched; `Static Compatibility` remains default with Q3–Q7 default OFF; M9, Audio & Advanced AI 3D Modeling NOT executed
 - Last verified at: 2026-12-26 America/Los_Angeles
 
 ## Baselines and protected history
@@ -43,8 +43,8 @@
 
 ## Next approved order
 
-1. Complete independent technical advisor review of Q8-M3 engineering acceptance on Draft PR #51 (`antigravity/motion-q8-integration`, 5/5 CI green).
-2. Await explicit maintainer budget & provider authorization for the Q8-M4 minimal live evaluation matrix (`docs/motion-quality/Q8-M3-engineering-acceptance-report.md` Section 6) before running any paid model calls.
+1. Complete independent technical advisor review of Q8-M4 honest archive & zero-paid SVG/MotionSpec/Gemini-EOF diagnostics on Draft PR #51 (`antigravity/motion-q8-integration`, 5/5 CI green, kept `DRAFT`).
+2. Await explicit maintainer decision before any further paid evaluation, release/merge action, or next milestone.
 
 ## Handoff notes
 
