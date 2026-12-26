@@ -3,7 +3,9 @@ package gemini
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -279,5 +281,114 @@ func TestGeminiMissingThoughtsTokenCountWithTotalGapVsExplicitZero(t *testing.T)
 	}
 	if rZero.Usage == nil || !rZero.Usage.ReasoningTokensObserved || rZero.Usage.ReasoningTokens != 0 || rZero.Usage.UnaccountedTokens != 0 {
 		t.Fatalf("expected explicit zero thinking ReasoningTokensObserved=true UnaccountedTokens=0, got %+v", rZero.Usage)
+	}
+}
+
+type eofReader struct {
+	data []byte
+	pos  int
+	err  error
+}
+
+func (r *eofReader) Read(p []byte) (int, error) {
+	if r.pos < len(r.data) {
+		n := copy(p, r.data[r.pos:])
+		r.pos += n
+		return n, nil
+	}
+	return 0, r.err
+}
+
+func (r *eofReader) Close() error { return nil }
+
+type mockRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f mockRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestQ8M4GeminiStreamEOFBoundaries(t *testing.T) {
+	cases := []struct {
+		name           string
+		payload        string
+		readErr        error
+		wantErr        bool
+		wantText       string
+		wantPartialMin int
+	}{
+		{
+			name:     "normal_upstream_close",
+			payload:  "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"<html>ok</html>\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+			readErr:  io.EOF,
+			wantErr:  false,
+			wantText: "<html>ok</html>",
+		},
+		{
+			name:     "complete_stop_then_trailing_unexpected_eof",
+			payload:  "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"<html>complete</html>\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+			readErr:  io.ErrUnexpectedEOF,
+			wantErr:  false,
+			wantText: "<html>complete</html>",
+		},
+		{
+			name:           "partial_stream_unexpected_eof_fails_closed",
+			payload:        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"<!doctype html><div>truncated\"}]}}]}\n\n",
+			readErr:        io.ErrUnexpectedEOF,
+			wantErr:        true,
+			wantPartialMin: 10,
+		},
+		{
+			name:           "empty_stream_unexpected_eof_fails_closed",
+			payload:        "",
+			readErr:        io.ErrUnexpectedEOF,
+			wantErr:        true,
+			wantPartialMin: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			httpCalls := 0
+			client := &http.Client{
+				Transport: mockRoundTripper(func(req *http.Request) (*http.Response, error) {
+					httpCalls++
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+						Body:       &eofReader{data: []byte(tc.payload), err: tc.readErr},
+					}, nil
+				}),
+			}
+			adapter := NewGenerateAdapter(client)
+			cfg := protocol.ChannelConfig{BaseURL: "https://example.invalid", BaseURLMode: protocol.ModeRoot, APIKey: "test-key"}
+			res, err := adapter.StreamChat(context.Background(), cfg, protocol.ChatRequest{
+				Model:    "gemini-4-neon",
+				Messages: []protocol.ChatMessage{{Role: "user", Content: "test"}},
+			}, nil)
+
+			if httpCalls != 1 {
+				t.Fatalf("expected exact 1 upstream HTTP call (zero silent duplicate paid retries), got %d", httpCalls)
+			}
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected StreamEOFError, got nil (res=%+v)", res)
+				}
+				var eofErr *StreamEOFError
+				if !errors.As(err, &eofErr) {
+					t.Fatalf("expected *StreamEOFError, got %T: %v", err, err)
+				}
+				if eofErr.Retryable {
+					t.Fatalf("adapter StreamEOFError MUST have Retryable=false to prevent silent duplicate paid calls")
+				}
+				if eofErr.PartialBytes < tc.wantPartialMin {
+					t.Fatalf("expected PartialBytes >= %d, got %d", tc.wantPartialMin, eofErr.PartialBytes)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if res.Text != tc.wantText {
+					t.Fatalf("expected text %q, got %q", tc.wantText, res.Text)
+				}
+			}
+		})
 	}
 }

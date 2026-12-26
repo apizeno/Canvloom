@@ -438,6 +438,29 @@
     }
   }
 
+  function sanitizeSerializedSvgXml(xml) {
+    if (!xml || typeof xml !== 'string') return xml;
+    // Repair LLM-hallucinated Markdown-link namespaces inside createElementNS / DOM attributes,
+    // e.g. xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)" -> xmlns="http://www.w3.org/2000/svg"
+    return xml.replace(
+      /xmlns(:\w+)?="\[([^\]]+)\]\((https?:\/\/[^)]+)\)"/g,
+      function (_match, prefix, _label, uri) {
+        return 'xmlns' + (prefix || '') + '="' + uri + '"';
+      }
+    );
+  }
+
+  function diagnoseSvgXmlError(svg) {
+    try {
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const errNode = doc && doc.querySelector ? doc.querySelector('parsererror') : null;
+      if (errNode && errNode.textContent) {
+        return errNode.textContent.replace(/\s+/g, ' ').trim().slice(0, 320);
+      }
+    } catch (_e) {}
+    return 'unknown_svg_rasterize_error';
+  }
+
   function captureSnapshot(width, height, quality) {
     return new Promise(function (resolve, reject) {
       try {
@@ -446,7 +469,9 @@
         const h = Math.max(64, Math.min(1920, height || window.innerHeight || 540));
         const rootSvg = findStandaloneRootSvg();
         let svg;
+        let captureMode = 'foreignObject';
         if (rootSvg) {
+          captureMode = 'standalone_svg';
           // Standalone root SVG scenes can be serialized directly while
           // preserving local CSS rules.
           const clone = rootSvg.cloneNode(true);
@@ -461,7 +486,7 @@
             styleNode.textContent = styles;
             clone.insertBefore(styleNode, clone.firstChild);
           }
-          svg = new XMLSerializer().serializeToString(clone);
+          svg = sanitizeSerializedSvgXml(new XMLSerializer().serializeToString(clone));
         } else {
           // Full-document capture for HTML/CSS, hybrid HTML+SVG, Canvas 2D, and
           // image scenes. Inline canvas bitmaps and encode as a data: SVG URI
@@ -474,7 +499,7 @@
           overlays.forEach(function (ov) { ov.remove(); });
           inlineCanvasBitmaps(document.documentElement, clone);
           clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
-          const serialized = new XMLSerializer().serializeToString(clone);
+          const serialized = sanitizeSerializedSvgXml(new XMLSerializer().serializeToString(clone));
           svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w +
             '" height="' + h + '"><foreignObject width="100%" height="100%">' +
             serialized + '</foreignObject></svg>';
@@ -500,7 +525,11 @@
           }
         };
         img.onerror = function () {
-          reject(new Error('SVG snapshot render failed'));
+          const detail = diagnoseSvgXmlError(svg);
+          reject(new Error(
+            'SVG snapshot render failed [stage=svg_snapshot_rasterize, mode=' + captureMode +
+            ', svgLength=' + svg.length + ', parserError=' + detail + ']'
+          ));
         };
         img.src = svgUrl;
       } catch (err) {

@@ -173,6 +173,7 @@ func NewRouter(
 		v1.PUT("/motion/knowledge/candidates/:id/status", h.SetMotionKnowledgeCandidateStatus)
 		v1.POST("/motion/knowledge/candidates/:id/rollback", h.RollbackMotionKnowledgeCandidate)
 		v1.POST("/motion/generate", h.GenerateMotion)
+		v1.POST("/motion/styleframes/upload", h.UploadMotionStyleframe)
 		v1.POST("/motion/refine", h.RefineMotion)
 		v1.POST("/motion/critique", h.CritiqueMotion)
 		v1.POST("/motion/integrity-check", h.CheckMotionIntegrity)

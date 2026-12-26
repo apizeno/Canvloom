@@ -2,7 +2,7 @@
 
 ## 交接对象
 
-本文面向 Antigravity、Codex 和其他 AI 编程工具。当前已合并 `main` 基线为 `7560980f7b7cc2c2eeadae9f18a20797f9b9403f`（已合并至 PR #49 Q6 结项，五项 GitHub Actions CI 全绿），产品版本为 `0.5.0`。当前 Q7（M1～M4 零付费工程实现）研发分支为 `antigravity/motion-q7-multimodal-assets`（Draft PR #50）。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
+本文面向 Antigravity、Codex 和其他 AI 编程工具。当前已合并 `main` 基线为 `483447d94f1366b0f562b9320a51356c3ba63eba`（已合并至 PR #50 Q7 结项，合并后 `main` CI Run `51753723959` 五项全绿，本地与远端 Q7 分支已清理），产品版本为 `0.5.0`。当前 Q8 整合研发分支为 `antigravity/motion-q8-integration`（Draft PR #51，已完成 Q8-M1/M2/M3 零付费工程整合、Q4+Q7 统一治理闭环与全量生产回归，保持 `DRAFT` 等待独立技术顾问复审与维护者对 Q8-M4 预算的明确授权）。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
 
 ## 先读文件
 
@@ -35,7 +35,8 @@ Motion 相关代码位于 `internal/motion` 和 `frontend/src/features/motion`�
 - `antigravity/motion-q4-creative-design`（PR #46）已完成 Q4 工程结项：Q4 Offline Engineering Acceptance `PASS` / Q4 Batch 1 Quality Improvement Target `NOT ACHIEVED`（CTRL `3.643/5` vs Q4 `2.571/5`，4/4 成片、23/30 次调用、168,339 tokens、0 EOF）/ Styleframe Conditioning Mechanism `PARTIALLY VALIDATED` / Q4.4 Full Live Acceptance `INCOMPLETE`（B03 与纯文本模型实测暂缓）；默认保持 `Static Compatibility`、`enableCreativeDesign` 保持 `Experimental Opt-in`；冻结索引见 `docs/motion-quality/Q4-live-baseline-index.json`，Q0～Q4 整体复盘见 `docs/motion-quality/Q0-Q4-quality-retrospective.md`。
 - `antigravity/motion-q5-references-primitives`（PR #47）已完成 **Q5 正式结项**：`Q5 Engineering Acceptance: PASS` / `Visual Reference Quality: PRELIMINARY POSITIVE`（最终有效 G1 对照 `4.857 vs 4.000`，`+0.857`，`n=1` 探索性对，Planning 2 图 + Implementing 1 图真实附带）/ `Professional Primitives Quality: UNPROVEN`（`0/4` 自主采用）/ `Overall Stable Quality Improvement: 尚未充分证明` / `Paid Evaluation: CLOSED`（三轮累计 `27` 次调用、`697,323` 已计量 tokens，费用保持 `unknown`）；默认保持 `Static Compatibility`，`enableVisualReferences` 与 `enableQ5Primitives` 保持 `Experimental Opt-in`；6 个正式参考案例已准入，C01/C06 v1.1 保持候选；统一冻结索引见 `docs/motion-quality/Q5-live-baseline-index.json`，Q0～Q5 演进回顾见 `docs/motion-quality/Q0-Q5-quality-retrospective.md`，Q6 新研发依据见 `docs/motion-quality/Q6-roadmap-revision-recommendations.md`；GSAP 3.15.1 第三方商业发布许可适用性仍待维护者确认。
 - `antigravity/motion-q6-narrative-object-control`（PR #49）已完成 **Q6 正式结项并 Squash Merge 至 `main`（`7560980f`）**：MotionSpec 2.0、智能叙事导演、对象级绑定审计、声明式 Local Patch、三重乐观锁、沙盒多时间点运行时探针与成片完整性检测已合并，单样本 `B02-01` 原稿 `5/5`、原生绑定 `13/13`、局部编辑修复后 `5/5`；跨任务普遍增益、`set_timing` 真实样本与 QualityLoop 2.0 真实收益尚未充分验证；默认策略保持 `Static Compatibility`，Q3～Q6 实验开关默认关闭；历史分支已安全清理。详见 `docs/motion-quality/Q6-final-closeout-acceptance-report.md`。
-- 当前已在 `antigravity/motion-q7-multimodal-assets`（Draft PR #50）按独立逻辑 Commit 依次完成 **Q7 M1～M4（验收 `PASS`）**、**M4.5-A（验收 `PASS`）**、**M4.5-B（验收 `PASS`）**、**M4.5-C1（验收 `PASS`）**、**M4.5-C2（`P0-26`～`P0-28` + 真实 `Blender 4.2.23 LTS` 实测 `PASS`）**、**M5/M6**、**M7 正式 7 样本真实评测（`q7-m7-live-20261221`：`14/14` 文本调用、`0` 图像调用、`costUsd=unknown`）**、**正式产品/音频/高级三维路线图归档（新增付费调用 `0` 次）** 以及 **`P0-29`/`P0-30`/`P0-31` 评测有效性整改与冻结样本零付费离线重渲染（新增付费调用 `0` 次：`C2` Three.js 画布裁切修复并恢复 `RENDERED_OK`，`B2` 由 `P0-30` 几何门禁如实检出 `INVALID_RENDER`，`C3` 清单误判修复并补齐正负向测试、冻结 `C3` 诚实保持 `NOT_RENDERED` 且真实模型自主 GLB 能力保持 `NOT_VERIFIED`）**。原始盲评（`2026-12-22T09:29:19Z`）与离线渲染恢复复评（`2026-12-23T08:34:55Z`，非盲评，确认 `C2` 构图 `4/5`、视觉 `2/5`、动效 `4/5`、综合 `3/5`；`A1`/`C1` `overall=1` 数据一致性见报告附录 A）均已完成，**Q7 总体艺术质量提升仍为 `NOT_PROVEN`**；`MotionStudio.tsx` 已按方案 A 将 Q7-A / Q7-B 明确标为内部实验接口（普通用户 UI 闭环为 `NOT_VERIFIED`，留至 Q8），`P0-30` 单主体持续裁切限制已登记至 Q8，并已补齐 `scripts/test_motion_review_workbench.py` 行为级 Playwright 回归（隔离临时目录验证视频 DOM/播放进度不重置与评分/评语持久化，已接入 CI `browser-e2e`）。默认策略保持 `Static Compatibility`，详见 `docs/motion-quality/Q7-M7-render-validity-and-closeout-review-report.md`。继续保持 Draft PR #50，等待独立技术顾问最终复审与维护者明确授权，未授权不得转 Ready、合并 PR、修改版本或进入 Q8/M9。
+- `antigravity/motion-q7-multimodal-assets`（PR #50）已完成 **Q7 限定范围实验性工程结项并 Squash Merge 至 `main`（`483447d9`）**，合并后 `main` CI Run `51753723959` 五项全绿，本地与远端 Q7 分支已清理；历史结论（总体艺术质量提升 `NOT_PROVEN`、C3 真实模型自主 GLB `NOT_VERIFIED`、原 M7 费用 `unknown`）及冻结评分 JSON 保持原样未改写；默认策略保持 `Static Compatibility`。
+- 当前已在 `antigravity/motion-q8-integration`（Draft PR #51）完成 **Q8-M1/M2/M3 零付费工程整合**、**Canvloom 官方品牌 Logo 与 README api-zeno 赞助区整合**、**Q8-M4 受控 8 样本真实评测归档（`q8-m4-live-20261226`，实测源码 `4207fe9f34c82be0f393ab4ea79981f71ed548ad`：`15/18` 文本调用、`0` 图像调用、`257,359` tokens、`costUsd=unknown`、`4/8` 有效成片、盲评均分 `1.85/5`、商用率 `0/4`，诚实记录 `Q8.4=NOT_ACHIEVED`、整体艺术质量 `NOT_PROVEN`、`C3=VERIFIED_ENGINEERING_ONLY` 且保留历史 Q7 `NOT_VERIFIED` 结论）**，以及针对 Q8-M4 暴露故障的零付费工程诊断与修复（SVG Markdown-xmlns 快照清洗与结构化报错、MotionSpec v2 三档生命周期分类与安全钳制、Gemini 流式 EOF 边界与零重复付费调用保护）。详见 `docs/motion-quality/Q8-M4-live-evaluation-report.md` 与 `docs/motion-quality/Q8-live-baseline-index.json`；默认策略继续保持 `Static Compatibility`（Q3～Q7 默认关闭），PR #51 保持 `DRAFT` 等待独立技术顾问复审与维护者下一步指示。
 
 ## Q0 验收结论与边界
 
@@ -81,8 +82,8 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. 完成 **Q7 正式验收及结项**（当前范围已冻结，等待维护者对 `q7-m7-live-20261221` 盲评打分及独立技术顾问对 Draft PR #50 最终复审）。
-2. 经授权后进入 **Q8**（Motion Agent 2.5 完整能力整合、质量回归与发布验收，保持 `Q8-01`～`Q8-17` 编号与既有验收门槛）。
+1. 完成 **Q8-M3 独立技术顾问复审**（Draft PR #51，`antigravity/motion-q8-integration`，保持 `DRAFT`）。
+2. 经维护者明确授权供应商与预算后执行 **Q8-M4 真实评测与人工盲评** 及 **Q8-M5 发布验收**（保持 `Q8-01`～`Q8-17` 编号与既有 Q8.4 验收门槛）。
 3. 随后独立推进 **M9（Style DNA 2.0）**（原规划 `v0.6.0`，含层叠卡片风格探索 UI 规划）。
 4. 随后推进 **Motion Audio & Sound Design 独立音频专项**（见 `docs/roadmap/Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md`）与 **Advanced AI 3D Production 高级 AI 三维制作专项**（见 `docs/roadmap/Canvloom_Advanced_AI_3D_Production_Roadmap.md`）。完整总览见 `docs/roadmap/Canvloom_Product_Development_Roadmap.md`（暂不强行指定 `Q9`/`Q10`/`M10` 编号）。
 

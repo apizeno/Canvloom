@@ -92,6 +92,10 @@ export interface AssetItem {
   mimeType: string
   fileName: string
   sizeBytes: number
+  width?: number
+  height?: number
+  usageClass?: string
+  verified?: boolean
   source: string
   url: string
   createdAt: string
@@ -319,6 +323,26 @@ export async function uploadAsset(file: File): Promise<AssetItem> {
   })
   if (!res.ok) {
     let msg = `Upload failed (${res.status})`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) msg = body.error
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+  return res.json() as Promise<AssetItem>
+}
+
+export async function uploadMotionStyleframeApi(file: File): Promise<AssetItem> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await fetch('/api/v1/motion/styleframes/upload', {
+    method: 'POST',
+    body: form,
+  })
+  if (!res.ok) {
+    let msg = `Styleframe upload failed (${res.status})`
     try {
       const body = (await res.json()) as { error?: string }
       if (body.error) msg = body.error
@@ -823,6 +847,53 @@ export async function streamTextNode(params: StreamTextParams): Promise<void> {
 }
 
 export type MotionMode = 'fast' | 'standard' | 'pro'
+export type MotionEntryMode = 'free' | 'template' | 'pro'
+
+export interface MotionCapabilityDegradation {
+  capability: string
+  status: string
+  reason: string
+  fallbackAction: string
+}
+
+export interface MotionModePolicy {
+  schemaVersion: string
+  mode: MotionMode
+  entryMode: MotionEntryMode
+  defaultStrategy: string
+  planningEnabled: boolean
+  planningMaxAttempts: number
+  implementingMaxOutputTokens: number
+  technicalRepairMaxAttempts: number
+  maxCalls: number
+  maxCandidates: number
+  autoCritiqueDefault: boolean
+  autoCritiqueEffective: boolean
+  critiqueSamplingDepth: string
+  critiqueMaxFrames: number
+  autoCritiqueMaxFrames?: number
+  manualSamplingMaxFrames?: number
+  maxArtisticRepairRounds: number
+  activeInRun?: Record<string, boolean>
+  styleframePolicy: string
+  multimodalPolicy: string
+  threeHybridPolicy: string
+  deduplicationGuards?: string[]
+  capabilityDegradations?: MotionCapabilityDegradation[]
+  degraded: boolean
+}
+
+export interface MotionRecipeSummary {
+  id: string
+  version: string
+  workTypes?: string[]
+  title: string
+  summary: string
+  recommendedSkills?: string[]
+  recommendedPrimitives?: string[]
+  pacingAndCamera?: string
+  license?: string
+}
 
 export interface MotionEditableCapability {
   property: string
@@ -1332,6 +1403,35 @@ export interface MotionResult {
   routeMode?: string
   samplingPlan?: MotionSamplingPlan
   qualityLoop?: MotionQualityLoopInfo
+  modePolicy?: MotionModePolicy | null
+  budgetPlan?: {
+    maxCalls?: number
+    totalTokenCap?: number
+    imageCallsCap?: number
+    imageGenerationAuthorized?: boolean
+  } | null
+  runReport?: {
+    status?: string
+    totalCalls?: number
+    textCalls?: number
+    imageCalls?: number
+    imageCallsCap?: number
+    totalTokens?: number | null
+    estimatedCostUsd?: number | null
+    planningStatus?: string
+    degradedReasons?: string[]
+  } | null
+  q7Report?: {
+    styleframeEvidence?: {
+      reusedExistingStyleframe?: boolean
+      attachedToTextModel?: boolean
+      degradedReason?: string
+    } | null
+    productionAssetEvidence?: {
+      imageGenerated?: boolean
+      degradedReason?: string
+    } | null
+  } | null
   q6Flags?: MotionQ6EffectiveFlags | null
   objectBindingReport?: MotionObjectBindingReport | null
   assetManifest?: MotionAssetManifestEntry[] | null
@@ -1384,11 +1484,16 @@ export interface MotionVisualReference {
 
 export async function listMotionResourcesApi(): Promise<{
   visualReferences: MotionVisualReference[]
+  recipes: MotionRecipeSummary[]
 }> {
-  const data = await apiJson<{ visualReferences?: MotionVisualReference[] }>(
-    '/api/v1/motion/resources',
-  )
-  return { visualReferences: data.visualReferences ?? [] }
+  const data = await apiJson<{
+    visualReferences?: MotionVisualReference[]
+    recipes?: MotionRecipeSummary[]
+  }>('/api/v1/motion/resources')
+  return {
+    visualReferences: data.visualReferences ?? [],
+    recipes: data.recipes ?? [],
+  }
 }
 
 export async function generateMotionApi(
@@ -1400,6 +1505,8 @@ export async function generateMotionApi(
     logoUrl?: string
     language?: 'zh' | 'en'
     mode?: MotionMode
+    entryMode?: MotionEntryMode
+    recipeId?: string
     routeMode?: RouteMode
     providerId?: string
     channelId?: string
@@ -1431,6 +1538,8 @@ export async function generateMotionApi(
     imageChannelId?: string
     imageModel?: string
     imagePrompt?: string
+    styleframeAssetId?: string
+    strictStyleframeReuse?: boolean
     authorizedAssetIds?: string[]
   },
   signal?: AbortSignal,
@@ -1844,8 +1953,12 @@ export interface MotionImplementResponse {
   frozenArtDirection?: MotionFrozenArtDirection
   styleframeImagesAttached?: number
   designEvidenceAssetId?: string
+  recipeId?: string
+  modePolicy?: MotionModePolicy | null
+  q7Report?: MotionResult['q7Report']
+  assetManifest?: MotionAssetManifestEntry[] | null
   qualityLoop?: MotionQualityLoopInfo
-  runReport?: Record<string, unknown>
+  runReport?: MotionResult['runReport']
 }
 
 export async function createMotionDesignRunApi(
@@ -1857,11 +1970,33 @@ export async function createMotionDesignRunApi(
     logoUrl?: string
     language?: 'zh' | 'en'
     mode?: MotionMode
+    entryMode?: MotionEntryMode
+    recipeId?: string
     routeMode?: RouteMode
     providerId?: string
     channelId?: string
     model?: string
     enableCreativeDesign: boolean
+    enableVisualReferences?: boolean
+    enableQ5Primitives?: boolean
+    enableNarrativeDirector?: boolean
+    enableMotionSpecV2?: boolean
+    enableLocalPatchEdit?: boolean
+    enableQualityLoopV2?: boolean
+    narrativeOverride?: MotionNarrativeOverride
+    referenceIds?: string[]
+    enableNativeStyleframe?: boolean
+    enableMultimodalAssets?: boolean
+    enableThreeHybrid?: boolean
+    authorizeImageGeneration?: boolean
+    maxImageCalls?: number
+    imageRouteMode?: RouteMode
+    imageProviderId?: string
+    imageChannelId?: string
+    imageModel?: string
+    styleframeAssetId?: string
+    strictStyleframeReuse?: boolean
+    authorizedAssetIds?: string[]
     interactiveConceptSelect?: boolean
     idempotencyKey?: string
   },

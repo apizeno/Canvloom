@@ -271,12 +271,42 @@ func (a *GenerateAdapter) StreamChat(
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read gemini stream: %w", err)
+		// If upstream already delivered a complete STOP candidate and only dropped
+		// the trailing chunk/connection with EOF/ErrUnexpectedEOF, preserve the
+		// complete response cleanly with 0 duplicate paid calls.
+		if (errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)) &&
+			fullText.Len() > 0 &&
+			strings.EqualFold(strings.TrimSpace(result.FinishReason), "STOP") {
+			result.Text = fullText.String()
+			return result, nil
+		}
+		return nil, &StreamEOFError{
+			Err:          err,
+			PartialBytes: fullText.Len(),
+			FinishReason: result.FinishReason,
+			Retryable:    false,
+		}
 	}
 
 	result.Text = fullText.String()
 	return result, nil
 }
+
+// StreamEOFError describes a structured Gemini SSE stream interruption.
+// Retryable is always false inside the adapter so callers must obey task budget,
+// deadline, cancel, and call-ledger limits without silently triggering duplicate paid calls.
+type StreamEOFError struct {
+	Err          error
+	PartialBytes int
+	FinishReason string
+	Retryable    bool
+}
+
+func (e *StreamEOFError) Error() string {
+	return fmt.Sprintf("read gemini stream: %v (partialBytes=%d, finishReason=%q, retryable=%t)", e.Err, e.PartialBytes, e.FinishReason, e.Retryable)
+}
+
+func (e *StreamEOFError) Unwrap() error { return e.Err }
 
 // TestConnection performs a non-billing GET /v1beta/models check against Gemini.
 func (a *GenerateAdapter) TestConnection(ctx context.Context, cfg protocol.ChannelConfig) (*protocol.TestResult, error) {

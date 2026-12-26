@@ -23,7 +23,6 @@ import {
   ImageUp,
   KeyRound,
   Languages,
-  Layers,
   LayoutGrid,
   Loader2,
   Mic,
@@ -380,11 +379,28 @@ export default function App() {
       <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] bg-[var(--cv-surface)] px-3">
         {/* Left: Brand, Studio/Canvas View Switcher, Canvas Workspace Controls */}
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap">
-          <div className="flex shrink-0 items-center gap-1.5 pr-1">
-            <Layers className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
-            <span className="hidden text-sm font-semibold tracking-tight text-[var(--cv-text)] lg:inline">
-              Canvloom
-            </span>
+          <div
+            className="flex shrink-0 items-center pr-1"
+            data-testid="canvloom-brand-logo"
+          >
+            <img
+              src={
+                theme === 'dark'
+                  ? '/brand/canvloom-icon-dark.svg'
+                  : '/brand/canvloom-icon-light.svg'
+              }
+              alt="Canvloom"
+              className="h-6 w-6 shrink-0 lg:hidden"
+            />
+            <img
+              src={
+                theme === 'dark'
+                  ? '/brand/canvloom-horizontal-dark.svg'
+                  : '/brand/canvloom-horizontal-light.svg'
+              }
+              alt="Canvloom"
+              className="hidden h-7 w-auto shrink-0 lg:block"
+            />
           </div>
 
           {/* Studio / Canvas Mode Switcher */}

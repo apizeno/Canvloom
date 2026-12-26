@@ -29,6 +29,8 @@ type GenerateInput struct {
 	LogoURL                      string
 	Language                     string
 	Mode                         string // fast | standard | pro
+	EntryMode                    string // free | template | pro (Q8-16)
+	RecipeID                     string // optional explicit trusted Motion Recipe ID (Q8-P0-04)
 	ModelID                      string
 	ProtocolType                 string
 	Budget                       *BudgetRequest
@@ -101,6 +103,7 @@ type RunReport struct {
 	TaskAnalysis              TaskAnalysis                     `json:"taskAnalysis"`
 	Capabilities              ModelCapabilities                `json:"capabilities"`
 	BudgetPlan                BudgetPlan                       `json:"budgetPlan"`
+	ModePolicy                *ModePolicy                      `json:"modePolicy,omitempty"`
 	PlanningStatus            string                           `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
 	StageReports              []StageExecutionReport           `json:"stageReports"`
 	TotalCalls                int                              `json:"totalCalls"`
@@ -164,6 +167,7 @@ type GenerateOutput struct {
 	PlanningStatus        string                           `json:"planningStatus,omitempty"`
 	TaskAnalysis          *TaskAnalysis                    `json:"taskAnalysis,omitempty"`
 	BudgetPlan            *BudgetPlan                      `json:"budgetPlan,omitempty"`
+	ModePolicy            *ModePolicy                      `json:"modePolicy,omitempty"`
 	RunReport             *RunReport                       `json:"runReport,omitempty"`
 	Q6Flags               *Q6EffectiveFlags                `json:"q6Flags,omitempty"`
 	ObjectBindingReport   *critic.ObjectBindingReport      `json:"objectBindingReport,omitempty"`
@@ -245,6 +249,26 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 	// Resolve Q6 flags BEFORE BudgetPlanner so Q6-aware budgets activate ONLY when Q6 is enabled.
 	q6Flags := ResolveQ6Flags(in.Q6Flags, 0)
+
+	// Defensive Q8-P0-05 fast-mode enforcement: never allow heavy Q7 stages (styleframe/multimodal/3D)
+	// to leak into fast-mode prompts or execution even if caller passed raw Q7 flags directly.
+	if mode == "fast" && in.Q7EffectiveFlags != nil {
+		q7Fast := *in.Q7EffectiveFlags
+		q7Fast.NativeStyleframe = false
+		q7Fast.MultimodalAssets = false
+		q7Fast.ThreeHybrid = false
+		if q7Fast.Available != nil {
+			availCopy := make(map[string]bool, len(q7Fast.Available))
+			for k, v := range q7Fast.Available {
+				availCopy[k] = v
+			}
+			availCopy["nativeStyleframe"] = false
+			availCopy["multimodalAssets"] = false
+			availCopy["threeHybrid"] = false
+			q7Fast.Available = availCopy
+		}
+		in.Q7EffectiveFlags = &q7Fast
+	}
 
 	// Q1-04 / Q1-05 / Q1-07 / Q6: Resolve dynamic BudgetPlan intersected with provider capabilities & job caps.
 	legacyMode := in.DisableDynamicBudget || isLegacyBudgetEnvEnabled()
@@ -337,7 +361,37 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	)
 
 	var recipeRoute resources.RecipeRouteResult
-	if disableTaskRouting {
+	requestedRecipeID := strings.TrimSpace(in.RecipeID)
+	recipeSource := "none"
+	recipeDegradedReason := ""
+	explicitRecipeGuidance := ""
+	if requestedRecipeID != "" {
+		if rec, ok := o.resources.GetRecipe(requestedRecipeID); ok {
+			recCopy := rec
+			recipeRoute = resources.RecipeRouteResult{
+				Matched:    true,
+				Recipe:     &recCopy,
+				WorkType:   analysis.WorkType,
+				Confidence: 1.0,
+				Reasons:    []string{fmt.Sprintf("explicit user template selection: %s", rec.ID)},
+			}
+			recipeSource = "explicit_template"
+			explicitRecipeGuidance = resources.FormatRecipeGuidance(rec)
+		} else {
+			recipeSource = "fallback_invalid_explicit"
+			recipeDegradedReason = fmt.Sprintf("requested recipeId %q not found in trusted recipe registry", requestedRecipeID)
+			if disableTaskRouting {
+				recipeRoute = resources.RecipeRouteResult{
+					Matched:        false,
+					FallbackReason: "invalid_explicit_recipe_fallback_static",
+					WorkType:       analysis.WorkType,
+					Reasons:        []string{recipeDegradedReason},
+				}
+			} else {
+				recipeRoute = o.resources.RouteRecipe(analysis.WorkType, analysis.SecondaryWorkTypes, analysis.AvailableTools)
+			}
+		}
+	} else if disableTaskRouting {
 		recipeRoute = resources.RecipeRouteResult{
 			Matched:        false,
 			FallbackReason: "disabled_by_ablation_switch",
@@ -346,6 +400,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		}
 	} else {
 		recipeRoute = o.resources.RouteRecipe(analysis.WorkType, analysis.SecondaryWorkTypes, analysis.AvailableTools)
+		if recipeRoute.Matched {
+			recipeSource = "auto_routed"
+		}
 	}
 
 	var recipeID, recipeVersion string
@@ -370,9 +427,12 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		StylePreset:              strings.TrimSpace(in.StylePreset),
 		NegatedConcepts:          analysis.NegatedConcepts,
 		RecipeMatched:            recipeRoute.Matched,
+		RequestedRecipeID:        requestedRecipeID,
 		RecipeID:                 recipeID,
 		RecipeVersion:            recipeVersion,
+		RecipeSource:             recipeSource,
 		RecipeFallbackReason:     recipeRoute.FallbackReason,
+		RecipeDegradedReason:     recipeDegradedReason,
 		Gaps:                     appendUnique(append([]string(nil), analysis.CapabilityGaps...), recipeRoute.Gaps...),
 		Stages:                   make([]StageRetrievalTrace, 0, 3),
 		ReferenceSemantics:       "static_code_or_spec_mention_only",
@@ -384,6 +444,19 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	if profile != nil {
 		profileID = profile.ID
 	}
+
+	modePolicy := ResolveModePolicy(ModePolicyInput{
+		Mode:                  mode,
+		EntryMode:             in.EntryMode,
+		Complexity:            analysis.Complexity,
+		BudgetPlan:            plan,
+		Capabilities:          caps,
+		DisableQualityLoop:    disableQL,
+		CreativeDesignEnabled: ResolveCreativeDesignEnabled(in.EnableCreativeDesign, in.DisableCreativeDesign),
+		Q6Flags:               q6Flags,
+		Q7Flags:               in.Q7EffectiveFlags,
+		AuthorizedAssetCount:  len(in.AuthorizedAssets),
+	})
 
 	out := &GenerateOutput{
 		Mode:           mode,
@@ -399,6 +472,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		Stages:         make([]StageTrace, 0, 4),
 		TaskAnalysis:   &analysis,
 		BudgetPlan:     &plan,
+		ModePolicy:     &modePolicy,
 		Q6Flags:        &q6Flags,
 		Tracker:        tracker,
 		Deadline:       deadline,
@@ -408,6 +482,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		SchemaVersion:         "1.0",
 		DynamicBudgetEnabled:  plan.DynamicEnabled,
 		TaskAnalysis:          analysis,
+		ModePolicy:            &modePolicy,
 		Capabilities:          caps,
 		BudgetPlan:            plan,
 		CostEnforcementStatus: plan.CostEnforcementStatus,
@@ -701,6 +776,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 
 			if len(planAttMap) > 0 && (q7PlanStyleframePrepared || q7PlanProdAssetsPrepared) {
 				planUser += FormatVisualAttachmentMapForPrompt("planning", planAttMap)
+			}
+			if explicitRecipeGuidance != "" {
+				planUser += "\n\n" + explicitRecipeGuidance
 			}
 			q7ThreeEnabledPlan := in.Q7EffectiveFlags != nil && in.Q7EffectiveFlags.ThreeHybrid
 			if q7ThreeEnabledPlan {
@@ -1183,7 +1261,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 		implSys += q6ImplBlock
 	}
 	implUser := buildImplementingUserPrompt(in.Prompt, motionSpec)
-	if assetBlock := buildAuthorizedAssetManifestPromptBlock(in.AuthorizedAssets); assetBlock != "" {
+	if explicitRecipeGuidance != "" {
+		implUser += "\n\n" + explicitRecipeGuidance
+	}
+	if assetBlock := BuildAuthorizedAssetManifestPromptBlock(in.AuthorizedAssets); assetBlock != "" {
 		implUser += "\n\n" + assetBlock
 	}
 
@@ -1854,6 +1935,10 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	if finalTruncated {
 		return out, fmt.Errorf("motion HTML output was truncated/incomplete (finish_reason=%s)", out.FinishReason)
 	}
+	if recipeDegradedReason != "" {
+		report.DegradedReasons = appendUnique(report.DegradedReasons, recipeDegradedReason)
+	}
+	ReconcileModePolicy(out.ModePolicy, report, out.Q7Flags, in.Q7Report, out.AssetManifestAudit)
 	if !finalTech.Passed {
 		return out, fmt.Errorf("motion HTML failed technical hard-gate verification (score=%.0f)", finalTech.Score)
 	}
@@ -1864,7 +1949,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	return out, nil
 }
 
-func buildAuthorizedAssetManifestPromptBlock(manifest []spec.MotionAssetManifestEntry) string {
+// BuildAuthorizedAssetManifestPromptBlock formats the server-authoritative production asset manifest
+// for Implementing prompts across both standard Generate and Q4 ImplementMotionRun.
+func BuildAuthorizedAssetManifestPromptBlock(manifest []spec.MotionAssetManifestEntry) string {
 	var lines []string
 	for _, entry := range manifest {
 		if !entry.AuthorizedForProduction || entry.UsageClass != "production_asset" {
