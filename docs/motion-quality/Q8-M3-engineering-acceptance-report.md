@@ -27,7 +27,7 @@
 | 回归领域 | 验证路径 / 测试文件 | Mock / 环境边界 | 结果 |
 | --- | --- | --- | --- |
 | 三大入口（自由/模板/专业）与三档模式（Fast/Standard/Pro） | `internal/api/motion_q8_m1_test.go`、`motion_q8_remediation_test.go`、`scripts/test_q8_m2_studio_ui_e2e.py` | 本地 `httptest` / Python mock 文本与图像服务，真实 Go 路由与 SQLite | **PASS**（默认调用上限严格保持 `1/6/9`） |
-| Q4 Creative Design 上下文透传 | `internal/api/motion_design.go`、`internal/api/motion_q8_m3_regression_test.go`、`MotionStudio.tsx` | Mock 文本服务；核查并补齐 `entryMode`、`recipeId`、`autoStyle`、Q5/Q6 参数透传与 Q4+Q7 互斥提示 | **PASS** |
+| Q4 Creative Design 上下文透传（与 Q7 互斥为产品限制） | `internal/api/motion_design.go`、`internal/api/motion_q8_m3_regression_test.go`、`MotionStudio.tsx` | Mock 文本服务；核查并补齐 `entryMode`、`recipeId`、`autoStyle`、Q5/Q6 参数透传；**Q4/Q7 组合能力为 `PRODUCT_LIMITATION` / `NOT_IMPLEMENTED`**（前端保留显式 `q4-q7-overlap-notice` 提示且不静默清空用户已选 Q7 资产/样稿/配置） | **PASS（Q4 独立路径） / PRODUCT_LIMITATION（Q4+Q7 组合）** |
 | Q7-A 样稿治理与 Q7-B 生产素材全链路 | `POST /api/v1/motion/styleframes/upload`、`internal/api/motion_q8_remediation_test.go`、`scripts/test_q8_m2_real_backend_e2e.py` | 真实 Go 后端 + SQLite + 真实 `frontend/dist` + 真实 FFmpeg MP4 导出（无 `route.fulfill`） | **PASS**（H.264 `960×540` `8.0s` MP4 `motionDiff=20.2`） |
 | 付费授权生命周期与图像模型路由 | `scripts/test_q8_m2_studio_ui_e2e.py`、`scripts/test_q8_m2_real_backend_e2e.py` | 跨入口、关闭重开、完成/取消自动撤销；`maxImageCalls=1` 精确 1 次 mock 生图；未知费用不填 0 | **PASS** |
 | 项目持久化、对话修改、QualityLoop 终态 | `internal/api/motion_q8_m3_regression_test.go`、`internal/api/motion_quality_loop_test.go`、`scripts/test_q6_m4_m6_e2e.py` | 内存/临时 SQLite；验证项目创建/画布保存/读取、`/motion/refine`、`/finalize` (`accept_draft`)、Local Patch/Undo 与 `AssetManifest` 保留 | **PASS** |
@@ -59,11 +59,12 @@
 
 ---
 
-## 五、仍未验证事项（诚实边界）
+## 五、产品限制与仍未验证事项（诚实边界）
 
-1. **整体艺术质量提升**：仍为 **`NOT_PROVEN`**（Q8-M1～M3 为纯零付费工程整合与回归，未执行真实模型成片生成与人工盲评）。
-2. **C3 真实模型自主 GLB 生成**：仍为 **`NOT_VERIFIED`**（`P0-31` 校验误判已工程修复，尚未重新调用真实模型）。
-3. **跨两家供应商真实兼容性与输入增强消融（Q8-07 / Q8-17）**：尚未执行，须待维护者明确授权 Q8-M4 预算后开展。
+1. **Q4 / Q7 组合能力**：**`PRODUCT_LIMITATION` / `NOT_IMPLEMENTED`**。当前 Q4 Creative Design 独立设计路径与 Q7-A/B 多模态样稿/素材路径相互独立，未在本轮实现 Q4+Q7 组合编排系统；前端保留显式互斥提示（`q4-q7-overlap-notice`），且不会静默丢弃或清空用户已选择的 Q7 资产、样稿、图像授权或素材配置（关闭 Q4 后原 Q7 选择仍完整保留）。
+2. **整体艺术质量提升**：仍为 **`NOT_PROVEN`**（Q8-M1～M3 为纯零付费工程整合与回归，未执行真实模型成片生成与人工盲评，新增模型调用 `0` 次、Token `0`、费用 `$0`）。
+3. **C3 真实模型自主 GLB 生成**：仍为 **`NOT_VERIFIED`**（`P0-31` 校验误判已工程修复，尚未重新调用真实模型）。
+4. **跨两家供应商真实兼容性与输入增强消融（Q8-07 / Q8-17）**：尚未执行，须待维护者明确授权 Q8-M4 预算后开展。
 
 ---
 

@@ -231,15 +231,58 @@ func TestQ8M3FullProductionRegressionSuite(t *testing.T) {
 		t.Fatalf("legacy MotionSpec v1.0 technical check failed: %+v", tech)
 	}
 
-	manifestPath := filepath.Join("..", "..", "frontend", "public", "motion", "examples", "manifest.json")
-	if rawManifest, err := os.ReadFile(manifestPath); err == nil {
-		var mf struct {
-			Examples []struct {
-				ID string `json:"id"`
-			} `json:"examples"`
+	examplesDir := filepath.Join("..", "..", "frontend", "public", "motion", "examples")
+	manifestPath := filepath.Join(examplesDir, "manifest.json")
+	rawManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("failed to read M8 examples manifest %q: %v", manifestPath, err)
+	}
+	var mf struct {
+		Examples []struct {
+			ID       string `json:"id"`
+			HTML     string `json:"html"`
+			Metadata string `json:"metadata"`
+		} `json:"examples"`
+	}
+	if err := json.Unmarshal(rawManifest, &mf); err != nil {
+		t.Fatalf("failed to parse M8 examples manifest JSON: %v", err)
+	}
+	if len(mf.Examples) != 8 {
+		t.Fatalf("expected exactly 8 immutable M8 bundled examples in manifest, got %d", len(mf.Examples))
+	}
+	expectedIDs := map[string]bool{
+		"card-product-show":    false,
+		"ink-knowledge":        false,
+		"black-gold-corp":      false,
+		"3d-product-explainer": false,
+		"logo-sweep-intro":     false,
+		"minimal-brand":        false,
+		"pixel-explainer":      false,
+		"app-feature-demo":     false,
+	}
+	for _, ex := range mf.Examples {
+		if _, ok := expectedIDs[ex.ID]; !ok {
+			t.Fatalf("unexpected example ID %q in M8 manifest", ex.ID)
 		}
-		if err := json.Unmarshal(rawManifest, &mf); err != nil || len(mf.Examples) != 8 {
-			t.Fatalf("expected 8 immutable M8 bundled examples in manifest, got %d (err=%v)", len(mf.Examples), err)
+		if expectedIDs[ex.ID] {
+			t.Fatalf("duplicate example ID %q in M8 manifest", ex.ID)
+		}
+		expectedIDs[ex.ID] = true
+
+		if strings.TrimSpace(ex.HTML) == "" || strings.TrimSpace(ex.Metadata) == "" {
+			t.Fatalf("example %q missing html or metadata path in manifest", ex.ID)
+		}
+		for kind, rel := range map[string]string{"html": ex.HTML, "metadata": ex.Metadata} {
+			fullPath := filepath.Join(examplesDir, filepath.FromSlash(rel))
+			fi, statErr := os.Stat(fullPath)
+			if statErr != nil || fi.IsDir() || fi.Size() == 0 {
+				t.Fatalf("example %q %s file %q missing or empty: err=%v", ex.ID, kind, fullPath, statErr)
+			}
+		}
+	}
+	for id, seen := range expectedIDs {
+		if !seen {
+			t.Fatalf("missing expected M8 example ID %q in manifest", id)
 		}
 	}
 
