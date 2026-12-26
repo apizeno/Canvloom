@@ -92,6 +92,10 @@ export interface AssetItem {
   mimeType: string
   fileName: string
   sizeBytes: number
+  width?: number
+  height?: number
+  usageClass?: string
+  verified?: boolean
   source: string
   url: string
   createdAt: string
@@ -319,6 +323,26 @@ export async function uploadAsset(file: File): Promise<AssetItem> {
   })
   if (!res.ok) {
     let msg = `Upload failed (${res.status})`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error) msg = body.error
+    } catch {
+      // ignore
+    }
+    throw new Error(msg)
+  }
+  return res.json() as Promise<AssetItem>
+}
+
+export async function uploadMotionStyleframeApi(file: File): Promise<AssetItem> {
+  const form = new FormData()
+  form.append('file', file)
+  const res = await fetch('/api/v1/motion/styleframes/upload', {
+    method: 'POST',
+    body: form,
+  })
+  if (!res.ok) {
+    let msg = `Styleframe upload failed (${res.status})`
     try {
       const body = (await res.json()) as { error?: string }
       if (body.error) msg = body.error
@@ -847,7 +871,10 @@ export interface MotionModePolicy {
   autoCritiqueEffective: boolean
   critiqueSamplingDepth: string
   critiqueMaxFrames: number
+  autoCritiqueMaxFrames?: number
+  manualSamplingMaxFrames?: number
   maxArtisticRepairRounds: number
+  activeInRun?: Record<string, boolean>
   styleframePolicy: string
   multimodalPolicy: string
   threeHybridPolicy: string
@@ -1394,6 +1421,17 @@ export interface MotionResult {
     planningStatus?: string
     degradedReasons?: string[]
   } | null
+  q7Report?: {
+    styleframeEvidence?: {
+      reusedExistingStyleframe?: boolean
+      attachedToTextModel?: boolean
+      degradedReason?: string
+    } | null
+    productionAssetEvidence?: {
+      imageGenerated?: boolean
+      degradedReason?: string
+    } | null
+  } | null
   q6Flags?: MotionQ6EffectiveFlags | null
   objectBindingReport?: MotionObjectBindingReport | null
   assetManifest?: MotionAssetManifestEntry[] | null
@@ -1468,6 +1506,7 @@ export async function generateMotionApi(
     language?: 'zh' | 'en'
     mode?: MotionMode
     entryMode?: MotionEntryMode
+    recipeId?: string
     routeMode?: RouteMode
     providerId?: string
     channelId?: string
@@ -1500,6 +1539,7 @@ export async function generateMotionApi(
     imageModel?: string
     imagePrompt?: string
     styleframeAssetId?: string
+    strictStyleframeReuse?: boolean
     authorizedAssetIds?: string[]
   },
   signal?: AbortSignal,
