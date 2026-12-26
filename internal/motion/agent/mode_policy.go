@@ -3,6 +3,8 @@ package agent
 import (
 	"fmt"
 	"strings"
+
+	"github.com/apizeno/Canvloom/internal/motion/critic"
 )
 
 // EntryMode constants represent the three unified Motion Studio creation entrypoints (Q8-16).
@@ -106,7 +108,7 @@ func ResolveModePolicy(in ModePolicyInput) ModePolicy {
 		policy.AutoCritiqueEffective = false
 		policy.CritiqueSamplingDepth = "none"
 		policy.CritiqueMaxFrames = 0
-		policy.MaxArtisticRepairRounds = 0
+		policy.MaxArtisticRepairRounds = MaxRepairRoundsForMode(mode, in.DisableQualityLoop)
 		policy.StyleframePolicy = "skipped"
 		policy.MultimodalPolicy = "disabled"
 		policy.ThreeHybridPolicy = "disabled"
@@ -114,12 +116,8 @@ func ResolveModePolicy(in ModePolicyInput) ModePolicy {
 		policy.AutoCritiqueDefault = !in.DisableQualityLoop
 		policy.AutoCritiqueEffective = policy.AutoCritiqueDefault && in.Capabilities.SupportsVision
 		policy.CritiqueSamplingDepth = "deep"
-		policy.CritiqueMaxFrames = 10
-		if in.DisableQualityLoop {
-			policy.MaxArtisticRepairRounds = 0
-		} else {
-			policy.MaxArtisticRepairRounds = 2
-		}
+		policy.CritiqueMaxFrames = critic.MaxFramesPro
+		policy.MaxArtisticRepairRounds = MaxRepairRoundsForMode(mode, in.DisableQualityLoop)
 		if in.CreativeDesignEnabled {
 			if complexity == "high" {
 				policy.MaxCandidates = 3
@@ -134,12 +132,8 @@ func ResolveModePolicy(in ModePolicyInput) ModePolicy {
 		policy.AutoCritiqueDefault = !in.DisableQualityLoop
 		policy.AutoCritiqueEffective = policy.AutoCritiqueDefault && in.Capabilities.SupportsVision
 		policy.CritiqueSamplingDepth = "standard"
-		policy.CritiqueMaxFrames = 6
-		if in.DisableQualityLoop {
-			policy.MaxArtisticRepairRounds = 0
-		} else {
-			policy.MaxArtisticRepairRounds = 1
-		}
+		policy.CritiqueMaxFrames = critic.MaxFramesStandard
+		policy.MaxArtisticRepairRounds = MaxRepairRoundsForMode(mode, in.DisableQualityLoop)
 		if in.CreativeDesignEnabled && complexity == "high" {
 			policy.MaxCandidates = 2
 		}

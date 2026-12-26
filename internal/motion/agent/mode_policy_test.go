@@ -53,7 +53,7 @@ func TestResolveModePolicy_MeasurableTierDifferences(t *testing.T) {
 		t.Fatalf("expected strictly increasing artistic repair rounds fast(%d) < standard(%d) < pro(%d)",
 			fastPolicy.MaxArtisticRepairRounds, stdPolicy.MaxArtisticRepairRounds, proPolicy.MaxArtisticRepairRounds)
 	}
-	if fastPolicy.CritiqueMaxFrames != 0 || stdPolicy.CritiqueMaxFrames != 6 || proPolicy.CritiqueMaxFrames != 10 {
+	if fastPolicy.CritiqueMaxFrames != 0 || stdPolicy.CritiqueMaxFrames != 8 || proPolicy.CritiqueMaxFrames != 12 {
 		t.Fatalf("unexpected critique sampling depth frames: fast=%d std=%d pro=%d",
 			fastPolicy.CritiqueMaxFrames, stdPolicy.CritiqueMaxFrames, proPolicy.CritiqueMaxFrames)
 	}
