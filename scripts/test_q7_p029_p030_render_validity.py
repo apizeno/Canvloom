@@ -200,10 +200,10 @@ window.CanvloomMotion.registerTimeline(tl, 2);
 
 
 def make_transient_single_hero_entrance_html() -> str:
-    """Q8 P0-30 positive test: standalone hero enters from off-screen at t=20% then stays fully visible."""
+    """Q8-P1-02 positive test: standalone hero is genuinely right-clipped at t=0.4s (20%) then fully visible at 1.0s & 1.6s."""
     return """<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#0b1220}
-#hero{position:absolute;left:780px;top:150px;width:300px;height:220px;background:#38bdf8;border-radius:18px}
+#hero{position:absolute;left:920px;top:150px;width:300px;height:220px;background:#38bdf8;border-radius:18px}
 </style></head><body>
 <div data-cv-scene="s01">
   <div id="hero" data-cv-obj="obj-hero" data-cv-role="hero"></div>
@@ -212,7 +212,7 @@ html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:#0b1220}
 <script src="/motion/canvloom-runtime.js"></script>
 <script>
 const tl = gsap.timeline({paused:true});
-tl.to('#hero', {x: -440, duration: 0.9, ease: 'power2.out'}, 0);
+tl.to('#hero', {x: -520, duration: 0.9, ease: 'power2.in'}, 0);
 tl.to('#hero', {y: 24, duration: 1.1, ease: 'none'}, 0.9);
 window.CanvloomMotion.registerTimeline(tl, 2);
 </script></body></html>"""
@@ -387,12 +387,41 @@ def main() -> int:
             # 17. Q8 P0-30 negative test: single primary hero persistently clipped across timestamps MUST FAIL
             rt_hero_clip = run_verify(make_persistent_single_hero_clip_html(), 960, 540, 2)
             val_hero_clip = evaluate_runtime_validity(rt_hero_clip, 960, 540)
+            clip_probes = rt_hero_clip.get("probesByTime") or []
+            assert len(clip_probes) >= 3, f"expected >=3 probe timestamps, got {len(clip_probes)}"
+            hero_clip_hits = sum(
+                1 for item in clip_probes
+                for o in ((item.get("probe") or {}).get("objects") or [])
+                if o.get("objectId") == "obj-hero" and o.get("clipped") and "right" in (o.get("clippedEdges") or [])
+            )
+            assert hero_clip_hits >= 2, f"expected >=2 clipped timestamps for persistent hero clip, got {hero_clip_hits}"
             assert not val_hero_clip["passed"] and val_hero_clip["geometryStatus"] == "FAIL", f"single hero persistent clip MUST fail: {val_hero_clip}"
             assert "obj-hero" in (val_hero_clip["geometryEvidence"].get("persistentPrimaryClippedObjects") or []), f"expected obj-hero in persistentPrimaryClippedObjects: {val_hero_clip}"
 
-            # 18. Q8 P0-30 positive test: standalone hero with single-timestamp entrance clip MUST PASS
+            # 18. Q8-P1-02 positive test: standalone hero MUST be genuinely right-clipped at first probe (t=0.4s)
+            # and unclipped at the later two probes (t=1.0s, t=1.6s), proving real single-timestamp exemption.
             rt_hero_enter = run_verify(make_transient_single_hero_entrance_html(), 960, 540, 2)
             val_hero_enter = evaluate_runtime_validity(rt_hero_enter, 960, 540)
+            enter_probes = rt_hero_enter.get("probesByTime") or []
+            assert len(enter_probes) == 3, f"expected 3 probe timestamps, got {len(enter_probes)}"
+            hero_by_ts = [
+                next((o for o in ((item.get("probe") or {}).get("objects") or []) if o.get("objectId") == "obj-hero"), None)
+                for item in enter_probes
+            ]
+            assert all(h is not None for h in hero_by_ts), f"missing obj-hero in probes: {enter_probes}"
+            assert hero_by_ts[0].get("clipped") is True and "right" in (hero_by_ts[0].get("clippedEdges") or []), (
+                f"t=0.4s probe MUST genuinely clip on right edge: {hero_by_ts[0]}"
+            )
+            assert hero_by_ts[1].get("clipped") is False and not (hero_by_ts[1].get("clippedEdges") or []), (
+                f"t=1.0s probe MUST be fully visible: {hero_by_ts[1]}"
+            )
+            assert hero_by_ts[2].get("clipped") is False and not (hero_by_ts[2].get("clippedEdges") or []), (
+                f"t=1.6s probe MUST be fully visible: {hero_by_ts[2]}"
+            )
+            ge_enter = val_hero_enter["geometryEvidence"]
+            assert ge_enter.get("transientClippedObjects") == ["obj-hero"], f"expected transientClippedObjects=['obj-hero'], got {ge_enter}"
+            assert ge_enter.get("persistentClippedObjects") == [], f"expected no persistentClippedObjects, got {ge_enter}"
+            assert ge_enter.get("persistentPrimaryClippedObjects") == [], f"expected no persistentPrimaryClippedObjects, got {ge_enter}"
             assert val_hero_enter["passed"] and val_hero_enter["geometryStatus"] == "PASS", f"standalone hero transient entrance falsely failed: {val_hero_enter}"
 
             browser.close()
