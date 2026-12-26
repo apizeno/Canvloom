@@ -219,8 +219,11 @@ func TestQ8M1GenerateMotionModePolicyBehavioralRegression(t *testing.T) {
 	if proPolicy["maxArtisticRepairRounds"] != proQL["maxRepairRounds"] {
 		t.Fatalf("pro maxArtisticRepairRounds mismatch: policy=%v ql=%v", proPolicy["maxArtisticRepairRounds"], proQL["maxRepairRounds"])
 	}
-	if proPolicy["critiqueMaxFrames"] != proSampling["maxFrames"] {
-		t.Fatalf("pro critiqueMaxFrames mismatch with samplingPlan.maxFrames: policy=%v sampling=%v", proPolicy["critiqueMaxFrames"], proSampling["maxFrames"])
+	if proPolicy["autoCritiqueMaxFrames"] != float64(0) {
+		t.Fatalf("pure-text pro run should have autoCritiqueMaxFrames=0, got %v", proPolicy["autoCritiqueMaxFrames"])
+	}
+	if proPolicy["manualSamplingMaxFrames"] != proSampling["maxFrames"] {
+		t.Fatalf("pro manualSamplingMaxFrames mismatch with samplingPlan.maxFrames: policy=%v sampling=%v", proPolicy["manualSamplingMaxFrames"], proSampling["maxFrames"])
 	}
 	if proPolicy["degraded"] != true || proPolicy["autoCritiqueEffective"] != false {
 		t.Fatalf("expected pure-text deepseek-chat pro run to be degraded with autoCritiqueEffective=false, got %v", proPolicy)
