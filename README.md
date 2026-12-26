@@ -1,5 +1,11 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/github/readme-banner-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/brand/github/readme-banner-light.png">
+  <img alt="Canvloom" src="docs/brand/github/readme-banner-light.png" width="100%">
+</picture>
+
 # Canvloom
 
 **开源全模态 AI 无限创作画布 | Open-Source Multimodal AI Infinite Canvas Workbench**

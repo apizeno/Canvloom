@@ -67,6 +67,7 @@ import {
   type RouteMode,
 } from '../../api/client'
 import { useI18nStore, useT } from '../../i18n'
+import { useThemeStore } from '../../theme'
 import {
   appendEditedVersion,
   getActiveAssetManifest,
@@ -177,6 +178,7 @@ export function MotionStudio({
     queryKey: ['assets'],
     queryFn: listAssets,
   })
+  const theme = useThemeStore((s) => s.theme)
   const audioAssets = (assetsQuery.data ?? []).filter((a) =>
     a.mimeType.startsWith('audio/'),
   )
@@ -1538,7 +1540,15 @@ export function MotionStudio({
         {/* Rail Brand Header */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] px-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <Sparkles className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
+            <img
+              src={
+                theme === 'dark'
+                  ? '/brand/canvloom-icon-dark.svg'
+                  : '/brand/canvloom-icon-light.svg'
+              }
+              alt="Canvloom"
+              className="h-5 w-5 shrink-0"
+            />
             <span className="truncate text-xs font-bold tracking-tight text-[var(--cv-text)]">
               Canvloom Motion
             </span>
