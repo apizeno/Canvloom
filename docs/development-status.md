@@ -1,12 +1,12 @@
 # Canvloom Development Status
 
-- Current branch: `antigravity/motion-q7-multimodal-assets` (Draft PR #50, kept `DRAFT`; Q7 engineering `PASS WITH CONDITIONS`, security `PASS`, render-validity remediation `PASS WITH CONDITIONS`, original blind review & offline recovery re-review both completed, overall artistic quality gain `NOT_PROVEN`, C3 real autonomous GLB `NOT_VERIFIED`, Q7-A/Q7-B ordinary Studio UI loop `NOT_VERIFIED` — explicitly labeled internal experimental API flags; awaiting final independent advisor review & maintainer merge authorization)
-- Base main commit: `7560980f7b7cc2c2eeadae9f18a20797f9b9403f` (PR #49 Q6 closeout merged; CI 5/5 green)
+- Current branch: `antigravity/motion-q8-integration` (Draft PR #51, kept `DRAFT`; Q8-M1/M2 zero-paid integration & remediation in progress, awaiting independent technical advisor re-review; Q8-M3/M4/M5 NOT started)
+- Base main commit: `483447d94f1366b0f562b9320a51356c3ba63eba` (PR #50 Q7 closeout Squash Merged; CI Run `51753723959` 5/5 green; local/remote Q7 branches cleaned)
 - Product version: `0.5.0`
-- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q7 Pre-Closeout Alignment & Experimental Engineering Convergence** (all Q3–Q7, `enableThreeHybrid`, and Blender extension default OFF under `Static Compatibility`; `blenderCliRealExport=PASS`, `C2` viewport recovery verified `RENDERED_OK` & human re-reviewed `framing=4, visual=2, motion=4, overall=3`, `B2` flagged `INVALID_RENDER`, `C3` real GLB `NOT_VERIFIED`, `costUsd=unknown`, `humanQualityImproved=NOT_PROVEN`)
-- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49 merged at `7560980f`) / Q7 M1–M4 PASS / M4.5-A PASS / M4.5-B PASS / M4.5-C1 PASS / M4.5-C2 DONE / M5–M6 DONE / **Q7 M7 BLIND REVIEW & OFFLINE RECOVERY RE-REVIEW COMPLETED — PRE-CLOSEOUT ALIGNMENT ON DRAFT PR #50 (NOT READY / NOT MERGED)**
-- Status: Completed C2, M5, M6, M7 7-sample live evaluation (`14/14` text calls, `0` image calls, `409,391` tokens, `costUsd=unknown`), formal product/audio/3D roadmap archival (`0` paid calls), `P0-29`/`P0-30`/`P0-31` render-validity remediation + zero-paid offline recovery (`0` new paid calls), maintainer blind scoring (`2026-12-22T09:29:19Z`) and offline recovery re-review (`2026-12-23T08:34:55Z`, non-blind, with A1/C1 `overall=1` consistency appendix preserved untouched), Q7-A/Q7-B internal-API Studio labeling & Q8 single-subject clipping registration, AND **behavior-level Playwright regression for `scripts/motion_review_workbench.py` (`scripts/test_motion_review_workbench.py`, isolated temp dir, verifying video DOM identity, paused/playing state preservation, score/note editing & persistence, wired into CI `browser-e2e`)** (`docs/motion-quality/Q7-M7-render-validity-and-closeout-review-report.md`); Q8, M9, Audio & Advanced AI 3D Modeling NOT executed; all frozen historical evidence & scores preserved untouched
-- Last verified at: 2026-12-24 America/Los_Angeles
+- Current initiative: Motion Agent 2.5 Quality Enhancement — **Q8 Integration, Quality Regression & Release Acceptance (M1/M2 Zero-Paid Remediation on Draft PR #51)** (all Q3–Q7, `enableThreeHybrid`, and Blender extension remain default OFF under `Static Compatibility`; Q7 historical conclusions remain untouched: `humanQualityImproved=NOT_PROVEN`, `C3` real autonomous GLB `NOT_VERIFIED`, `costUsd=unknown`)
+- Active milestone: Q0 PASS / Q1 PASS / Q2 CLOSED / Q3 CLOSED / Q4 CLOSED / Q5 CLOSED / Maintenance PR #48 CLOSED / Q6 CLOSED (PR #49) / Q7 CLOSED (PR #50 merged at `483447d9`, Q7 artistic quality gain `NOT_PROVEN`, C3 real GLB `NOT_VERIFIED`) / **Q8-M1 & Q8-M2 ZERO-PAID REMEDIATION ON DRAFT PR #51 (NOT READY / NOT MERGED)**
+- Status: Completed Q8-M1 (`ModePolicy`, cross-model degradation contract, `P0-30` single-hero persistent clipping gate + verified transient entrance positive test) and Q8-M2 (three unified Studio creation entrypoints, Auto Style, backend-verified Q7-A `reference_only` styleframe upload/reuse governance, explicit per-run paid image-gen authorization lifecycle + image model routing UI, `1920x1080` layout fix, and real-backend Studio E2E with MP4 export content check); zero paid model calls (`0` text, `0` image); Q8-M3/M4/M5, M9, Audio & Advanced AI 3D Modeling NOT executed; all frozen historical evidence & scores preserved untouched
+- Last verified at: 2026-12-25 America/Los_Angeles
 
 ## Baselines and protected history
 
@@ -43,8 +43,8 @@
 
 ## Next approved order
 
-1. Complete Q7 Batch 1 (M1–M2) zero-paid engineering implementation, full regression verification, acceptance report (`docs/motion-quality/Q7-M1-M2-engineering-acceptance-report.md`), and Simplified Chinese Draft PR on `antigravity/motion-q7-multimodal-assets`.
-2. Stop and await independent technical advisor review before proceeding to Q7 M3–M7.
+1. Complete independent technical advisor re-review of Q8-M1/M2 remediation on Draft PR #51 (`antigravity/motion-q8-integration`, 5/5 CI green).
+2. After approval, proceed to zero-paid Q8-M3 (full compatibility regression, persistence/edit/undo/export verification & rollback runbook), and await explicit maintainer budget authorization before Q8-M4 live ablation evaluation & blind review.
 
 ## Handoff notes
 
