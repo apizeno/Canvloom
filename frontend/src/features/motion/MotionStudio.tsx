@@ -272,6 +272,7 @@ export function MotionStudio({
   const [autoStyle, setAutoStyle] = useState(true)
   const [motionRecipes, setMotionRecipes] = useState<MotionRecipeSummary[]>([])
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
+  const [autoFilledRecipePrompt, setAutoFilledRecipePrompt] = useState<string | null>(null)
   const [lastModePolicy, setLastModePolicy] = useState<MotionModePolicy | null>(null)
   const [lastRunReport, setLastRunReport] = useState<MotionResult['runReport']>(null)
   const [lastQ7Report, setLastQ7Report] = useState<MotionResult['q7Report']>(null)
@@ -323,6 +324,7 @@ export function MotionStudio({
     imageRegisteredModels.length > 0 ? 'auto' : 'manual',
   )
   const [imageProviderId, setImageProviderId] = useState('')
+  const [imageChannelId, setImageChannelId] = useState('')
   const [imageModel, setImageModel] = useState('')
   const [uploadingQ7Asset, setUploadingQ7Asset] = useState(false)
 
@@ -335,25 +337,56 @@ export function MotionStudio({
     imageCapableProviders.find((p) => p.id === imageProviderId) ??
     imageCapableProviders[0]
 
+  const activeImageChannels = useMemo(
+    () =>
+      (activeImageProvider?.channels ?? []).filter(
+        (ch) =>
+          ch.enabled &&
+          (ch.protocolType === 'openai.images.generate' ||
+            ch.protocolType === 'fal.queue' ||
+            ch.protocolType === 'gemini.generate'),
+      ),
+    [activeImageProvider],
+  )
+
+  const activeImageChannel =
+    activeImageChannels.find((ch) => ch.id === imageChannelId) ??
+    activeImageChannels[0]
+
   useEffect(() => {
     if (!activeImageProvider) return
     setImageProviderId((cur) => cur || activeImageProvider.id)
-    setImageModel((cur) => cur || 'gpt-image-1')
   }, [activeImageProvider])
 
-  const resolveImageChannelId = () =>
-    activeImageProvider?.channels.find(
-      (ch) =>
-        ch.enabled &&
-        (ch.protocolType === 'openai.images.generate' ||
-          ch.protocolType === 'fal.queue' ||
-          ch.protocolType === 'gemini.generate'),
-    )?.id
+  useEffect(() => {
+    if (!activeImageChannel) {
+      setImageChannelId('')
+      return
+    }
+    setImageChannelId((cur) =>
+      activeImageChannels.some((ch) => ch.id === cur) ? cur : activeImageChannel.id,
+    )
+  }, [activeImageChannel, activeImageChannels])
+
+  useEffect(() => {
+    if (imageRouteMode !== 'manual' || !activeImageProvider) return
+    const matchingRegistered = imageRegisteredModels.find(
+      (m) =>
+        m.providerId === activeImageProvider.id &&
+        (!activeImageChannel || m.channelId === activeImageChannel.id),
+    )
+    if (matchingRegistered) {
+      setImageModel((cur) => cur || matchingRegistered.providerModelId)
+    }
+  }, [imageRouteMode, activeImageProvider, activeImageChannel, imageRegisteredModels])
+
+  const resolveImageChannelId = () => activeImageChannel?.id
 
   const hasImageRouteConfigured =
     (imageRouteMode === 'auto' && imageRegisteredModels.length > 0) ||
     (imageRouteMode === 'manual' &&
       Boolean(activeImageProvider) &&
+      Boolean(activeImageChannel) &&
       Boolean(imageModel.trim()))
   const [q6BindingReport, setQ6BindingReport] =
     useState<MotionObjectBindingReport | null>(null)
@@ -846,7 +879,7 @@ export function MotionStudio({
     setCritiqueBanner(null)
 
     try {
-      if (enableCreativeDesign) {
+      if (enableCreativeDesign && motionMode !== 'fast') {
         setQ4Phase('designing')
         const designRes = await createMotionDesignRunApi(
           {
@@ -857,11 +890,24 @@ export function MotionStudio({
             logoUrl: logoAsset?.url,
             language: locale,
             mode: motionMode,
+            entryMode,
+            recipeId:
+              entryMode === 'template' && selectedRecipeId
+                ? selectedRecipeId
+                : undefined,
             routeMode,
             providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
             channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
             model: routeMode === 'manual' ? modelId.trim() : undefined,
             enableCreativeDesign: true,
+            enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
+            enableQ5Primitives,
+            enableNarrativeDirector,
+            enableMotionSpecV2: enableMotionSpecV2 || enableThreeHybrid,
+            enableLocalPatchEdit: enableLocalPatchEdit || enableThreeHybrid,
+            enableQualityLoopV2,
+            narrativeOverride: q6PendingNarrativeOverride ?? undefined,
+            referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
             interactiveConceptSelect: motionMode === 'pro' && interactiveConceptSelect,
           },
           controller.signal,
@@ -870,11 +916,13 @@ export function MotionStudio({
         return
       }
 
+      const isFastMode = motionMode === 'fast'
       const effectiveAuthorizeImageGen =
+        !isFastMode &&
         q7PanelOpen &&
         (enableNativeStyleframe || enableMultimodalAssets) &&
-        motionMode !== 'fast' &&
-        authorizeImageGeneration
+        authorizeImageGeneration &&
+        hasImageRouteConfigured
 
       const res = await generateMotionApi(
         {
@@ -897,12 +945,12 @@ export function MotionStudio({
           enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
           enableQ5Primitives,
           enableNarrativeDirector,
-          enableMotionSpecV2: enableMotionSpecV2 || enableThreeHybrid,
-          enableLocalPatchEdit: enableLocalPatchEdit || enableThreeHybrid,
-          enableQualityLoopV2,
-          enableNativeStyleframe,
-          enableMultimodalAssets,
-          enableThreeHybrid,
+          enableMotionSpecV2: !isFastMode && (enableMotionSpecV2 || enableThreeHybrid),
+          enableLocalPatchEdit: !isFastMode && (enableLocalPatchEdit || enableThreeHybrid),
+          enableQualityLoopV2: !isFastMode && enableQualityLoopV2,
+          enableNativeStyleframe: !isFastMode && enableNativeStyleframe,
+          enableMultimodalAssets: !isFastMode && enableMultimodalAssets,
+          enableThreeHybrid: !isFastMode && enableThreeHybrid,
           authorizeImageGeneration: effectiveAuthorizeImageGen,
           maxImageCalls: effectiveAuthorizeImageGen ? maxImageCalls : undefined,
           imageRouteMode: effectiveAuthorizeImageGen ? imageRouteMode : undefined,
@@ -919,15 +967,15 @@ export function MotionStudio({
               ? imageModel.trim() || undefined
               : undefined,
           styleframeAssetId:
-            enableNativeStyleframe && selectedStyleframeAssetId
+            !isFastMode && enableNativeStyleframe && selectedStyleframeAssetId
               ? selectedStyleframeAssetId
               : undefined,
           strictStyleframeReuse:
-            enableNativeStyleframe && Boolean(selectedStyleframeAssetId)
+            !isFastMode && enableNativeStyleframe && Boolean(selectedStyleframeAssetId)
               ? true
               : undefined,
           authorizedAssetIds:
-            enableMultimodalAssets && selectedProductionAssetIds.length > 0
+            !isFastMode && enableMultimodalAssets && selectedProductionAssetIds.length > 0
               ? selectedProductionAssetIds
               : undefined,
           narrativeOverride: q6PendingNarrativeOverride ?? undefined,
@@ -1527,9 +1575,6 @@ export function MotionStudio({
                   }
                   setEntryMode(item.id)
                   setQ7PanelOpen(item.id === 'pro')
-                  if (item.id === 'pro' && motionMode === 'fast') {
-                    setMotionMode('pro')
-                  }
                 }}
                 className={`rounded-lg py-1 text-[10px] font-semibold transition ${
                   entryMode === item.id
@@ -1571,8 +1616,10 @@ export function MotionStudio({
                         data-testid={`motion-recipe-${rec.id}`}
                         onClick={() => {
                           setSelectedRecipeId(rec.id)
-                          if (!prompt.trim()) {
-                            setPrompt(`${rec.title}: ${rec.summary}`)
+                          const scaffold = `${rec.title}: ${rec.summary}`
+                          if (!prompt.trim() || (autoFilledRecipePrompt !== null && prompt === autoFilledRecipePrompt)) {
+                            setPrompt(scaffold)
+                            setAutoFilledRecipePrompt(scaffold)
                           }
                         }}
                         className={`w-full rounded-lg border px-2 py-1.5 text-left transition ${
@@ -2297,6 +2344,16 @@ export function MotionStudio({
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
+            )}
+            {enableCreativeDesign && (enableNativeStyleframe || enableMultimodalAssets || enableThreeHybrid) && (
+              <div
+                data-testid="q4-q7-overlap-notice"
+                className="rounded-md bg-amber-500/10 px-1.5 py-1 text-[9px] text-amber-500"
+              >
+                {locale === 'zh'
+                  ? '提示：已启用 Q4 创意设计路径（独立 HTML 样稿流程），将不执行 Q7-A/B 样稿与素材注入；如需使用 Q7 资产请先关闭 Q4。'
+                  : 'Note: Q4 Creative Design uses its own HTML styleframe pipeline and does not execute Q7-A/B asset injection; disable Q4 to use Q7 assets.'}
+              </div>
             )}
             {q4Phase && generating && (
               <div className="font-mono text-[9px] text-[var(--cv-accent-text)]">
@@ -3882,33 +3939,54 @@ export function MotionStudio({
                         </div>
 
                         {imageRouteMode === 'manual' && imageCapableProviders.length > 0 && (
-                          <div className="grid grid-cols-2 gap-1">
-                            <select
-                              data-testid="q7-image-provider-select"
-                              value={activeImageProvider?.id ?? ''}
-                              onChange={(e) => {
-                                setImageProviderId(e.target.value)
-                                revokeImageAuth()
-                              }}
-                              className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1 font-mono text-[9px] text-[var(--cv-text)]"
-                            >
-                              {imageCapableProviders.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name}
-                                </option>
-                              ))}
-                            </select>
-                            <input
-                              type="text"
-                              data-testid="q7-image-model-input"
-                              value={imageModel}
-                              onChange={(e) => {
-                                setImageModel(e.target.value)
-                                revokeImageAuth()
-                              }}
-                              placeholder="gpt-image-1"
-                              className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)]"
-                            />
+                          <div className="space-y-1">
+                            <div className="grid grid-cols-2 gap-1">
+                              <select
+                                data-testid="q7-image-provider-select"
+                                value={activeImageProvider?.id ?? ''}
+                                onChange={(e) => {
+                                  setImageProviderId(e.target.value)
+                                  setImageChannelId('')
+                                  setImageModel('')
+                                  revokeImageAuth()
+                                }}
+                                className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1 font-mono text-[9px] text-[var(--cv-text)]"
+                              >
+                                {imageCapableProviders.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                data-testid="q7-image-model-input"
+                                value={imageModel}
+                                onChange={(e) => {
+                                  setImageModel(e.target.value)
+                                  revokeImageAuth()
+                                }}
+                                placeholder={locale === 'zh' ? '输入图像模型 ID' : 'Image model ID'}
+                                className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)]"
+                              />
+                            </div>
+                            {activeImageChannels.length > 1 && (
+                              <select
+                                data-testid="q7-image-channel-select"
+                                value={activeImageChannel?.id ?? ''}
+                                onChange={(e) => {
+                                  setImageChannelId(e.target.value)
+                                  revokeImageAuth()
+                                }}
+                                className="h-6 w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)]"
+                              >
+                                {activeImageChannels.map((ch) => (
+                                  <option key={ch.id} value={ch.id}>
+                                    {ch.protocolType} ({ch.id.slice(0, 8)})
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                         )}
 

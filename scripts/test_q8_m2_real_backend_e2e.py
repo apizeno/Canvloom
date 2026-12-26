@@ -113,7 +113,7 @@ def http_json(url: str, method: str = "GET", payload: dict | None = None) -> tup
 
 def start_mock_upstream() -> tuple[HTTPServer, str, dict]:
     port = find_free_port()
-    state = {"text_requests": [], "image_calls": 0}
+    state = {"text_requests": [], "image_calls": 0, "image_models": []}
     lock = threading.Lock()
 
     class Handler(BaseHTTPRequestHandler):
@@ -124,10 +124,12 @@ def start_mock_upstream() -> tuple[HTTPServer, str, dict]:
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             if "/images/generations" in self.path:
+                img_req = json.loads(raw) if raw.strip() else {}
                 with lock:
                     state["image_calls"] += 1
+                    state["image_models"].append(img_req.get("model"))
                 payload = json.dumps({
-                    "model": "mock-img-real-e2e",
+                    "model": img_req.get("model") or "mock-img-real-e2e",
                     "data": [{"b64_json": base64.b64encode(PNG_GENERATED).decode("ascii")}],
                 }).encode("utf-8")
                 self.send_response(200)
@@ -365,10 +367,11 @@ def main() -> int:
             mp4_path.write_bytes(mp4_bytes)
             mp4_stats = verify_mp4_content(mp4_path, tmp_dir)
 
-            # --- Scenario 3: Explicit authorized image generation with manual image route & maxImageCalls=1 ---
+            # --- Scenario 3: Explicit authorized image generation with explicit BYOK imageModel & maxImageCalls=1 ---
             page.locator('[data-testid="q7-assets-toggle"]').uncheck()
             page.locator('[data-testid="q7-styleframe-toggle"]').check()
             page.locator('[data-testid="q7-styleframe-asset-select"]').select_option("")
+            page.locator('[data-testid="q7-image-model-input"]').fill("byok-img-real-e2e-v1")
             page.locator('[data-testid="q7-authorize-image-gen-toggle"]').check()
             page.locator('[data-testid="q7-max-image-calls-select"]').select_option("1")
             page.locator('[data-testid="motion-settings-panel"] button').last.click()
@@ -376,6 +379,7 @@ def main() -> int:
             page.wait_for_timeout(150)
 
             assert mock_state["image_calls"] == 1, f"expected exactly 1 mock image call, got {mock_state['image_calls']}"
+            assert mock_state["image_models"] == ["byok-img-real-e2e-v1"], f"mock image server received wrong model: {mock_state['image_models']}"
             img_calls_text = page.locator('[data-testid="motion-status-image-calls"]').inner_text()
             assert "1/1" in img_calls_text, f"expected 1/1 in motion-status-image-calls, got {img_calls_text!r}"
             cost_text = page.locator('[data-testid="motion-status-cost-value"]').inner_text()

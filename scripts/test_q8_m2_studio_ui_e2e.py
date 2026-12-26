@@ -237,11 +237,40 @@ def main() -> int:
             assert page.locator('[data-testid="motion-entry-free"]').get_attribute("data-active") == "true"
             assert page.locator('[data-testid="motion-auto-style-toggle"]').get_attribute("data-active") == "true"
 
-            # 2. Q8-P0-01: Authorize image gen in Pro, then switch to Template -> auth MUST be revoked & NOT sent!
+            # Pre-M3 #1: Switching to Pro entrypoint MUST NOT silently upgrade Fast tier to Pro!
+            page.locator("button").filter(has_text="快速").or_(page.locator("button").filter(has_text="Fast")).first.click()
             page.locator('[data-testid="motion-entry-pro"]').click()
             page.locator('[data-testid="q7-styleframe-toggle"]').wait_for(state="visible", timeout=10000)
             page.locator('[data-testid="q7-styleframe-toggle"]').check()
+            # Fast mode notice MUST still be shown (proves mode stayed Fast, NOT upgraded to Pro!)
+            page.locator('[data-testid="q7-image-fast-cap-notice"]').wait_for(state="visible", timeout=5000)
+
+            # Pre-M3 #3: Fast mode with selected styleframe MUST NOT send conflicting strictStyleframeReuse/styleframeAssetId (must not 422)!
+            page.locator('[data-testid="q7-styleframe-asset-select"]').select_option(sf_asset_id)
+            page.locator("textarea").first.fill("Fast mode quick kinetic intro")
+            page.locator('[data-testid="motion-settings-panel"] button').last.click()
+            page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=15000)
+            page.wait_for_timeout(150)
+            assert len(captured_payloads) >= 1
+            req_fast = captured_payloads[0]
+            assert req_fast.get("mode") == "fast", f"Pro entrypoint MUST NOT auto-upgrade fast tier: {req_fast}"
+            assert not req_fast.get("strictStyleframeReuse") and not req_fast.get("styleframeAssetId"), (
+                f"Fast mode must not send conflicting strictStyleframeReuse/styleframeAssetId: {req_fast}"
+            )
+
+            # Switch explicitly to Standard tier for Q7/auth lifecycle checks
+            page.locator("button").filter(has_text="标准").or_(page.locator("button").filter(has_text="Standard")).first.click()
             page.locator('[data-testid="q7-assets-toggle"]').check()
+
+            # Pre-M3 #2: Image model input MUST NOT default to hardcoded "gpt-image-1"; auth checkbox disabled until explicit BYOK model entered!
+            img_model_input = page.locator('[data-testid="q7-image-model-input"]')
+            img_model_input.wait_for(state="visible", timeout=5000)
+            assert img_model_input.input_value() == "", f"imageModel must not default to hardcoded model, got {img_model_input.input_value()!r}"
+            assert page.locator('[data-testid="q7-authorize-image-gen-toggle"]').is_disabled(), (
+                "authorize toggle must be disabled until an explicit image model is configured"
+            )
+            img_model_input.fill("byok-custom-img-v2")
+            assert not page.locator('[data-testid="q7-authorize-image-gen-toggle"]').is_disabled()
 
             # Verify governance separation in UI selectors (Q8-P0-02):
             sf_options = page.locator('[data-testid="q7-styleframe-asset-select"] option').evaluate_all(
@@ -268,6 +297,17 @@ def main() -> int:
             page.locator('[data-testid="motion-entry-template"]').click()
             page.locator('[data-testid="motion-recipes-panel"]').wait_for(state="visible", timeout=10000)
 
+            # Pre-M3 #4: Template A -> Template B switching on empty prompt leaves ZERO Recipe A residue!
+            page.locator("textarea").first.fill("")
+            page.locator('[data-testid="motion-recipe-recipe-3d-product-explainer"]').click()
+            val_a = page.locator("textarea").first.input_value()
+            assert "Exploded Hardware" in val_a, f"expected Recipe A scaffold: {val_a!r}"
+            page.locator('[data-testid="motion-recipe-recipe-card-product-show"]').click()
+            val_b = page.locator("textarea").first.input_value()
+            assert "Exploded Hardware" not in val_b and len(val_b) > 0 and val_b != val_a, (
+                f"Template B switch left Recipe A residue: {val_b!r}"
+            )
+
             # Q8-P0-04: Enter non-empty user prompt, click a recipe -> prompt NOT overwritten, recipeId sent!
             user_prompt = "Showcase our modular smart audio interface"
             page.locator("textarea").first.fill(user_prompt)
@@ -278,8 +318,8 @@ def main() -> int:
             page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=15000)
             page.wait_for_timeout(150)
 
-            assert len(captured_payloads) >= 1
-            req_tpl = captured_payloads[0]
+            assert len(captured_payloads) >= 2
+            req_tpl = captured_payloads[1]
             assert req_tpl.get("entryMode") == "template", f"expected entryMode=template: {req_tpl}"
             assert req_tpl.get("recipeId") == "recipe-3d-product-explainer", f"expected explicit recipeId: {req_tpl}"
             assert req_tpl.get("stylePreset") == "", f"autoStyle ON must send empty stylePreset: {req_tpl}"
@@ -288,17 +328,18 @@ def main() -> int:
             )
             assert req_tpl.get("maxImageCalls") is None, f"Q8-P0-01 VIOLATION: leaked maxImageCalls: {req_tpl}"
 
-            # 3. Verify Pro authorized run sends imageRouteMode + imageProviderId + imageModel and auto-revokes after completion.
+            # 3. Verify Pro authorized run sends explicit BYOK imageModel + imageChannelId and auto-revokes after completion.
             page.locator('[data-testid="motion-entry-pro"]').click()
             page.locator('[data-testid="q7-styleframe-asset-select"]').select_option(sf_asset_id)
+            page.locator('[data-testid="q7-image-model-input"]').fill("byok-custom-img-v2")
             page.locator('[data-testid="q7-authorize-image-gen-toggle"]').check()
             page.locator('[data-testid="q7-max-image-calls-select"]').select_option("1")
             page.locator('[data-testid="motion-settings-panel"] button').last.click()
             page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=15000)
             page.wait_for_timeout(150)
 
-            assert len(captured_payloads) >= 2
-            req_pro = captured_payloads[1]
+            assert len(captured_payloads) >= 3
+            req_pro = captured_payloads[2]
             assert req_pro.get("entryMode") == "pro"
             assert req_pro.get("styleframeAssetId") == sf_asset_id
             assert req_pro.get("strictStyleframeReuse") is True
@@ -306,6 +347,8 @@ def main() -> int:
             assert req_pro.get("maxImageCalls") == 1
             assert req_pro.get("imageRouteMode") == "manual"
             assert req_pro.get("imageProviderId") == prov["id"]
+            assert req_pro.get("imageModel") == "byok-custom-img-v2"
+            assert req_pro.get("imageChannelId"), f"expected explicit imageChannelId: {req_pro}"
             # Post-run revocation check (Q8-P0-01):
             assert not page.locator('[data-testid="q7-authorize-image-gen-toggle"]').is_checked(), (
                 "Q8-P0-01: authorizeImageGeneration MUST auto-revoke after generation completes"

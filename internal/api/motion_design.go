@@ -34,7 +34,9 @@ type motionDesignCreateReq struct {
 	DurationSec              int                            `json:"durationSec,omitempty"`
 	LogoURL                  string                         `json:"logoUrl,omitempty"`
 	Language                 string                         `json:"language,omitempty"`
-	Mode                     string                         `json:"mode,omitempty"` // fast | standard | pro
+	Mode                     string                         `json:"mode,omitempty"`      // fast | standard | pro
+	EntryMode                string                         `json:"entryMode,omitempty"` // free | template | pro
+	RecipeID                 string                         `json:"recipeId,omitempty"`  // explicit trusted Motion Recipe ID
 	RouteMode                string                         `json:"routeMode,omitempty"`
 	ProviderID               string                         `json:"providerId,omitempty"`
 	ChannelID                string                         `json:"channelId,omitempty"`
@@ -272,6 +274,36 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 	visualRefsEnabled := motionagent.ResolveVisualReferencesEnabled(body.EnableVisualReferences, body.DisableVisualReferences)
 	q5PrimsEnabled := motionagent.ResolveQ5PrimitivesEnabled(body.EnableQ5Primitives, body.DisableQ5Primitives)
 
+	resolvedRecipeID := ""
+	var recipeDegraded string
+	if reqRec := strings.TrimSpace(body.RecipeID); reqRec != "" {
+		if rec, ok := defaultMotionOrchestrator.Resources().GetRecipe(reqRec); ok {
+			resolvedRecipeID = rec.ID
+		} else {
+			recipeDegraded = fmt.Sprintf("requested recipeId %q not found in trusted recipe registry", reqRec)
+		}
+	}
+	q6InitFlags := motionagent.ResolveQ6Flags(genIn.Q6Flags, 0)
+	modePolicy := motionagent.ResolveModePolicy(motionagent.ModePolicyInput{
+		Mode:                  mode,
+		EntryMode:             body.EntryMode,
+		Complexity:            analysis.Complexity,
+		BudgetPlan:            plan,
+		Capabilities:          caps,
+		DisableQualityLoop:    disableQL,
+		CreativeDesignEnabled: true,
+		Q6Flags:               q6InitFlags,
+	})
+	if recipeDegraded != "" {
+		modePolicy.Degraded = true
+		modePolicy.CapabilityDegradations = append(modePolicy.CapabilityDegradations, motionagent.CapabilityDegradation{
+			Capability:     "recipe_template",
+			Status:         "degraded",
+			Reason:         recipeDegraded,
+			FallbackAction: "fallback_to_default_routing_preserving_user_prompt",
+		})
+	}
+
 	run := &motionagent.QualityRun{
 		Source:                   "q4_design",
 		Deadline:                 deadline,
@@ -283,6 +315,7 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		Language:                 lang,
 		Mode:                     mode,
 		DisableTaskRouting:       !taskRoutingEnabled,
+		RecipeID:                 resolvedRecipeID,
 		VisualReferencesEnabled:  visualRefsEnabled,
 		Q5PrimitivesEnabled:      q5PrimsEnabled,
 		ReferenceIDs:             append([]string(nil), body.ReferenceIDs...),
@@ -308,6 +341,7 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 			DynamicBudgetEnabled:  plan.DynamicEnabled,
 			TaskAnalysis:          analysis,
 			Capabilities:          caps,
+			ModePolicy:            &modePolicy,
 			BudgetPlan:            plan,
 			CostEnforcementStatus: plan.CostEnforcementStatus,
 			CreativeDesignEnabled: true,

@@ -1966,11 +1966,21 @@ export async function createMotionDesignRunApi(
     logoUrl?: string
     language?: 'zh' | 'en'
     mode?: MotionMode
+    entryMode?: MotionEntryMode
+    recipeId?: string
     routeMode?: RouteMode
     providerId?: string
     channelId?: string
     model?: string
     enableCreativeDesign: boolean
+    enableVisualReferences?: boolean
+    enableQ5Primitives?: boolean
+    enableNarrativeDirector?: boolean
+    enableMotionSpecV2?: boolean
+    enableLocalPatchEdit?: boolean
+    enableQualityLoopV2?: boolean
+    narrativeOverride?: MotionNarrativeOverride
+    referenceIds?: string[]
     interactiveConceptSelect?: boolean
     idempotencyKey?: string
   },
