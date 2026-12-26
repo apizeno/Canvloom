@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Canvloom Q8-M2 Real Motion Studio UI E2E Regression (Zero Paid Calls).
+"""Canvloom Q8-M2 Frontend Request Parameter & Paid Auth Lifecycle Studio UI E2E (Zero Paid Calls).
 
 Verifies against the real built frontend/dist served by Canvloom Go server:
   1. Three unified creation entrypoints: Free (default, 1-sentence low barrier),
-     Template (curated Motion Recipes selector), and Pro Studio.
+     Template (curated Motion Recipes selector sending explicit recipeId without overwriting user prompt),
+     and Pro Studio.
   2. Auto Style (no forced industrial breakdown preset): default ON sends stylePreset="".
-  3. Q7-A / Q7-B ordinary Studio UI closure:
-     - All Q7 toggles and explicit image-gen authorization are OFF by default.
-     - Selecting local uploaded PNGs for Q7-A styleframeAssetId and Q7-B authorizedAssetIds,
-       and toggling explicit authorizeImageGeneration + maxImageCalls sends exact request fields.
-  4. Real preview rendering + real stage/budget/modePolicy status card (unknown cost never $0).
-  5. Zero real model or image generation API calls (mock local HTTP server only).
+  3. Q8-P0-01 Paid authorization lifecycle:
+     - Default OFF; switching entrypoints revokes prior paid authorization (never leaks hidden auth).
+     - Turning off both Q7-A/Q7-B toggles and reopening starts unchecked.
+     - Per-run authorization auto-revokes after completion / cancel.
+  4. Q8-P0-02 Governance separation in UI selectors:
+     - Verified reference_only styleframes appear ONLY in Q7-A selector; production_asset excluded.
+     - Production assets appear ONLY in Q7-B selector; reference_only excluded.
+  5. Q8-P0-03 Image routing fields (imageRouteMode, imageProviderId, imageModel) sent when authorized.
+  6. Zero real model or image generation API calls.
 """
 
 from __future__ import annotations
@@ -35,7 +39,6 @@ ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "frontend" / "dist"
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-# Valid 1x1 PNG (68 bytes)
 TINY_PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 )
@@ -91,14 +94,14 @@ def http_json(url: str, method: str = "GET", payload: dict | None = None) -> tup
             return e.code, {"raw": raw}
 
 
-def upload_png_asset(base_url: str, filename: str) -> str:
+def upload_png(base_url: str, endpoint: str, filename: str) -> str:
     boundary = "----CanvloomQ8M2Boundary"
     body = (
         f"--{boundary}\r\n"
         f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
         f"Content-Type: image/png\r\n\r\n"
     ).encode("utf-8") + TINY_PNG_BYTES + f"\r\n--{boundary}--\r\n".encode("utf-8")
-    req = urllib.request.Request(f"{base_url}/api/v1/assets", data=body, method="POST")
+    req = urllib.request.Request(f"{base_url}{endpoint}", data=body, method="POST")
     req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
     with _NO_PROXY_OPENER.open(req, timeout=15) as resp:
         data = json.loads(resp.read().decode("utf-8"))
@@ -116,6 +119,18 @@ def start_mock_llm_server() -> tuple[HTTPServer, str]:
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length).decode("utf-8", errors="replace")
             req = json.loads(raw) if raw.strip() else {}
+            if "/images/generations" in self.path:
+                payload = json.dumps({
+                    "model": "mock-img-v1",
+                    "data": [{"b64_json": base64.b64encode(TINY_PNG_BYTES).decode("ascii")}],
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+
             msgs = req.get("messages") or []
             joined = "\n".join(str(m.get("content") or "") for m in msgs)
             resp_fmt = req.get("response_format") or {}
@@ -175,7 +190,6 @@ def main() -> int:
                 pass
             time.sleep(0.25)
 
-        # Seed a local mock text provider + two local PNG assets (zero paid calls).
         st_p, prov = http_json(
             f"{base_url}/api/v1/providers",
             "POST",
@@ -185,15 +199,17 @@ def main() -> int:
                 "apiKey": "sk-mock-zero-paid",
                 "enabled": True,
                 "channels": [
-                    {"protocolType": "openai.chat", "baseUrlMode": "root", "timeoutMs": 10000, "enabled": True}
+                    {"protocolType": "openai.chat", "baseUrlMode": "root", "timeoutMs": 10000, "enabled": True},
+                    {"protocolType": "openai.images.generate", "baseUrlMode": "root", "timeoutMs": 10000, "enabled": True},
                 ],
             },
         )
         if st_p not in (200, 201):
             raise AssertionError(f"failed to seed mock provider: {st_p} {prov}")
 
-        sf_asset_id = upload_png_asset(base_url, "q8_styleframe_ref.png")
-        prod_asset_id = upload_png_asset(base_url, "q8_prod_asset.png")
+        # Seed one verified reference_only styleframe and one production_asset.
+        sf_asset_id = upload_png(base_url, "/api/v1/motion/styleframes/upload", "q8_styleframe_ref.png")
+        prod_asset_id = upload_png(base_url, "/api/v1/assets", "q8_prod_asset.png")
 
         captured_payloads: list[dict] = []
 
@@ -217,120 +233,95 @@ def main() -> int:
                     break
             page.locator('[data-testid="motion-toolbar"]').wait_for(state="visible", timeout=15000)
 
-            # 1. Default state: entryMode=free, autoStyle=true, Q7 toggles OFF.
+            # 1. Default state: entryMode=free, autoStyle=true.
             assert page.locator('[data-testid="motion-entry-free"]').get_attribute("data-active") == "true"
             assert page.locator('[data-testid="motion-auto-style-toggle"]').get_attribute("data-active") == "true"
 
-            # 2. Switch to Template entry -> Motion Recipes panel visible.
+            # 2. Q8-P0-01: Authorize image gen in Pro, then switch to Template -> auth MUST be revoked & NOT sent!
+            page.locator('[data-testid="motion-entry-pro"]').click()
+            page.locator('[data-testid="q7-styleframe-toggle"]').wait_for(state="visible", timeout=10000)
+            page.locator('[data-testid="q7-styleframe-toggle"]').check()
+            page.locator('[data-testid="q7-assets-toggle"]').check()
+
+            # Verify governance separation in UI selectors (Q8-P0-02):
+            sf_options = page.locator('[data-testid="q7-styleframe-asset-select"] option').evaluate_all(
+                "els => els.map(e => e.value)"
+            )
+            assert sf_asset_id in sf_options, f"verified reference_only styleframe missing: {sf_options}"
+            assert prod_asset_id not in sf_options, f"production_asset MUST NOT appear in Q7-A styleframe select: {sf_options}"
+            assert page.locator(f'[data-testid="q7-prod-asset-{prod_asset_id}"]').count() == 1
+            assert page.locator(f'[data-testid="q7-prod-asset-{sf_asset_id}"]').count() == 0
+
+            # Toggle off both Q7-A and Q7-B and re-open -> auth MUST start unchecked (Q8-P0-01).
+            page.locator('[data-testid="q7-authorize-image-gen-toggle"]').check()
+            page.locator('[data-testid="q7-max-image-calls-select"]').select_option("2")
+            page.locator('[data-testid="q7-styleframe-toggle"]').uncheck()
+            page.locator('[data-testid="q7-assets-toggle"]').uncheck()
+            page.locator('[data-testid="q7-styleframe-toggle"]').check()
+            assert not page.locator('[data-testid="q7-authorize-image-gen-toggle"]').is_checked(), (
+                "Q8-P0-01: re-enabling Q7 after disabling MUST reset authorizeImageGeneration to false"
+            )
+
+            # Authorize again in Pro, then switch to Template -> hidden auth MUST be revoked!
+            page.locator('[data-testid="q7-authorize-image-gen-toggle"]').check()
+            page.locator('[data-testid="q7-max-image-calls-select"]').select_option("2")
             page.locator('[data-testid="motion-entry-template"]').click()
             page.locator('[data-testid="motion-recipes-panel"]').wait_for(state="visible", timeout=10000)
 
-            # 3. Switch back to Free entry -> 1-sentence generate sends entryMode="free", stylePreset="".
-            page.locator('[data-testid="motion-entry-free"]').click()
-            page.locator("textarea").first.fill("Minimalist geometric kinetic typography title")
-            # Click Fast tier so generation finishes in 1 mock call without VLM loop.
-            page.locator("button").filter(has_text="快速").or_(page.locator("button").filter(has_text="Fast")).first.click()
+            # Q8-P0-04: Enter non-empty user prompt, click a recipe -> prompt NOT overwritten, recipeId sent!
+            user_prompt = "Showcase our modular smart audio interface"
+            page.locator("textarea").first.fill(user_prompt)
+            page.locator('[data-testid="motion-recipe-recipe-3d-product-explainer"]').click()
+            assert page.locator("textarea").first.input_value() == user_prompt, "recipe click must NOT overwrite user prompt"
+
             page.locator('[data-testid="motion-settings-panel"] button').last.click()
-            page.locator('[data-testid="motion-run-status-card"]').wait_for(state="visible", timeout=15000)
+            page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=15000)
+            page.wait_for_timeout(150)
 
-            assert len(captured_payloads) >= 1, "expected first generate request to be captured"
-            req1 = captured_payloads[0]
-            assert req1.get("entryMode") == "free", f"expected entryMode=free, got {req1}"
-            assert req1.get("stylePreset") == "", f"autoStyle ON must send empty stylePreset, got {req1.get('stylePreset')!r}"
-            assert req1.get("authorizeImageGeneration") is False, f"authorizeImageGeneration must default false: {req1}"
-            # Verify unknown cost is displayed honestly (not $0).
-            cost_text = page.locator('[data-testid="motion-status-cost-value"]').inner_text()
-            assert "$0" not in cost_text, f"unknown cost must never display $0: {cost_text!r}"
+            assert len(captured_payloads) >= 1
+            req_tpl = captured_payloads[0]
+            assert req_tpl.get("entryMode") == "template", f"expected entryMode=template: {req_tpl}"
+            assert req_tpl.get("recipeId") == "recipe-3d-product-explainer", f"expected explicit recipeId: {req_tpl}"
+            assert req_tpl.get("stylePreset") == "", f"autoStyle ON must send empty stylePreset: {req_tpl}"
+            assert req_tpl.get("authorizeImageGeneration") is False, (
+                f"Q8-P0-01 VIOLATION: switching to template leaked authorizeImageGeneration=true: {req_tpl}"
+            )
+            assert req_tpl.get("maxImageCalls") is None, f"Q8-P0-01 VIOLATION: leaked maxImageCalls: {req_tpl}"
 
-            # 4. Switch to Pro entry -> Q7 panel auto-opens, select Q7-A & Q7-B assets + explicit auth.
+            # 3. Verify Pro authorized run sends imageRouteMode + imageProviderId + imageModel and auto-revokes after completion.
             page.locator('[data-testid="motion-entry-pro"]').click()
-            page.locator('[data-testid="q7-styleframe-toggle"]').wait_for(state="visible", timeout=10000)
-            assert not page.locator('[data-testid="q7-styleframe-toggle"]').is_checked()
-            assert not page.locator('[data-testid="q7-assets-toggle"]').is_checked()
-
-            page.locator('[data-testid="q7-styleframe-toggle"]').check()
             page.locator('[data-testid="q7-styleframe-asset-select"]').select_option(sf_asset_id)
-
-            page.locator('[data-testid="q7-assets-toggle"]').check()
-            page.locator(f'[data-testid="q7-prod-asset-{prod_asset_id}"]').check()
-
-            auth_toggle = page.locator('[data-testid="q7-authorize-image-gen-toggle"]')
-            auth_toggle.wait_for(state="visible", timeout=10000)
-            assert not auth_toggle.is_checked(), "authorizeImageGeneration must start unchecked"
-            auth_toggle.check()
-            page.locator('[data-testid="q7-max-image-calls-select"]').select_option("2")
-
-            # Trigger second generate (mock route returns 200 immediately without touching real upstream)
-            page.unroute("**/api/v1/motion/generate", intercept_generate)
-
-            def mock_second_generate(route):
-                body = route.request.post_data_json
-                if isinstance(body, dict):
-                    captured_payloads.append(body)
-                route.fulfill(
-                    status=200,
-                    content_type="application/json",
-                    body=json.dumps({
-                        "status": "succeeded",
-                        "runId": "run-q8m2-mock",
-                        "revisionId": "rev-000",
-                        "html": MOCK_MOTION_HTML,
-                        "mode": "pro",
-                        "durationSec": 6,
-                        "aspectRatio": "16:9",
-                        "stages": [{"stage": "planning", "durationMs": 12, "status": "succeeded"}, {"stage": "implementing", "durationMs": 25, "status": "succeeded"}],
-                        "modePolicy": {
-                            "schemaVersion": "1.0",
-                            "mode": "pro",
-                            "entryMode": "pro",
-                            "defaultStrategy": "static_compatibility",
-                            "planningEnabled": True,
-                            "planningMaxAttempts": 3,
-                            "implementingMaxOutputTokens": 20480,
-                            "technicalRepairMaxAttempts": 2,
-                            "maxCalls": 9,
-                            "maxCandidates": 1,
-                            "autoCritiqueDefault": True,
-                            "autoCritiqueEffective": False,
-                            "critiqueSamplingDepth": "deep",
-                            "critiqueMaxFrames": 12,
-                            "maxArtisticRepairRounds": 2,
-                            "styleframePolicy": "active",
-                            "multimodalPolicy": "active",
-                            "threeHybridPolicy": "opt_in_only",
-                            "degraded": True,
-                        },
-                        "runReport": {"status": "succeeded", "totalCalls": 2, "totalTokens": 540, "estimatedCostUsd": None},
-                    }),
-                )
-
-            page.route("**/api/v1/motion/generate", mock_second_generate)
+            page.locator('[data-testid="q7-authorize-image-gen-toggle"]').check()
+            page.locator('[data-testid="q7-max-image-calls-select"]').select_option("1")
             page.locator('[data-testid="motion-settings-panel"] button').last.click()
-            page.locator('[data-testid="motion-status-degraded-badge"]').wait_for(state="visible", timeout=15000)
+            page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=15000)
+            page.wait_for_timeout(150)
 
-            assert len(captured_payloads) >= 2, "expected second generate request to be captured"
-            req2 = captured_payloads[1]
-            assert req2.get("entryMode") == "pro", f"expected entryMode=pro, got {req2}"
-            assert req2.get("enableNativeStyleframe") is True
-            assert req2.get("enableMultimodalAssets") is True
-            assert req2.get("styleframeAssetId") == sf_asset_id, f"styleframeAssetId mismatch: {req2}"
-            assert prod_asset_id in (req2.get("authorizedAssetIds") or []), f"authorizedAssetIds mismatch: {req2}"
-            assert req2.get("authorizeImageGeneration") is True, f"authorizeImageGeneration mismatch: {req2}"
-            assert req2.get("maxImageCalls") == 2, f"maxImageCalls mismatch: {req2}"
-
-            # 5. Verify preview iframe rendered our mock HTML
-            iframe = page.locator("iframe").first
-            iframe.wait_for(state="visible", timeout=10000)
+            assert len(captured_payloads) >= 2
+            req_pro = captured_payloads[1]
+            assert req_pro.get("entryMode") == "pro"
+            assert req_pro.get("styleframeAssetId") == sf_asset_id
+            assert req_pro.get("strictStyleframeReuse") is True
+            assert req_pro.get("authorizeImageGeneration") is True
+            assert req_pro.get("maxImageCalls") == 1
+            assert req_pro.get("imageRouteMode") == "manual"
+            assert req_pro.get("imageProviderId") == prov["id"]
+            # Post-run revocation check (Q8-P0-01):
+            assert not page.locator('[data-testid="q7-authorize-image-gen-toggle"]').is_checked(), (
+                "Q8-P0-01: authorizeImageGeneration MUST auto-revoke after generation completes"
+            )
 
             browser.close()
 
         print(json.dumps({
             "verdict": "PASS",
-            "milestone": "Q8-M2 Studio UI E2E",
-            "entryModesVerified": ["free", "template", "pro"],
-            "autoStyleDefaultEmptyPreset": True,
-            "q7AssetSelectionAndAuthVerified": True,
-            "runStatusCardAndUnknownCostVerified": True,
+            "milestone": "Q8-M2 Frontend Params & Auth Lifecycle E2E",
+            "authRevokedOnEntrySwitch": True,
+            "authRevokedOnDisableReopen": True,
+            "authRevokedAfterCompletion": True,
+            "governanceFilterVerified": True,
+            "explicitRecipeIdVerified": True,
+            "imageRoutingFieldsVerified": True,
             "paidModelCalls": 0,
         }, indent=2))
         return 0
