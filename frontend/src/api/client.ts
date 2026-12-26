@@ -1953,8 +1953,12 @@ export interface MotionImplementResponse {
   frozenArtDirection?: MotionFrozenArtDirection
   styleframeImagesAttached?: number
   designEvidenceAssetId?: string
+  recipeId?: string
+  modePolicy?: MotionModePolicy | null
+  q7Report?: MotionResult['q7Report']
+  assetManifest?: MotionAssetManifestEntry[] | null
   qualityLoop?: MotionQualityLoopInfo
-  runReport?: Record<string, unknown>
+  runReport?: MotionResult['runReport']
 }
 
 export async function createMotionDesignRunApi(
@@ -1981,6 +1985,18 @@ export async function createMotionDesignRunApi(
     enableQualityLoopV2?: boolean
     narrativeOverride?: MotionNarrativeOverride
     referenceIds?: string[]
+    enableNativeStyleframe?: boolean
+    enableMultimodalAssets?: boolean
+    enableThreeHybrid?: boolean
+    authorizeImageGeneration?: boolean
+    maxImageCalls?: number
+    imageRouteMode?: RouteMode
+    imageProviderId?: string
+    imageChannelId?: string
+    imageModel?: string
+    styleframeAssetId?: string
+    strictStyleframeReuse?: boolean
+    authorizedAssetIds?: string[]
     interactiveConceptSelect?: boolean
     idempotencyKey?: string
   },

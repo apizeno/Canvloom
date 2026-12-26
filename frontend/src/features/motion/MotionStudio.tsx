@@ -761,6 +761,16 @@ export function MotionStudio({
       setQ4Brief(designRes.creativeBrief ?? null)
       setQ4Styleframes(designRes.styleframes ?? [])
       setQ4FrozenArt(designRes.frozenArtDirection ?? null)
+      if (designRes.runReport) {
+        const rr = designRes.runReport as Record<string, unknown>
+        setLastRunReport(rr)
+        if (rr.modePolicy) {
+          setLastModePolicy(rr.modePolicy as MotionModePolicy)
+        }
+        if (rr.q7Report) {
+          setLastQ7Report(rr.q7Report as Record<string, unknown>)
+        }
+      }
       if (designRes.spec) setAiSpec(designRes.spec)
 
       if (designRes.nextAction === 'select_concept') {
@@ -829,6 +839,9 @@ export function MotionStudio({
       )
       setQ4Phase('implemented')
       setQ4FrozenArt(implRes.frozenArtDirection ?? null)
+      setLastModePolicy(implRes.modePolicy ?? null)
+      setLastRunReport(implRes.runReport ?? null)
+      setLastQ7Report(implRes.q7Report ?? null)
       setAiHtml(implRes.html)
       setAiSpec(implRes.spec ?? null)
       setAiSkillRefs(implRes.skillRefs ?? [])
@@ -838,10 +851,12 @@ export function MotionStudio({
       setVersionHistory([
         {
           version: 1,
+          revisionId: implRes.revisionId || 'rev-000',
           label: `v1 · q4-${motionMode}`,
           html: implRes.html,
           spec: implRes.spec ?? null,
           model: implRes.model || null,
+          assetManifest: implRes.assetManifest ?? [],
         },
       ])
       if (implRes.runId && implRes.qualityLoop?.enabled) {
@@ -879,7 +894,15 @@ export function MotionStudio({
     setCritiqueBanner(null)
 
     try {
-      if (enableCreativeDesign && motionMode !== 'fast') {
+      const isFastMode = motionMode === 'fast'
+      const effectiveAuthorizeImageGen =
+        !isFastMode &&
+        q7PanelOpen &&
+        (enableNativeStyleframe || enableMultimodalAssets) &&
+        authorizeImageGeneration &&
+        hasImageRouteConfigured
+
+      if (enableCreativeDesign && !isFastMode) {
         setQ4Phase('designing')
         const designRes = await createMotionDesignRunApi(
           {
@@ -906,6 +929,36 @@ export function MotionStudio({
             enableMotionSpecV2: enableMotionSpecV2 || enableThreeHybrid,
             enableLocalPatchEdit: enableLocalPatchEdit || enableThreeHybrid,
             enableQualityLoopV2,
+            enableNativeStyleframe,
+            enableMultimodalAssets,
+            enableThreeHybrid,
+            authorizeImageGeneration: effectiveAuthorizeImageGen,
+            maxImageCalls: effectiveAuthorizeImageGen ? maxImageCalls : undefined,
+            imageRouteMode: effectiveAuthorizeImageGen ? imageRouteMode : undefined,
+            imageProviderId:
+              effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+                ? activeImageProvider?.id
+                : undefined,
+            imageChannelId:
+              effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+                ? resolveImageChannelId()
+                : undefined,
+            imageModel:
+              effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+                ? imageModel.trim() || undefined
+                : undefined,
+            styleframeAssetId:
+              enableNativeStyleframe && selectedStyleframeAssetId
+                ? selectedStyleframeAssetId
+                : undefined,
+            strictStyleframeReuse:
+              enableNativeStyleframe && Boolean(selectedStyleframeAssetId)
+                ? true
+                : undefined,
+            authorizedAssetIds:
+              enableMultimodalAssets && selectedProductionAssetIds.length > 0
+                ? selectedProductionAssetIds
+                : undefined,
             narrativeOverride: q6PendingNarrativeOverride ?? undefined,
             referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
             interactiveConceptSelect: motionMode === 'pro' && interactiveConceptSelect,
@@ -915,14 +968,6 @@ export function MotionStudio({
         await finishQ4AfterDesign(designRes)
         return
       }
-
-      const isFastMode = motionMode === 'fast'
-      const effectiveAuthorizeImageGen =
-        !isFastMode &&
-        q7PanelOpen &&
-        (enableNativeStyleframe || enableMultimodalAssets) &&
-        authorizeImageGeneration &&
-        hasImageRouteConfigured
 
       const res = await generateMotionApi(
         {
@@ -1150,6 +1195,11 @@ export function MotionStudio({
           })
       }
     } catch (err) {
+      setQ4Phase((prev) =>
+        prev === 'designing' || prev === 'implementing' || prev.startsWith('rendering:')
+          ? ''
+          : prev,
+      )
       if ((err as Error).name !== 'AbortError') {
         setMotionErr((err as Error).message)
       }
@@ -2344,16 +2394,6 @@ export function MotionStudio({
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
-            )}
-            {enableCreativeDesign && (enableNativeStyleframe || enableMultimodalAssets || enableThreeHybrid) && (
-              <div
-                data-testid="q4-q7-overlap-notice"
-                className="rounded-md bg-amber-500/10 px-1.5 py-1 text-[9px] text-amber-500"
-              >
-                {locale === 'zh'
-                  ? '提示：已启用 Q4 创意设计路径（独立 HTML 样稿流程），将不执行 Q7-A/B 样稿与素材注入；如需使用 Q7 资产请先关闭 Q4。'
-                  : 'Note: Q4 Creative Design uses its own HTML styleframe pipeline and does not execute Q7-A/B asset injection; disable Q4 to use Q7 assets.'}
-              </div>
             )}
             {q4Phase && generating && (
               <div className="font-mono text-[9px] text-[var(--cv-accent-text)]">

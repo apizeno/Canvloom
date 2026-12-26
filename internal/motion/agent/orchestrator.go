@@ -1264,7 +1264,7 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	if explicitRecipeGuidance != "" {
 		implUser += "\n\n" + explicitRecipeGuidance
 	}
-	if assetBlock := buildAuthorizedAssetManifestPromptBlock(in.AuthorizedAssets); assetBlock != "" {
+	if assetBlock := BuildAuthorizedAssetManifestPromptBlock(in.AuthorizedAssets); assetBlock != "" {
 		implUser += "\n\n" + assetBlock
 	}
 
@@ -1949,7 +1949,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	return out, nil
 }
 
-func buildAuthorizedAssetManifestPromptBlock(manifest []spec.MotionAssetManifestEntry) string {
+// BuildAuthorizedAssetManifestPromptBlock formats the server-authoritative production asset manifest
+// for Implementing prompts across both standard Generate and Q4 ImplementMotionRun.
+func BuildAuthorizedAssetManifestPromptBlock(manifest []spec.MotionAssetManifestEntry) string {
 	var lines []string
 	for _, entry := range manifest {
 		if !entry.AuthorizedForProduction || entry.UsageClass != "production_asset" {

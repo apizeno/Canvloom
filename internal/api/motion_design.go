@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
+	"github.com/apizeno/Canvloom/internal/asset"
+	"github.com/apizeno/Canvloom/internal/imagegen"
 	motionagent "github.com/apizeno/Canvloom/internal/motion/agent"
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	motionpatch "github.com/apizeno/Canvloom/internal/motion/patch"
@@ -61,6 +64,23 @@ type motionDesignCreateReq struct {
 	DisableQualityLoopV2     bool                           `json:"disableQualityLoopV2,omitempty"`
 	NarrativeOverride        *motionagent.NarrativeOverride `json:"narrativeOverride,omitempty"`
 	ReferenceIDs             []string                       `json:"referenceIds,omitempty"`
+	EnableNativeStyleframe   bool                           `json:"enableNativeStyleframe,omitempty"`
+	DisableNativeStyleframe  bool                           `json:"disableNativeStyleframe,omitempty"`
+	EnableMultimodalAssets   bool                           `json:"enableMultimodalAssets,omitempty"`
+	DisableMultimodalAssets  bool                           `json:"disableMultimodalAssets,omitempty"`
+	EnableThreeHybrid        bool                           `json:"enableThreeHybrid,omitempty"`
+	DisableThreeHybrid       bool                           `json:"disableThreeHybrid,omitempty"`
+	AuthorizeImageGeneration bool                           `json:"authorizeImageGeneration,omitempty"`
+	MaxImageCalls            *int                           `json:"maxImageCalls,omitempty"`
+	ImageRouteMode           string                         `json:"imageRouteMode,omitempty"`
+	ImageProviderID          string                         `json:"imageProviderId,omitempty"`
+	ImageChannelID           string                         `json:"imageChannelId,omitempty"`
+	ImageModel               string                         `json:"imageModel,omitempty"`
+	ImageSize                string                         `json:"imageSize,omitempty"`
+	ImagePrompt              string                         `json:"imagePrompt,omitempty"`
+	StyleframeAssetID        string                         `json:"styleframeAssetId,omitempty"`
+	StrictStyleframeReuse    bool                           `json:"strictStyleframeReuse,omitempty"`
+	AuthorizedAssetIDs       []string                       `json:"authorizedAssetIds,omitempty"`
 	InteractiveConceptSelect bool                           `json:"interactiveConceptSelect,omitempty"`
 	IdempotencyKey           string                         `json:"idempotencyKey,omitempty"`
 	Budget                   *motionBudgetReq               `json:"budget,omitempty"`
@@ -229,6 +249,8 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		DisableQualityLoop:       disableQL,
 		InputPricePerMillionUSD:  genInPrice,
 		OutputPricePerMillionUSD: genOutPrice,
+		AuthorizeImageGeneration: body.AuthorizeImageGeneration,
+		MaxImageCalls:            body.MaxImageCalls,
 	}
 	if body.Budget != nil {
 		if body.Budget.DisableQualityLoop {
@@ -284,6 +306,279 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		}
 	}
 	q6InitFlags := motionagent.ResolveQ6Flags(genIn.Q6Flags, 0)
+	q7ReqFlags := motionagent.Q7RequestedFlags{
+		EnableNativeStyleframe:  body.EnableNativeStyleframe,
+		DisableNativeStyleframe: body.DisableNativeStyleframe,
+		EnableMultimodalAssets:  body.EnableMultimodalAssets,
+		DisableMultimodalAssets: body.DisableMultimodalAssets,
+		EnableThreeHybrid:       body.EnableThreeHybrid,
+		DisableThreeHybrid:      body.DisableThreeHybrid,
+	}
+	imageSvcAvail := (h.imageGen != nil && (strings.TrimSpace(body.ImageProviderID) != "" || strings.EqualFold(strings.TrimSpace(body.ImageRouteMode), "auto"))) ||
+		(strings.TrimSpace(body.StyleframeAssetID) != "" && h.assets != nil) ||
+		(len(body.AuthorizedAssetIDs) > 0 && h.assets != nil)
+	q7EffFlags := motionagent.ResolveQ7Flags(q7ReqFlags, imageSvcAvail)
+	if mode == "fast" {
+		if q7EffFlags.Configured["nativeStyleframe"] || q7EffFlags.Configured["multimodalAssets"] || q7EffFlags.Configured["threeHybrid"] {
+			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "fast mode disables Q4 multi-stage design and Q7 styleframe/multimodal/3D execution (imageCallsCap=0)")
+		}
+		q7EffFlags.NativeStyleframe = false
+		q7EffFlags.MultimodalAssets = false
+		q7EffFlags.ThreeHybrid = false
+		q7EffFlags.Available["nativeStyleframe"] = false
+		q7EffFlags.Available["multimodalAssets"] = false
+		q7EffFlags.Available["threeHybrid"] = false
+	}
+
+	var authorizedManifest []spec.MotionAssetManifestEntry
+	var nativeStyleframeImages []protocol.ImageInput
+	var q7Report *motionagent.Q7MultimodalReport
+	var priorDegradedReasons []string
+
+	if mode != "fast" && body.StrictStyleframeReuse && !q7EffFlags.NativeStyleframe {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"status":         motionagent.RunStatusFailed,
+			"error":          "strictStyleframeReuse=true requires enableNativeStyleframe to be enabled and available",
+			"textCallsUsed":  0,
+			"imageCallsUsed": 0,
+		})
+		return
+	}
+
+	if mode != "fast" && (q7EffFlags.NativeStyleframe || q7EffFlags.MultimodalAssets || len(body.AuthorizedAssetIDs) > 0) {
+		q7Report = &motionagent.Q7MultimodalReport{}
+		if q7EffFlags.NativeStyleframe {
+			sfEv := &motionagent.Q7AStyleframeEvidence{
+				Planned:              true,
+				UsageClass:           asset.UsageReferenceOnly,
+				TargetAspectRatio:    ratio,
+				HumanQualityImproved: "not_evaluated",
+			}
+			q7Report.StyleframeEvidence = sfEv
+			if reuseID := strings.TrimSpace(body.StyleframeAssetID); reuseID != "" {
+				reuseOK := false
+				if h.assets == nil {
+					sfEv.DegradedReason = "asset service unavailable for styleframeAssetId reuse"
+				} else if existingAsset, gErr := h.assets.Get(c.Request.Context(), reuseID); gErr != nil || existingAsset == nil {
+					sfEv.DegradedReason = fmt.Sprintf("reused styleframeAssetId %q not found", reuseID)
+				} else if gov, govErr := h.assets.GetGovernance(c.Request.Context(), reuseID); govErr != nil || gov == nil || gov.UsageClass != asset.UsageReferenceOnly || !gov.Verified {
+					sfEv.DegradedReason = fmt.Sprintf("reused styleframeAssetId %q is not a verified reference_only asset", reuseID)
+				} else if diskPath, pErr := h.assets.FilePath(existingAsset); pErr != nil {
+					sfEv.DegradedReason = "failed to resolve styleframe file path: " + pErr.Error()
+				} else if rawBytes, rErr := os.ReadFile(diskPath); rErr != nil || len(rawBytes) == 0 {
+					sfEv.DegradedReason = "failed to read persisted styleframe bytes"
+				} else {
+					diskSum := sha256.Sum256(rawBytes)
+					diskSHA := hex.EncodeToString(diskSum[:])
+					if strings.TrimSpace(existingAsset.SHA256) == "" || !strings.EqualFold(diskSHA, strings.TrimSpace(existingAsset.SHA256)) {
+						sfEv.DegradedReason = "styleframe sha256 integrity mismatch"
+					} else if attBytes, attMime, _, _, _, _, attErr := motionagent.PrepareStyleframeAttachment(rawBytes, existingAsset.MimeType); attErr != nil {
+						sfEv.DegradedReason = "styleframe attachment rejected: " + attErr.Error()
+					} else {
+						sfEv.GatePassed = true
+						sfEv.ReusedExistingStyleframe = true
+						sfEv.ReusedFromAssetID = existingAsset.ID
+						sfEv.AssetID = existingAsset.ID
+						sfEv.AssetSHA256 = diskSHA
+						sfEv.ImageAPICalled = false
+						sfEv.ImageGenerated = false
+						authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+							AssetID:                 existingAsset.ID,
+							URL:                     existingAsset.URL,
+							MimeType:                existingAsset.MimeType,
+							Width:                   existingAsset.Width,
+							Height:                  existingAsset.Height,
+							SHA256:                  diskSHA,
+							HasAlpha:                existingAsset.HasAlpha,
+							UsageClass:              asset.UsageReferenceOnly,
+							OriginKind:              asset.OriginUserUpload,
+							AuthorizedForProduction: false,
+							Label:                   "Q4+Q7 Verified Reference Styleframe (reference_only)",
+						})
+						nativeStyleframeImages = append(nativeStyleframeImages, protocol.ImageInput{
+							MimeType: attMime,
+							Base64:   base64.StdEncoding.EncodeToString(attBytes),
+							FileName: existingAsset.FileName,
+						})
+						q7EffFlags.ActiveInRun["nativeStyleframe"] = true
+						reuseOK = true
+					}
+				}
+				if !reuseOK {
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+					priorDegradedReasons = appendUniqueReason(priorDegradedReasons, sfEv.DegradedReason)
+					if body.StrictStyleframeReuse {
+						c.JSON(http.StatusUnprocessableEntity, gin.H{
+							"status":         motionagent.RunStatusFailed,
+							"error":          "strict styleframe reuse failed before design generation: " + sfEv.DegradedReason,
+							"q7Report":       q7Report,
+							"textCallsUsed":  0,
+							"imageCallsUsed": 0,
+						})
+						return
+					}
+				}
+			} else if body.StrictStyleframeReuse {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"status":         motionagent.RunStatusFailed,
+					"error":          "strictStyleframeReuse=true requires a non-empty styleframeAssetId",
+					"textCallsUsed":  0,
+					"imageCallsUsed": 0,
+				})
+				return
+			} else if !body.AuthorizeImageGeneration {
+				sfEv.DegradedReason = "explicit authorizeImageGeneration=true is required for Q4+Q7 styleframe image generation"
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+				priorDegradedReasons = appendUniqueReason(priorDegradedReasons, sfEv.DegradedReason)
+			} else if resErr := tracker.ReserveImageCall(); resErr != nil {
+				sfEv.DegradedReason = "Q4+Q7 styleframe image generation blocked by budget: " + resErr.Error()
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+				priorDegradedReasons = appendUniqueReason(priorDegradedReasons, sfEv.DegradedReason)
+			} else if h.imageGen != nil {
+				sfEv.ImageAPICalled = true
+				sfReqSize, _ := motionagent.ResolveStyleframeImageSize(ratio)
+				if s := strings.TrimSpace(body.ImageSize); s != "" {
+					sfReqSize = s
+				}
+				sfPrompt := strings.TrimSpace(body.ImagePrompt)
+				if sfPrompt == "" {
+					sfPrompt = "Clean cinematic visual styleframe reference (palette, lighting, composition, no text labels, aspect ratio " + ratio + ") for: " + prompt
+				}
+				sfOut, sfErr := h.imageGen.Generate(c.Request.Context(), imagegen.GenerateInput{
+					OwnerType:  "motion_run",
+					OwnerID:    "q4_design_pending",
+					UsageClass: asset.UsageReferenceOnly,
+					Source:     "motion_q4_q7_styleframe",
+					RouteMode:  body.ImageRouteMode,
+					ProviderID: body.ImageProviderID,
+					ChannelID:  body.ImageChannelID,
+					Model:      body.ImageModel,
+					Prompt:     sfPrompt,
+					Size:       sfReqSize,
+					Count:      1,
+				})
+				if sfErr != nil || sfOut == nil || sfOut.Asset == nil {
+					errText := "image generation failed"
+					if sfErr != nil {
+						errText = sfErr.Error()
+					}
+					tracker.ReconcileImageCall(motionagent.ImageCallLedgerEntry{
+						Status:          "failed",
+						ModelRequested:  body.ImageModel,
+						ImagesRequested: 1,
+						ImagesReturned:  0,
+						BillingStatus:   "unknown",
+						Error:           errText,
+					})
+					sfEv.DegradedReason = "Q4+Q7 styleframe image generation failed: " + errText
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, sfEv.DegradedReason)
+					priorDegradedReasons = appendUniqueReason(priorDegradedReasons, sfEv.DegradedReason)
+				} else {
+					a := sfOut.Asset
+					tracker.ReconcileImageCall(motionagent.ImageCallLedgerEntry{
+						Status:          "succeeded",
+						AssetID:         a.ID,
+						ModelRequested:  sfOut.ModelRequested,
+						ModelReturned:   sfOut.ModelReturned,
+						ImagesRequested: 1,
+						ImagesReturned:  1,
+						BillingStatus:   "unknown",
+						DurationMs:      sfOut.DurationMs,
+					})
+					sfEv.ImageGenerated = true
+					sfEv.GatePassed = true
+					sfEv.AssetID = a.ID
+					sfEv.AssetSHA256 = a.SHA256
+					authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+						AssetID:                 a.ID,
+						URL:                     a.URL,
+						MimeType:                a.MimeType,
+						Width:                   a.Width,
+						Height:                  a.Height,
+						SHA256:                  a.SHA256,
+						HasAlpha:                a.HasAlpha,
+						UsageClass:              asset.UsageReferenceOnly,
+						OriginKind:              asset.OriginAIGenerated,
+						AuthorizedForProduction: false,
+						Label:                   "Q4+Q7 Generated Visual Styleframe (reference_only)",
+					})
+					if diskPath, pErr := h.assets.FilePath(a); pErr == nil {
+						if rawBytes, rErr := os.ReadFile(diskPath); rErr == nil && len(rawBytes) > 0 {
+							if attBytes, attMime, _, _, _, _, attErr := motionagent.PrepareStyleframeAttachment(rawBytes, a.MimeType); attErr == nil {
+								nativeStyleframeImages = append(nativeStyleframeImages, protocol.ImageInput{
+									MimeType: attMime,
+									Base64:   base64.StdEncoding.EncodeToString(attBytes),
+									FileName: a.FileName,
+								})
+								q7EffFlags.ActiveInRun["nativeStyleframe"] = true
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Q7-B fail-closed production_asset governance check (reference_only is NEVER authorized as production_asset).
+		if len(body.AuthorizedAssetIDs) > 0 && h.assets != nil {
+			prodEv := &motionagent.Q7BProductionAssetEvidence{
+				Planned:              true,
+				HumanQualityImproved: "not_evaluated",
+			}
+			q7Report.ProductionAssetEvidence = prodEv
+			for idx, rawID := range body.AuthorizedAssetIDs {
+				aid := strings.TrimSpace(rawID)
+				if aid == "" {
+					continue
+				}
+				a, aErr := h.assets.Get(c.Request.Context(), aid)
+				if aErr != nil || a == nil {
+					continue
+				}
+				gov, gErr := h.assets.GetGovernance(c.Request.Context(), aid)
+				if gErr != nil && !errors.Is(gErr, asset.ErrNotFound) {
+					continue
+				}
+				usageClass := asset.UsageProductionAsset
+				if gov != nil && gov.UsageClass != "" {
+					usageClass = gov.UsageClass
+				}
+				if usageClass == asset.UsageReferenceOnly || usageClass == asset.UsageSubjectAnchor {
+					degr := fmt.Sprintf("asset %s has usageClass=%s and cannot be bound as production_asset", aid, usageClass)
+					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, degr)
+					priorDegradedReasons = appendUniqueReason(priorDegradedReasons, degr)
+					continue
+				}
+				authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+					AssetID:                 a.ID,
+					URL:                     a.URL,
+					MimeType:                a.MimeType,
+					Width:                   a.Width,
+					Height:                  a.Height,
+					SHA256:                  a.SHA256,
+					HasAlpha:                a.HasAlpha,
+					UsageClass:              asset.UsageProductionAsset,
+					OriginKind:              asset.OriginUserUpload,
+					SemanticRole:            "hero_subject",
+					AuthorizedForProduction: true,
+					ObjectID:                fmt.Sprintf("obj-user-asset-%d", idx+1),
+					Label:                   a.FileName,
+				})
+				prodEv.AssetIDs = append(prodEv.AssetIDs, a.ID)
+				prodEv.AuthorizedInAssetManifest = true
+				q7EffFlags.ActiveInRun["multimodalAssets"] = true
+			}
+		} else if q7EffFlags.MultimodalAssets && !body.AuthorizeImageGeneration {
+			prodEv := &motionagent.Q7BProductionAssetEvidence{
+				Planned:              true,
+				DegradedReason:       "multimodalAssets requested without local authorizedAssetIds or explicit authorizeImageGeneration=true",
+				HumanQualityImproved: "not_evaluated",
+			}
+			q7Report.ProductionAssetEvidence = prodEv
+			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, prodEv.DegradedReason)
+			priorDegradedReasons = appendUniqueReason(priorDegradedReasons, prodEv.DegradedReason)
+		}
+	}
+
 	modePolicy := motionagent.ResolveModePolicy(motionagent.ModePolicyInput{
 		Mode:                  mode,
 		EntryMode:             body.EntryMode,
@@ -293,6 +588,8 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		DisableQualityLoop:    disableQL,
 		CreativeDesignEnabled: true,
 		Q6Flags:               q6InitFlags,
+		Q7Flags:               &q7EffFlags,
+		AuthorizedAssetCount:  len(authorizedManifest),
 	})
 	if recipeDegraded != "" {
 		modePolicy.Degraded = true
@@ -333,9 +630,14 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 		Enabled:                  qlEnabled,
 		Tracker:                  tracker,
 		QualityLoopStatus:        qlStatus,
+		PriorDegradedReasons:     priorDegradedReasons,
 		CreativeDesignEnabled:    true,
 		InteractiveConceptSelect: body.InteractiveConceptSelect,
 		DesignPhase:              "exploring",
+		Q7EffectiveFlags:         &q7EffFlags,
+		Q7Report:                 q7Report,
+		AuthorizedAssets:         authorizedManifest,
+		NativeStyleframeImages:   nativeStyleframeImages,
 		BaseReport: motionagent.RunReport{
 			SchemaVersion:         "1.0",
 			DynamicBudgetEnabled:  plan.DynamicEnabled,
@@ -345,6 +647,9 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 			BudgetPlan:            plan,
 			CostEnforcementStatus: plan.CostEnforcementStatus,
 			CreativeDesignEnabled: true,
+			Q7Flags:               &q7EffFlags,
+			Q7Report:              q7Report,
+			AssetManifest:         authorizedManifest,
 		},
 	}
 	q6Init := motionagent.ResolveQ6Flags(genIn.Q6Flags, 0)
@@ -1094,6 +1399,14 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		primCtx += q5VisSel.PromptText
 	}
 	combinedImages := append([]protocol.ImageInput(nil), sfImages...)
+	if run.GenCapabilities.SupportsVision && len(run.NativeStyleframeImages) > 0 {
+		for _, img := range run.NativeStyleframeImages {
+			if len(combinedImages) >= maxCombinedImplImages {
+				break
+			}
+			combinedImages = append(combinedImages, img)
+		}
+	}
 	attachedVisRefs := make([]motionagent.AttachedVisualReference, 0, len(q5VisSel.AttachedImages))
 	for i, img := range q5VisSel.ProtocolImages {
 		if i < len(q5VisSel.AttachedImages) {
@@ -1128,6 +1441,14 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		run.CreativeBrief, frozen, run.Spec, activeSFs,
 		len(combinedImages) > 0, len(sfImages), attachedBytes,
 	)
+	if run.RecipeID != "" {
+		if rec, ok := defaultMotionOrchestrator.Resources().GetRecipe(run.RecipeID); ok {
+			userPrompt += "\n\n" + resources.FormatRecipeGuidance(rec)
+		}
+	}
+	if assetBlock := motionagent.BuildAuthorizedAssetManifestPromptBlock(run.AuthorizedAssets); assetBlock != "" {
+		userPrompt += "\n\n" + assetBlock
+	}
 	fp.AttachedStyleframes = attachedRefs
 	fp.VisualRefImagesAttached = len(attachedVisRefs)
 	fp.AttachedVisualReferences = attachedVisRefs
@@ -1229,6 +1550,26 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 	run.SamplingPlan = samplingPlan
 	run.DesignPhase = "implemented"
 
+	var assetAudit *critic.AssetManifestAuditReport
+	if len(run.AuthorizedAssets) > 0 {
+		audit := critic.AuditHTMLAssetManifest(html, run.AuthorizedAssets)
+		assetAudit = audit
+		run.AssetManifestAudit = assetAudit
+		if !audit.Passed {
+			run.DesignPhase = "failed"
+			for _, v := range audit.Violations {
+				run.PriorDegradedReasons = appendUniqueReason(run.PriorDegradedReasons, fmt.Sprintf("asset manifest violation (%s): %s", v.Code, v.Detail))
+			}
+			h.persistDesignEvidenceLocked(c.Request.Context(), run)
+			rep := run.BuildRunReportLocked()
+			writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusBadGateway, gin.H{
+				"runId": run.RunID, "status": motionagent.RunStatusFailed, "assetManifestAudit": assetAudit,
+				"error": fmt.Sprintf("motion HTML violated server-authoritative AssetManifest (%d violation(s))", len(audit.Violations)), "runReport": rep,
+			})
+			return
+		}
+	}
+
 	rev0 := motionagent.CandidateRevision{
 		RevisionID:        "rev-000",
 		Round:             0,
@@ -1236,6 +1577,7 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		HTMLSHA256:        htmlSHA,
 		Spec:              run.Spec,
 		SpecSHA256:        specSHA,
+		AssetManifest:     append([]spec.MotionAssetManifestEntry(nil), run.AuthorizedAssets...),
 		Truncated:         false,
 		Technical:         tech,
 		RenderStatus:      "not_rendered",
@@ -1275,6 +1617,13 @@ func (h *Handlers) ImplementMotionRun(c *gin.Context) {
 		"styleframeImagesAttached": run.StyleframeImagesAttached,
 		"attachedStyleframes":      run.AttachedStyleframes,
 		"designEvidenceAssetId":    run.DesignEvidenceAssetID,
+		"recipeId":                 run.RecipeID,
+		"modePolicy":               rep.ModePolicy,
+		"q7Flags":                  rep.Q7Flags,
+		"q7Report":                 rep.Q7Report,
+		"assetManifest":            rep.AssetManifest,
+		"assetManifestAudit":       rep.AssetManifestAudit,
+		"imageLedger":              rep.ImageLedger,
 		"runReport":                rep,
 		"qualityLoop": gin.H{
 			"runId":                run.RunID,

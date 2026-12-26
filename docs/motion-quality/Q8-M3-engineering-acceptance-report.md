@@ -27,12 +27,12 @@
 | 回归领域 | 验证路径 / 测试文件 | Mock / 环境边界 | 结果 |
 | --- | --- | --- | --- |
 | 三大入口（自由/模板/专业）与三档模式（Fast/Standard/Pro） | `internal/api/motion_q8_m1_test.go`、`motion_q8_remediation_test.go`、`scripts/test_q8_m2_studio_ui_e2e.py` | 本地 `httptest` / Python mock 文本与图像服务，真实 Go 路由与 SQLite | **PASS**（默认调用上限严格保持 `1/6/9`） |
-| Q4 Creative Design 上下文透传（与 Q7 互斥为产品限制） | `internal/api/motion_design.go`、`internal/api/motion_q8_m3_regression_test.go`、`MotionStudio.tsx` | Mock 文本服务；核查并补齐 `entryMode`、`recipeId`、`autoStyle`、Q5/Q6 参数透传；**Q4/Q7 组合能力为 `PRODUCT_LIMITATION` / `NOT_IMPLEMENTED`**（前端保留显式 `q4-q7-overlap-notice` 提示且不静默清空用户已选 Q7 资产/样稿/配置） | **PASS（Q4 独立路径） / PRODUCT_LIMITATION（Q4+Q7 组合）** |
+| Q4 Creative Design + Q7 统一整合与治理闭环 | `internal/api/motion_design.go`、`internal/motion/agent/quality_run.go`、`MotionStudio.tsx`、`internal/api/motion_q8_m3_regression_test.go` | 本地 `httptest` mock 文本与图像服务 + 真实 Go `QualityRun` 与资产服务；前端 Q4 分支完整透传 `entryMode`、`recipeId`、`reference_only` 样稿 ID、`production_asset` 列表、图像路由/供应商/通道/模型及显式图像授权/上限，不再静默丢弃；后端同一权威 `QualityRun` 统一校验治理（`reference_only` 禁止绑定生产素材、`production_asset` 经 `AuditHTMLAssetManifest` 审计、未授权生图 0 调用并结构化降级、Fast 模式硬封顶 0 图像调用、失败/取消后授权与状态清理） | **PASS**（5/5 Q4+Q7 组合与治理用例 + M8 manifest 4 项负向测试均通过） |
 | Q7-A 样稿治理与 Q7-B 生产素材全链路 | `POST /api/v1/motion/styleframes/upload`、`internal/api/motion_q8_remediation_test.go`、`scripts/test_q8_m2_real_backend_e2e.py` | 真实 Go 后端 + SQLite + 真实 `frontend/dist` + 真实 FFmpeg MP4 导出（无 `route.fulfill`） | **PASS**（H.264 `960×540` `8.0s` MP4 `motionDiff=20.2`） |
 | 付费授权生命周期与图像模型路由 | `scripts/test_q8_m2_studio_ui_e2e.py`、`scripts/test_q8_m2_real_backend_e2e.py` | 跨入口、关闭重开、完成/取消自动撤销；`maxImageCalls=1` 精确 1 次 mock 生图；未知费用不填 0 | **PASS** |
 | 项目持久化、对话修改、QualityLoop 终态 | `internal/api/motion_q8_m3_regression_test.go`、`internal/api/motion_quality_loop_test.go`、`scripts/test_q6_m4_m6_e2e.py` | 内存/临时 SQLite；验证项目创建/画布保存/读取、`/motion/refine`、`/finalize` (`accept_draft`)、Local Patch/Undo 与 `AssetManifest` 保留 | **PASS** |
 | 安全边界（Strict CSP / 无 `allow-same-origin` / Blender 403） | `internal/motion/runtime/wrapper_test.go`、`internal/api/motion_q8_m3_regression_test.go`、`scripts/test_q7_m5_m6_studio_ui_e2e.py` | 隔离沙盒与默认禁用 Blender 宿主门禁 | **PASS** |
-| 旧 MotionSpec v1.0、8 个 M8 示例与 1080p 布局回归 | `scripts/e2e_smoke.py`、`scripts/test_motion_q0.py`、`scripts/test_q6_m1_m3_probe.py`、`internal/api/motion_q8_m3_regression_test.go` | 真实 Chromium 全视口（含 `vp-1920x1080-en-dark`）+ FFprobe/FFmpeg | **PASS** |
+| 旧 MotionSpec v1.0、8 个 M8 示例与 1080p 布局回归 | `scripts/e2e_smoke.py`、`scripts/test_motion_q0.py`、`scripts/test_q6_m1_m3_probe.py`、`internal/api/motion_q8_m3_regression_test.go` | 真实 Chromium 全视口（含 `vp-1920x1080-en-dark`）+ FFprobe/FFmpeg + `TestQ8M3M8ManifestValidationNegativeCases`（manifest 缺失/JSON 损坏/数量≠8/引用文件缺失均强制失败） | **PASS** |
 | P0-29 / P0-30 几何门禁与单一 `hero` 裁切测试 | `scripts/test_q7_p029_p030_render_validity.py` | 16/16 正负向浏览器测试（含 `t=0.4s` 真实右侧裁切进场豁免与单一 `hero` 持续裁切失败） | **PASS** |
 | 人工盲评工作台行为级回归 | `scripts/test_motion_review_workbench.py` | 隔离临时目录，不读写用户 `data/`，验证视频 DOM/播放进度不重置与评分持久化 | **PASS** |
 
@@ -59,12 +59,12 @@
 
 ---
 
-## 五、产品限制与仍未验证事项（诚实边界）
+## 五、仍未验证事项与剩余限制（诚实边界）
 
-1. **Q4 / Q7 组合能力**：**`PRODUCT_LIMITATION` / `NOT_IMPLEMENTED`**。当前 Q4 Creative Design 独立设计路径与 Q7-A/B 多模态样稿/素材路径相互独立，未在本轮实现 Q4+Q7 组合编排系统；前端保留显式互斥提示（`q4-q7-overlap-notice`），且不会静默丢弃或清空用户已选择的 Q7 资产、样稿、图像授权或素材配置（关闭 Q4 后原 Q7 选择仍完整保留）。
-2. **整体艺术质量提升**：仍为 **`NOT_PROVEN`**（Q8-M1～M3 为纯零付费工程整合与回归，未执行真实模型成片生成与人工盲评，新增模型调用 `0` 次、Token `0`、费用 `$0`）。
-3. **C3 真实模型自主 GLB 生成**：仍为 **`NOT_VERIFIED`**（`P0-31` 校验误判已工程修复，尚未重新调用真实模型）。
-4. **跨两家供应商真实兼容性与输入增强消融（Q8-07 / Q8-17）**：尚未执行，须待维护者明确授权 Q8-M4 预算后开展。
+1. **整体艺术质量提升**：仍为 **`NOT_PROVEN`**（Q8-M1～M3 为纯零付费工程整合与回归，未执行真实模型成片生成与人工盲评，新增模型调用 `0` 次、Token `0`、费用 `$0`）。
+2. **C3 真实模型自主 GLB 生成**：仍为 **`NOT_VERIFIED`**（`P0-31` 校验误判已工程修复，尚未重新调用真实模型）。
+3. **跨两家供应商真实兼容性与输入增强消融（Q8-07 / Q8-17）**：尚未执行，须待维护者明确授权 Q8-M4 预算后开展。
+4. **Q4 + Q7 组合的真实付费模型视觉收益**：工程链路与治理闭环已在零付费 mock 环境下实测通过，但真实多模态模型在 Q4+Q7 组合下的成片美学提升尚未验证（归属 Q8-M4 真实评测范畴，暂不宣称质量收益）。
 
 ---
 

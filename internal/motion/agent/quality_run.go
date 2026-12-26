@@ -15,6 +15,7 @@ import (
 
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
+	"github.com/apizeno/Canvloom/internal/protocol"
 	"github.com/google/uuid"
 )
 
@@ -444,6 +445,13 @@ type QualityRun struct {
 	NarrativeOverride   *NarrativeOverride
 	ObjectBindingReport *critic.ObjectBindingReport
 
+	// Q7 Multimodal Assets, Verified Styleframe & Three.js Hybrid unified run state
+	Q7EffectiveFlags       *Q7EffectiveFlags
+	Q7Report               *Q7MultimodalReport
+	AuthorizedAssets       []spec.MotionAssetManifestEntry
+	NativeStyleframeImages []protocol.ImageInput
+	AssetManifestAudit     *critic.AssetManifestAuditReport
+
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
 	IdempotencyCache map[string]CachedHTTPResponse
 }
@@ -817,6 +825,29 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 	}
 	if r.ObjectBindingReport != nil {
 		rep.ObjectBindingReport = r.ObjectBindingReport
+	}
+	if r.Q7EffectiveFlags != nil {
+		rep.Q7Flags = r.Q7EffectiveFlags
+	}
+	if r.Q7Report != nil {
+		rep.Q7Report = r.Q7Report
+	}
+	if len(r.AuthorizedAssets) > 0 {
+		rep.AssetManifest = append([]spec.MotionAssetManifestEntry(nil), r.AuthorizedAssets...)
+	}
+	if r.AssetManifestAudit != nil {
+		rep.AssetManifestAudit = r.AssetManifestAudit
+	}
+	if r.Tracker != nil {
+		ledger := r.Tracker.ImageLedger()
+		rep.ImageCalls = len(ledger)
+		rep.ImageCallsCap = r.Tracker.Plan().ImageCallsCap
+		rep.ImageLedger = ledger
+	}
+	if rep.ModePolicy != nil {
+		mpCopy := *rep.ModePolicy
+		ReconcileModePolicy(&mpCopy, &rep, rep.Q7Flags, rep.Q7Report, rep.AssetManifestAudit)
+		rep.ModePolicy = &mpCopy
 	}
 
 	best := r.SelectedRevision()
