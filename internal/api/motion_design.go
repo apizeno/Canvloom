@@ -518,54 +518,96 @@ func (h *Handlers) CreateMotionDesignRun(c *gin.Context) {
 			}
 		}
 
-		// Q7-B fail-closed production_asset governance check (reference_only is NEVER authorized as production_asset).
-		if len(body.AuthorizedAssetIDs) > 0 && h.assets != nil {
+		// Q7-B strict fail-closed production_asset governance check:
+		// Every requested asset MUST exist, have a readable governance record with
+		// usageClass == production_asset and verified == true, and pass disk path + SHA-256 integrity checks.
+		// Missing governance, unverified, empty/unknown usageClass, reference_only, subject_anchor, or missing/corrupted files
+		// MUST NEVER be authorized for production.
+		if len(body.AuthorizedAssetIDs) > 0 {
 			prodEv := &motionagent.Q7BProductionAssetEvidence{
 				Planned:              true,
 				HumanQualityImproved: "not_evaluated",
 			}
 			q7Report.ProductionAssetEvidence = prodEv
-			for idx, rawID := range body.AuthorizedAssetIDs {
-				aid := strings.TrimSpace(rawID)
-				if aid == "" {
-					continue
+			var rejectedReasons []string
+			recordRejected := func(reason string) {
+				rejectedReasons = append(rejectedReasons, reason)
+				q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, reason)
+				priorDegradedReasons = appendUniqueReason(priorDegradedReasons, reason)
+			}
+			if h.assets == nil {
+				recordRejected("asset service unavailable for fail-closed production_asset governance")
+			} else {
+				for idx, rawID := range body.AuthorizedAssetIDs {
+					aid := strings.TrimSpace(rawID)
+					if aid == "" {
+						continue
+					}
+					a, aErr := h.assets.Get(c.Request.Context(), aid)
+					if aErr != nil || a == nil {
+						recordRejected(fmt.Sprintf("asset %s not found and rejected for production binding (fail-closed)", aid))
+						continue
+					}
+					gov, gErr := h.assets.GetGovernance(c.Request.Context(), aid)
+					if gErr != nil || gov == nil {
+						recordRejected(fmt.Sprintf("asset %s lacks readable governance record and cannot be authorized as production_asset (re-governance required)", aid))
+						continue
+					}
+					usageClass := strings.TrimSpace(gov.UsageClass)
+					if usageClass == "" {
+						recordRejected(fmt.Sprintf("asset %s has empty usageClass and cannot be authorized as production_asset", aid))
+						continue
+					}
+					if usageClass != asset.UsageProductionAsset {
+						recordRejected(fmt.Sprintf("asset %s has usageClass=%s and cannot be bound as production_asset", aid, usageClass))
+						continue
+					}
+					if !gov.Verified {
+						recordRejected(fmt.Sprintf("asset %s is unverified (verified=false) and cannot be authorized as production_asset", aid))
+						continue
+					}
+					diskPath, pErr := h.assets.FilePath(a)
+					if pErr != nil {
+						recordRejected(fmt.Sprintf("asset %s file path resolution failed: %v", aid, pErr))
+						continue
+					}
+					rawBytes, rErr := os.ReadFile(diskPath)
+					if rErr != nil || len(rawBytes) == 0 {
+						recordRejected(fmt.Sprintf("asset %s persisted content unreadable or empty", aid))
+						continue
+					}
+					diskSum := sha256.Sum256(rawBytes)
+					diskSHA := hex.EncodeToString(diskSum[:])
+					if strings.TrimSpace(a.SHA256) == "" || !strings.EqualFold(diskSHA, strings.TrimSpace(a.SHA256)) {
+						recordRejected(fmt.Sprintf("asset %s sha256 integrity mismatch and rejected", aid))
+						continue
+					}
+					originKind := strings.TrimSpace(gov.OriginKind)
+					if originKind == "" {
+						originKind = asset.OriginUserUpload
+					}
+					authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+						AssetID:                 a.ID,
+						URL:                     a.URL,
+						MimeType:                a.MimeType,
+						Width:                   a.Width,
+						Height:                  a.Height,
+						SHA256:                  diskSHA,
+						HasAlpha:                a.HasAlpha,
+						UsageClass:              asset.UsageProductionAsset,
+						OriginKind:              originKind,
+						SemanticRole:            "hero_subject",
+						AuthorizedForProduction: true,
+						ObjectID:                fmt.Sprintf("obj-user-asset-%d", idx+1),
+						Label:                   a.FileName,
+					})
+					prodEv.AssetIDs = append(prodEv.AssetIDs, a.ID)
+					prodEv.AuthorizedInAssetManifest = true
+					q7EffFlags.ActiveInRun["multimodalAssets"] = true
 				}
-				a, aErr := h.assets.Get(c.Request.Context(), aid)
-				if aErr != nil || a == nil {
-					continue
-				}
-				gov, gErr := h.assets.GetGovernance(c.Request.Context(), aid)
-				if gErr != nil && !errors.Is(gErr, asset.ErrNotFound) {
-					continue
-				}
-				usageClass := asset.UsageProductionAsset
-				if gov != nil && gov.UsageClass != "" {
-					usageClass = gov.UsageClass
-				}
-				if usageClass == asset.UsageReferenceOnly || usageClass == asset.UsageSubjectAnchor {
-					degr := fmt.Sprintf("asset %s has usageClass=%s and cannot be bound as production_asset", aid, usageClass)
-					q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, degr)
-					priorDegradedReasons = appendUniqueReason(priorDegradedReasons, degr)
-					continue
-				}
-				authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
-					AssetID:                 a.ID,
-					URL:                     a.URL,
-					MimeType:                a.MimeType,
-					Width:                   a.Width,
-					Height:                  a.Height,
-					SHA256:                  a.SHA256,
-					HasAlpha:                a.HasAlpha,
-					UsageClass:              asset.UsageProductionAsset,
-					OriginKind:              asset.OriginUserUpload,
-					SemanticRole:            "hero_subject",
-					AuthorizedForProduction: true,
-					ObjectID:                fmt.Sprintf("obj-user-asset-%d", idx+1),
-					Label:                   a.FileName,
-				})
-				prodEv.AssetIDs = append(prodEv.AssetIDs, a.ID)
-				prodEv.AuthorizedInAssetManifest = true
-				q7EffFlags.ActiveInRun["multimodalAssets"] = true
+			}
+			if len(rejectedReasons) > 0 {
+				prodEv.DegradedReason = strings.Join(rejectedReasons, "; ")
 			}
 		} else if q7EffFlags.MultimodalAssets && !body.AuthorizeImageGeneration {
 			prodEv := &motionagent.Q7BProductionAssetEvidence{

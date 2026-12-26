@@ -596,6 +596,269 @@ func TestQ8M3Q4Q7UnifiedCombinationAndGovernance(t *testing.T) {
 	}
 }
 
+func TestQ8M3Q7BFailClosedProductionAssetGovernance(t *testing.T) {
+	ctx := context.Background()
+	db, err := sqlite.Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	if err := sqlite.Migrate(ctx, db); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+
+	dataDir := t.TempDir()
+	creds, err := credential.NewStore(db, dataDir, "")
+	if err != nil {
+		t.Fatalf("cred store: %v", err)
+	}
+
+	pngBytes := makeValidQ7PNG(t, 128, 72)
+	assetSvc := asset.NewService(db, dataDir+"/assets")
+
+	// 1. Asset with NO governance record at all (legacy / ungoverned)
+	noGovAsset, err := assetSvc.SaveWithGovernanceAndRef(ctx, pngBytes, "legacy_nogov.png", "image/png", "upload", &asset.AssetGovernance{
+		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, Verified: true,
+	}, nil, true)
+	if err != nil {
+		t.Fatalf("seed no-gov asset: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `DELETE FROM asset_governance WHERE asset_id = ?`, noGovAsset.ID); err != nil {
+		t.Fatalf("delete governance record: %v", err)
+	}
+
+	// 2. production_asset with verified=false
+	unverifiedProd, err := assetSvc.SaveWithGovernanceAndRef(ctx, pngBytes, "unverified_prod.png", "image/png", "upload", &asset.AssetGovernance{
+		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, Verified: false,
+	}, nil, true)
+	if err != nil {
+		t.Fatalf("seed unverified prod asset: %v", err)
+	}
+
+	// 3. Asset with empty usageClass=""
+	emptyUsageAsset, err := assetSvc.SaveWithGovernanceAndRef(ctx, pngBytes, "empty_usage.png", "image/png", "upload", &asset.AssetGovernance{
+		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, Verified: true,
+	}, nil, true)
+	if err != nil {
+		t.Fatalf("seed empty usage asset: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE asset_governance SET usage_class = '' WHERE asset_id = ?`, emptyUsageAsset.ID); err != nil {
+		t.Fatalf("clear usage_class: %v", err)
+	}
+
+	// 4. Verified reference_only asset
+	refOnlyAsset, err := assetSvc.SaveWithGovernanceAndRef(ctx, pngBytes, "ref_only.png", "image/png", "motion_styleframe_upload", &asset.AssetGovernance{
+		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageReferenceOnly, Verified: true,
+	}, nil, true)
+	if err != nil {
+		t.Fatalf("seed ref_only asset: %v", err)
+	}
+
+	// 5. Valid, verified production_asset
+	validProdAsset, err := assetSvc.SaveWithGovernanceAndRef(ctx, pngBytes, "valid_prod.png", "image/png", "upload", &asset.AssetGovernance{
+		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, Verified: true,
+	}, nil, true)
+	if err != nil {
+		t.Fatalf("seed valid prod asset: %v", err)
+	}
+
+	validSpecV1 := `{"schemaVersion":"1.0","title":"Q7B FailClosed","intent":{"type":"showcase","objective":"gov"},"canvas":{"width":960,"height":540,"fps":24,"duration":6},"seed":7,"artDirection":{"concept":"clean","palette":["#0f172a","#38bdf8"],"typography":"sans","composition":"centered","motionLanguage":"smooth"},"scenes":[{"id":"s01","start":0,"end":6,"purpose":"hero","visual":"main"}]}`
+	validDesignJSON := `{"creativeBrief":{"schemaVersion":"1.0","objective":"Showcase","coreConcept":"Clean","subjects":[{"id":"sub-1","name":"Hero","role":"primary","visualDescription":"Product"}],"narrativeArc":{"opening":"Reveal","development":"Focus","climax":"Highlight","closing":"Lockup"},"artDirection":{"visualGoal":"Crisp","palette":[{"role":"bg","hex":"#0f172a"},{"role":"accent","hex":"#38bdf8"}],"typography":{"primaryFont":"sans-serif","hierarchy":"clean"},"compositionRules":["centered"],"motionLanguage":["smooth"],"avoid":["clutter"]},"assetPlan":{"items":[]}},"spec":` + validSpecV1 + `}`
+	assetIDRe := regexp.MustCompile(`assetId=\\?"(ast_[^"\\]+)`)
+
+	var mu sync.Mutex
+	var textBodies []string
+	var imgCalls int
+
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var raw bytes.Buffer
+		_, _ = raw.ReadFrom(r.Body)
+		bodyStr := raw.String()
+		if strings.Contains(r.URL.Path, "/images/generations") {
+			mu.Lock()
+			imgCalls++
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{{"b64_json": encodeBase64(pngBytes)}}})
+			return
+		}
+		mu.Lock()
+		textBodies = append(textBodies, bodyStr)
+		callNum := len(textBodies)
+		mu.Unlock()
+
+		var req struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(raw.Bytes(), &req)
+
+		content := ""
+		if strings.Contains(bodyStr, "colorAndMaterial") {
+			content = `{"passed":true,"hasBlockingDefects":false,"summary":"ok","dimensions":{"composition":85,"hierarchy":85,"colorAndMaterial":85,"typography":85,"subjectAccuracy":85,"promptAdherence":85,"feasibility":85},"issues":[]}`
+		} else if callNum == 1 {
+			content = validDesignJSON
+		} else {
+			imgTag := ""
+			if m := assetIDRe.FindStringSubmatch(bodyStr); len(m) == 2 {
+				imgTag = fmt.Sprintf(`<img id="prod" data-cv-obj="obj-user-asset-1" data-cv-asset-id="%s" src="/api/v1/assets/%s/content" style="position:absolute;left:100px;top:100px;width:240px;height:140px;" />`, m[1], m[1])
+			}
+			content = fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;width:100vw;height:100vh;background:#0f172a;overflow:hidden}</style></head><body><div data-cv-scene="s01">%s<div id="h" data-cv-obj="obj-h">Gov</div></div><script>const tl=gsap.timeline({paused:true});tl.to('#h',{x:80,duration:6},0);CanvloomMotion.registerTimeline(tl,6);</script></body></html>`, imgTag)
+		}
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		chunk, _ := json.Marshal(map[string]any{
+			"id":    "chatcmpl-gov",
+			"model": req.Model,
+			"choices": []map[string]any{
+				{"delta": map[string]any{"content": content}, "finish_reason": "stop"},
+			},
+			"usage": map[string]any{"prompt_tokens": 50, "completion_tokens": 100, "total_tokens": 150},
+		})
+		_, _ = fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", chunk)
+	}))
+	defer mockUpstream.Close()
+
+	provSvc := provider.NewService(db, creds)
+	prov, err := provSvc.Create(ctx, provider.ProviderInput{
+		Name:    "Q7B Gov Mock",
+		BaseURL: mockUpstream.URL,
+		APIKey:  "sk-mock-gov",
+		Channels: []provider.ChannelInput{
+			{ProtocolType: openai.ProtocolChat, BaseURLMode: "root", TimeoutMs: 10000},
+			{ProtocolType: openai.ProtocolImagesGenerate, BaseURLMode: "root", TimeoutMs: 10000},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+
+	routerEng := NewRouter(config.Config{
+		Env:       "test",
+		DataDir:   dataDir,
+		AssetsDir: dataDir + "/assets",
+	}, db, creds, nil)
+
+	postJSON := func(path string, payload map[string]any) (int, map[string]any) {
+		t.Helper()
+		b, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routerEng.ServeHTTP(w, req)
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
+	}
+
+	runDesignAndImplement := func(st *testing.T, assetID string) (map[string]any, map[string]any, string) {
+		st.Helper()
+		mu.Lock()
+		textBodies, imgCalls = nil, 0
+		mu.Unlock()
+		codeD, des := postJSON("/api/v1/motion/runs/design", map[string]any{
+			"prompt": "Fail-closed governance check", "mode": "standard", "entryMode": "pro", "durationSec": 6,
+			"routeMode": "manual", "providerId": prov.ID, "model": "gpt-4o",
+			"enableCreativeDesign": true, "enableMultimodalAssets": true,
+			"authorizedAssetIds": []string{assetID},
+		})
+		if codeD != http.StatusOK {
+			st.Fatalf("design failed for %s: code=%d res=%v", assetID, codeD, des)
+		}
+		runID := des["runId"].(string)
+		if sfPayloads, ok := des["styleframePayloads"].([]any); ok {
+			for _, rawSF := range sfPayloads {
+				sfm, _ := rawSF.(map[string]any)
+				sfID, _ := sfm["styleframeId"].(string)
+				ver, _ := sfm["version"].(float64)
+				sha, _ := sfm["htmlSha256"].(string)
+				if sfID != "" {
+					cSub, subRes := postJSON("/api/v1/motion/runs/"+runID+"/styleframes/"+sfID+"/render", map[string]any{
+						"version": int(ver), "htmlSha256": sha, "renderStatus": "rendered",
+						"base64": encodeBase64(pngBytes), "mimeType": "image/png",
+					})
+					if cSub != http.StatusOK {
+						st.Fatalf("styleframe render failed: code=%d res=%v", cSub, subRes)
+					}
+				}
+			}
+		}
+		codeI, impl := postJSON("/api/v1/motion/runs/"+runID+"/implement", map[string]any{})
+		if codeI != http.StatusOK {
+			st.Fatalf("implement failed for %s: code=%d res=%v", assetID, codeI, impl)
+		}
+		mu.Lock()
+		lastPrompt := textBodies[len(textBodies)-1]
+		calls := imgCalls
+		mu.Unlock()
+		if calls != 0 {
+			st.Fatalf("expected 0 image calls for %s, got %d", assetID, calls)
+		}
+		return des, impl, lastPrompt
+	}
+
+	// Negative cases 1..5: MUST NOT enter production AssetManifest, MUST NOT set AuthorizedForProduction=true,
+	// MUST NOT appear in Implementer prompt, MUST record structured degradation & 0 image calls.
+	negCases := []struct {
+		name    string
+		assetID string
+	}{
+		{"missing_governance_record", noGovAsset.ID},
+		{"unverified_production_asset", unverifiedProd.ID},
+		{"empty_usage_class", emptyUsageAsset.ID},
+		{"reference_only_asset", refOnlyAsset.ID},
+		{"non_existent_asset", "ast_does_not_exist_999"},
+	}
+	for _, tc := range negCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, impl, implPrompt := runDesignAndImplement(t, tc.assetID)
+			if manifest, ok := impl["assetManifest"].([]any); ok {
+				for _, raw := range manifest {
+					entry, _ := raw.(map[string]any)
+					if entry["authorizedForProduction"] == true {
+						t.Fatalf("[%s] unauthorized asset leaked into production manifest: %v", tc.name, entry)
+					}
+				}
+			}
+			q7Rep := mustMap(t, impl, "q7Report")
+			prodEv := mustMap(t, q7Rep, "productionAssetEvidence")
+			if prodEv["authorizedInAssetManifest"] == true {
+				t.Fatalf("[%s] expected authorizedInAssetManifest=false, got true", tc.name)
+			}
+			if degr, _ := prodEv["degradedReason"].(string); strings.TrimSpace(degr) == "" {
+				t.Fatalf("[%s] expected non-empty degradedReason in productionAssetEvidence", tc.name)
+			}
+			mp := mustMap(t, impl, "modePolicy")
+			if mp["degraded"] != true {
+				t.Fatalf("[%s] expected modePolicy.degraded=true, got %v", tc.name, mp)
+			}
+			if strings.Contains(implPrompt, tc.assetID) {
+				t.Fatalf("[%s] rejected asset %s leaked into Implementer prompt!", tc.name, tc.assetID)
+			}
+		})
+	}
+
+	// Positive case 6: Valid verified production_asset MUST enter AssetManifest & Implementer prompt.
+	t.Run("valid_verified_production_asset", func(t *testing.T) {
+		_, impl, implPrompt := runDesignAndImplement(t, validProdAsset.ID)
+		manifest, ok := impl["assetManifest"].([]any)
+		if !ok || len(manifest) != 1 {
+			t.Fatalf("expected 1 authorized production asset in manifest, got %v", impl["assetManifest"])
+		}
+		entry, _ := manifest[0].(map[string]any)
+		if entry["assetId"] != validProdAsset.ID || entry["authorizedForProduction"] != true {
+			t.Fatalf("expected validProdAsset authorizedForProduction=true, got %v", entry)
+		}
+		q7Rep := mustMap(t, impl, "q7Report")
+		prodEv := mustMap(t, q7Rep, "productionAssetEvidence")
+		if prodEv["authorizedInAssetManifest"] != true {
+			t.Fatalf("expected authorizedInAssetManifest=true for valid verified production asset, got %v", prodEv)
+		}
+		if !strings.Contains(implPrompt, validProdAsset.ID) {
+			t.Fatalf("expected validProdAsset %s in Implementer prompt", validProdAsset.ID)
+		}
+	})
+}
+
 func encodeBase64(b []byte) string {
 	const alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 	var out strings.Builder
