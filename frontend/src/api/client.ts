@@ -823,6 +823,50 @@ export async function streamTextNode(params: StreamTextParams): Promise<void> {
 }
 
 export type MotionMode = 'fast' | 'standard' | 'pro'
+export type MotionEntryMode = 'free' | 'template' | 'pro'
+
+export interface MotionCapabilityDegradation {
+  capability: string
+  status: string
+  reason: string
+  fallbackAction: string
+}
+
+export interface MotionModePolicy {
+  schemaVersion: string
+  mode: MotionMode
+  entryMode: MotionEntryMode
+  defaultStrategy: string
+  planningEnabled: boolean
+  planningMaxAttempts: number
+  implementingMaxOutputTokens: number
+  technicalRepairMaxAttempts: number
+  maxCalls: number
+  maxCandidates: number
+  autoCritiqueDefault: boolean
+  autoCritiqueEffective: boolean
+  critiqueSamplingDepth: string
+  critiqueMaxFrames: number
+  maxArtisticRepairRounds: number
+  styleframePolicy: string
+  multimodalPolicy: string
+  threeHybridPolicy: string
+  deduplicationGuards?: string[]
+  capabilityDegradations?: MotionCapabilityDegradation[]
+  degraded: boolean
+}
+
+export interface MotionRecipeSummary {
+  id: string
+  version: string
+  workTypes?: string[]
+  title: string
+  summary: string
+  recommendedSkills?: string[]
+  recommendedPrimitives?: string[]
+  pacingAndCamera?: string
+  license?: string
+}
 
 export interface MotionEditableCapability {
   property: string
@@ -1332,6 +1376,24 @@ export interface MotionResult {
   routeMode?: string
   samplingPlan?: MotionSamplingPlan
   qualityLoop?: MotionQualityLoopInfo
+  modePolicy?: MotionModePolicy | null
+  budgetPlan?: {
+    maxCalls?: number
+    totalTokenCap?: number
+    imageCallsCap?: number
+    imageGenerationAuthorized?: boolean
+  } | null
+  runReport?: {
+    status?: string
+    totalCalls?: number
+    textCalls?: number
+    imageCalls?: number
+    imageCallsCap?: number
+    totalTokens?: number | null
+    estimatedCostUsd?: number | null
+    planningStatus?: string
+    degradedReasons?: string[]
+  } | null
   q6Flags?: MotionQ6EffectiveFlags | null
   objectBindingReport?: MotionObjectBindingReport | null
   assetManifest?: MotionAssetManifestEntry[] | null
@@ -1384,11 +1446,16 @@ export interface MotionVisualReference {
 
 export async function listMotionResourcesApi(): Promise<{
   visualReferences: MotionVisualReference[]
+  recipes: MotionRecipeSummary[]
 }> {
-  const data = await apiJson<{ visualReferences?: MotionVisualReference[] }>(
-    '/api/v1/motion/resources',
-  )
-  return { visualReferences: data.visualReferences ?? [] }
+  const data = await apiJson<{
+    visualReferences?: MotionVisualReference[]
+    recipes?: MotionRecipeSummary[]
+  }>('/api/v1/motion/resources')
+  return {
+    visualReferences: data.visualReferences ?? [],
+    recipes: data.recipes ?? [],
+  }
 }
 
 export async function generateMotionApi(
@@ -1400,6 +1467,7 @@ export async function generateMotionApi(
     logoUrl?: string
     language?: 'zh' | 'en'
     mode?: MotionMode
+    entryMode?: MotionEntryMode
     routeMode?: RouteMode
     providerId?: string
     channelId?: string
@@ -1431,6 +1499,7 @@ export async function generateMotionApi(
     imageChannelId?: string
     imageModel?: string
     imagePrompt?: string
+    styleframeAssetId?: string
     authorizedAssetIds?: string[]
   },
   signal?: AbortSignal,

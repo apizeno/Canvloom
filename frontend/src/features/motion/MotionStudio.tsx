@@ -46,11 +46,15 @@ import {
   type MotionCreativeExploration,
   type MotionCritiqueResult,
   type MotionDesignRunResponse,
+  type MotionEntryMode,
   type MotionFrozenArtDirection,
   type MotionMode,
+  type MotionModePolicy,
   type MotionNarrativeOverride,
   type MotionObjectBindingReport,
   type MotionPatchOp,
+  type MotionRecipeSummary,
+  type MotionResult,
   type MotionSamplingPlan,
   type MotionSceneObject,
   type MotionSpec,
@@ -175,6 +179,11 @@ export function MotionStudio({
   const audioAssets = (assetsQuery.data ?? []).filter((a) =>
     a.mimeType.startsWith('audio/'),
   )
+  const imageAssets = (assetsQuery.data ?? []).filter((a) =>
+    a.mimeType.startsWith('image/'),
+  )
+  const q7StyleframeFileRef = useRef<HTMLInputElement>(null)
+  const q7ProdAssetFileRef = useRef<HTMLInputElement>(null)
   const [selectedAudioId, setSelectedAudioId] = useState('')
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
@@ -240,6 +249,12 @@ export function MotionStudio({
 
   // AI generated / refined HTML state
   const [motionMode, setMotionMode] = useState<MotionMode>('standard')
+  const [entryMode, setEntryMode] = useState<MotionEntryMode>('free')
+  const [autoStyle, setAutoStyle] = useState(true)
+  const [motionRecipes, setMotionRecipes] = useState<MotionRecipeSummary[]>([])
+  const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
+  const [lastModePolicy, setLastModePolicy] = useState<MotionModePolicy | null>(null)
+  const [lastRunReport, setLastRunReport] = useState<MotionResult['runReport']>(null)
   const [aiHtml, setAiHtml] = useState<string | null>(null)
   const [aiSpec, setAiSpec] = useState<MotionSpec | null>(null)
   const [aiSkillRefs, setAiSkillRefs] = useState<string[]>([])
@@ -279,6 +294,11 @@ export function MotionStudio({
   const [enableNativeStyleframe, setEnableNativeStyleframe] = useState(false)
   const [enableMultimodalAssets, setEnableMultimodalAssets] = useState(false)
   const [enableThreeHybrid, setEnableThreeHybrid] = useState(false)
+  const [selectedStyleframeAssetId, setSelectedStyleframeAssetId] = useState('')
+  const [selectedProductionAssetIds, setSelectedProductionAssetIds] = useState<string[]>([])
+  const [authorizeImageGeneration, setAuthorizeImageGeneration] = useState(false)
+  const [maxImageCalls, setMaxImageCalls] = useState(1)
+  const [uploadingQ7Asset, setUploadingQ7Asset] = useState(false)
   const [q6BindingReport, setQ6BindingReport] =
     useState<MotionObjectBindingReport | null>(null)
   const [q6ActiveRun, setQ6ActiveRun] = useState<{
@@ -358,7 +378,10 @@ export function MotionStudio({
     let active = true
     listMotionResourcesApi()
       .then((data) => {
-        if (active) setQ5VisualRefs(data.visualReferences ?? [])
+        if (active) {
+          setQ5VisualRefs(data.visualReferences ?? [])
+          setMotionRecipes(data.recipes ?? [])
+        }
       })
       .catch(() => {})
     return () => {
@@ -530,7 +553,32 @@ export function MotionStudio({
     }
   }
 
+  const handleUploadQ7Image = async (
+    file: File | undefined,
+    target: 'styleframe' | 'production',
+  ) => {
+    if (!file) return
+    setUploadingQ7Asset(true)
+    setMotionErr(null)
+    try {
+      const uploaded = await uploadAsset(file)
+      void queryClient.invalidateQueries({ queryKey: ['assets'] })
+      if (target === 'styleframe') {
+        setSelectedStyleframeAssetId(uploaded.id)
+      } else {
+        setSelectedProductionAssetIds((prev) =>
+          prev.includes(uploaded.id) ? prev : [...prev, uploaded.id],
+        )
+      }
+    } catch (err) {
+      setMotionErr((err as Error).message)
+    } finally {
+      setUploadingQ7Asset(false)
+    }
+  }
+
   const selectPreset = (preset: MotionPreset) => {
+    setAutoStyle(false)
     setSelectedPresetId(preset.id)
     setAiHtml(null)
     setBundledHtml(null)
@@ -759,12 +807,13 @@ export function MotionStudio({
       const res = await generateMotionApi(
         {
           prompt: effectivePrompt,
-          stylePreset: activePreset.id,
+          stylePreset: autoStyle ? '' : activePreset.id,
           aspectRatio: scene.aspectRatio,
           durationSec: scene.durationSec,
           logoUrl: logoAsset?.url,
           language: locale,
           mode: motionMode,
+          entryMode,
           routeMode,
           providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
           channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
@@ -778,12 +827,31 @@ export function MotionStudio({
           enableNativeStyleframe,
           enableMultimodalAssets,
           enableThreeHybrid,
+          authorizeImageGeneration:
+            enableNativeStyleframe || enableMultimodalAssets
+              ? authorizeImageGeneration
+              : false,
+          maxImageCalls:
+            (enableNativeStyleframe || enableMultimodalAssets) &&
+            authorizeImageGeneration
+              ? maxImageCalls
+              : undefined,
+          styleframeAssetId:
+            enableNativeStyleframe && selectedStyleframeAssetId
+              ? selectedStyleframeAssetId
+              : undefined,
+          authorizedAssetIds:
+            enableMultimodalAssets && selectedProductionAssetIds.length > 0
+              ? selectedProductionAssetIds
+              : undefined,
           narrativeOverride: q6PendingNarrativeOverride ?? undefined,
           referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
         },
         controller.signal,
       )
       setQ6PendingNarrativeOverride(null)
+      setLastModePolicy(res.modePolicy ?? null)
+      setLastRunReport(res.runReport ?? null)
       setAiHtml(res.html)
       setAiSpec(res.spec ?? null)
       setQ6BindingReport(res.objectBindingReport ?? null)
@@ -1344,8 +1412,95 @@ export function MotionStudio({
         {/* Scrollable Inspector Controls */}
         <div
           data-testid="motion-settings-scroll"
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+          className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-4"
         >
+          {/* 0. Unified Three Creation Entrypoints (Q8-16: Free / Template / Pro) */}
+          <div
+            data-testid="motion-entry-switcher"
+            className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-0.5"
+          >
+            {(
+              [
+                { id: 'free', label: t('motion.entryFree') },
+                { id: 'template', label: t('motion.entryTemplate') },
+                { id: 'pro', label: t('motion.entryPro') },
+              ] as { id: MotionEntryMode; label: string }[]
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`motion-entry-${item.id}`}
+                data-active={entryMode === item.id ? 'true' : 'false'}
+                onClick={() => {
+                  setEntryMode(item.id)
+                  if (item.id === 'pro' && motionMode === 'fast') {
+                    setMotionMode('pro')
+                  }
+                }}
+                className={`rounded-lg py-1 text-[10px] font-semibold transition ${
+                  entryMode === item.id
+                    ? 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] shadow-xs'
+                    : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Template Entry: Curated Motion Recipes Selector (Q8-16) */}
+          {entryMode === 'template' && (
+            <div
+              data-testid="motion-recipes-panel"
+              className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px]"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--cv-text)]">
+                  {t('motion.recipesTitle')}
+                </span>
+                <span className="font-mono text-[9px] text-[var(--cv-text-muted)]">
+                  {motionRecipes.length}
+                </span>
+              </div>
+              {motionRecipes.length === 0 ? (
+                <div className="text-[9px] text-[var(--cv-text-muted)]">
+                  {t('motion.recipesEmpty')}
+                </div>
+              ) : (
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                  {motionRecipes.map((rec) => {
+                    const active = selectedRecipeId === rec.id
+                    return (
+                      <button
+                        key={rec.id}
+                        type="button"
+                        data-testid={`motion-recipe-${rec.id}`}
+                        onClick={() => {
+                          setSelectedRecipeId(rec.id)
+                          if (!prompt.trim()) {
+                            setPrompt(`${rec.title}: ${rec.summary}`)
+                          }
+                        }}
+                        className={`w-full rounded-lg border px-2 py-1.5 text-left transition ${
+                          active
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)]'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-card)] hover:border-[var(--cv-text-muted)]'
+                        }`}
+                      >
+                        <div className="truncate font-semibold text-[var(--cv-text)]">
+                          {rec.title}
+                        </div>
+                        <div className="line-clamp-2 text-[9px] text-[var(--cv-text-muted)]">
+                          {rec.summary}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 1. Director Prompt + Logo Slot (Local / HTTPS / Base64 / Ctrl+V) */}
           <div className="relative space-y-2">
             <div className="flex items-center justify-between">
@@ -1901,6 +2056,102 @@ export function MotionStudio({
               ))}
             </div>
           </div>
+
+          {/* 2.52 Real Stage, ModePolicy & Budget Status Card (Q8-03, Q8-04) */}
+          {(generating || critiquing || lastModePolicy || aiStages.length > 0) && (
+            <div
+              data-testid="motion-run-status-card"
+              className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--cv-text)]">
+                  {t('motion.statusRunCardTitle')}
+                </span>
+                <div className="flex items-center gap-1">
+                  {lastModePolicy && (
+                    <span className="rounded bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text-secondary)]">
+                      {lastModePolicy.entryMode}/{lastModePolicy.mode}
+                    </span>
+                  )}
+                  {lastModePolicy?.degraded && (
+                    <span
+                      data-testid="motion-status-degraded-badge"
+                      className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] text-amber-500"
+                    >
+                      {t('motion.statusDegradedBadge')}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {aiStages.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                  {aiStages.map((st, idx) => (
+                    <span
+                      key={`${st.stage}-${idx}`}
+                      className="rounded bg-[var(--cv-card)] px-1.5 py-0.5"
+                    >
+                      {st.stage}:{st.status} ({st.durationMs}ms)
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {(lastModePolicy || lastRunReport) && (
+                <div className="grid grid-cols-3 gap-1 font-mono text-[9px] text-[var(--cv-text-secondary)]">
+                  <div className="rounded bg-[var(--cv-card)] px-1.5 py-1">
+                    <div className="text-[8px] text-[var(--cv-text-muted)]">
+                      {t('motion.statusCallsLabel')}
+                    </div>
+                    <div>
+                      {lastRunReport?.totalCalls ?? 0} / {lastModePolicy?.maxCalls ?? '-'}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[var(--cv-card)] px-1.5 py-1">
+                    <div className="text-[8px] text-[var(--cv-text-muted)]">
+                      {t('motion.statusTokensLabel')}
+                    </div>
+                    <div>
+                      {typeof lastRunReport?.totalTokens === 'number'
+                        ? lastRunReport.totalTokens.toLocaleString()
+                        : 'unknown'}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[var(--cv-card)] px-1.5 py-1">
+                    <div className="text-[8px] text-[var(--cv-text-muted)]">
+                      {t('motion.statusCostLabel')}
+                    </div>
+                    <div data-testid="motion-status-cost-value">
+                      {typeof lastRunReport?.estimatedCostUsd === 'number'
+                        ? `$${lastRunReport.estimatedCostUsd.toFixed(4)}`
+                        : t('motion.statusCostUnknown')}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {critiquing && (
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="motion-cancel-critique-btn"
+                    onClick={() => handleStopQualityLoop('cancel')}
+                    className="flex-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] py-1 text-[9px] font-medium text-[var(--cv-text-secondary)] hover:border-rose-500/50 hover:text-rose-500"
+                  >
+                    {t('motion.cancelCritiqueBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="motion-accept-draft-btn"
+                    onClick={() => handleStopQualityLoop('accept_draft')}
+                    className="flex-1 rounded-md bg-[var(--cv-accent)] py-1 text-[9px] font-semibold text-[var(--cv-accent-fg)]"
+                  >
+                    {t('motion.acceptDraftBtn')}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* 2.55 Optional Q4 Creative Brief & Styleframe opt-in toggle (default off) */}
           <div className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]">
@@ -3064,16 +3315,32 @@ export function MotionStudio({
             </div>
           </div>
 
-          {/* 4. Style Presets (Compact 2-Col Studio Swatches) */}
+          {/* 4. Style Presets (Compact 2-Col Studio Swatches + Q8-05 Auto Style) */}
           <div data-testid="motion-style-presets-section" className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-1 text-[11px] font-semibold text-[var(--cv-text)]">
                 <Layers className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
                 <span>{t('motion.stylePresets')}</span>
               </span>
-              <span className="font-mono text-[10px] text-[var(--cv-text-muted)]">
-                {visiblePresets.length}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="motion-auto-style-toggle"
+                  data-active={autoStyle ? 'true' : 'false'}
+                  title={t('motion.autoStyleHint')}
+                  onClick={() => setAutoStyle((v) => !v)}
+                  className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium transition ${
+                    autoStyle
+                      ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                      : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
+                  }`}
+                >
+                  {t('motion.autoStyleLabel')}
+                </button>
+                <span className="font-mono text-[10px] text-[var(--cv-text-muted)]">
+                  {visiblePresets.length}
+                </span>
+              </div>
             </div>
 
             <div className="flex flex-wrap gap-1">
@@ -3247,9 +3514,10 @@ export function MotionStudio({
             </div>
           </details>
 
-          {/* Progressive Q7 Multimodal & Optional 3D Experimental Switches + Blender Extension Management (M5; all OFF by default -> Static Compatibility) */}
+          {/* Progressive Q7 Multimodal & Optional 3D Experimental Switches + Blender Extension Management (Q8-M2 UI closure; all OFF by default -> Static Compatibility) */}
           <details
             data-testid="q7-experimental-panel"
+            open={entryMode === 'pro' ? true : undefined}
             className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
           >
             <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
@@ -3257,25 +3525,45 @@ export function MotionStudio({
                 ? 'Q7 进阶创作与扩展管理（默认关闭 · 2D 零门槛不变）'
                 : 'Q7 Advanced & Extensions (Off by default · 2D unchanged)'}
             </summary>
-            <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+            <div className="mt-1.5 space-y-1.5 text-[var(--cv-text-muted)]">
               <div className="text-[9px] text-[var(--cv-text-muted)]">
                 {locale === 'zh'
                   ? '默认使用标准二维程序化动效；按需开启以下实验能力，普通用户无需了解内部规范。'
                   : 'Standard 2D programmatic motion is active by default. Opt in below only when needed.'}
               </div>
               <div
-                data-testid="q7-api-only-notice"
+                data-testid="q7-auth-boundary-notice"
                 className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[9px] leading-relaxed text-[var(--cv-text-secondary)]"
               >
                 {locale === 'zh'
-                  ? '实验边界说明：Q7-A（原生样稿）与 Q7-B（多模态素材）当前为内部实验接口能力；普通 Motion Studio 界面尚未提供资产选择与显式生图授权闭环，单独勾选不会触发付费生图或注入未授权资产（完整用户交互流程规划至 Q8 整合）。'
-                  : 'Experimental boundary: Q7-A and Q7-B are currently internal experimental API flags. Standard Motion Studio does not yet provide asset selection or explicit image-generation authorization; checking them alone will not trigger paid image generation or inject unauthorized assets (full UI flow deferred to Q8).'}
+                  ? '安全与费用边界：复用本地已有图片资产不产生生图费用；仅在你显式勾选下方「显式授权付费图像生成」时，后端才允许调用图像模型。'
+                  : 'Safety & cost boundary: reusing local image assets incurs zero image-gen calls; backend invokes an image model only when you explicitly check "Explicitly authorize paid image generation".'}
               </div>
+              <input
+                ref={q7StyleframeFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  void handleUploadQ7Image(e.target.files?.[0], 'styleframe')
+                  e.target.value = ''
+                }}
+              />
+              <input
+                ref={q7ProdAssetFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  void handleUploadQ7Image(e.target.files?.[0], 'production')
+                  e.target.value = ''
+                }}
+              />
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span>
                   {locale === 'zh'
-                    ? '原生视觉样稿引导 (Q7-A · 内部实验接口)'
-                    : 'Native Styleframe Guide (Q7-A · Internal API Flag)'}
+                    ? '原生视觉样稿引导 (Q7-A)'
+                    : 'Native Styleframe Guide (Q7-A)'}
                 </span>
                 <input
                   type="checkbox"
@@ -3285,11 +3573,44 @@ export function MotionStudio({
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
+
+              {enableNativeStyleframe && (
+                <div className="space-y-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-2">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[9px] font-medium text-[var(--cv-text-secondary)]">
+                      {t('motion.q7StyleframeAssetLabel')}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="q7-styleframe-upload-btn"
+                      disabled={uploadingQ7Asset}
+                      onClick={() => q7StyleframeFileRef.current?.click()}
+                      className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-0.5 text-[9px] text-[var(--cv-accent-text)] hover:border-[var(--cv-accent)] disabled:opacity-50"
+                    >
+                      {t('motion.q7UploadImageBtn')}
+                    </button>
+                  </div>
+                  <select
+                    data-testid="q7-styleframe-asset-select"
+                    value={selectedStyleframeAssetId}
+                    onChange={(e) => setSelectedStyleframeAssetId(e.target.value)}
+                    className="h-7 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  >
+                    <option value="">{t('motion.q7StyleframeAssetNone')}</option>
+                    {imageAssets.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.id} ({a.mimeType})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span>
                   {locale === 'zh'
-                    ? '多模态生产素材融合 (Q7-B · 内部实验接口)'
-                    : 'Multimodal Production Assets (Q7-B · Internal API Flag)'}
+                    ? '多模态生产素材融合 (Q7-B)'
+                    : 'Multimodal Production Assets (Q7-B)'}
                 </span>
                 <input
                   type="checkbox"
@@ -3299,6 +3620,113 @@ export function MotionStudio({
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
+
+              {enableMultimodalAssets && (
+                <div
+                  data-testid="q7-production-assets-list"
+                  className="space-y-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-2"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[9px] font-medium text-[var(--cv-text-secondary)]">
+                      {t('motion.q7ProductionAssetsLabel')}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="q7-prod-asset-upload-btn"
+                      disabled={uploadingQ7Asset}
+                      onClick={() => q7ProdAssetFileRef.current?.click()}
+                      className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-0.5 text-[9px] text-[var(--cv-accent-text)] hover:border-[var(--cv-accent)] disabled:opacity-50"
+                    >
+                      {t('motion.q7UploadImageBtn')}
+                    </button>
+                  </div>
+                  {imageAssets.length === 0 ? (
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {t('motion.q7NoImageAssets')}
+                    </div>
+                  ) : (
+                    <div className="max-h-28 space-y-1 overflow-y-auto">
+                      {imageAssets.map((a) => {
+                        const checked = selectedProductionAssetIds.includes(a.id)
+                        return (
+                          <label
+                            key={a.id}
+                            className="flex cursor-pointer items-center justify-between gap-1.5 rounded bg-[var(--cv-well)] px-1.5 py-1 text-[9px]"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <img
+                                src={a.url}
+                                alt={a.id}
+                                className="h-5 w-7 shrink-0 rounded object-cover"
+                              />
+                              <span className="truncate font-mono text-[var(--cv-text)]">
+                                {a.id}
+                              </span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              data-testid={`q7-prod-asset-${a.id}`}
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedProductionAssetIds((prev) =>
+                                    prev.includes(a.id) ? prev : [...prev, a.id],
+                                  )
+                                } else {
+                                  setSelectedProductionAssetIds((prev) =>
+                                    prev.filter((id) => id !== a.id),
+                                  )
+                                }
+                              }}
+                              className="h-3.5 w-3.5 shrink-0 accent-[var(--cv-accent)]"
+                            />
+                          </label>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(enableNativeStyleframe || enableMultimodalAssets) && (
+                <div
+                  data-testid="q7-image-auth-box"
+                  className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2"
+                >
+                  <label className="flex cursor-pointer items-center justify-between gap-2 text-[var(--cv-text)]">
+                    <span className="font-medium">
+                      {t('motion.q7AuthorizeImageGenToggle')}
+                    </span>
+                    <input
+                      type="checkbox"
+                      data-testid="q7-authorize-image-gen-toggle"
+                      checked={authorizeImageGeneration}
+                      onChange={(e) => setAuthorizeImageGeneration(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                    />
+                  </label>
+                  {authorizeImageGeneration && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9px] text-[var(--cv-text-secondary)]">
+                        {t('motion.q7MaxImageCallsLabel')}
+                      </span>
+                      <select
+                        data-testid="q7-max-image-calls-select"
+                        value={maxImageCalls}
+                        onChange={(e) => setMaxImageCalls(Number(e.target.value) || 1)}
+                        className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)]"
+                      >
+                        <option value={1}>1</option>
+                        <option value={2}>2</option>
+                      </select>
+                    </div>
+                  )}
+                  <div className="text-[9px] leading-relaxed text-[var(--cv-text-muted)]">
+                    {t('motion.q7AuthCostHint')}
+                  </div>
+                </div>
+              )}
+
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span>{locale === 'zh' ? '实验性真三维混合动效 (Three.js)' : 'Experimental True 3D Hybrid (Three.js)'}</span>
                 <input
