@@ -91,6 +91,7 @@ import { Q6DirectorPanel } from './Q6DirectorPanel'
 import { BlenderExtensionPanel } from './BlenderExtensionPanel'
 import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
+import { buildTemplateAssetSlots } from './templateSlotMapping'
 import {
   buildDemoMotionHtml,
   MOTION_ASPECT_RATIOS,
@@ -278,6 +279,7 @@ export function MotionStudio({
   const [motionRecipes, setMotionRecipes] = useState<MotionRecipeSummary[]>([])
   const [t2Templates, setT2Templates] = useState<MotionTemplateSpec[]>([])
   const [loadingT2TemplateId, setLoadingT2TemplateId] = useState<string | null>(null)
+  const [t2TemplateNotice, setT2TemplateNotice] = useState<string | null>(null)
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [autoFilledRecipePrompt, setAutoFilledRecipePrompt] = useState<string | null>(null)
   const [lastModePolicy, setLastModePolicy] = useState<MotionModePolicy | null>(null)
@@ -1751,12 +1753,20 @@ export function MotionStudio({
                         onClick={async () => {
                           setLoadingT2TemplateId(tpl.templateId)
                           setMotionErr(null)
+                          setT2TemplateNotice(null)
                           try {
+                            const mapped = buildTemplateAssetSlots(tpl.templateId, {
+                              logoUrl: logoAsset?.url ?? null,
+                              photoUrl: null,
+                            })
                             const inst = await instantiateMotionTemplateApi({
                               templateId: tpl.templateId,
                               aspectRatio: scene.aspectRatio === '9:16' ? '9:16' : '16:9',
-                              assetSlots: logoAsset ? { logoUrl: logoAsset.url, photoUrl: logoAsset.url } : undefined,
+                              assetSlots: mapped.assetSlots,
                             })
+                            if (mapped.fallbackNoticeKey) {
+                              setT2TemplateNotice(t(mapped.fallbackNoticeKey))
+                            }
                             const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
                             setAiHtml(inst.html)
                             setAiSpec(inst.spec)
@@ -1794,6 +1804,14 @@ export function MotionStudio({
                   )
                 })}
               </div>
+              {t2TemplateNotice && (
+                <div
+                  data-testid="motion-t2-slot-notice"
+                  className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
+                >
+                  {t2TemplateNotice}
+                </div>
+              )}
             </div>
           )}
 

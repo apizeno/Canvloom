@@ -322,10 +322,36 @@ func TestT2RegistryValidationGovernanceStrictCSPAndAudio(t *testing.T) {
 		t.Fatalf("expected verified production_asset in AuthorizedAssets, got fallback=%t auth=%+v", resOK.FallbackUsed, resOK.AuthorizedAssets)
 	}
 
-	// 7. Audio plan timing & volume validation
+	// 7. Audio plan timing, duplicate assetId, fade, & misleading fixture license validation
 	badPlan := NewYearCodeRainFireworksSpec().AudioPlan
 	badPlan.SFXCues[0].TimeSec = 99.0
 	if err := ValidateAudioPlan(badPlan, 10.0); err == nil {
 		t.Fatalf("expected ValidateAudioPlan to reject out-of-range cue timeSec")
+	}
+
+	dupPlan := NewYearCodeRainFireworksSpec().AudioPlan
+	dupPlan.SFXCues[0].AssetID = dupPlan.BGMSlot.AssetID
+	if err := ValidateAudioPlan(dupPlan, 10.0); err == nil || !strings.Contains(err.Error(), "duplicate_audio_asset_id") {
+		t.Fatalf("expected duplicate_audio_asset_id error, got %v", err)
+	}
+
+	overFadePlan := NewYearCodeRainFireworksSpec().AudioPlan
+	overFadePlan.BGMSlot.FadeInSec = 6.0
+	overFadePlan.BGMSlot.FadeOutSec = 6.0
+	if err := ValidateAudioPlan(overFadePlan, 10.0); err == nil || !strings.Contains(err.Error(), "invalid_audio_timing") {
+		t.Fatalf("expected fade duration overflow rejection, got %v", err)
+	}
+
+	overSfxPlan := NewYearCodeRainFireworksSpec().AudioPlan
+	overSfxPlan.SFXCues[0].TimeSec = 9.5
+	overSfxPlan.SFXCues[0].DurationSec = 1.5
+	if err := ValidateAudioPlan(overSfxPlan, 10.0); err == nil || !strings.Contains(err.Error(), "invalid_audio_timing") {
+		t.Fatalf("expected SFX duration overflow rejection, got %v", err)
+	}
+
+	misleadingLicPlan := NewYearCodeRainFireworksSpec().AudioPlan
+	misleadingLicPlan.BGMSlot.License = "Commercial-Pro-Licensed"
+	if err := ValidateAudioPlan(misleadingLicPlan, 10.0); err == nil || !strings.Contains(err.Error(), "misleading_audio_fixture_license") {
+		t.Fatalf("expected misleading_audio_fixture_license rejection, got %v", err)
 	}
 }

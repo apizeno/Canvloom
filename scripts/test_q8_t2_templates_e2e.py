@@ -319,6 +319,22 @@ def main() -> int:
                             assert mst == 422 and mres["audioStatus"] == "missing_audio_error", f"expected 422 missing_audio_error, got {mst} {mres}"
                             summary["missingAudioErrorVerified"] = True
 
+                            # Also verify real audio governance fail-closed (non-audio / ungoverned asset rejected 422, 0 MP4 saved)
+                            _, assets_before = http_json(f"{base_url}/api/v1/assets", method="GET")
+                            gst, gres = http_json(
+                                f"{base_url}/api/v1/motion/export-mp4",
+                                {
+                                    "frames": res["frames"],
+                                    "fps": 2,
+                                    "title": "bad_audio_gov_check",
+                                    "audioAssetId": uploaded["id"],  # image asset without audio MIME/license -> MUST reject 422!
+                                },
+                            )
+                            assert gst == 422 and gres["code"] == "audio_governance_rejected", f"expected 422 audio_governance_rejected, got {gst} {gres}"
+                            _, assets_after = http_json(f"{base_url}/api/v1/assets", method="GET")
+                            assert len(assets_after) == len(assets_before), "rejected audio export must NOT persist an MP4 asset!"
+                            summary["audioGovernanceFailClosedVerified"] = True
+
                 browser.close()
 
             assert upstream_calls["count"] == 0, f"upstream mock called {upstream_calls['count']} times"

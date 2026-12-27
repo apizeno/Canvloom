@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -15,11 +17,252 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apizeno/Canvloom/internal/asset"
 	"github.com/apizeno/Canvloom/internal/motion/templates"
 	"github.com/gin-gonic/gin"
 )
 
-// MotionCapabilities reports local FFmpeg/FFprobe availability and honest supported export profiles.
+// ExportProbeSummary records verified ffprobe stream facts for exported MP4 artifacts.
+type ExportProbeSummary struct {
+	ExportEvidenceStatus  string   `json:"exportEvidenceStatus"` // verified_passed | verified_failed | evidence_unavailable
+	MissingEvidenceFields []string `json:"missingEvidenceFields,omitempty"`
+	Verified              bool     `json:"verified"`
+	Width                 int      `json:"width"`
+	Height                int      `json:"height"`
+	VideoCodec            string   `json:"videoCodec,omitempty"`
+	VideoDurationSec      float64  `json:"videoDurationSec,omitempty"`
+	HasAudioStream        bool     `json:"hasAudioStream"`
+	AudioCodec            string   `json:"audioCodec,omitempty"`
+	AudioDurationSec      float64  `json:"audioDurationSec,omitempty"`
+	DurationDeltaSec      float64  `json:"durationDeltaSec"`
+	DurationConsistentOK  bool     `json:"durationConsistentOk"`
+}
+
+// exportGateFailure captures a structured fail-closed FFprobe/export verification failure.
+type exportGateFailure struct {
+	Code                  string
+	ExportEvidenceStatus  string
+	DegradedReason        string
+	MissingEvidenceFields []string
+	DurationDeltaSec      float64
+}
+
+// ffprobeRunnerFn is overridable in unit tests to simulate missing binary, exit error, or malformed JSON.
+var ffprobeRunnerFn = runRealFFprobe
+
+func runRealFFprobe(ctx context.Context, outPath string) ([]byte, error) {
+	ffprobePath, err := exec.LookPath("ffprobe")
+	if err != nil {
+		return nil, fmt.Errorf("ffprobe_missing: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, ffprobePath,
+		"-v", "error",
+		"-show_entries", "stream=codec_type,codec_name,width,height,duration",
+		"-of", "json",
+		outPath,
+	)
+	return cmd.Output()
+}
+
+// EvaluateExportProbeGate deterministically evaluates raw ffprobe JSON output and enforces
+// fail-closed gating when strict verification is required (audioPlan or requireAudio).
+func EvaluateExportProbeGate(
+	probeOut []byte,
+	probeErr error,
+	expectAudio bool,
+	expectedAudioCodec string,
+) (ExportProbeSummary, *exportGateFailure) {
+	if probeErr != nil {
+		code := "ffprobe_execution_failed"
+		if strings.Contains(probeErr.Error(), "ffprobe_missing") {
+			code = "ffprobe_missing"
+		}
+		return ExportProbeSummary{
+				ExportEvidenceStatus:  "evidence_unavailable",
+				MissingEvidenceFields: []string{"videoStream", "videoDurationSec", "audioStream"},
+				Verified:              false,
+				DurationConsistentOK:  false,
+			}, &exportGateFailure{
+				Code:                  code,
+				ExportEvidenceStatus:  "evidence_unavailable",
+				DegradedReason:        probeErr.Error(),
+				MissingEvidenceFields: []string{"videoStream", "videoDurationSec", "audioStream"},
+			}
+	}
+
+	var raw struct {
+		Streams []struct {
+			CodecType string `json:"codec_type"`
+			CodecName string `json:"codec_name"`
+			Width     int    `json:"width"`
+			Height    int    `json:"height"`
+			Duration  string `json:"duration"`
+		} `json:"streams"`
+	}
+	if err := json.Unmarshal(probeOut, &raw); err != nil {
+		return ExportProbeSummary{
+				ExportEvidenceStatus:  "verified_failed",
+				MissingEvidenceFields: []string{"ffprobeJson"},
+				Verified:              false,
+				DurationConsistentOK:  false,
+			}, &exportGateFailure{
+				Code:                  "ffprobe_invalid_json",
+				ExportEvidenceStatus:  "verified_failed",
+				DegradedReason:        "ffprobe output could not be parsed as JSON: " + err.Error(),
+				MissingEvidenceFields: []string{"ffprobeJson"},
+			}
+	}
+
+	var sum ExportProbeSummary
+	hasVideo := false
+	for _, s := range raw.Streams {
+		d, _ := strconv.ParseFloat(strings.TrimSpace(s.Duration), 64)
+		if s.CodecType == "video" {
+			hasVideo = true
+			sum.Width = s.Width
+			sum.Height = s.Height
+			sum.VideoCodec = strings.ToLower(strings.TrimSpace(s.CodecName))
+			sum.VideoDurationSec = d
+		} else if s.CodecType == "audio" {
+			sum.HasAudioStream = true
+			sum.AudioCodec = strings.ToLower(strings.TrimSpace(s.CodecName))
+			sum.AudioDurationSec = d
+		}
+	}
+
+	if !hasVideo || sum.Width <= 0 || sum.Height <= 0 || sum.VideoDurationSec <= 0 {
+		missing := []string{}
+		if !hasVideo {
+			missing = append(missing, "videoStream")
+		}
+		if sum.Width <= 0 || sum.Height <= 0 {
+			missing = append(missing, "videoDimensions")
+		}
+		if sum.VideoDurationSec <= 0 {
+			missing = append(missing, "videoDurationSec")
+		}
+		sum.ExportEvidenceStatus = "verified_failed"
+		sum.MissingEvidenceFields = missing
+		sum.Verified = false
+		sum.DurationConsistentOK = false
+		return sum, &exportGateFailure{
+			Code:                  "invalid_video_stream",
+			ExportEvidenceStatus:  "verified_failed",
+			DegradedReason:        fmt.Sprintf("video stream invalid or missing (%s)", strings.Join(missing, ",")),
+			MissingEvidenceFields: missing,
+		}
+	}
+
+	if expectAudio {
+		if !sum.HasAudioStream {
+			sum.ExportEvidenceStatus = "verified_failed"
+			sum.MissingEvidenceFields = []string{"audioStream"}
+			sum.Verified = false
+			sum.DurationConsistentOK = false
+			return sum, &exportGateFailure{
+				Code:                  "missing_audio_stream",
+				ExportEvidenceStatus:  "verified_failed",
+				DegradedReason:        "audio stream required but missing from exported MP4",
+				MissingEvidenceFields: []string{"audioStream"},
+			}
+		}
+		wantCodec := strings.ToLower(strings.TrimSpace(expectedAudioCodec))
+		if wantCodec != "" && sum.AudioCodec != wantCodec {
+			sum.ExportEvidenceStatus = "verified_failed"
+			sum.Verified = false
+			sum.DurationConsistentOK = false
+			return sum, &exportGateFailure{
+				Code:                 "unexpected_audio_codec",
+				ExportEvidenceStatus: "verified_failed",
+				DegradedReason:       fmt.Sprintf("expected audio codec %q, got %q", wantCodec, sum.AudioCodec),
+			}
+		}
+		if sum.AudioDurationSec <= 0 {
+			sum.ExportEvidenceStatus = "verified_failed"
+			sum.MissingEvidenceFields = []string{"audioDurationSec"}
+			sum.Verified = false
+			sum.DurationConsistentOK = false
+			return sum, &exportGateFailure{
+				Code:                  "invalid_audio_duration",
+				ExportEvidenceStatus:  "verified_failed",
+				DegradedReason:        "exported audio stream has non-positive duration",
+				MissingEvidenceFields: []string{"audioDurationSec"},
+			}
+		}
+		sum.DurationDeltaSec = math.Round(math.Abs(sum.VideoDurationSec-sum.AudioDurationSec)*1000) / 1000
+		sum.DurationConsistentOK = sum.DurationDeltaSec <= 0.35
+		if !sum.DurationConsistentOK {
+			sum.ExportEvidenceStatus = "verified_failed"
+			sum.Verified = false
+			return sum, &exportGateFailure{
+				Code:                 "audio_video_duration_mismatch",
+				ExportEvidenceStatus: "verified_failed",
+				DegradedReason:       fmt.Sprintf("audio/video duration delta %.3fs exceeds 0.35s tolerance", sum.DurationDeltaSec),
+				DurationDeltaSec:     sum.DurationDeltaSec,
+			}
+		}
+	} else {
+		sum.DurationConsistentOK = true
+	}
+
+	sum.ExportEvidenceStatus = "verified_passed"
+	sum.Verified = true
+	return sum, nil
+}
+
+// verifyRealAudioAssetGovernance enforces fail-closed production governance for real audio assets.
+func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID string) (string, error) {
+	if h.assets == nil {
+		return "", fmt.Errorf("asset service unavailable")
+	}
+	id := strings.TrimSpace(assetID)
+	if id == "" {
+		return "", fmt.Errorf("empty audio assetId")
+	}
+	data, meta, err := h.assets.ReadBytes(ctx, id)
+	if err != nil || meta == nil {
+		return "", fmt.Errorf("audio asset %q not found or unreadable", id)
+	}
+	audioPath, pErr := h.assets.FilePath(meta)
+	if pErr != nil {
+		return "", fmt.Errorf("audio asset %q file path invalid: %v", id, pErr)
+	}
+	gov, gErr := h.assets.GetGovernance(ctx, id)
+	if gErr != nil || gov == nil {
+		return "", fmt.Errorf("audio asset %q lacks governance record", id)
+	}
+	if gov.UsageClass == asset.UsageReferenceOnly {
+		return "", fmt.Errorf("reference_only asset %q is forbidden for audio export", id)
+	}
+	if gov.UsageClass == asset.UsageSubjectAnchor {
+		return "", fmt.Errorf("subject_anchor asset %q is forbidden for audio export", id)
+	}
+	if gov.UsageClass != asset.UsageProductionAsset {
+		return "", fmt.Errorf("audio asset %q usageClass %q is not authorized for production export", id, gov.UsageClass)
+	}
+	if !gov.Verified {
+		return "", fmt.Errorf("audio asset %q has verified=false", id)
+	}
+	lic := strings.TrimSpace(gov.License)
+	licL := strings.ToLower(lic)
+	if lic == "" || licL == "user_unverified" || licL == "unknown" || licL == "unverified" {
+		return "", fmt.Errorf("audio asset %q has empty or unverified license %q", id, lic)
+	}
+	combinedMeta := strings.ToLower(lic + " " + gov.OriginKind + " " + gov.ProvenanceJSON)
+	if strings.Contains(combinedMeta, "synthetic_test_fixture") || strings.Contains(combinedMeta, "not_commercial_audio") {
+		return "", fmt.Errorf("asset %q is marked synthetic_test_fixture and cannot be used as real licensed audio", id)
+	}
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(meta.MimeType)), "audio/") {
+		return "", fmt.Errorf("asset %q mimeType %q is not an audio asset", id, meta.MimeType)
+	}
+	sum := sha256.Sum256(data)
+	actualSHA := hex.EncodeToString(sum[:])
+	if strings.TrimSpace(meta.SHA256) == "" || !strings.EqualFold(meta.SHA256, actualSHA) {
+		return "", fmt.Errorf("audio asset %q SHA-256 integrity mismatch", id)
+	}
+	return audioPath, nil
+}
+
 func (h *Handlers) MotionCapabilities(c *gin.Context) {
 	_, ffmpegErr := exec.LookPath("ffmpeg")
 	_, ffprobeErr := exec.LookPath("ffprobe")
@@ -78,6 +321,87 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Minute)
 	defer cancel()
 
+	// Fail-closed governance check BEFORE writing frames or launching FFmpeg.
+	videoDurSec := float64(len(body.Frames)) / float64(fps)
+	hasAudio := false
+	hasFilterComplex := false
+	audioStatus := "none"
+	var audioFixtureTags []string
+	var degradedReasons []string
+	verifiedSingleAudioPath := ""
+	verifiedPlanBGMPath := ""
+
+	if aid := strings.TrimSpace(body.AudioAssetID); aid != "" {
+		audioPath, govErr := h.verifyRealAudioAssetGovernance(ctx, aid)
+		if govErr != nil {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{
+				"code":                 "audio_governance_rejected",
+				"audioStatus":          "governance_rejected",
+				"exportEvidenceStatus": "verified_failed",
+				"degradedReason":       govErr.Error(),
+				"error":                govErr.Error(),
+			})
+			return
+		}
+		verifiedSingleAudioPath = audioPath
+		hasAudio = true
+		audioStatus = "single_audio_asset"
+	} else if body.AudioPlan != nil {
+		if err := templates.ValidateAudioPlan(*body.AudioPlan, math.Max(videoDurSec, body.AudioPlan.BGMSlot.DurationSec)); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"code":                 "invalid_audio_plan",
+				"audioStatus":          "invalid_audio_plan",
+				"exportEvidenceStatus": "verified_failed",
+				"degradedReason":       err.Error(),
+				"error":                err.Error(),
+			})
+			return
+		}
+
+		isPlaceholderSlot := body.AudioPlan.BGMSlot.PlaceholderKind == "synthetic_test_tone" || body.AudioPlan.BGMSlot.PlaceholderKind == "silence"
+		if !isPlaceholderSlot {
+			// Real audio asset referenced by audioPlan MUST pass strict fail-closed governance before FFmpeg runs.
+			p, govErr := h.verifyRealAudioAssetGovernance(ctx, body.AudioPlan.BGMSlot.AssetID)
+			if govErr != nil {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"code":                 "audio_governance_rejected",
+					"audioStatus":          "governance_rejected",
+					"exportEvidenceStatus": "verified_failed",
+					"degradedReason":       govErr.Error(),
+					"error":                govErr.Error(),
+				})
+				return
+			}
+			verifiedPlanBGMPath = p
+		}
+
+		if verifiedPlanBGMPath == "" && !body.AllowSyntheticAudioFixture {
+			reason := fmt.Sprintf("audio asset %q unavailable and allowSyntheticAudioFixture=false", body.AudioPlan.BGMSlot.AssetID)
+			if body.RequireAudio {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"code":                 "audio_missing",
+					"audioStatus":          "missing_audio_error",
+					"exportEvidenceStatus": "verified_failed",
+					"degradedReason":       reason,
+					"error":                reason,
+				})
+				return
+			}
+			audioStatus = "degraded_missing_audio"
+			degradedReasons = append(degradedReasons, reason)
+		}
+	} else if body.RequireAudio {
+		reason := "requireAudio=true but neither audioAssetId nor audioPlan was provided"
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"code":                 "audio_missing",
+			"audioStatus":          "missing_audio_error",
+			"exportEvidenceStatus": "verified_failed",
+			"degradedReason":       reason,
+			"error":                reason,
+		})
+		return
+	}
+
 	tmpDir, err := os.MkdirTemp("", "canvloom-motion-*")
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create temp dir: " + err.Error()})
@@ -108,101 +432,53 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 		"-i", filepath.Join(tmpDir, fmt.Sprintf("frame_%%05d.%s", ext)),
 	}
 
-	videoDurSec := float64(len(body.Frames)) / float64(fps)
-	hasAudio := false
-	hasFilterComplex := false
-	audioStatus := "none"
-	var audioFixtureTags []string
-	var degradedReasons []string
+	if verifiedSingleAudioPath != "" {
+		args = append(args, "-i", verifiedSingleAudioPath)
+	} else if body.AudioPlan != nil && (verifiedPlanBGMPath != "" || body.AllowSyntheticAudioFixture) {
+		var filterParts []string
+		var mixLabels []string
+		inputIdx := 1
 
-	if aid := strings.TrimSpace(body.AudioAssetID); aid != "" {
-		a, aErr := h.assets.Get(ctx, aid)
-		if aErr != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "audio asset not found: " + aErr.Error(), "audioStatus": "missing_audio_error"})
-			return
-		}
-		audioPath, pErr := h.assets.FilePath(a)
-		if pErr != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "audio asset path error: " + pErr.Error(), "audioStatus": "missing_audio_error"})
-			return
-		}
-		args = append(args, "-i", audioPath)
-		hasAudio = true
-		audioStatus = "single_audio_asset"
-	} else if body.AudioPlan != nil {
-		if err := templates.ValidateAudioPlan(*body.AudioPlan, math.Max(videoDurSec, float64(body.AudioPlan.BGMSlot.DurationSec))); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "invalid_audio_plan", "audioStatus": "invalid_audio_plan"})
-			return
-		}
-		// Check if real licensed audio asset is present in DB; otherwise require explicit synthetic fixture opt-in.
-		bgmPath := ""
-		if a, err := h.assets.Get(ctx, body.AudioPlan.BGMSlot.AssetID); err == nil && a != nil {
-			if p, pErr := h.assets.FilePath(a); pErr == nil {
-				bgmPath = p
-			}
-		}
-
-		if bgmPath == "" && !body.AllowSyntheticAudioFixture {
-			reason := fmt.Sprintf("audio asset %q unavailable and allowSyntheticAudioFixture=false", body.AudioPlan.BGMSlot.AssetID)
-			if body.RequireAudio {
-				c.JSON(http.StatusUnprocessableEntity, gin.H{
-					"error":          reason,
-					"code":           "audio_missing",
-					"audioStatus":    "missing_audio_error",
-					"degradedReason": reason,
-				})
-				return
-			}
-			audioStatus = "degraded_missing_audio"
-			degradedReasons = append(degradedReasons, reason)
+		if verifiedPlanBGMPath != "" {
+			args = append(args, "-i", verifiedPlanBGMPath)
+			audioStatus = "mixed_licensed_audio"
 		} else {
-			// Build deterministic FFmpeg filter_complex mixing BGM (with fade-in/out & volume) + SFX cues (with adelay & volume).
-			var filterParts []string
-			var mixLabels []string
-			inputIdx := 1 // input 0 is image sequence
-
-			if bgmPath != "" {
-				args = append(args, "-i", bgmPath)
-				audioStatus = "mixed_licensed_audio"
-			} else {
-				args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=220:sample_rate=44100:duration=%.3f", videoDurSec))
-				audioStatus = "mixed_synthetic_test_fixture"
-				audioFixtureTags = append([]string(nil), templates.SyntheticFixtureTags...)
-			}
-			fadeIn := math.Max(0, body.AudioPlan.BGMSlot.FadeInSec)
-			fadeOut := math.Max(0, body.AudioPlan.BGMSlot.FadeOutSec)
-			fadeOutStart := math.Max(0, videoDurSec-fadeOut)
-			bgmVol := math.Pow(10, body.AudioPlan.BGMSlot.VolumeDB/20.0)
-			filterParts = append(filterParts, fmt.Sprintf("[%d:a]volume=%.4f,afade=t=in:st=0:d=%.3f,afade=t=out:st=%.3f:d=%.3f[bgm]",
-				inputIdx, bgmVol, fadeIn, fadeOutStart, fadeOut))
-			mixLabels = append(mixLabels, "[bgm]")
-			inputIdx++
-
-			// Mix up to 8 deterministic SFX cues anchored at cue.TimeSec within video duration.
-			for i, cue := range body.AudioPlan.SFXCues {
-				if i >= 8 || cue.TimeSec >= videoDurSec {
-					continue
-				}
-				cueDur := cue.DurationSec
-				if cueDur <= 0 || cueDur > 2.0 {
-					cueDur = 0.25
-				}
-				freq := 440 + (i%5)*110
-				args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:sample_rate=44100:duration=%.3f", freq, cueDur))
-				delayMs := int(math.Round(cue.TimeSec * 1000))
-				cueVol := math.Pow(10, cue.VolumeDB/20.0)
-				lbl := fmt.Sprintf("[sfx%d]", i)
-				filterParts = append(filterParts, fmt.Sprintf("[%d:a]volume=%.4f,adelay=%d|%d%s", inputIdx, cueVol, delayMs, delayMs, lbl))
-				mixLabels = append(mixLabels, lbl)
-				inputIdx++
-			}
-
-			filterParts = append(filterParts, fmt.Sprintf("%samix=inputs=%d:duration=first:normalize=0,alimiter=limit=0.95[aout]",
-				strings.Join(mixLabels, ""), len(mixLabels)))
-			args = append(args, "-filter_complex", strings.Join(filterParts, ";"))
-			hasAudio = true
-			hasFilterComplex = true
+			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=220:sample_rate=44100:duration=%.3f", videoDurSec))
+			audioStatus = "mixed_synthetic_test_fixture"
+			audioFixtureTags = append([]string(nil), templates.SyntheticFixtureTags...)
 		}
+		fadeIn := math.Max(0, body.AudioPlan.BGMSlot.FadeInSec)
+		fadeOut := math.Max(0, body.AudioPlan.BGMSlot.FadeOutSec)
+		fadeOutStart := math.Max(0, videoDurSec-fadeOut)
+		bgmVol := math.Pow(10, body.AudioPlan.BGMSlot.VolumeDB/20.0)
+		filterParts = append(filterParts, fmt.Sprintf("[%d:a]volume=%.4f,afade=t=in:st=0:d=%.3f,afade=t=out:st=%.3f:d=%.3f[bgm]",
+			inputIdx, bgmVol, fadeIn, fadeOutStart, fadeOut))
+		mixLabels = append(mixLabels, "[bgm]")
+		inputIdx++
+
+		for i, cue := range body.AudioPlan.SFXCues {
+			if i >= 8 || cue.TimeSec >= videoDurSec {
+				continue
+			}
+			cueDur := cue.DurationSec
+			if cueDur <= 0 || cueDur > 2.0 {
+				cueDur = 0.25
+			}
+			freq := 440 + (i%5)*110
+			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:sample_rate=44100:duration=%.3f", freq, cueDur))
+			delayMs := int(math.Round(cue.TimeSec * 1000))
+			cueVol := math.Pow(10, cue.VolumeDB/20.0)
+			lbl := fmt.Sprintf("[sfx%d]", i)
+			filterParts = append(filterParts, fmt.Sprintf("[%d:a]volume=%.4f,adelay=%d|%d%s", inputIdx, cueVol, delayMs, delayMs, lbl))
+			mixLabels = append(mixLabels, lbl)
+			inputIdx++
+		}
+
+		filterParts = append(filterParts, fmt.Sprintf("%samix=inputs=%d:duration=first:normalize=0,alimiter=limit=0.95[aout]",
+			strings.Join(mixLabels, ""), len(mixLabels)))
+		args = append(args, "-filter_complex", strings.Join(filterParts, ";"))
+		hasAudio = true
+		hasFilterComplex = true
 	}
 
 	outName := safeFileRe.ReplaceAllString(strings.TrimSpace(body.Title), "_")
@@ -213,7 +489,6 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 	fileName := outName + ".mp4"
 	outPath := filepath.Join(tmpDir, fileName)
 
-	// Scale to even dimensions (libx264 yuv420p requires width & height divisible by 2).
 	args = append(args,
 		"-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
 		"-c:v", "libx264",
@@ -233,75 +508,58 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 		if len(msg) > 400 {
 			msg = msg[len(msg)-400:]
 		}
-		c.JSON(http.StatusBadGateway, gin.H{"error": "ffmpeg motion export failed: " + msg, "audioStatus": audioStatus})
+		c.JSON(http.StatusBadGateway, gin.H{
+			"code":                 "ffmpeg_export_failed",
+			"audioStatus":          audioStatus,
+			"exportEvidenceStatus": "verified_failed",
+			"degradedReason":       msg,
+			"error":                "ffmpeg motion export failed: " + msg,
+		})
 		return
 	}
 
-	// ffprobe verification of exported MP4 video + audio streams, codecs, and duration consistency.
-	type exportProbeSummary struct {
-		Verified             bool    `json:"verified"`
-		Width                int     `json:"width"`
-		Height               int     `json:"height"`
-		VideoCodec           string  `json:"videoCodec,omitempty"`
-		VideoDurationSec     float64 `json:"videoDurationSec,omitempty"`
-		HasAudioStream       bool    `json:"hasAudioStream"`
-		AudioCodec           string  `json:"audioCodec,omitempty"`
-		AudioDurationSec     float64 `json:"audioDurationSec,omitempty"`
-		DurationDeltaSec     float64 `json:"durationDeltaSec"`
-		DurationConsistentOK bool    `json:"durationConsistentOk"`
-	}
-	var probeSummary exportProbeSummary
-	if ffprobePath, pErr := exec.LookPath("ffprobe"); pErr == nil {
-		probeCmd := exec.CommandContext(ctx, ffprobePath,
-			"-v", "error",
-			"-show_entries", "stream=codec_type,codec_name,width,height,duration",
-			"-of", "json",
-			outPath,
-		)
-		if probeOut, prErr := probeCmd.Output(); prErr == nil {
-			var probe struct {
-				Streams []struct {
-					CodecType string `json:"codec_type"`
-					CodecName string `json:"codec_name"`
-					Width     int    `json:"width"`
-					Height    int    `json:"height"`
-					Duration  string `json:"duration"`
-				} `json:"streams"`
-			}
-			if json.Unmarshal(probeOut, &probe) == nil {
-				for _, s := range probe.Streams {
-					d, _ := strconv.ParseFloat(strings.TrimSpace(s.Duration), 64)
-					if s.CodecType == "video" {
-						probeSummary.Verified = true
-						probeSummary.Width = s.Width
-						probeSummary.Height = s.Height
-						probeSummary.VideoCodec = s.CodecName
-						probeSummary.VideoDurationSec = d
-					} else if s.CodecType == "audio" {
-						probeSummary.HasAudioStream = true
-						probeSummary.AudioCodec = s.CodecName
-						probeSummary.AudioDurationSec = d
-					}
-				}
-				if probeSummary.Verified {
-					probeSummary.DurationConsistentOK = true
-					if probeSummary.HasAudioStream {
-						probeSummary.DurationDeltaSec = math.Round(math.Abs(probeSummary.VideoDurationSec-probeSummary.AudioDurationSec)*1000) / 1000
-						probeSummary.DurationConsistentOK = probeSummary.DurationDeltaSec <= 0.35
-					}
-					c.Header("X-Canvloom-Export-Verified", "true")
-					c.Header("X-Canvloom-Export-Dims", fmt.Sprintf("%dx%d", probeSummary.Width, probeSummary.Height))
-					c.Header("X-Canvloom-Audio-Status", audioStatus)
-					if probeSummary.HasAudioStream {
-						c.Header("X-Canvloom-Audio-Codec", probeSummary.AudioCodec)
-						c.Header("X-Canvloom-Audio-Duration", fmt.Sprintf("%.3f", probeSummary.AudioDurationSec))
-					}
-					if len(audioFixtureTags) > 0 {
-						c.Header("X-Canvloom-Audio-Fixture-Tags", strings.Join(audioFixtureTags, ","))
-					}
-				}
+	// Authoritative FFprobe verification BEFORE saving the MP4.
+	strictProbeGate := body.AudioPlan != nil || body.RequireAudio || hasAudio
+	expectAudio := hasAudio || body.RequireAudio
+	probeOut, probeErr := ffprobeRunnerFn(ctx, outPath)
+	probeSummary, gateFail := EvaluateExportProbeGate(probeOut, probeErr, expectAudio, "aac")
+
+	if strictProbeGate && (gateFail != nil || probeSummary.ExportEvidenceStatus != "verified_passed") {
+		fail := gateFail
+		if fail == nil {
+			fail = &exportGateFailure{
+				Code:                 "export_evidence_not_verified",
+				ExportEvidenceStatus: probeSummary.ExportEvidenceStatus,
+				DegradedReason:       "export evidence status is not verified_passed",
+				DurationDeltaSec:     probeSummary.DurationDeltaSec,
 			}
 		}
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"code":                  fail.Code,
+			"audioStatus":           audioStatus,
+			"exportEvidenceStatus":  fail.ExportEvidenceStatus,
+			"degradedReason":        fail.DegradedReason,
+			"missingEvidenceFields": fail.MissingEvidenceFields,
+			"durationDeltaSec":      fail.DurationDeltaSec,
+			"error":                 fail.DegradedReason,
+		})
+		return
+	}
+
+	c.Header("X-Canvloom-Export-Evidence-Status", probeSummary.ExportEvidenceStatus)
+	if probeSummary.Verified {
+		c.Header("X-Canvloom-Export-Verified", "true")
+		c.Header("X-Canvloom-Export-Dims", fmt.Sprintf("%dx%d", probeSummary.Width, probeSummary.Height))
+	} else {
+		c.Header("X-Canvloom-Export-Verified", "false")
+	}
+	c.Header("X-Canvloom-Audio-Status", audioStatus)
+	if probeSummary.HasAudioStream {
+		c.Header("X-Canvloom-Audio-Codec", probeSummary.AudioCodec)
+		c.Header("X-Canvloom-Audio-Duration", fmt.Sprintf("%.3f", probeSummary.AudioDurationSec))
+	}
+	if len(audioFixtureTags) > 0 {
+		c.Header("X-Canvloom-Audio-Fixture-Tags", strings.Join(audioFixtureTags, ","))
 	}
 
 	f, err := os.Open(outPath)
@@ -317,19 +575,19 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 		return
 	}
 
-	if body.AudioPlan != nil {
-		// Preserve all Asset fields at top level for backward compatibility while exposing T2 audio/probe metadata.
+	if body.AudioPlan != nil || body.RequireAudio {
 		c.JSON(http.StatusCreated, gin.H{
-			"id":               saved.ID,
-			"fileName":         saved.FileName,
-			"mimeType":         saved.MimeType,
-			"sizeBytes":        saved.SizeBytes,
-			"url":              saved.URL,
-			"sha256":           saved.SHA256,
-			"audioStatus":      audioStatus,
-			"audioFixtureTags": audioFixtureTags,
-			"degradedReasons":  degradedReasons,
-			"exportProbe":      probeSummary,
+			"id":                   saved.ID,
+			"fileName":             saved.FileName,
+			"mimeType":             saved.MimeType,
+			"sizeBytes":            saved.SizeBytes,
+			"url":                  saved.URL,
+			"sha256":               saved.SHA256,
+			"audioStatus":          audioStatus,
+			"audioFixtureTags":     audioFixtureTags,
+			"exportEvidenceStatus": probeSummary.ExportEvidenceStatus,
+			"degradedReasons":      degradedReasons,
+			"exportProbe":          probeSummary,
 		})
 		return
 	}

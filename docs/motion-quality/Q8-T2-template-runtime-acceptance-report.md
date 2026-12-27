@@ -1,49 +1,50 @@
-# Canvloom 模板优先 AI 动效工作室 · T2 零付费工程整合验收报告
+# Canvloom 模板优先 AI 动效工作室 · T2 收尾工程验收报告
 
-> **阶段定位**：Template-First AI Motion Studio — Phase T2（模板运行时、权威注册中心、资产治理、Strict CSP 与 FFmpeg 音频混音零付费工程整合）  
-> **适用分支**：`antigravity/motion-q8-integration`（Draft PR #51，保持 `OPEN / DRAFT`）  
-> **产品版本**：`VERSION = 0.5.0`（未变更）  
-> **默认策略**：`Static Compatibility`（Q3～Q7、视觉质量诊断与 T2 实验模板均默认关闭，不改变默认自由创作入口）  
-> **诚实声明**：本报告仅代表 **T2 零付费工程整合验收结果**。历史结论 **`Q8.4 = NOT_ACHIEVED`**、**`artisticQuality = NOT_PROVEN`**、**`commercialUsability = FAIL`** 完整保留；本阶段**未执行真实人工视觉质量验收**，**未执行真实付费模型评测**，合成测试音明确标记为测试夹具，绝非正式商业音乐系统。
-
----
-
-## 1. T2 核心源码变更
-
-1. **权威 `TemplateRegistry` 与运行时强校验**（`internal/motion/templates/registry.go`、`spec.go`）：
-   - 建立 `DefaultRegistry()`，统一注册并发现 `tpl-newyear-code-rain-fireworks` 与 `tpl-seaside-birthday-postcard`，彻底消除业务代码散落 `switch`。
-   - 提供 `ValidateTemplateSpec`、`ValidateRenderParams`、`ValidateAudioPlan`、`EnforceStrictCSP` 与 `ResolveTemplateInstance`。
-   - 运行时真实执行：`StrictCSP=true` 注入真实 `<meta http-equiv="Content-Security-Policy" ...>` 并拒绝任意外部网络 URL（仅保留标准 W3C SVG `xmlns`）；未知模板返回结构化 `unknown_template` 错误；`LockedLayout=true`、画幅白名单、文本 `maxChars` 截断、非负 `seed` 与 `AuditHTMLObjectBindings` 全部在运行时强制校验；`templateId` 与 `templateVersion` 写入 `MotionSpec.ExtraFields`、`QualityRun` 与 `RunReport`。
-2. **后端权威 SQLite 资产治理（Fail-Closed）**（`internal/api/motion_templates.go`）：
-   - 新增 `GET /api/v1/motion/templates` 与 `POST /api/v1/motion/templates/instantiate`（复用 `QualityRun`、`MotionSpec`、Q6 Local Patch 与 Rollback/Undo，不建平行运行时）。
-   - 对 `/api/v1/assets/<id>` 资源执行真实 SQLite 核验（存在性、治理记录存在性、`usageClass == production_asset`、`verified == true`、拒绝 `reference_only` 与 `subject_anchor`、文件可读性与 SHA-256 一致性）；校验失败时 **fail-closed**：不写入生产 `AssetManifest`，记录结构化 `degradedReasons`，保留模板内置矢量徽章/插画回退，触发 `0` 次图像调用。
-3. **T2 音频计划与 FFmpeg `filter_complex` 混音**（`internal/api/motion_export.go`）：
-   - `POST /api/v1/motion/export-mp4` 支持可选 `audioPlan`、`allowSyntheticAudioFixture` 与 `requireAudio`。
-   - 缺失真实音频且未显式开启测试夹具时：`requireAudio=true` 返回 HTTP `422`（`audioStatus="missing_audio_error"`）；`requireAudio=false` 诚实降级输出视频并标记 `audioStatus="degraded_missing_audio"`。
-   - 显式启用合成测试音夹具（或存在真实音频资产）时，使用 FFmpeg `filter_complex`（BGM `volume` + `afade` 淡入淡出 + SFX 毫秒级 `adelay` + `amix` + `alimiter`）合成 AAC 音轨与 H.264 视频，并由 `ffprobe` 校验视频流、AAC 音频流与音画时长一致性（`durationDeltaSec`）。
-   - 所有合成测试音均显式打标：`synthetic_test_fixture`、`not_commercial_audio`、`not_licensed_bgm`、`not_final_sound_design`。
-4. **MotionStudio 实验性入口接入**（`frontend/src/api/client.ts`、`frontend/src/features/motion/MotionStudio.tsx`、`frontend/src/i18n/index.ts`）：
-   - 仅在用户主动切换至 `template`（模板创作）入口时展示「实验性确定性模板 (T2 · 0 模型调用)」面板，一键调用 `POST /api/v1/motion/templates/instantiate` 并接入现有沙盒预览、版本历史、`Q6ActiveRun`（Local Patch / Undo / Rollback）与 MP4 导出；默认 `free` 入口与 `Static Compatibility` 布局保持 100% 不变，二维模板零强制 WebGL/Three.js/Blender 依赖。
+> **阶段定位**：Template-First AI Motion Studio — Phase T2 最终收尾验收（FFprobe fail-closed 门禁、真实音频资产治理、模板感知槽位映射与全量零付费验证）
+> **适用分支**：`antigravity/motion-q8-integration`（Draft PR #51，保持 `OPEN / DRAFT`）
+> **产品版本**：`VERSION = 0.5.0`（未变更）
+> **默认策略**：`Static Compatibility`（Q3～Q7、视觉质量诊断与 T2 实验模板均默认关闭）
+> **诚实声明**：本报告严格分离技术工程验收与艺术质量结论。T2 工程通过**不等于**艺术质量提升，合成测试音**绝非**正式商业音乐系统；历史结论 **`Q8.4 = NOT_ACHIEVED`**、**`artisticQuality = NOT_PROVEN`**、**`commercialUsability = FAIL`** 完整保留。
 
 ---
 
-## 2. 零付费测试与调用账本
+## 1. 八项分列结论摘要
 
-- **真实付费调用账本**：文本模型调用 **`0`** 次、图像模型调用 **`0`** 次、外部供应商请求 **`0`** 次、费用增量 **`0`**。
+| 评估维度 | 真实结论 | 说明 |
+| --- | --- | --- |
+| **技术测试是否通过** | **PASS（工程维度）** | Go 单元/集成、前端 typecheck/build、槽位映射单测、Chromium 隔离沙盒 + FFmpeg/FFprobe E2E 与 `e2e_smoke.py` 全部通过 |
+| **生产能力是否激活** | **Opt-in 激活（默认关闭）** | `TemplateRegistry`、`/api/v1/motion/templates` & `/instantiate`、Strict CSP、SQLite 视觉/音频 fail-closed 治理与 MotionStudio 实验模板入口均已接入，默认 `Static Compatibility` 不变 |
+| **音频导出证据** | **FFprobe fail-closed 实测通过（测试夹具）** | FFprobe 缺失/非零退出/损坏 JSON/缺视频流/缺音频流/编码不符/时长差超阈均 fail-closed 阻止保存 MP4；4 组 H.264+AAC 合成测试音导出 `durationDeltaSec=0`（显式打标 `synthetic_test_fixture`、`not_commercial_audio`、`not_licensed_bgm`、`not_final_sound_design`） |
+| **模型调用账本** | **0 / 0 / 0** | 文本模型调用 `0` 次、图像模型调用 `0` 次、外部供应商请求 `0` 次、费用增量 `0` |
+| **艺术质量是否验证** | **NOT_PROVEN（未验证）** | T2 未开展真实人工视觉质量评审；Q8-M4 历史盲评结论（均分 `1.85/5`、商用率 `0/4`、`Q8.4=NOT_ACHIEVED`）原样保留 |
+| **已知限制** | **已如实登记** | 尚未接入真实经许可审查的商业/CC0 音乐库；海边模板当前无独立照片上传槽位时使用内置矢量插画并提示用户 |
+| **P0 / P1 / P2 问题** | **0 P0 / 0 P1 / 1 P2** | 原复审指出的 2 项 P0（FFprobe fail-open 与 `AudioAssetID` 缺治理）及 1 项 P1（前端槽位交叉污染）已全部清零；剩余 P2：MotionStudio 模板入口尚未提供独立生日照片上传控件（当前安全降级为缺省海景插画并显式提示） |
+| **下一阶段 T3 是否具备进入条件** | **工程前置条件具备（待维护者书面授权）** | T2 工程链路、安全与治理门禁已闭环；**未经独立复审与维护者明确授权，不得自动进入 T3 AI 自动选模板或参数化** |
 
-| 测试项 | 覆盖范围 | 文本/图像/外部调用 | 结果 |
+---
+
+## 2. 本轮 T2 收尾核心修复
+
+1. **FFprobe 真正 fail-closed 门禁（`internal/api/motion_export.go`）**：
+   - 新增 `EvaluateExportProbeGate`，在保存 MP4 前强制校验 FFprobe 存在性、退出状态、JSON 解析、视频流宽高/时长、音频流存在性与 `aac` 编码、音画时长差 `<= 0.35s`（`DurationConsistentOK`）及 `exportEvidenceStatus == "verified_passed"`。
+   - 存在 `audioPlan`、`requireAudio=true` 或带音轨导出时，任一校验失败直接返回结构化 HTTP `422`（含 `code`、`audioStatus`、`exportEvidenceStatus`、`degradedReason`、`missingEvidenceFields`、`durationDeltaSec`），**绝不保存 MP4**。普通无音频导出在缺失 FFprobe 时标记 `X-Canvloom-Export-Evidence-Status: evidence_unavailable`、`X-Canvloom-Export-Verified: false`。
+2. **真实音频资产 fail-closed 治理（`internal/api/motion_export.go`）**：
+   - 新增 `verifyRealAudioAssetGovernance`，对 `AudioAssetID` 及 `audioPlan` 指向的真实资产在启动 FFmpeg 前强制核验：资产存在与磁盘可读、治理记录存在、`usageClass == production_asset`、`verified == true`、许可证非空且非 `user_unverified`/`unknown`、未标记 `reference_only`/`subject_anchor`/`synthetic_test_fixture`、MIME 为 `audio/*`、磁盘 SHA-256 与数据库一致。任一失败直接返回 HTTP `422`（`audio_governance_rejected`），不运行 FFmpeg，不保存 MP4。
+3. **模板音频计划校验强化（`internal/motion/templates/registry.go`）**：
+   - `ValidateAudioPlan` 补充检查 BGM/SFX 资产 ID 唯一性、SFX 延迟后不超出视频时长、淡入+淡出不超过音轨时长，以及禁止合成/占位测试音频携带商业伪装许可证。
+4. **前端模板感知资产槽位映射（`frontend/src/features/motion/templateSlotMapping.ts`、`MotionStudio.tsx`、`i18n/index.ts`）**：
+   - `tpl-newyear-code-rain-fireworks` 仅传 `logoUrl`（绝不传 `photoUrl`）；`tpl-seaside-birthday-postcard` 仅传专用 `photoUrl`（绝不把品牌 `logoAsset.url` 当作生日照片使用），未上传照片时使用内置海景插画并展示双语提示 `motion.t2PhotoFallbackNotice`。
+
+---
+
+## 3. 零付费测试与验证清单
+
+| 测试命令 | 类型 | 文本/图像/外部 | 结果 |
 | --- | --- | --- | --- |
-| `go test -v ./internal/motion/templates/...` | 注册中心发现、未知模板拒绝、14 变体确定性、Strict CSP 注入与外链拒绝、资产治理 fail-closed 与通过、音频计划时序/响度校验 | `0 / 0 / 0` | **PASS** |
-| `go test -v ./internal/api -run TestQ8T2TemplateProductionIntegration` | 真实 Gin 路由 + 真实 SQLite + 本地 Mock 零调用守卫：列表、404 未知模板、fail-closed 治理、合法资产实例化、Local Patch + Verify + Undo/Rollback、项目保存/读取、FFmpeg `filter_complex` AAC 混音与缺失音频 422/降级 | `0 / 0 / 0` | **PASS** |
-| `python scripts/test_q8_t2_templates_e2e.py` | 真实 Go 服务 + 临时 SQLite + Playwright `sandbox="allow-scripts"` + `canvloom-runtime.js` + 真实 FFmpeg/FFprobe：两模板 16:9 & 9:16、自定义上传资产、缺省回退、超长文本、多时间点 seek 确定性、安全区零裁切、4 组 H.264+AAC MP4（`durationDeltaSec=0`、`rgbMad` `9.034`–`56.901`）与缺失音频 HTTP 422 | `0 / 0 / 0` | **PASS** |
-| `go test ./...` & `go build ./cmd/server` | 全量 Go 单元/集成与服务编译 | `0 / 0 / 0` | **PASS** |
+| `go test -v ./internal/motion/templates/...` | Go 单元（注册、14 变体、Strict CSP、治理、强化版 `ValidateAudioPlan`） | `0 / 0 / 0` | **PASS** |
+| `go test -v ./internal/api -run TestQ8T2` | Go 单元 + API 集成（FFprobe 8 场景 fail-closed、7 类非法音频拒绝 + 合法 WAV 通过、FFprobe 故障不落盘、Local Patch/Verify/Undo/项目持久化） | `0 / 0 / 0` | **PASS** |
+| `node scripts/test_motion_template_slots.mjs` | 前端槽位映射单测（零交叉污染 + 缺省照片提示） | `0 / 0 / 0` | **PASS** |
+| `python scripts/test_q8_t2_templates_e2e.py` | 真实 Go 服务 + Playwright 隔离沙盒 + FFmpeg/FFprobe E2E（含 4 组 H.264+AAC MP4、缺失音频 422、非法音频治理 422 零落盘） | `0 / 0 / 0` | **PASS** |
+| `go test ./...` & `go build ./cmd/server` | 全量 Go 测试与构建 | `0 / 0 / 0` | **PASS** |
 | `cd frontend && pnpm typecheck && pnpm build` | 前端类型检查与生产构建 | `0 / 0 / 0` | **PASS** |
-| `test_motion_q0.py` / `test_motion_q5_references.py` / `test_engineering_readiness.py` / `check_version_consistency.py` / `e2e_smoke.py` | 交付物、参考库、文档、版本一致性（`0.5.0`）与浏览器冒烟回归 | `0 / 0 / 0` | **PASS** |
-
----
-
-## 3. 已知限制、风险与未授权事项
-
-1. **艺术质量尚未验收**：T2 为零付费工程整合，**不代表艺术质量提升**；历史结论 `Q8.4 = NOT_ACHIEVED`、`artisticQuality = NOT_PROVEN`、`commercialUsability = FAIL` 保持不变。
-2. **音频仅验证测试夹具**：本阶段未下载未知许可证音乐或音效，混音测试使用显式标记为 `synthetic_test_fixture` / `not_commercial_audio` / `not_licensed_bgm` / `not_final_sound_design` 的确定性合成音，真实精选授权音频库需维护者单独审定许可后接入。
-3. **未授权事项**：T3 AI 自动选模板与参数化、真实付费模型/生图调用、PR #51 转 Ready/合并、升级 `VERSION`、创建 Tag/Release 均未执行。
+| `test_motion_q0.py` / `test_motion_q5_references.py` / `test_engineering_readiness.py` / `check_version_consistency.py` / `e2e_smoke.py` | 交付物、文档、版本（`0.5.0`）与浏览器冒烟 | `0 / 0 / 0` | **PASS** |

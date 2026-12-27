@@ -147,26 +147,59 @@ func ValidateTemplateSpec(ts TemplateSpec) error {
 	return nil
 }
 
-// ValidateAudioPlan checks deterministic timing, fade bounds, loudness/volume limits, and provenance.
+// ValidateAudioPlan checks deterministic timing, fade bounds, asset ID uniqueness,
+// loudness/volume limits, provenance, and prevents test fixtures from masquerading as commercial audio.
 func ValidateAudioPlan(plan TemplateAudioPlan, videoDurationSec float64) error {
 	if videoDurationSec <= 0 {
 		videoDurationSec = 10
 	}
+	seenIDs := map[string]bool{}
 	checkTrack := func(field string, tr TemplateAudioAssetRef) error {
-		if strings.TrimSpace(tr.AssetID) == "" {
+		id := strings.TrimSpace(tr.AssetID)
+		if id == "" {
 			return &TemplateError{Code: "invalid_audio_plan", Field: field + ".assetId", Message: "audio assetId is required"}
 		}
+		if seenIDs[id] {
+			return &TemplateError{Code: "duplicate_audio_asset_id", Field: field + ".assetId", Message: fmt.Sprintf("duplicate audio assetId %q in audioPlan", id)}
+		}
+		seenIDs[id] = true
+
 		if tr.TimeSec < 0 || tr.TimeSec > videoDurationSec {
 			return &TemplateError{Code: "invalid_audio_timing", Field: field + ".timeSec", Message: fmt.Sprintf("timeSec %.2f out of [0, %.2f]", tr.TimeSec, videoDurationSec)}
+		}
+		if tr.DurationSec < 0 {
+			return &TemplateError{Code: "invalid_audio_timing", Field: field + ".durationSec", Message: "durationSec must be non-negative"}
+		}
+		if tr.Kind == "sfx" && tr.DurationSec > 0 && tr.TimeSec+tr.DurationSec > videoDurationSec+0.05 {
+			return &TemplateError{Code: "invalid_audio_timing", Field: field + ".durationSec", Message: fmt.Sprintf("sfx ends at %.2fs, exceeding video duration %.2fs", tr.TimeSec+tr.DurationSec, videoDurationSec)}
 		}
 		if tr.FadeInSec < 0 || tr.FadeOutSec < 0 {
 			return &TemplateError{Code: "invalid_audio_timing", Field: field + ".fade", Message: "fadeInSec and fadeOutSec must be non-negative"}
 		}
+		trackDur := tr.DurationSec
+		if trackDur <= 0 {
+			trackDur = videoDurationSec - tr.TimeSec
+		}
+		if tr.FadeInSec+tr.FadeOutSec > trackDur+0.05 {
+			return &TemplateError{Code: "invalid_audio_timing", Field: field + ".fade", Message: fmt.Sprintf("fadeIn+fadeOut (%.2fs) exceeds track duration %.2fs", tr.FadeInSec+tr.FadeOutSec, trackDur)}
+		}
 		if tr.VolumeDB < -60 || tr.VolumeDB > 6 {
 			return &TemplateError{Code: "invalid_audio_volume", Field: field + ".volumeDb", Message: fmt.Sprintf("volumeDb %.1f out of [-60, 6]", tr.VolumeDB)}
 		}
-		if strings.TrimSpace(tr.License) == "" || strings.TrimSpace(tr.SHA256) == "" {
+		lic := strings.TrimSpace(tr.License)
+		if lic == "" || strings.TrimSpace(tr.SHA256) == "" {
 			return &TemplateError{Code: "invalid_audio_provenance", Field: field, Message: "audio track must declare license and sha256"}
+		}
+		isPlaceholder := tr.PlaceholderKind == "synthetic_test_tone" || tr.PlaceholderKind == "silence" || plan.IsTestFixture
+		if isPlaceholder {
+			licL := strings.ToLower(lic)
+			if !strings.Contains(licL, "synthetic") && !strings.Contains(licL, "placeholder") && !strings.Contains(licL, "test") {
+				return &TemplateError{
+					Code:    "misleading_audio_fixture_license",
+					Field:   field + ".license",
+					Message: fmt.Sprintf("synthetic/placeholder audio track %q cannot carry commercial-looking license %q", id, lic),
+				}
+			}
 		}
 		return nil
 	}
