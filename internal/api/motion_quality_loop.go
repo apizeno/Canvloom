@@ -36,29 +36,35 @@ type critiqueRouteReq struct {
 }
 
 type motionRunAuditCreateReq struct {
-	CurrentHTML              string           `json:"currentHtml"`
-	Prompt                   string           `json:"prompt,omitempty"`
-	Spec                     *spec.MotionSpec `json:"spec,omitempty"`
-	AspectRatio              string           `json:"aspectRatio,omitempty"`
-	DurationSec              int              `json:"durationSec,omitempty"`
-	Language                 string           `json:"language,omitempty"`
-	Mode                     string           `json:"mode,omitempty"`
-	RouteMode                string           `json:"routeMode,omitempty"`
-	ProviderID               string           `json:"providerId,omitempty"`
-	ChannelID                string           `json:"channelId,omitempty"`
-	Model                    string           `json:"model,omitempty"`
-	VisionEnabled            *bool            `json:"visionEnabled,omitempty"`
-	EnableTaskRouting        bool             `json:"enableTaskRouting,omitempty"`
-	DisableTaskRouting       bool             `json:"disableTaskRouting,omitempty"`
-	EnableNarrativeDirector  bool             `json:"enableNarrativeDirector,omitempty"`
-	DisableNarrativeDirector bool             `json:"disableNarrativeDirector,omitempty"`
-	EnableMotionSpecV2       bool             `json:"enableMotionSpecV2,omitempty"`
-	DisableMotionSpecV2      bool             `json:"disableMotionSpecV2,omitempty"`
-	EnableLocalPatchEdit     bool             `json:"enableLocalPatchEdit,omitempty"`
-	DisableLocalPatchEdit    bool             `json:"disableLocalPatchEdit,omitempty"`
-	EnableQualityLoopV2      bool             `json:"enableQualityLoopV2,omitempty"`
-	DisableQualityLoopV2     bool             `json:"disableQualityLoopV2,omitempty"`
-	Budget                   *motionBudgetReq `json:"budget,omitempty"`
+	CurrentHTML                    string                          `json:"currentHtml"`
+	Prompt                         string                          `json:"prompt,omitempty"`
+	Spec                           *spec.MotionSpec                `json:"spec,omitempty"`
+	AspectRatio                    string                          `json:"aspectRatio,omitempty"`
+	DurationSec                    int                             `json:"durationSec,omitempty"`
+	Language                       string                          `json:"language,omitempty"`
+	Mode                           string                          `json:"mode,omitempty"`
+	RouteMode                      string                          `json:"routeMode,omitempty"`
+	ProviderID                     string                          `json:"providerId,omitempty"`
+	ChannelID                      string                          `json:"channelId,omitempty"`
+	Model                          string                          `json:"model,omitempty"`
+	VisionEnabled                  *bool                           `json:"visionEnabled,omitempty"`
+	EnableTaskRouting              bool                            `json:"enableTaskRouting,omitempty"`
+	DisableTaskRouting             bool                            `json:"disableTaskRouting,omitempty"`
+	EnableNarrativeDirector        bool                            `json:"enableNarrativeDirector,omitempty"`
+	DisableNarrativeDirector       bool                            `json:"disableNarrativeDirector,omitempty"`
+	EnableMotionSpecV2             bool                            `json:"enableMotionSpecV2,omitempty"`
+	DisableMotionSpecV2            bool                            `json:"disableMotionSpecV2,omitempty"`
+	EnableLocalPatchEdit           bool                            `json:"enableLocalPatchEdit,omitempty"`
+	DisableLocalPatchEdit          bool                            `json:"disableLocalPatchEdit,omitempty"`
+	EnableQualityLoopV2            bool                            `json:"enableQualityLoopV2,omitempty"`
+	DisableQualityLoopV2           bool                            `json:"disableQualityLoopV2,omitempty"`
+	EnableVisualQualityDiagnostics bool                            `json:"enableVisualQualityDiagnostics,omitempty"`
+	AssetManifest                  []spec.MotionAssetManifestEntry `json:"assetManifest,omitempty"`
+	RecipeID                       string                          `json:"recipeId,omitempty"`
+	BaselineSpec                   *spec.MotionSpec                `json:"baselineSpec,omitempty"`
+	RecipeEnteredPlanning          bool                            `json:"recipeEnteredPlanning,omitempty"`
+	RecipeEnteredImplementing      bool                            `json:"recipeEnteredImplementing,omitempty"`
+	Budget                         *motionBudgetReq                `json:"budget,omitempty"`
 }
 
 type motionRunCritiqueReq struct {
@@ -67,6 +73,7 @@ type motionRunCritiqueReq struct {
 	IdempotencyKey         string                        `json:"idempotencyKey,omitempty"`
 	Capture                *critic.RenderCaptureResult   `json:"capture"`
 	ProbeSnapshots         []critic.RuntimeProbeSnapshot `json:"probeSnapshots,omitempty"`
+	ExportEvidence         *critic.ExportResultEvidence  `json:"exportEvidence,omitempty"`
 	RuntimeLoaded          *bool                         `json:"runtimeLoaded,omitempty"`
 	GSAPLoaded             *bool                         `json:"gsapLoaded,omitempty"`
 	ActualTimelineDuration *float64                      `json:"actualTimelineDuration,omitempty"`
@@ -358,6 +365,7 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 		HTMLSHA256:        htmlSHA,
 		Spec:              body.Spec,
 		SpecSHA256:        specSHA,
+		AssetManifest:     body.AssetManifest,
 		Truncated:         false,
 		Technical:         tech,
 		RenderStatus:      "not_rendered",
@@ -378,38 +386,51 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 	disableTR := body.DisableTaskRouting || (body.Budget != nil && body.Budget.DisableTaskRouting)
 	manualTaskRoutingEnabled := motionagent.ResolveTaskRoutingEnabled(enableTR, disableTR)
 	run := &motionagent.QualityRun{
-		Source:              "manual_audit",
-		Deadline:            deadline,
-		Prompt:              strings.TrimSpace(body.Prompt),
-		AspectRatio:         ratio,
-		DurationSec:         dur,
-		Language:            lang,
-		Mode:                mode,
-		DisableTaskRouting:  !manualTaskRoutingEnabled,
-		Spec:                body.Spec,
-		GenProviderID:       decision.ProviderID,
-		GenChannelID:        decision.ChannelID,
-		GenModelID:          decision.ProviderModelID,
-		GenProtocolType:     decision.ProtocolType,
-		GenRouteMode:        decision.RouteMode,
-		GenCapabilities:     caps,
-		GenInputPrice:       inP,
-		GenOutputPrice:      outP,
-		SamplingPlan:        samplingPlan,
-		MaxRepairRounds:     maxRepairRounds,
-		Enabled:             true,
-		Tracker:             tracker,
-		BaseReport:          motionagent.RunReport{SchemaVersion: "1.0", DynamicBudgetEnabled: plan.DynamicEnabled, Capabilities: caps, BudgetPlan: plan, PlanningStatus: "skipped_manual_audit", Q6Flags: &q6Eff},
-		Q6RequestedFlags:    q6Req,
-		Q6EffectiveFlags:    &q6Eff,
-		ObjectBindingReport: bindingRep,
-		Revisions:           []motionagent.CandidateRevision{rev0},
-		ActiveRevisionID:    "rev-000",
-		SelectedRevisionID:  selectedID,
-		SelectionReason:     selReason,
-		QualityLoopStatus:   "pending",
+		Source:                         "manual_audit",
+		Deadline:                       deadline,
+		Prompt:                         strings.TrimSpace(body.Prompt),
+		AspectRatio:                    ratio,
+		DurationSec:                    dur,
+		Language:                       lang,
+		Mode:                           mode,
+		DisableTaskRouting:             !manualTaskRoutingEnabled,
+		RecipeID:                       strings.TrimSpace(body.RecipeID),
+		Spec:                           body.Spec,
+		BaselineSpec:                   body.BaselineSpec,
+		RecipeEnteredPlanning:          body.RecipeEnteredPlanning,
+		RecipeEnteredImplementing:      body.RecipeEnteredImplementing,
+		AuthorizedAssets:               body.AssetManifest,
+		EnableVisualQualityDiagnostics: body.EnableVisualQualityDiagnostics,
+		GenProviderID:                  decision.ProviderID,
+		GenChannelID:                   decision.ChannelID,
+		GenModelID:                     decision.ProviderModelID,
+		GenProtocolType:                decision.ProtocolType,
+		GenRouteMode:                   decision.RouteMode,
+		GenCapabilities:                caps,
+		GenInputPrice:                  inP,
+		GenOutputPrice:                 outP,
+		SamplingPlan:                   samplingPlan,
+		MaxRepairRounds:                maxRepairRounds,
+		Enabled:                        true,
+		Tracker:                        tracker,
+		BaseReport:                     motionagent.RunReport{SchemaVersion: "1.0", DynamicBudgetEnabled: plan.DynamicEnabled, Capabilities: caps, BudgetPlan: plan, PlanningStatus: "skipped_manual_audit", Q6Flags: &q6Eff},
+		Q6RequestedFlags:               q6Req,
+		Q6EffectiveFlags:               &q6Eff,
+		ObjectBindingReport:            bindingRep,
+		Revisions:                      []motionagent.CandidateRevision{rev0},
+		ActiveRevisionID:               "rev-000",
+		SelectedRevisionID:             selectedID,
+		SelectionReason:                selReason,
+		QualityLoopStatus:              "pending",
+	}
+	if run.EnableVisualQualityDiagnostics {
+		run.VisualQualityDiagnostics = h.collectVisualQualityDiagnosticsForRunLocked(c.Request.Context(), run, &run.Revisions[0], nil, nil, nil, nil)
 	}
 	runID := h.qualityRuns.Create(run)
+
+	run.Lock()
+	initialRep := run.BuildRunReportLocked()
+	run.Unlock()
 
 	c.JSON(http.StatusOK, gin.H{
 		"runId":               runID,
@@ -421,6 +442,7 @@ func (h *Handlers) CreateManualAuditRun(c *gin.Context) {
 		"samplingPlan":        samplingPlan,
 		"q6Flags":             q6Eff,
 		"objectBindingReport": bindingRep,
+		"runReport":           initialRep,
 		"qualityLoop": gin.H{
 			"runId":                runID,
 			"enabled":              true,
@@ -648,6 +670,21 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		JSErrors:               body.JSErrors,
 	})
 	rev.IntegrityReport = &integrityRep
+
+	// Opt-in, default-OFF zero-paid visual quality diagnostics: automatically collects real
+	// MotionSpec, AssetManifest + SQLite governance, RuntimeProbeSnapshots, Capture, IntegrityReport,
+	// ExportEvidence, and Recipe comparison without triggering any LLM or image model calls.
+	if run.EnableVisualQualityDiagnostics {
+		run.VisualQualityDiagnostics = h.collectVisualQualityDiagnosticsForRunLocked(
+			c.Request.Context(),
+			run,
+			rev,
+			body.Capture,
+			body.ProbeSnapshots,
+			&integrityRep,
+			body.ExportEvidence,
+		)
+	}
 	if integrityRep.InvalidRender {
 		run.QualityLoopStatus = "degraded_invalid_render"
 		run.StopReason = integrityRep.Summary
@@ -961,7 +998,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
 			"integrityReport": integrityRep,
-			"critique": failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
+			"critique":        failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
 		})
 		return
@@ -1021,7 +1058,7 @@ func (h *Handlers) CritiqueMotionRun(c *gin.Context) {
 		writeCachedOrStore(c, run, cacheKey, reqHash, http.StatusOK, gin.H{
 			"runId": run.RunID, "revisionId": rev.RevisionID, "status": rep.Status,
 			"integrityReport": integrityRep,
-			"critique": failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
+			"critique":        failedReport, "shouldRepair": false, "selectedRevisionId": run.SelectedRevisionID,
 			"rolledBack": run.RolledBack, "stopReason": run.StopReason, "runReport": rep,
 		})
 		return
@@ -2090,18 +2127,18 @@ func buildDeterministicQL2LocalPatch(
 }
 
 type motionIntegrityCheckReq struct {
-	RunID                  string                       `json:"runId,omitempty"`
-	RevisionID             string                       `json:"revisionId,omitempty"`
-	Capture                *critic.RenderCaptureResult  `json:"capture,omitempty"`
+	RunID                  string                        `json:"runId,omitempty"`
+	RevisionID             string                        `json:"revisionId,omitempty"`
+	Capture                *critic.RenderCaptureResult   `json:"capture,omitempty"`
 	ProbeSnapshots         []critic.RuntimeProbeSnapshot `json:"probeSnapshots,omitempty"`
-	Spec                   *spec.MotionSpec             `json:"spec,omitempty"`
-	DeclaredDurationSec    int                          `json:"declaredDurationSec,omitempty"`
-	RuntimeLoaded          *bool                        `json:"runtimeLoaded,omitempty"`
-	GSAPLoaded             *bool                        `json:"gsapLoaded,omitempty"`
-	ActualTimelineDuration *float64                     `json:"actualTimelineDuration,omitempty"`
-	JSErrors               []string                     `json:"jsErrors,omitempty"`
-	AllowIntentionalBlank  bool                         `json:"allowIntentionalBlank,omitempty"`
-	AllowStaticPiece       bool                         `json:"allowStaticPiece,omitempty"`
+	Spec                   *spec.MotionSpec              `json:"spec,omitempty"`
+	DeclaredDurationSec    int                           `json:"declaredDurationSec,omitempty"`
+	RuntimeLoaded          *bool                         `json:"runtimeLoaded,omitempty"`
+	GSAPLoaded             *bool                         `json:"gsapLoaded,omitempty"`
+	ActualTimelineDuration *float64                      `json:"actualTimelineDuration,omitempty"`
+	JSErrors               []string                      `json:"jsErrors,omitempty"`
+	AllowIntentionalBlank  bool                          `json:"allowIntentionalBlank,omitempty"`
+	AllowStaticPiece       bool                          `json:"allowStaticPiece,omitempty"`
 }
 
 // CheckMotionIntegrity provides the zero-paid, always-on production piece-integrity diagnostic
@@ -2191,5 +2228,75 @@ func (h *Handlers) CheckMotionIntegrity(c *gin.Context) {
 		"invalidRender":   rep.InvalidRender,
 		"modelCalls":      0,
 		"integrityReport": rep,
+	})
+}
+
+// collectVisualQualityDiagnosticsForRunLocked automatically gathers authoritative production inputs
+// (MotionSpec, AssetManifest + real SQLite asset governance, RuntimeProbeSnapshots, Capture,
+// IntegrityReport, ExportResultEvidence, and Recipe comparison) and produces an opt-in, default-OFF
+// VisualQualityDiagnosticReport without triggering any text or image model calls.
+func (h *Handlers) collectVisualQualityDiagnosticsForRunLocked(
+	ctx context.Context,
+	run *motionagent.QualityRun,
+	rev *motionagent.CandidateRevision,
+	capture *critic.RenderCaptureResult,
+	probes []critic.RuntimeProbeSnapshot,
+	integrity *critic.IntegrityReport,
+	exportEv *critic.ExportResultEvidence,
+) *critic.VisualQualityDiagnosticReport {
+	if run == nil {
+		return nil
+	}
+	specObj := run.Spec
+	if rev != nil && rev.Spec != nil {
+		specObj = rev.Spec
+	}
+	manifest := run.AuthorizedAssets
+	if rev != nil && len(rev.AssetManifest) > 0 {
+		manifest = rev.AssetManifest
+	}
+	if len(manifest) == 0 && specObj != nil && len(specObj.AssetManifest) > 0 {
+		manifest = specObj.AssetManifest
+	}
+
+	govByID := make(map[string]critic.AssetGovernanceSnapshot, len(manifest))
+	if h.assets != nil {
+		for _, entry := range manifest {
+			id := strings.TrimSpace(entry.AssetID)
+			if id == "" {
+				continue
+			}
+			snap := critic.AssetGovernanceSnapshot{
+				AssetID: id,
+			}
+			if meta, err := h.assets.Get(ctx, id); err == nil && meta != nil {
+				snap.Exists = true
+				snap.FileName = meta.FileName
+				snap.MimeType = meta.MimeType
+				snap.Source = meta.Source
+			}
+			if gov, err := h.assets.GetGovernance(ctx, id); err == nil && gov != nil {
+				snap.GovernancePresent = true
+				snap.UsageClass = gov.UsageClass
+				snap.OriginKind = gov.OriginKind
+				snap.Verified = gov.Verified
+				snap.ProvenanceJSON = gov.ProvenanceJSON
+			}
+			govByID[id] = snap
+		}
+	}
+
+	return critic.CollectVisualQualityDiagnostics(critic.VisualQualityCollectionInput{
+		Spec:                      specObj,
+		BaselineSpec:              run.BaselineSpec,
+		RecipeID:                  run.RecipeID,
+		RecipeEnteredPlanning:     run.RecipeEnteredPlanning,
+		RecipeEnteredImplementing: run.RecipeEnteredImplementing,
+		AssetManifest:             manifest,
+		GovernanceByAssetID:       govByID,
+		ProbeSnapshots:            probes,
+		Capture:                   capture,
+		IntegrityReport:           integrity,
+		ExportEvidence:            exportEv,
 	})
 }

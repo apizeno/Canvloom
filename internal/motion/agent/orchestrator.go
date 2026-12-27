@@ -56,6 +56,7 @@ type GenerateInput struct {
 	JobDeadline                    time.Time
 	Q7Report                       *Q7MultimodalReport
 	EnableVisualQualityDiagnostics bool
+	AssetGovernanceByID            map[string]critic.AssetGovernanceSnapshot
 	NativeStyleframeImages         []protocol.ImageInput
 	NativeStyleframeArtifact       *StyleframeArtifact
 	NativeStyleframeArtDirection   *FrozenArtDirection
@@ -1932,37 +1933,31 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	retrievalTrace.ReferencedPrimitivesCode = ScanReferencedPrimitivesInHTML(out.HTML, o.resources)
 	out.Status = report.Status
 	if in.EnableVisualQualityDiagnostics {
-		var semInputs []critic.SemanticAssetInput
-		for _, entry := range in.AuthorizedAssets {
-			semInputs = append(semInputs, critic.SemanticAssetInput{
-				AssetID:                entry.AssetID,
-				FileName:               entry.Label,
-				MimeType:               entry.MimeType,
-				Source:                 entry.OriginKind,
-				UsageClass:             entry.UsageClass,
-				GovernancePresent:      entry.UsageClass != "",
-				Verified:               entry.AuthorizedForProduction || entry.UsageClass == "reference_only",
-				RequestedForProduction: entry.AuthorizedForProduction,
-				IsGLB:                  strings.EqualFold(entry.MimeType, "model/gltf-binary") || strings.HasSuffix(strings.ToLower(entry.Label), ".glb"),
-			})
+		govByID := in.AssetGovernanceByID
+		if govByID == nil && len(in.AuthorizedAssets) > 0 {
+			govByID = make(map[string]critic.AssetGovernanceSnapshot, len(in.AuthorizedAssets))
+			for _, entry := range in.AuthorizedAssets {
+				govByID[entry.AssetID] = critic.AssetGovernanceSnapshot{
+					AssetID:           entry.AssetID,
+					Exists:            true,
+					FileName:          entry.Label,
+					MimeType:          entry.MimeType,
+					Source:            entry.OriginKind,
+					GovernancePresent: entry.UsageClass != "",
+					UsageClass:        entry.UsageClass,
+					OriginKind:        entry.OriginKind,
+					Verified:          entry.AuthorizedForProduction || entry.UsageClass == "reference_only",
+				}
+			}
 		}
-		narCov := critic.EvaluateNarrativeCoverage(out.Spec)
-		semCon := critic.ClassifySemanticAssets(semInputs)
-		vq := &critic.VisualQualityDiagnosticReport{
-			SchemaVersion:     "1.0",
-			DiagnosticOnly:    true,
-			DefaultPolicyKept: "static_compatibility",
-			SemanticAssets:    semCon,
-			NarrativeCoverage: narCov,
-			ArtisticQuality:   "NOT_PROVEN",
-		}
-		if semCon != nil {
-			vq.Issues = append(vq.Issues, semCon.Issues...)
-		}
-		if narCov != nil {
-			vq.Issues = append(vq.Issues, narCov.Issues...)
-		}
-		report.VisualQualityDiagnostics = vq
+		report.VisualQualityDiagnostics = critic.CollectVisualQualityDiagnostics(critic.VisualQualityCollectionInput{
+			Spec:                      out.Spec,
+			RecipeID:                  out.RecipeID,
+			RecipeEnteredPlanning:     out.RecipeID != "",
+			RecipeEnteredImplementing: out.RecipeID != "",
+			AssetManifest:             in.AuthorizedAssets,
+			GovernanceByAssetID:       govByID,
+		})
 	}
 	out.RunReport = report
 

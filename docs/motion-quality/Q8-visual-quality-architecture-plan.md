@@ -54,3 +54,106 @@ Recipe 必须以结构化方式指导「主体是谁、表达什么、内容与�
 5. 若无法安全修复或候选版本诊断分低于原版本，保留更优原版本（绝不用更差版本覆盖更优版本）；
 6. 绝不将诊断失败伪装成成功；
 7. 绝不因实验诊断异常破坏 `Static Compatibility` 默认路径。
+
+---
+
+## 六、真实生产数据自动采集架构与指标计算口径
+
+> **核心原则**：严禁在测试中手工伪造最终诊断报告或 `AssetClass`。生产路径 `POST /api/v1/motion/runs/audit` → `POST /api/v1/motion/runs/:runId/critique` 与 `Orchestrator.Generate` 通过 `critic.CollectVisualQualityDiagnostics(...)`（`internal/motion/critic/visual_quality_collector.go`）直接从真实生产对象、运行时布局探针、SQLite 资产治理表和导出遥测自动采集输入。
+
+```text
+固定 MotionSpec + AssetManifest + SQLite asset_governance + RuntimeProbeSnapshot + RenderCaptureResult + IntegrityReport + ExportResultEvidence + Baseline/Recipe Spec
+  → Handlers.collectVisualQualityDiagnosticsForRunLocked (查询真实 SQLite assets / asset_governance)
+  → critic.CollectVisualQualityDiagnostics (自动计算四大契约 + RecipeImpact + 10 项 VisualMetricTrace)
+  → 写入 QualityRun.VisualQualityDiagnostics → RunReport.visualQualityDiagnostics (默认 OFF 为 nil)
+```
+
+### 6.1 CompositionQualityContract 10 项指标来源与计算方式
+
+每项指标均通过 `VisualMetricTrace` 追溯到 `sceneId`、`objectId`、`sampledTimeSec`、`value`、`source` 与 `reason`：
+
+| 指标 | 生产输入来源（`source`） | 计算方式 |
+| --- | --- | --- |
+| `hasPrimarySubject` | `runtime_probe`（无探针时降级 `motion_spec_fallback`） | 结合 `RuntimeProbeObject` 与 `MotionSpec.Scenes[].Objects` 角色映射，统计非装饰可见主体数量 `> 0` |
+| `subjectAreaRatio` | `runtime_probe` / `motion_spec_fallback` | 可见非装饰主体的归一化包围盒最大面积 `max(width * height)`（`< 0.08` 触发 `primary_subject_too_small`） |
+| `visualFocusCount` | `runtime_probe` / `motion_spec_fallback` | `visiblePrimaryCount + textBlockCount` |
+| `contentDensity` | `runtime_probe` / `motion_spec_fallback` | 所有可见元素归一化包围盒面积之和上限钳制至 `1.0` |
+| `largeEmptyRegionRatio` | `runtime_probe` / `motion_spec_fallback` | `max(0, 1.0 - visualElementAreaRatio)`（`> 0.78` 触发 `excessive_empty_canvas`） |
+| `interKeyframeInfoDelta` | `capture_frames` → `integrity_report` → `runtime_probe` | 优先按真实 `Capture.Frames` 相邻帧字节/亮度差异计算；无帧时退化为 `IntegrityReport.DistinctVisualFrames` 或探针位置/可见性/文案变化 |
+| `textVisibility` | `runtime_probe` / `motion_spec_fallback` | 综合文本块存在性、4% 安全区越界与图形遮挡比例（`>= 15%` 标为 `occluded`） |
+| `contrastStatus` | `motion_spec_palette`（无色板为 `unavailable`） | 计算 `ArtDirection.Palette[0]`（背景）与前景色之间的 WCAG 相对亮度对比度（`< 3.0` 标为 `low_contrast`） |
+| `overlapStatus` | `runtime_probe` / `motion_spec_fallback` | 同一采样时间点文本与非装饰图形/主体的交集占比 `>= 15%`（区分 `text_occluded_by_graphic` 与 `text_occludes_subject`） |
+| `safeAreaStatus` | `runtime_probe` / `motion_spec_fallback` | 校验所有非装饰可见对象是否位于 `[0.04, 0.96]` 安全区内 |
+
+### 6.2 SemanticAssetContract 真实 SQLite 治理采集
+
+`collectVisualQualityDiagnosticsForRunLocked` 对 `AssetManifest` 中每个 `assetId` 实时查询 SQLite `h.assets.Get(ctx, id)` 与 `h.assets.GetGovernance(ctx, id)`，结合 `RuntimeProbeSnapshot.ThreeStatus`（`available` 与 `partIds`）自动判定分类：
+
+- 缺失治理行（`GovernancePresent=false`）→ `governanceStatus="missing"`、`failClosed=true`、`authorizedForProduction=false`。
+- `verified=false` → `governanceStatus="unverified"`、`failClosed=true`、`allowedInCommercialEval=false`。
+- `usageClass="reference_only"` 且请求进入生产 → `governanceStatus="forbidden_for_production"`、`failClosed=true`。
+- 四色块/单圆柱/简单盒体/无语义 GLB（即使 `ThreeStatus.Available=true`）→ 只能标记为 `placeholder_geometry` / `test_asset`，绝不自动晋升为 `semantic_3d_asset` 或 `commercial_ready_asset`。
+
+### 6.3 生产采集 VisualQualityDiagnosticReport JSON 示例（结构化输出）
+
+```json
+{
+  "schemaVersion": "1.0",
+  "diagnosticOnly": true,
+  "defaultPolicyKept": "static_compatibility",
+  "collectionSources": ["motion_spec", "runtime_probe", "capture_frames", "integrity_report", "asset_governance_db", "export_probe"],
+  "composition": {
+    "hasPrimarySubject": true,
+    "subjectAreaRatio": 0.25,
+    "visualFocusCount": 4,
+    "contentDensity": 0.63,
+    "largeEmptyRegionRatio": 0.37,
+    "interKeyframeInfoDelta": 78.906,
+    "textVisibility": "visible",
+    "contrastStatus": "ok",
+    "overlapStatus": "ok",
+    "safeAreaStatus": "ok",
+    "sampledTimestamps": [1.5, 4.5]
+  },
+  "semanticAssets": {
+    "entries": [
+      {
+        "assetId": "ast_example_commercial_glb",
+        "assetClass": "commercial_ready_asset",
+        "governanceStatus": "verified",
+        "verified": true,
+        "engineeringChainPassed": true,
+        "visualSemanticsPassed": true,
+        "allowedInCommercialEval": true,
+        "testAssetOnly": false,
+        "authorizedForProduction": true
+      }
+    ],
+    "hasPlaceholderGeometry": false,
+    "hasUnverifiedGovernance": false,
+    "allCommercialReady": true
+  },
+  "exportIntegrity": {
+    "logicalCanvasWidth": 960,
+    "logicalCanvasHeight": 540,
+    "exportViewportWidth": 960,
+    "exportViewportHeight": 540,
+    "subjectBoundsStatus": "ok",
+    "multiTimestampSubjectPresence": true,
+    "nonBlankFrames": true,
+    "svgSnapshotStatus": "ok",
+    "ffmpegDecodeStatus": "ok",
+    "videoDurationSec": 6.0,
+    "videoFrameCount": 144,
+    "passed": true
+  },
+  "diagnosticScore": 100,
+  "artisticQuality": "NOT_PROVEN"
+}
+```
+
+### 6.4 9 场景真实 Go API + SQLite 零付费回放矩阵（`TestQ8VisualQualityProductionReplay9Scenarios`）
+
+- **测试路径**：真实 Gin HTTP 路由（`POST /api/v1/motion/runs/audit` + `POST /api/v1/motion/runs/:runId/critique`）+ 真实 SQLite（9 个 Goose 迁移 + `assets` / `asset_governance` 表）+ 真实 `EvaluatePieceIntegrity` + 真实 `CollectVisualQualityDiagnostics` + 本地 Mock 上游零调用守卫（`upstreamCalls == 0`）。
+- **覆盖场景**：`0_default_off_static_compatibility`（验证默认关闭时 `VisualQualityDiagnostics == nil`）+ `1_content_hollowness`、`2_primary_subject_too_small`、`3_text_occluded_by_graphic`、`4_placeholder_glb_asset`、`5_missing_governance_and_fail_closed_assets`、`6_recipe_surface_only`、`7_recipe_substantive_content_impact`、`8_post_export_subject_lost`、`9_high_quality_structured_control`。
+- **调用账本**：文本调用 `0` 次、图像调用 `0` 次、外部供应商访问 `0` 次、费用 `0`；所有场景 `artisticQuality` 严格保持 `NOT_PROVEN`。

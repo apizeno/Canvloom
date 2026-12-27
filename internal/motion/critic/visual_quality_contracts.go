@@ -52,6 +52,18 @@ type CompositionObjectBox struct {
 	SampledTimeSec float64 `json:"sampledTimeSec"`
 }
 
+// VisualMetricTrace links a computed diagnostic metric directly to its production source,
+// scene, object, sampling timestamp, and explainable diagnostic reason.
+type VisualMetricTrace struct {
+	Metric         string  `json:"metric"`
+	Value          string  `json:"value"`
+	SceneID        string  `json:"sceneId,omitempty"`
+	ObjectID       string  `json:"objectId,omitempty"`
+	SampledTimeSec float64 `json:"sampledTimeSec"`
+	Source         string  `json:"source"`
+	Reason         string  `json:"reason"`
+}
+
 // CompositionQualityContract captures structured layout, density, hierarchy, and visibility diagnostics.
 type CompositionQualityContract struct {
 	HasPrimarySubject      bool                 `json:"hasPrimarySubject"`
@@ -68,6 +80,7 @@ type CompositionQualityContract struct {
 	OverlapStatus          string               `json:"overlapStatus"`  // ok | text_occluded_by_graphic | text_occludes_subject
 	SafeAreaStatus         string               `json:"safeAreaStatus"` // ok | out_of_safe_area
 	SampledTimestamps      []float64            `json:"sampledTimestamps,omitempty"`
+	MetricTraces           []VisualMetricTrace  `json:"metricTraces,omitempty"`
 	Issues                 []VisualQualityIssue `json:"issues,omitempty"`
 }
 
@@ -174,11 +187,13 @@ type VisualQualityDiagnosticReport struct {
 	SchemaVersion     string                      `json:"schemaVersion"`
 	DiagnosticOnly    bool                        `json:"diagnosticOnly"`
 	DefaultPolicyKept string                      `json:"defaultPolicyKept"` // static_compatibility
+	CollectionSources []string                    `json:"collectionSources,omitempty"`
 	Composition       *CompositionQualityContract `json:"composition,omitempty"`
 	SemanticAssets    *SemanticAssetContract      `json:"semanticAssets,omitempty"`
 	NarrativeCoverage *NarrativeCoverageContract  `json:"narrativeCoverage,omitempty"`
 	ExportIntegrity   *ExportIntegrityContract    `json:"exportIntegrity,omitempty"`
 	RecipeImpact      *RecipeImpactReport         `json:"recipeImpact,omitempty"`
+	MetricTraces      []VisualMetricTrace         `json:"metricTraces,omitempty"`
 	DiagnosticScore   float64                     `json:"diagnosticScore"`
 	ArtisticQuality   string                      `json:"artisticQuality"` // always "NOT_PROVEN" for automated zero-paid diagnostics
 	Issues            []VisualQualityIssue        `json:"issues,omitempty"`

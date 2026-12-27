@@ -446,12 +446,16 @@ type QualityRun struct {
 	ObjectBindingReport *critic.ObjectBindingReport
 
 	// Q7 Multimodal Assets, Verified Styleframe & Three.js Hybrid unified run state
-	Q7EffectiveFlags         *Q7EffectiveFlags
-	Q7Report                 *Q7MultimodalReport
-	AuthorizedAssets         []spec.MotionAssetManifestEntry
-	NativeStyleframeImages   []protocol.ImageInput
-	AssetManifestAudit       *critic.AssetManifestAuditReport
-	VisualQualityDiagnostics *critic.VisualQualityDiagnosticReport
+	Q7EffectiveFlags               *Q7EffectiveFlags
+	Q7Report                       *Q7MultimodalReport
+	AuthorizedAssets               []spec.MotionAssetManifestEntry
+	NativeStyleframeImages         []protocol.ImageInput
+	AssetManifestAudit             *critic.AssetManifestAuditReport
+	EnableVisualQualityDiagnostics bool
+	BaselineSpec                   *spec.MotionSpec
+	RecipeEnteredPlanning          bool
+	RecipeEnteredImplementing      bool
+	VisualQualityDiagnostics       *critic.VisualQualityDiagnosticReport
 
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
 	IdempotencyCache map[string]CachedHTTPResponse
