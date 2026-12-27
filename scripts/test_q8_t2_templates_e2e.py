@@ -19,6 +19,8 @@ import http.server
 import json
 import os
 import socket
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -70,6 +72,45 @@ def upload_png_asset(base_url: str) -> dict:
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def make_wav_bytes(duration_sec: int, tag_byte: int) -> bytes:
+    sample_rate = 8000
+    num_samples = sample_rate * duration_sec
+    data_size = num_samples * 2
+    header = struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + data_size, b"WAVE", b"fmt ", 16, 1, 1,
+        sample_rate, sample_rate * 2, 2, 16, b"data", data_size,
+    )
+    pcm = bytearray(data_size)
+    pcm[0] = tag_byte & 0xFF
+    return header + bytes(pcm)
+
+
+def upload_wav_asset(base_url: str, db_path: Path, filename: str, duration_sec: int, tag_byte: int, license_str: str = "CC0-1.0") -> dict:
+    wav_bytes = make_wav_bytes(duration_sec, tag_byte)
+    boundary = "----CanvloomT2AudioBoundary"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        f"Content-Type: audio/wav\r\n\r\n"
+    ).encode("utf-8") + wav_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    req = urllib.request.Request(
+        f"{base_url}/api/v1/assets",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        created = json.loads(resp.read().decode("utf-8"))
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute(
+            "UPDATE asset_governance SET usage_class='production_asset', license=?, verified=1 WHERE asset_id=?",
+            (license_str, created["id"]),
+        )
+        conn.commit()
+    return created
 
 
 def wait_health(base_url: str, timeout_sec: float = 20.0) -> None:
@@ -280,6 +321,8 @@ def main() -> int:
                         probe = eres["exportProbe"]
                         assert probe["verified"] is True and probe["hasAudioStream"] is True
                         assert probe["audioCodec"] == "aac" and probe["durationConsistentOk"] is True
+                        assert eres.get("exportEvidenceStatus") == "verified_passed"
+                        assert eres.get("licensedSfxCount") == 0 and int(eres.get("syntheticSfxCount", 0)) >= 1
                         assert "synthetic_test_fixture" in eres.get("audioFixtureTags", [])
 
                         # Download MP4 and verify non-blank decoded pixels via ffmpeg
@@ -295,15 +338,20 @@ def main() -> int:
                         assert mad > 1.5, f"exported MP4 blank (mad={mad:.3f})"
 
                         summary["exports"][f"{tpl_id}/{case_name}"] = {
+                            "audioStatus": eres["audioStatus"],
                             "width": probe["width"],
                             "height": probe["height"],
                             "videoCodec": probe["videoCodec"],
                             "audioCodec": probe["audioCodec"],
                             "durationDeltaSec": probe["durationDeltaSec"],
+                            "licensedSfxCount": eres.get("licensedSfxCount", 0),
+                            "syntheticSfxCount": eres.get("syntheticSfxCount", 0),
+                            "audioFixtureTags": eres.get("audioFixtureTags", []),
+                            "exportEvidenceStatus": eres.get("exportEvidenceStatus"),
                             "rgbMad": round(mad, 3),
                         }
 
-                        # Also verify honest missing-audio error (HTTP 422) on first template
+                        # Also verify honest missing-audio error (HTTP 422) & real licensed BGM+SFX mixing on first template
                         if tpl_id == "tpl-newyear-code-rain-fireworks" and case_name == "default_16_9":
                             mst, mres = http_json(
                                 f"{base_url}/api/v1/motion/export-mp4",
@@ -316,8 +364,98 @@ def main() -> int:
                                     "requireAudio": True,
                                 },
                             )
-                            assert mst == 422 and mres["audioStatus"] == "missing_audio_error", f"expected 422 missing_audio_error, got {mst} {mres}"
+                            assert mst == 422 and mres["audioStatus"] == "audio_missing", f"expected 422 audio_missing, got {mst} {mres}"
                             summary["missingAudioErrorVerified"] = True
+
+                            # Real licensed BGM + 2 Real licensed SFX cues at distinct timeSec -> mixed_licensed_bgm_with_licensed_sfx
+                            db_path = tmp / "data" / "canvloom.db"
+                            bgm_wav = upload_wav_asset(base_url, db_path, "e2e_bgm.wav", 5, 11)
+                            sfx1_wav = upload_wav_asset(base_url, db_path, "e2e_sfx1.wav", 1, 22)
+                            sfx2_wav = upload_wav_asset(base_url, db_path, "e2e_sfx2.wav", 1, 33)
+                            real_audio_plan = {
+                                "bgmSlot": {
+                                    "assetId": bgm_wav["id"], "kind": "bgm", "event": "bgm_bed",
+                                    "timeSec": 0, "durationSec": 5.0, "fadeInSec": 0.2, "fadeOutSec": 0.3,
+                                    "volumeDb": -10, "placeholderKind": "licensed_asset",
+                                    "license": "CC0-1.0", "sha256": bgm_wav["sha256"],
+                                },
+                                "sfxCues": [
+                                    {
+                                        "assetId": sfx1_wav["id"], "kind": "sfx", "cueId": "e2e-sfx-1", "event": "countdown_tick",
+                                        "timeSec": 1.0, "durationSec": 0.5, "fadeInSec": 0.05, "fadeOutSec": 0.05,
+                                        "volumeDb": -4, "placeholderKind": "licensed_asset",
+                                        "license": "CC0-1.0", "sha256": sfx1_wav["sha256"],
+                                    },
+                                    {
+                                        "assetId": sfx2_wav["id"], "kind": "sfx", "cueId": "e2e-sfx-2", "event": "firework_burst",
+                                        "timeSec": 3.2, "durationSec": 0.6, "fadeInSec": 0.05, "fadeOutSec": 0.08,
+                                        "volumeDb": -3, "placeholderKind": "licensed_asset",
+                                        "license": "CC0-1.0", "sha256": sfx2_wav["sha256"],
+                                    },
+                                ],
+                            }
+                            lst, lres = http_json(
+                                f"{base_url}/api/v1/motion/export-mp4",
+                                {
+                                    "frames": res["frames"],
+                                    "fps": 2,
+                                    "title": "real_licensed_bgm_and_sfx",
+                                    "audioPlan": real_audio_plan,
+                                    "allowSyntheticAudioFixture": False,
+                                    "requireAudio": True,
+                                },
+                            )
+                            assert lst == 201 and lres["audioStatus"] == "mixed_licensed_bgm_with_licensed_sfx", f"real BGM+SFX export failed: {lst} {lres}"
+                            assert lres["licensedBgmCount"] == 1 and lres["licensedSfxCount"] == 2 and lres["syntheticSfxCount"] == 0
+                            assert not lres.get("audioFixtureTags"), f"licensed export must not have fixture tags: {lres}"
+                            lprobe = lres["exportProbe"]
+                            assert lprobe["verified"] is True and lprobe["hasAudioStream"] is True and lprobe["audioCodec"] == "aac" and lprobe["durationConsistentOk"] is True
+                            assert lres["exportEvidenceStatus"] == "verified_passed"
+                            with urllib.request.urlopen(f"{base_url}{lres['url']}", timeout=30) as lr:
+                                assert len(lr.read()) > 1024
+                            summary["exports"]["real_licensed_bgm_plus_sfx"] = {
+                                "audioStatus": lres["audioStatus"],
+                                "licensedBgmCount": lres["licensedBgmCount"],
+                                "licensedSfxCount": lres["licensedSfxCount"],
+                                "syntheticSfxCount": lres["syntheticSfxCount"],
+                                "audioFixtureTags": lres.get("audioFixtureTags") or [],
+                                "audioCodec": lprobe["audioCodec"],
+                                "durationDeltaSec": lprobe["durationDeltaSec"],
+                                "exportEvidenceStatus": lres["exportEvidenceStatus"],
+                            }
+
+                            # Real licensed BGM + explicit opt-in synthetic SFX -> mixed_licensed_bgm_with_synthetic_sfx
+                            mixed_plan = {
+                                "bgmSlot": real_audio_plan["bgmSlot"],
+                                "sfxCues": [
+                                    {
+                                        "assetId": "e2e-synth-sfx-1", "kind": "sfx", "cueId": "e2e-synth-1", "event": "spark",
+                                        "timeSec": 1.5, "durationSec": 0.25, "volumeDb": -4,
+                                        "placeholderKind": "synthetic_test_tone", "license": "synthetic_test_fixture_only", "sha256": "placeholder",
+                                    }
+                                ],
+                            }
+                            xst, xres = http_json(
+                                f"{base_url}/api/v1/motion/export-mp4",
+                                {
+                                    "frames": res["frames"],
+                                    "fps": 2,
+                                    "title": "real_bgm_plus_explicit_synth_sfx",
+                                    "audioPlan": mixed_plan,
+                                    "allowSyntheticAudioFixture": True,
+                                    "requireAudio": True,
+                                },
+                            )
+                            assert xst == 201 and xres["audioStatus"] == "mixed_licensed_bgm_with_synthetic_sfx", f"mixed BGM+synth SFX failed: {xst} {xres}"
+                            assert xres["licensedBgmCount"] == 1 and xres["syntheticSfxCount"] == 1
+                            assert "synthetic_test_fixture" in xres.get("audioFixtureTags", [])
+                            summary["exports"]["real_bgm_plus_explicit_synth_sfx"] = {
+                                "audioStatus": xres["audioStatus"],
+                                "licensedBgmCount": xres["licensedBgmCount"],
+                                "syntheticSfxCount": xres["syntheticSfxCount"],
+                                "audioFixtureTags": xres.get("audioFixtureTags", []),
+                                "exportEvidenceStatus": xres["exportEvidenceStatus"],
+                            }
 
                             # Also verify real audio governance fail-closed (non-audio / ungoverned asset rejected 422, 0 MP4 saved)
                             _, assets_before = http_json(f"{base_url}/api/v1/assets", method="GET")

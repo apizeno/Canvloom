@@ -286,6 +286,254 @@ type motionExportReq struct {
 
 var safeFileRe = regexp.MustCompile(`[^\w-]+`)
 
+type resolvedSFXTrack struct {
+	Cue        templates.TemplateAudioAssetRef
+	SourceKind string // licensed_file | synthetic_test_tone | silence
+	FilePath   string
+	FreqHz     int
+}
+
+type resolvedAudioPlan struct {
+	HasAudio          bool
+	BGMSourceKind     string // "" | licensed_file | synthetic_test_tone | silence
+	BGMFilePath       string
+	BGMSlot           templates.TemplateAudioAssetRef
+	SFXTracks         []resolvedSFXTrack
+	AudioStatus       string
+	LicensedBgmCount  int
+	LicensedSfxCount  int
+	SyntheticSfxCount int
+	SkippedSfxCount   int
+	AudioFixtureTags  []string
+	DegradedReasons   []string
+}
+
+type audioPlanGateError struct {
+	HTTPStatus  int
+	Code        string
+	AudioStatus string
+	Message     string
+}
+
+func isPlaceholderAudioKind(kind string) bool {
+	k := strings.TrimSpace(kind)
+	return k == "synthetic_test_tone" || k == "silence"
+}
+
+// resolveAudioPlanForExport validates BGM and every SFXCue against fail-closed governance BEFORE FFmpeg runs,
+// strictly enforces opt-in synthetic fixture rules (never implicitly generating sine tones when disallowed),
+// and computes honest audio status & track counters.
+func (h *Handlers) resolveAudioPlanForExport(
+	ctx context.Context,
+	plan templates.TemplateAudioPlan,
+	videoDurSec float64,
+	allowSynthetic bool,
+	requireAudio bool,
+) (*resolvedAudioPlan, *audioPlanGateError) {
+	if err := templates.ValidateAudioPlan(plan, math.Max(videoDurSec, plan.BGMSlot.DurationSec)); err != nil {
+		return nil, &audioPlanGateError{
+			HTTPStatus:  http.StatusBadRequest,
+			Code:        "invalid_audio_plan",
+			AudioStatus: "invalid_audio_plan",
+			Message:     err.Error(),
+		}
+	}
+
+	res := &resolvedAudioPlan{
+		BGMSlot: plan.BGMSlot,
+	}
+
+	// 1. Resolve BGM slot
+	syntheticBGM := false
+	if !isPlaceholderAudioKind(plan.BGMSlot.PlaceholderKind) {
+		p, govErr := h.verifyRealAudioAssetGovernance(ctx, plan.BGMSlot.AssetID)
+		if govErr != nil {
+			return nil, &audioPlanGateError{
+				HTTPStatus:  http.StatusUnprocessableEntity,
+				Code:        "audio_governance_rejected",
+				AudioStatus: "governance_rejected",
+				Message:     govErr.Error(),
+			}
+		}
+		res.BGMSourceKind = "licensed_file"
+		res.BGMFilePath = p
+		res.LicensedBgmCount = 1
+	} else if allowSynthetic {
+		res.BGMSourceKind = strings.TrimSpace(plan.BGMSlot.PlaceholderKind)
+		syntheticBGM = true
+	} else {
+		reason := fmt.Sprintf("bgm audio asset %q unavailable and allowSyntheticAudioFixture=false", plan.BGMSlot.AssetID)
+		if requireAudio {
+			return nil, &audioPlanGateError{
+				HTTPStatus:  http.StatusUnprocessableEntity,
+				Code:        "audio_missing",
+				AudioStatus: "audio_missing",
+				Message:     reason,
+			}
+		}
+		res.DegradedReasons = append(res.DegradedReasons, reason)
+	}
+
+	// 2. Resolve every SFXCue (real governed files vs explicit opt-in synthetic fixtures)
+	for i, cue := range plan.SFXCues {
+		if len(res.SFXTracks) >= 8 {
+			res.SkippedSfxCount++
+			res.DegradedReasons = append(res.DegradedReasons, fmt.Sprintf("sfx cue %q skipped: exceeds maximum 8 mixed cues", cue.CueID))
+			continue
+		}
+		if cue.TimeSec >= videoDurSec {
+			res.SkippedSfxCount++
+			res.DegradedReasons = append(res.DegradedReasons, fmt.Sprintf("sfx cue %q at %.2fs skipped: outside video duration %.2fs", cue.CueID, cue.TimeSec, videoDurSec))
+			continue
+		}
+
+		if !isPlaceholderAudioKind(cue.PlaceholderKind) {
+			p, govErr := h.verifyRealAudioAssetGovernance(ctx, cue.AssetID)
+			if govErr != nil {
+				return nil, &audioPlanGateError{
+					HTTPStatus:  http.StatusUnprocessableEntity,
+					Code:        "audio_governance_rejected",
+					AudioStatus: "governance_rejected",
+					Message:     fmt.Sprintf("sfx cue %q: %v", cue.CueID, govErr),
+				}
+			}
+			res.SFXTracks = append(res.SFXTracks, resolvedSFXTrack{
+				Cue:        cue,
+				SourceKind: "licensed_file",
+				FilePath:   p,
+			})
+			res.LicensedSfxCount++
+			continue
+		}
+
+		// Placeholder SFX cue ("synthetic_test_tone" or "silence")
+		if allowSynthetic {
+			res.SFXTracks = append(res.SFXTracks, resolvedSFXTrack{
+				Cue:        cue,
+				SourceKind: strings.TrimSpace(cue.PlaceholderKind),
+				FreqHz:     440 + (i%5)*110,
+			})
+			res.SyntheticSfxCount++
+			continue
+		}
+
+		// allowSyntheticAudioFixture == false -> NEVER generate implicit sine tones!
+		reason := fmt.Sprintf("sfx cue %q (%s) unavailable and allowSyntheticAudioFixture=false", cue.CueID, cue.AssetID)
+		if requireAudio {
+			return nil, &audioPlanGateError{
+				HTTPStatus:  http.StatusUnprocessableEntity,
+				Code:        "audio_missing",
+				AudioStatus: "audio_missing",
+				Message:     reason,
+			}
+		}
+		res.SkippedSfxCount++
+		res.DegradedReasons = append(res.DegradedReasons, reason)
+	}
+
+	// 3. Determine honest audioStatus & fixture tags
+	if syntheticBGM || res.SyntheticSfxCount > 0 {
+		res.AudioFixtureTags = append([]string(nil), templates.SyntheticFixtureTags...)
+	}
+
+	hasAnyTrack := res.BGMSourceKind != "" || len(res.SFXTracks) > 0
+	res.HasAudio = hasAnyTrack
+
+	switch {
+	case !hasAnyTrack:
+		res.AudioStatus = "degraded_missing_audio"
+	case res.LicensedBgmCount > 0 && res.SyntheticSfxCount > 0:
+		res.AudioStatus = "mixed_licensed_bgm_with_synthetic_sfx"
+	case res.LicensedBgmCount > 0 && res.LicensedSfxCount > 0:
+		res.AudioStatus = "mixed_licensed_bgm_with_licensed_sfx"
+	case res.LicensedBgmCount > 0 || (res.LicensedSfxCount > 0 && !syntheticBGM && res.SyntheticSfxCount == 0):
+		res.AudioStatus = "mixed_licensed_audio"
+	default:
+		res.AudioStatus = "mixed_synthetic_test_fixture"
+	}
+
+	return res, nil
+}
+
+// buildAudioPlanFFmpegArgs builds deterministic FFmpeg input arguments and filter_complex graph
+// for a resolved audio plan (real licensed files + optional opt-in synthetic fixtures).
+func buildAudioPlanFFmpegArgs(resolved *resolvedAudioPlan, videoDurSec float64) ([]string, string) {
+	if resolved == nil || !resolved.HasAudio {
+		return nil, ""
+	}
+	var inputArgs []string
+	var filterParts []string
+	var mixLabels []string
+	inputIdx := 1
+
+	// BGM or silent base bed (if only SFX tracks exist without BGM, a silent bed preserves exact video duration).
+	switch resolved.BGMSourceKind {
+	case "licensed_file":
+		inputArgs = append(inputArgs, "-i", resolved.BGMFilePath)
+	case "synthetic_test_tone":
+		inputArgs = append(inputArgs, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=220:sample_rate=44100:duration=%.3f", videoDurSec))
+	case "silence", "":
+		inputArgs = append(inputArgs, "-f", "lavfi", "-i", fmt.Sprintf("aevalsrc=0:s=44100:d=%.3f", videoDurSec))
+	}
+	if resolved.BGMSourceKind != "" {
+		fadeIn := math.Max(0, resolved.BGMSlot.FadeInSec)
+		fadeOut := math.Max(0, resolved.BGMSlot.FadeOutSec)
+		fadeOutStart := math.Max(0, videoDurSec-fadeOut)
+		bgmVol := math.Pow(10, resolved.BGMSlot.VolumeDB/20.0)
+		filterParts = append(filterParts, fmt.Sprintf("[%d:a]volume=%.4f,afade=t=in:st=0:d=%.3f,afade=t=out:st=%.3f:d=%.3f[bgm]",
+			inputIdx, bgmVol, fadeIn, fadeOutStart, fadeOut))
+		mixLabels = append(mixLabels, "[bgm]")
+	} else {
+		filterParts = append(filterParts, fmt.Sprintf("[%d:a]anull[bed]", inputIdx))
+		mixLabels = append(mixLabels, "[bed]")
+	}
+	inputIdx++
+
+	for i, sfx := range resolved.SFXTracks {
+		cue := sfx.Cue
+		switch sfx.SourceKind {
+		case "licensed_file":
+			inputArgs = append(inputArgs, "-i", sfx.FilePath)
+		case "synthetic_test_tone":
+			cueDur := cue.DurationSec
+			if cueDur <= 0 || cueDur > 2.0 {
+				cueDur = 0.25
+			}
+			inputArgs = append(inputArgs, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:sample_rate=44100:duration=%.3f", sfx.FreqHz, cueDur))
+		case "silence":
+			cueDur := cue.DurationSec
+			if cueDur <= 0 || cueDur > 2.0 {
+				cueDur = 0.25
+			}
+			inputArgs = append(inputArgs, "-f", "lavfi", "-i", fmt.Sprintf("aevalsrc=0:s=44100:d=%.3f", cueDur))
+		}
+
+		cueVol := math.Pow(10, cue.VolumeDB/20.0)
+		var chain []string
+		if sfx.SourceKind == "licensed_file" && cue.DurationSec > 0 {
+			chain = append(chain, fmt.Sprintf("atrim=0:%.3f", cue.DurationSec), "asetpts=PTS-STARTPTS")
+		}
+		chain = append(chain, fmt.Sprintf("volume=%.4f", cueVol))
+		if cue.FadeInSec > 0 {
+			chain = append(chain, fmt.Sprintf("afade=t=in:st=0:d=%.3f", cue.FadeInSec))
+		}
+		if cue.FadeOutSec > 0 && cue.DurationSec > 0 {
+			outStart := math.Max(0, cue.DurationSec-cue.FadeOutSec)
+			chain = append(chain, fmt.Sprintf("afade=t=out:st=%.3f:d=%.3f", outStart, cue.FadeOutSec))
+		}
+		delayMs := int(math.Round(cue.TimeSec * 1000))
+		chain = append(chain, fmt.Sprintf("adelay=%d|%d", delayMs, delayMs))
+		lbl := fmt.Sprintf("[sfx%d]", i)
+		filterParts = append(filterParts, fmt.Sprintf("[%d:a]%s%s", inputIdx, strings.Join(chain, ","), lbl))
+		mixLabels = append(mixLabels, lbl)
+		inputIdx++
+	}
+
+	filterParts = append(filterParts, fmt.Sprintf("%samix=inputs=%d:duration=first:normalize=0,alimiter=limit=0.95[aout]",
+		strings.Join(mixLabels, ""), len(mixLabels)))
+	return inputArgs, strings.Join(filterParts, ";")
+}
+
 // ExportMotionMP4 encodes a deterministic frame sequence (and optional TTS/audio track) into an H.264 MP4 asset via ffmpeg.
 func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 	ffmpegPath, err := exec.LookPath("ffmpeg")
@@ -326,10 +574,14 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 	hasAudio := false
 	hasFilterComplex := false
 	audioStatus := "none"
+	licensedBgmCount := 0
+	licensedSfxCount := 0
+	syntheticSfxCount := 0
+	skippedSfxCount := 0
 	var audioFixtureTags []string
 	var degradedReasons []string
 	verifiedSingleAudioPath := ""
-	verifiedPlanBGMPath := ""
+	var resolvedPlan *resolvedAudioPlan
 
 	if aid := strings.TrimSpace(body.AudioAssetID); aid != "" {
 		audioPath, govErr := h.verifyRealAudioAssetGovernance(ctx, aid)
@@ -339,6 +591,7 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 				"audioStatus":          "governance_rejected",
 				"exportEvidenceStatus": "verified_failed",
 				"degradedReason":       govErr.Error(),
+				"degradedReasons":      []string{govErr.Error()},
 				"error":                govErr.Error(),
 			})
 			return
@@ -346,57 +599,37 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 		verifiedSingleAudioPath = audioPath
 		hasAudio = true
 		audioStatus = "single_audio_asset"
+		licensedBgmCount = 1
 	} else if body.AudioPlan != nil {
-		if err := templates.ValidateAudioPlan(*body.AudioPlan, math.Max(videoDurSec, body.AudioPlan.BGMSlot.DurationSec)); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{
-				"code":                 "invalid_audio_plan",
-				"audioStatus":          "invalid_audio_plan",
+		rp, planErr := h.resolveAudioPlanForExport(ctx, *body.AudioPlan, videoDurSec, body.AllowSyntheticAudioFixture, body.RequireAudio)
+		if planErr != nil {
+			c.JSON(planErr.HTTPStatus, gin.H{
+				"code":                 planErr.Code,
+				"audioStatus":          planErr.AudioStatus,
 				"exportEvidenceStatus": "verified_failed",
-				"degradedReason":       err.Error(),
-				"error":                err.Error(),
+				"degradedReason":       planErr.Message,
+				"degradedReasons":      []string{planErr.Message},
+				"error":                planErr.Message,
 			})
 			return
 		}
-
-		isPlaceholderSlot := body.AudioPlan.BGMSlot.PlaceholderKind == "synthetic_test_tone" || body.AudioPlan.BGMSlot.PlaceholderKind == "silence"
-		if !isPlaceholderSlot {
-			// Real audio asset referenced by audioPlan MUST pass strict fail-closed governance before FFmpeg runs.
-			p, govErr := h.verifyRealAudioAssetGovernance(ctx, body.AudioPlan.BGMSlot.AssetID)
-			if govErr != nil {
-				c.JSON(http.StatusUnprocessableEntity, gin.H{
-					"code":                 "audio_governance_rejected",
-					"audioStatus":          "governance_rejected",
-					"exportEvidenceStatus": "verified_failed",
-					"degradedReason":       govErr.Error(),
-					"error":                govErr.Error(),
-				})
-				return
-			}
-			verifiedPlanBGMPath = p
-		}
-
-		if verifiedPlanBGMPath == "" && !body.AllowSyntheticAudioFixture {
-			reason := fmt.Sprintf("audio asset %q unavailable and allowSyntheticAudioFixture=false", body.AudioPlan.BGMSlot.AssetID)
-			if body.RequireAudio {
-				c.JSON(http.StatusUnprocessableEntity, gin.H{
-					"code":                 "audio_missing",
-					"audioStatus":          "missing_audio_error",
-					"exportEvidenceStatus": "verified_failed",
-					"degradedReason":       reason,
-					"error":                reason,
-				})
-				return
-			}
-			audioStatus = "degraded_missing_audio"
-			degradedReasons = append(degradedReasons, reason)
-		}
+		resolvedPlan = rp
+		hasAudio = rp.HasAudio
+		audioStatus = rp.AudioStatus
+		licensedBgmCount = rp.LicensedBgmCount
+		licensedSfxCount = rp.LicensedSfxCount
+		syntheticSfxCount = rp.SyntheticSfxCount
+		skippedSfxCount = rp.SkippedSfxCount
+		audioFixtureTags = rp.AudioFixtureTags
+		degradedReasons = rp.DegradedReasons
 	} else if body.RequireAudio {
 		reason := "requireAudio=true but neither audioAssetId nor audioPlan was provided"
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
 			"code":                 "audio_missing",
-			"audioStatus":          "missing_audio_error",
+			"audioStatus":          "audio_missing",
 			"exportEvidenceStatus": "verified_failed",
 			"degradedReason":       reason,
+			"degradedReasons":      []string{reason},
 			"error":                reason,
 		})
 		return
@@ -434,49 +667,10 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 
 	if verifiedSingleAudioPath != "" {
 		args = append(args, "-i", verifiedSingleAudioPath)
-	} else if body.AudioPlan != nil && (verifiedPlanBGMPath != "" || body.AllowSyntheticAudioFixture) {
-		var filterParts []string
-		var mixLabels []string
-		inputIdx := 1
-
-		if verifiedPlanBGMPath != "" {
-			args = append(args, "-i", verifiedPlanBGMPath)
-			audioStatus = "mixed_licensed_audio"
-		} else {
-			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=220:sample_rate=44100:duration=%.3f", videoDurSec))
-			audioStatus = "mixed_synthetic_test_fixture"
-			audioFixtureTags = append([]string(nil), templates.SyntheticFixtureTags...)
-		}
-		fadeIn := math.Max(0, body.AudioPlan.BGMSlot.FadeInSec)
-		fadeOut := math.Max(0, body.AudioPlan.BGMSlot.FadeOutSec)
-		fadeOutStart := math.Max(0, videoDurSec-fadeOut)
-		bgmVol := math.Pow(10, body.AudioPlan.BGMSlot.VolumeDB/20.0)
-		filterParts = append(filterParts, fmt.Sprintf("[%d:a]volume=%.4f,afade=t=in:st=0:d=%.3f,afade=t=out:st=%.3f:d=%.3f[bgm]",
-			inputIdx, bgmVol, fadeIn, fadeOutStart, fadeOut))
-		mixLabels = append(mixLabels, "[bgm]")
-		inputIdx++
-
-		for i, cue := range body.AudioPlan.SFXCues {
-			if i >= 8 || cue.TimeSec >= videoDurSec {
-				continue
-			}
-			cueDur := cue.DurationSec
-			if cueDur <= 0 || cueDur > 2.0 {
-				cueDur = 0.25
-			}
-			freq := 440 + (i%5)*110
-			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("sine=frequency=%d:sample_rate=44100:duration=%.3f", freq, cueDur))
-			delayMs := int(math.Round(cue.TimeSec * 1000))
-			cueVol := math.Pow(10, cue.VolumeDB/20.0)
-			lbl := fmt.Sprintf("[sfx%d]", i)
-			filterParts = append(filterParts, fmt.Sprintf("[%d:a]volume=%.4f,adelay=%d|%d%s", inputIdx, cueVol, delayMs, delayMs, lbl))
-			mixLabels = append(mixLabels, lbl)
-			inputIdx++
-		}
-
-		filterParts = append(filterParts, fmt.Sprintf("%samix=inputs=%d:duration=first:normalize=0,alimiter=limit=0.95[aout]",
-			strings.Join(mixLabels, ""), len(mixLabels)))
-		args = append(args, "-filter_complex", strings.Join(filterParts, ";"))
+	} else if resolvedPlan != nil && resolvedPlan.HasAudio {
+		audioInArgs, filterComplex := buildAudioPlanFFmpegArgs(resolvedPlan, videoDurSec)
+		args = append(args, audioInArgs...)
+		args = append(args, "-filter_complex", filterComplex)
 		hasAudio = true
 		hasFilterComplex = true
 	}
@@ -584,6 +778,10 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 			"url":                  saved.URL,
 			"sha256":               saved.SHA256,
 			"audioStatus":          audioStatus,
+			"licensedBgmCount":     licensedBgmCount,
+			"licensedSfxCount":     licensedSfxCount,
+			"syntheticSfxCount":    syntheticSfxCount,
+			"skippedSfxCount":      skippedSfxCount,
 			"audioFixtureTags":     audioFixtureTags,
 			"exportEvidenceStatus": probeSummary.ExportEvidenceStatus,
 			"degradedReasons":      degradedReasons,

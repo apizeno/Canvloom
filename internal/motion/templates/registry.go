@@ -190,8 +190,8 @@ func ValidateAudioPlan(plan TemplateAudioPlan, videoDurationSec float64) error {
 		if lic == "" || strings.TrimSpace(tr.SHA256) == "" {
 			return &TemplateError{Code: "invalid_audio_provenance", Field: field, Message: "audio track must declare license and sha256"}
 		}
-		isPlaceholder := tr.PlaceholderKind == "synthetic_test_tone" || tr.PlaceholderKind == "silence" || plan.IsTestFixture
-		if isPlaceholder {
+		isTrackPlaceholder := tr.PlaceholderKind == "synthetic_test_tone" || tr.PlaceholderKind == "silence" || (strings.TrimSpace(tr.PlaceholderKind) == "" && plan.IsTestFixture)
+		if isTrackPlaceholder {
 			licL := strings.ToLower(lic)
 			if !strings.Contains(licL, "synthetic") && !strings.Contains(licL, "placeholder") && !strings.Contains(licL, "test") {
 				return &TemplateError{

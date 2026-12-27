@@ -43,7 +43,7 @@
 
 ## Next approved order
 
-1. Complete independent technical advisor review of **Template-First Phase T2 Closeout** (`EvaluateExportProbeGate` fail-closed FFprobe gating before MP4 save, `verifyRealAudioAssetGovernance` fail-closed audio governance, hardened `ValidateAudioPlan`, template-aware `buildTemplateAssetSlots` preventing logo/photo cross-contamination; full report at `docs/motion-quality/Q8-T2-template-runtime-acceptance-report.md`, 0 text/0 image/0 external calls) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
+1. Complete independent technical advisor review of **Template-First Phase T2 Final Closeout** (`EvaluateExportProbeGate` fail-closed FFprobe gating before MP4 save, `resolveAudioPlanForExport` + `verifyRealAudioAssetGovernance` unified fail-closed governance for both real BGM and real SFX assets, real SFX FFmpeg `adelay/volume/afade/amix/alimiter` mixing, strict opt-in synthetic SFX preventing implicit sine generation when `allowSyntheticAudioFixture=false`, explicit audio status/counters, hardened `ValidateAudioPlan`, and template-aware `buildTemplateAssetSlots`; full report at `docs/motion-quality/Q8-T2-template-runtime-acceptance-report.md`, 0 text/0 image/0 external calls) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
 2. Await explicit maintainer decision on Draft PR #51 closeout and written authorization before any T3 AI template selection/parameterization, licensed audio ingestion, or paid evaluation.
 
 ## Handoff notes

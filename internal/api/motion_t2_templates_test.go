@@ -255,8 +255,8 @@ func TestQ8T2TemplateProductionIntegration(t *testing.T) {
 			"allowSyntheticAudioFixture": false,
 			"requireAudio":               true,
 		})
-		if eCode != http.StatusUnprocessableEntity || eRes["audioStatus"] != "missing_audio_error" {
-			t.Fatalf("expected 422 missing_audio_error, got %d %+v", eCode, eRes)
+		if eCode != http.StatusUnprocessableEntity || eRes["audioStatus"] != "audio_missing" {
+			t.Fatalf("expected 422 audio_missing, got %d %+v", eCode, eRes)
 		}
 
 		// 7b. Missing audio with requireAudio=false -> HTTP 201 degraded_missing_audio
