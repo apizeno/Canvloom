@@ -43,8 +43,8 @@
 
 ## Next approved order
 
-1. Complete independent technical advisor review of Q8-M4 honest archive & zero-paid SVG/MotionSpec/Gemini-EOF diagnostics on Draft PR #51 (`antigravity/motion-q8-integration`, 5/5 CI green, kept `DRAFT`).
-2. Await explicit maintainer decision before any further paid evaluation, release/merge action, or next milestone.
+1. Complete independent technical advisor review of the newly authored **Template-First AI Motion Studio** roadmap (`docs/roadmap/Canvloom_Template_First_AI_Motion_Studio_Roadmap.md`) and updated product roadmap (`docs/roadmap/Canvloom_Product_Development_Roadmap.md`) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
+2. Await explicit maintainer decision on Draft PR #51 closeout and authorization for Template-First Phase **T1 (Template Prototypes: `TemplateSpec` + Code Rain & Fireworks New Year Short + Seaside Birthday Postcard Short)**. No production code changes or paid evaluations until authorized.
 
 ## Handoff notes
 
