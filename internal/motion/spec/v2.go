@@ -324,7 +324,9 @@ func (s *MotionSpec) NormalizeV2() {
 	}
 	// Safely clamp minor local scene-boundary overlaps (<=1.0s, overlapping owning scene)
 	// while leaving structural errors intact for ValidateV2 to reject with structured context.
-	ClassifyAndRepairV2Lifecycles(s)
+	if repairs, _ := ClassifyAndRepairV2Lifecycles(s); len(repairs) > 0 {
+		s.LifecycleRepairs = append(s.LifecycleRepairs, repairs...)
+	}
 }
 
 type objectNodeRef struct {
@@ -549,6 +551,7 @@ var knownMotionSpecKeys = map[string]bool{
 	"qualityRequirements":  true,
 	"skillRefs":            true,
 	"primitiveRefs":        true,
+	"lifecycleRepairs":     true,
 }
 
 type motionSpecAlias MotionSpec

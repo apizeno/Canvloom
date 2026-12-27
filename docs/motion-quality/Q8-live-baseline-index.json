@@ -17,7 +17,13 @@
     "C3_autonomousGLB_thisRun": "VERIFIED_ENGINEERING_ONLY",
     "C3_historicalQ7Conclusion": "NOT_VERIFIED",
     "blindDiscipline": "unblinded_only_after_all_scores_saved",
-    "historicalQ0ToQ7FrozenEvidenceModified": false
+    "historicalQ0ToQ7FrozenEvidenceModified": false,
+    "zeroPaidProductionChainReplays": {
+      "svgSnapshot6Cases": "PASS (0 paid calls, FFmpeg non-blank verified)",
+      "motionSpecLifecycle7CasesAndAPI": "PASS (0 paid calls, before/after snapshot & runReport verified)",
+      "geminiStreamEOF7CasesAndAPI": "PASS (0 paid calls, 0 duplicate calls verified)",
+      "note": "Zero-paid engineering replay PASS does NOT alter Q8.4=NOT_ACHIEVED or artisticQuality=NOT_PROVEN."
+    }
   },
   "budgetAndCalls": {
     "totalMaxTextCalls": 18,

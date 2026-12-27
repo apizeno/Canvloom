@@ -311,6 +311,7 @@ func TestQ8M4GeminiStreamEOFBoundaries(t *testing.T) {
 		payload        string
 		readErr        error
 		wantErr        bool
+		wantCategory   string
 		wantText       string
 		wantPartialMin int
 	}{
@@ -329,10 +330,26 @@ func TestQ8M4GeminiStreamEOFBoundaries(t *testing.T) {
 			wantText: "<html>complete</html>",
 		},
 		{
+			name:     "duplicate_terminal_stop_frames_then_trailing_eof",
+			payload:  "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"<html>dup-stop</html>\"}]},\"finishReason\":\"STOP\"}]}\n\ndata: {\"candidates\":[{\"content\":{\"parts\":[]},\"finishReason\":\"STOP\"}]}\n\n",
+			readErr:  io.ErrUnexpectedEOF,
+			wantErr:  false,
+			wantText: "<html>dup-stop</html>",
+		},
+		{
 			name:           "partial_stream_unexpected_eof_fails_closed",
 			payload:        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"<!doctype html><div>truncated\"}]}}]}\n\n",
 			readErr:        io.ErrUnexpectedEOF,
 			wantErr:        true,
+			wantCategory:   "incomplete_stream",
+			wantPartialMin: 10,
+		},
+		{
+			name:           "non_stop_max_tokens_then_unexpected_eof_fails_closed",
+			payload:        "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"<!doctype html><div>cut\"}]},\"finishReason\":\"MAX_TOKENS\"}]}\n\n",
+			readErr:        io.ErrUnexpectedEOF,
+			wantErr:        true,
+			wantCategory:   "incomplete_stream",
 			wantPartialMin: 10,
 		},
 		{
@@ -340,6 +357,15 @@ func TestQ8M4GeminiStreamEOFBoundaries(t *testing.T) {
 			payload:        "",
 			readErr:        io.ErrUnexpectedEOF,
 			wantErr:        true,
+			wantCategory:   "upstream_interrupted",
+			wantPartialMin: 0,
+		},
+		{
+			name:           "unparseable_json_frames_classified_as_parse_error",
+			payload:        "data: {not-valid-json\n\n",
+			readErr:        io.EOF,
+			wantErr:        true,
+			wantCategory:   "parse_error",
 			wantPartialMin: 0,
 		},
 	}
@@ -374,6 +400,9 @@ func TestQ8M4GeminiStreamEOFBoundaries(t *testing.T) {
 				var eofErr *StreamEOFError
 				if !errors.As(err, &eofErr) {
 					t.Fatalf("expected *StreamEOFError, got %T: %v", err, err)
+				}
+				if eofErr.Category != tc.wantCategory {
+					t.Fatalf("expected Category=%q, got %q (err=%v)", tc.wantCategory, eofErr.Category, eofErr)
 				}
 				if eofErr.Retryable {
 					t.Fatalf("adapter StreamEOFError MUST have Retryable=false to prevent silent duplicate paid calls")

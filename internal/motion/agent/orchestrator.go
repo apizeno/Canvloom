@@ -956,6 +956,9 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 				})
 				continue
 			}
+			for _, lr := range parsed.LifecycleRepairs {
+				report.DegradedReasons = appendUnique(report.DegradedReasons, "lifecycle_clamped: "+lr.Message)
+			}
 
 			// P0: Validate RAW model-produced MotionSpec V2 contract BEFORE any server-side
 			// ApplyNarrativeProfileToSpec / NormalizeV2 mutation so v1 or empty-object pseudo-v2

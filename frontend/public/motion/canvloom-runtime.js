@@ -438,14 +438,24 @@
     }
   }
 
+  const ALLOWED_XMLNS_URIS = {
+    'http://www.w3.org/2000/svg': true,
+    'http://www.w3.org/1999/xhtml': true,
+    'http://www.w3.org/1999/xlink': true,
+  };
+
   function sanitizeSerializedSvgXml(xml) {
     if (!xml || typeof xml !== 'string') return xml;
-    // Repair LLM-hallucinated Markdown-link namespaces inside createElementNS / DOM attributes,
-    // e.g. xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)" -> xmlns="http://www.w3.org/2000/svg"
+    // Narrow whitelist-only repair for LLM-hallucinated Markdown auto-link namespaces
+    // (exact pattern: xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)").
+    // Never performs generic string replacement; normal SVG attributes are untouched byte-for-byte.
     return xml.replace(
-      /xmlns(:\w+)?="\[([^\]]+)\]\((https?:\/\/[^)]+)\)"/g,
-      function (_match, prefix, _label, uri) {
-        return 'xmlns' + (prefix || '') + '="' + uri + '"';
+      /xmlns(:\w+)?="\[(https?:\/\/[^\]]+)\]\((https?:\/\/[^)]+)\)"/g,
+      function (fullMatch, prefix, label, uri) {
+        if (label === uri && ALLOWED_XMLNS_URIS[uri]) {
+          return 'xmlns' + (prefix || '') + '="' + uri + '"';
+        }
+        return fullMatch;
       }
     );
   }

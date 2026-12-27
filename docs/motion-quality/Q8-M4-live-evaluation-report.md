@@ -113,3 +113,21 @@
 2. **真实 Blender 导出 GLB**：由外部可选 Blender 导出的标准 glTF 2.0 二进制文件，其视觉上限仍完全取决于建模几何精度、拓扑与 PBR 材质质量。
 3. **可商用语义完整三维资产**：具备真实产品比例、精细倒角/结构件、合理 PBR 材质与命名部件层级的资产（归属未来独立「高级 AI 三维制作专项」，不纳入 Q8 强制结项范围）。
 4. **仅验证工程链路的样本**：如 `M4-B2`，结论严格限定为 `C3 = VERIFIED_ENGINEERING_ONLY`（工程链路通过、视觉质量 `1.00/5 FAIL`），**不改写 Q7 历史 `C3 = NOT_VERIFIED` 结论**。
+
+---
+
+## 七、零付费生产链路回放证据与五项状态严格区分（绝不替代艺术质量结论）
+
+### 7.1 三项修复的严格边界复核与生产链路回放
+| 回放项 | 测试文件与类型 | 是否调用真实模型（文本/图像） | 本地 Mock / 真实路径 | 核心断言与严格边界 | 结果 |
+| --- | --- | --- | --- | --- | --- |
+| **SVG 快照 6 场景回放** | `scripts/test_q8_m4_svg_snapshot_regression.py`（浏览器 E2E + FFmpeg 解码） | 否（`0` 文本 / `0` 图像） | 无 Mock；真实 `canvloom-runtime.js` `captureSnapshot` + `sandbox="allow-scripts"` iframe + 真实 FFmpeg | 白名单仅限 W3C `svg`/`xhtml`/`xlink` 且 `label==uri`；非 W3C 伪造链接与畸形 XML 严格拒收并返回 `stage=svg_snapshot_rasterize`；正常 SVG 字节语义不变；FFmpeg 验证非空白帧（`rgbMad=17.4~22.8`） | **PASS（6/6）** |
+| **MotionSpec 生命周期 7 场景与 API 回放** | `internal/motion/spec/v2_test.go`、`internal/api/motion_q8_m4_replay_test.go`（单元 + 真实 Go API 集成） | 否（`0` 文本 / `0` 图像） | 本地 `httptest` Mock Gemini；真实 Go 路由 + SQLite + `Orchestrator` | 区分合法进出场 / `<=0.25s` 容差 / `0.25s~1.0s` 局部安全钳制（如 `M4-A3` `obj-s04-horizon-sun`，记录于 `spec.lifecycleRepairs` 与 `runReport.degradedReasons`，保留对象绑定与前后可比较快照） / `>1.0s` 或超出总时长结构性错误 fail-closed（含 `objectId`/`sceneId`/`window`/`suggestedAction`） | **PASS** |
+| **Gemini 流式 EOF 7 场景与 API 回放** | `internal/protocol/adapters/gemini/generate_test.go`、`internal/api/motion_q8_m4_replay_test.go`（单元 + 真实 Go API 集成） | 否（`0` 文本 / `0` 图像） | 本地 `RoundTripper` / `httptest` Hijack 断流；真实 Go 路由 + 适配器 | `finishReason=STOP` 后尾帧断流与重复结束帧保留完整结果；部分响应、非 STOP（`MAX_TOKENS`）、空流与纯解析错误严格 fail-closed 并分类（`incomplete_stream`/`upstream_interrupted`/`parse_error`），`Retryable=false`，绝不触发第二次付费调用 | **PASS（7/7 + API）** |
+
+### 7.2 五类事项严格区分清单
+1. **根因已经定位的事项**：`M4-A1/A2`（Markdown 链接 `xmlns` 导致 `foreignObject` XML 拒收）、`M4-A3`（`0.50s` 局部前摇被无区分拦截）、`M4-C1`（Gemini 流式实现阶段 `unexpected EOF`）、`M4-B2`（测试 GLB 仅为 4 块占位几何体导致视觉 `1.00/5`）。
+2. **零付费保护修复已经通过的事项**：白名单 SVG `xmlns` 清洗与结构化 `DOMParser` 报错、MotionSpec v2 三档生命周期门禁与结构化日志、Gemini 流式 EOF 分类与零重复调用保护。
+3. **原始失败样本已经完成生产回放的事项**：基于 `M4-A1/A2`、`M4-A3`、`M4-C1` 真实失败结构构造的固定输入均已完成零付费生产调用链回放并通过。
+4. **仍未验证的事项**：上述修复在**新一轮真实付费模型**下的端到端改善率、跨模型稳定性提升及费用收益（未经维护者授权未执行）。
+5. **艺术质量未达标的事项**：**`Q8.4 = NOT_ACHIEVED`**、**`artisticQuality = NOT_PROVEN`**、**`commercialUsability = FAIL`（`0/4`）**、总均分 `1.85/5`；三项零付费诊断修复**不代表** Q8-M4 艺术质量成功。
