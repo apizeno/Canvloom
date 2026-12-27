@@ -68,24 +68,30 @@ type TemplateSceneDecl struct {
 
 // TemplateAudioAssetRef reserves license and SHA-256 provenance fields for every template audio cue/BGM.
 type TemplateAudioAssetRef struct {
-	AssetID         string  `json:"assetId"`
-	Kind            string  `json:"kind"` // bgm | sfx
-	CueID           string  `json:"cueId,omitempty"`
-	Event           string  `json:"event"`
-	TimeSec         float64 `json:"timeSec"`
-	DurationSec     float64 `json:"durationSec,omitempty"`
-	FadeInSec       float64 `json:"fadeInSec,omitempty"`
-	FadeOutSec      float64 `json:"fadeOutSec,omitempty"`
-	VolumeDB        float64 `json:"volumeDb"`
-	PlaceholderKind string  `json:"placeholderKind"` // silence | synthetic_test_tone
-	License         string  `json:"license"`
-	SHA256          string  `json:"sha256"`
+	AssetID         string   `json:"assetId"`
+	Kind            string   `json:"kind"` // bgm | sfx
+	CueID           string   `json:"cueId,omitempty"`
+	Event           string   `json:"event"`
+	TimeSec         float64  `json:"timeSec"`
+	DurationSec     float64  `json:"durationSec,omitempty"`
+	FadeInSec       float64  `json:"fadeInSec,omitempty"`
+	FadeOutSec      float64  `json:"fadeOutSec,omitempty"`
+	VolumeDB        float64  `json:"volumeDb"`
+	LoudnessLUFS    float64  `json:"loudnessLufs,omitempty"`
+	PlaceholderKind string   `json:"placeholderKind"` // silence | synthetic_test_tone | licensed_asset
+	FixtureTags     []string `json:"fixtureTags,omitempty"`
+	License         string   `json:"license"`
+	SHA256          string   `json:"sha256"`
 }
 
 // TemplateAudioPlan defines deterministic audio sync anchors and placeholder provenance.
 type TemplateAudioPlan struct {
-	BGMSlot TemplateAudioAssetRef   `json:"bgmSlot"`
-	SFXCues []TemplateAudioAssetRef `json:"sfxCues"`
+	BGMSlot        TemplateAudioAssetRef   `json:"bgmSlot"`
+	SFXCues        []TemplateAudioAssetRef `json:"sfxCues"`
+	TargetLUFS     float64                 `json:"targetLufs,omitempty"`
+	IsTestFixture  bool                    `json:"isTestFixture,omitempty"`
+	FixtureTags    []string                `json:"fixtureTags,omitempty"`
+	DegradedReason string                  `json:"degradedReason,omitempty"`
 }
 
 // TemplateSecuritySpec declares non-negotiable sandbox and CSP guarantees.
@@ -132,41 +138,63 @@ type RenderParams struct {
 	AssetSlots  map[string]string `json:"assetSlots,omitempty"` // optional local/data URL for logo or photo
 }
 
+// VerifiedAssetEvidence is returned by the authoritative backend asset service when
+// a template asset slot (/api/v1/assets/<id>) passes all fail-closed governance checks.
+type VerifiedAssetEvidence struct {
+	AssetID    string `json:"assetId"`
+	URL        string `json:"url"`
+	MimeType   string `json:"mimeType"`
+	SHA256     string `json:"sha256"`
+	UsageClass string `json:"usageClass"`
+	OriginKind string `json:"originKind"`
+	Verified   bool   `json:"verified"`
+}
+
+// AssetGovernanceVerifier verifies a local asset ID against authoritative backend storage & governance.
+type AssetGovernanceVerifier func(slotID, assetID string) (*VerifiedAssetEvidence, error)
+
+// TemplateError is a structured error returned by TemplateRegistry validation and resolution.
+type TemplateError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Field   string `json:"field,omitempty"`
+}
+
+func (e *TemplateError) Error() string {
+	if e.Field != "" {
+		return fmt.Sprintf("%s (%s): %s", e.Code, e.Field, e.Message)
+	}
+	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
+
 // RenderResult is the deterministic output of rendering a template prototype.
 type RenderResult struct {
-	TemplateID     string               `json:"templateId"`
-	TemplateVer    string               `json:"templateVersion"`
-	AspectRatio    string               `json:"aspectRatio"`
-	Width          int                  `json:"width"`
-	Height         int                  `json:"height"`
-	Seed           int                  `json:"seed"`
-	Spec           *spec.MotionSpec     `json:"spec"`
-	HTML           string               `json:"html"`
-	HTMLSHA256     string               `json:"htmlSha256"`
-	AudioPlan      TemplateAudioPlan    `json:"audioPlan"`
-	AssetManifest  []TemplateAssetEntry `json:"assetManifest"`
-	ResolvedParams map[string]string    `json:"resolvedParams"`
-	FallbackUsed   bool                 `json:"fallbackUsed"`
+	TemplateID       string                          `json:"templateId"`
+	TemplateVer      string                          `json:"templateVersion"`
+	AspectRatio      string                          `json:"aspectRatio"`
+	Width            int                             `json:"width"`
+	Height           int                             `json:"height"`
+	Seed             int                             `json:"seed"`
+	StrictCSPEnabled bool                            `json:"strictCspEnabled"`
+	Spec             *spec.MotionSpec                `json:"spec"`
+	HTML             string                          `json:"html"`
+	HTMLSHA256       string                          `json:"htmlSha256"`
+	AudioPlan        TemplateAudioPlan               `json:"audioPlan"`
+	AssetManifest    []TemplateAssetEntry            `json:"assetManifest"`
+	AuthorizedAssets []spec.MotionAssetManifestEntry `json:"authorizedAssets,omitempty"`
+	ResolvedParams   map[string]string               `json:"resolvedParams"`
+	DegradedReasons  []string                        `json:"degradedReasons,omitempty"`
+	FallbackUsed     bool                            `json:"fallbackUsed"`
 }
 
-// ListT1Templates returns the two T1 flagship template specifications.
+// ListT1Templates returns all registered flagship template specifications from the authoritative registry.
 func ListT1Templates() []TemplateSpec {
-	return []TemplateSpec{
-		NewYearCodeRainFireworksSpec(),
-		SeasideBirthdayPostcardSpec(),
-	}
+	return DefaultRegistry().List()
 }
 
-// RenderTemplate deterministically renders a registered T1 template without any LLM calls.
+// RenderTemplate deterministically resolves and renders a registered template via the authoritative registry (0 LLM calls).
 func RenderTemplate(templateID string, params RenderParams) (*RenderResult, error) {
-	switch strings.TrimSpace(templateID) {
-	case TemplateIDNewYearCodeRainFireworks:
-		return RenderNewYearCodeRainFireworks(params), nil
-	case TemplateIDSeasideBirthdayPostcard:
-		return RenderSeasideBirthdayPostcard(params), nil
-	default:
-		return nil, fmt.Errorf("unknown T1 templateId %q", templateID)
-	}
+	return DefaultRegistry().ResolveTemplateInstance(templateID, params, nil)
 }
 
 func normalizeAspectRatio(raw string) (ratio string, w, h int) {

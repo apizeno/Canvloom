@@ -1660,10 +1660,75 @@ export async function getMotionCapabilitiesApi(): Promise<{
   return apiJson<{ ffmpegAvailable: boolean }>('/api/v1/motion/capabilities')
 }
 
+export interface MotionTemplateSpec {
+  schemaVersion: string
+  templateId: string
+  version: string
+  title: { zh: string; en: string }
+  category: string
+  license: string
+  renderer: {
+    engine: string
+    supportedAspectRatios: string[]
+    defaultFPS: number
+    defaultDurationSec: number
+  }
+  audioPlan?: Record<string, unknown>
+}
+
+export interface MotionTemplateInstantiateResponse {
+  runId: string
+  revisionId: string
+  templateId: string
+  templateVersion: string
+  aspectRatio: string
+  width: number
+  height: number
+  seed: number
+  strictCspEnabled: boolean
+  html: string
+  htmlSha256: string
+  spec: MotionSpec
+  specSha256: string
+  audioPlan?: Record<string, unknown>
+  authorizedAssets?: MotionAssetManifestEntry[]
+  degradedReasons?: string[]
+  fallbackUsed?: boolean
+  objectBindingReport?: MotionObjectBindingReport
+  runReport?: MotionResult['runReport']
+  modelCalls: number
+}
+
+export async function listMotionTemplatesApi(): Promise<{
+  templates: MotionTemplateSpec[]
+  count: number
+  staticCompatibilityDefaultKept: boolean
+}> {
+  return apiJson('/api/v1/motion/templates')
+}
+
+export async function instantiateMotionTemplateApi(params: {
+  templateId: string
+  aspectRatio?: string
+  seed?: number
+  palette?: string
+  textSlots?: Record<string, string>
+  keywords?: string[]
+  assetSlots?: Record<string, string>
+}): Promise<MotionTemplateInstantiateResponse> {
+  return apiJson<MotionTemplateInstantiateResponse>('/api/v1/motion/templates/instantiate', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
 export async function exportMotionMp4Api(params: {
   frames: string[]
   fps: number
   audioAssetId?: string
+  audioPlan?: Record<string, unknown>
+  allowSyntheticAudioFixture?: boolean
+  requireAudio?: boolean
   title?: string
 }): Promise<AssetItem> {
   return apiJson<AssetItem>('/api/v1/motion/export-mp4', {

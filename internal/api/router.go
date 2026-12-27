@@ -165,6 +165,8 @@ func NewRouter(
 
 		// Canvloom Motion (AI Programmatic Motion Graphics)
 		v1.GET("/motion/capabilities", h.MotionCapabilities)
+		v1.GET("/motion/templates", h.ListMotionTemplates)
+		v1.POST("/motion/templates/instantiate", h.InstantiateMotionTemplate)
 		v1.GET("/motion/skills", h.ListMotionSkills)
 		v1.GET("/motion/resources", h.ListMotionResources)
 		v1.GET("/motion/knowledge/candidates", h.ListMotionKnowledgeCandidates)

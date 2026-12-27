@@ -148,6 +148,8 @@ type RunReport struct {
 	Q7Report                  *Q7MultimodalReport                   `json:"q7Report,omitempty"`
 	AssetManifest             []spec.MotionAssetManifestEntry       `json:"assetManifest,omitempty"`
 	AssetManifestAudit        *critic.AssetManifestAuditReport      `json:"assetManifestAudit,omitempty"`
+	TemplateID                string                                `json:"templateId,omitempty"`
+	TemplateVersion           string                                `json:"templateVersion,omitempty"`
 	VisualQualityDiagnostics  *critic.VisualQualityDiagnosticReport `json:"visualQualityDiagnostics,omitempty"`
 }
 

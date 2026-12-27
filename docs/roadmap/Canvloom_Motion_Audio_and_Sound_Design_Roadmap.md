@@ -104,4 +104,4 @@
 
 - `tpl-newyear-code-rain-fireworks`：1 轨 BGM 占位（`fadeIn=0.6s`、`fadeOut=1.2s`）+ 8 个确定性 SFX 锚点（`code_rain_in`、`countdown_3/2/1`、`code_launch`、`firework_burst_1/2`、`closing_chime`）。
 - `tpl-seaside-birthday-postcard`：1 轨 BGM 占位（`fadeIn=0.8s`、`fadeOut=1.2s`）+ 4 个确定性 SFX 锚点（`ocean_waves_bed`、`postcard_flip`、`photo_card_drop`、`postmark_stamp`）。
-- 4 组 MP4（两模板各 16:9 与 9:16）已在 `scripts/test_q8_t1_templates_e2e.py` 中通过真实 `ffmpeg` 合成测试音 AAC 封装与 `ffprobe` 双流验证；真实精选授权音频库与多轨 `filter_complex` 混音留待 T2 经维护者授权后实施。
+- 4 组 MP4（两模板各 16:9 与 9:16）已在 `scripts/test_q8_t1_templates_e2e.py` 中通过真实 `ffmpeg` 合成测试音 AAC 封装与 `ffprobe` 双流验证；**T2 阶段**进一步在 `internal/api/motion_export.go` 实现了 `audioPlan` 校验、缺失音频诚实降级/422 错误、服务端 FFmpeg `filter_complex` 多轨混音（BGM `afade` + SFX `adelay` + `amix` + `alimiter`）与 `ffprobe` 音画时长一致性校验（合成测试音显式标记 `synthetic_test_fixture`、`not_commercial_audio`、`not_licensed_bgm`、`not_final_sound_design`）。真实精选授权音乐库仍待后续许可审查与授权后接入。

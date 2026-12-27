@@ -43,8 +43,8 @@
 
 ## Next approved order
 
-1. Complete independent technical advisor review of **Template-First Phase T1** deterministic prototypes (`internal/motion/templates`: `TemplateSpec` v1.0 + `tpl-newyear-code-rain-fireworks` + `tpl-seaside-birthday-postcard`, verified across 14 parameter variants + 4 FFmpeg/FFprobe H.264+AAC MP4 exports in `scripts/test_q8_t1_templates_e2e.py`, 0 text/0 image/0 external calls) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
-2. Await explicit maintainer decision on Draft PR #51 closeout and authorization for Template-First Phase **T2 (Template Runtime & Licensed Audio Mix)**. No AI template selection, paid model calls, or unlicensed audio downloads until authorized.
+1. Complete independent technical advisor review of **Template-First Phase T2** zero-paid engineering integration (`TemplateRegistry`, real Strict CSP injection, fail-closed SQLite asset governance, `/api/v1/motion/templates` & `/instantiate`, opt-in MotionStudio template entry, Local Patch/Verify/Undo/project persistence, FFmpeg `filter_complex` audio mixing with explicit `synthetic_test_fixture` tags, `ffprobe` dual-stream verification; report at `docs/motion-quality/Q8-T2-template-runtime-acceptance-report.md`, 0 text/0 image/0 external calls) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
+2. Await explicit maintainer decision on Draft PR #51 closeout and authorization before any T3 AI template selection/parameterization, licensed audio ingestion, or paid evaluation.
 
 ## Handoff notes
 

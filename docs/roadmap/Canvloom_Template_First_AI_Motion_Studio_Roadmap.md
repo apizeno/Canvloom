@@ -189,7 +189,7 @@ flowchart LR
 | 阶段 | 名称 | 核心交付 | 付费调用 |
 | --- | --- | --- | --- |
 | **T1** | 模板原型（Template Prototypes） | **已完成零付费原型与 14 变体实测（待复审）**：实现 `internal/motion/templates`（`TemplateSpec` v1.0 + `tpl-newyear-code-rain-fireworks` + `tpl-seaside-birthday-postcard`），通过 14 组变体 Go 单测与 `scripts/test_q8_t1_templates_e2e.py`（隔离沙盒 0 JS 报错、确定性 `seek(t)`、安全区/零裁切探针、缺省素材零破洞回退、4 组 H.264+AAC 合成测试音 MP4 FFmpeg/FFprobe 校验） | `0` |
-| **T2** | 模板运行时与音频混音（Template Runtime & Audio Mix） | 接入 `TemplateRegistry`、参数注入引擎、Q6 局部编辑槽位绑定、FFmpeg 多轨混音（BGM+SFX+淡入淡出）与 `ffprobe` 校验 | `0` |
+| **T2** | 模板运行时与音频混音（Template Runtime & Audio Mix） | **已完成零付费工程整合（待复审）**：建立权威 `TemplateRegistry`（`internal/motion/templates/registry.go`）、真实 Strict CSP 注入、SQLite fail-closed 资产治理、`GET /api/v1/motion/templates` & `POST /api/v1/motion/templates/instantiate`、MotionStudio 模板入口实验加载、Local Patch/Verify/Undo/项目持久化、FFmpeg `filter_complex` 混音（显式标记 `synthetic_test_fixture`）与 `ffprobe` 双流时长校验；详见 `docs/motion-quality/Q8-T2-template-runtime-acceptance-report.md` | `0` |
 | **T3** | AI 参数化与模板选择（AI Parameterization） | 接入意图→模板选择、Schema 约束参数填充、确定性校验与降级回退；本地 Mock 验证 `<=1` 次轻量调用与零越权修改 | `0`（Mock 验收） |
 | **T4** | 零付费全链路验证与受控人工审片（Verification & Review） | 真实 Go 服务 + 隔离沙盒 + 确定性抽帧 + FFmpeg 有声 MP4 零付费 E2E；如维护者另行授权，再在独立盲评工作台执行受控人工评审 | 零付费 E2E 为 `0`；人工真实评测需单独授权 |
 

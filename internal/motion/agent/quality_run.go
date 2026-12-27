@@ -388,6 +388,8 @@ type QualityRun struct {
 	Mode               string
 	DisableTaskRouting bool
 	RecipeID           string
+	TemplateID         string
+	TemplateVersion    string
 	Spec               *spec.MotionSpec
 	GenProviderID      string
 	GenChannelID       string
@@ -845,6 +847,12 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 	}
 	if r.VisualQualityDiagnostics != nil {
 		rep.VisualQualityDiagnostics = r.VisualQualityDiagnostics
+	}
+	if r.TemplateID != "" {
+		rep.TemplateID = r.TemplateID
+	}
+	if r.TemplateVersion != "" {
+		rep.TemplateVersion = r.TemplateVersion
 	}
 	if r.Tracker != nil {
 		ledger := r.Tracker.ImageLedger()

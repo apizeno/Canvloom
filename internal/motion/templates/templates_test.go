@@ -251,3 +251,81 @@ func TestT1TemplatesAllParameterVariantsDeterministicAndValid(t *testing.T) {
 		}
 	}
 }
+
+func TestT2RegistryValidationGovernanceStrictCSPAndAudio(t *testing.T) {
+	reg := DefaultRegistry()
+
+	// 1. Unknown template rejected with structured error
+	_, err := reg.ResolveTemplateInstance("tpl-nonexistent-999", RenderParams{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "unknown_template") {
+		t.Fatalf("expected unknown_template error, got %v", err)
+	}
+
+	// 2. Unsupported aspect ratio rejected
+	_, err = reg.ResolveTemplateInstance(TemplateIDNewYearCodeRainFireworks, RenderParams{AspectRatio: "21:9"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "unsupported_aspect_ratio") {
+		t.Fatalf("expected unsupported_aspect_ratio error, got %v", err)
+	}
+
+	// 3. External URL in asset slot rejected before rendering
+	_, err = reg.ResolveTemplateInstance(TemplateIDNewYearCodeRainFireworks, RenderParams{
+		AssetSlots: map[string]string{"logoUrl": "https://evil.invalid/logo.png"},
+	}, nil)
+	if err == nil || !strings.Contains(err.Error(), "external_asset_forbidden") {
+		t.Fatalf("expected external_asset_forbidden error, got %v", err)
+	}
+
+	// 4. Strict CSP meta tag actually injected & EnforceStrictCSP rejects external links
+	res, err := reg.ResolveTemplateInstance(TemplateIDNewYearCodeRainFireworks, RenderParams{}, nil)
+	if err != nil {
+		t.Fatalf("resolve default failed: %v", err)
+	}
+	if !res.StrictCSPEnabled || !strings.Contains(res.HTML, "Content-Security-Policy") {
+		t.Fatalf("expected real Strict CSP meta tag in rendered HTML")
+	}
+	if !res.AudioPlan.IsTestFixture || len(res.AudioPlan.FixtureTags) < 4 {
+		t.Fatalf("expected synthetic fixture tags on placeholder audio plan: %+v", res.AudioPlan)
+	}
+	if _, cspErr := EnforceStrictCSP(`<html><head></head><body><img src="https://cdn.example.com/a.png"/></body></html>`); cspErr == nil {
+		t.Fatalf("expected EnforceStrictCSP to reject external network URL")
+	}
+
+	// 5. Asset governance verifier: fail-closed on rejected asset -> fallback emblem used & 0 authorizedAssets
+	failVerifier := func(slotID, assetID string) (*VerifiedAssetEvidence, error) {
+		return &VerifiedAssetEvidence{AssetID: assetID, UsageClass: "reference_only", Verified: true}, nil
+	}
+	resFail, err := reg.ResolveTemplateInstance(TemplateIDSeasideBirthdayPostcard, RenderParams{
+		AssetSlots: map[string]string{"photoUrl": "/api/v1/assets/ast-ref-only/content"},
+	}, failVerifier)
+	if err != nil {
+		t.Fatalf("fail-closed governance should degrade to fallback cleanly, got error: %v", err)
+	}
+	if !resFail.FallbackUsed || len(resFail.AuthorizedAssets) != 0 || len(resFail.DegradedReasons) == 0 {
+		t.Fatalf("expected fail-closed fallback & degradedReasons, got fallback=%t auth=%d degraded=%v", resFail.FallbackUsed, len(resFail.AuthorizedAssets), resFail.DegradedReasons)
+	}
+
+	// 6. Verified production_asset enters AuthorizedAssets & Spec.AssetManifest
+	okVerifier := func(slotID, assetID string) (*VerifiedAssetEvidence, error) {
+		return &VerifiedAssetEvidence{
+			AssetID: assetID, URL: "/api/v1/assets/" + assetID + "/content",
+			MimeType: "image/png", SHA256: "abc123", UsageClass: "production_asset",
+			OriginKind: "user_upload", Verified: true,
+		}, nil
+	}
+	resOK, err := reg.ResolveTemplateInstance(TemplateIDSeasideBirthdayPostcard, RenderParams{
+		AssetSlots: map[string]string{"photoUrl": "/api/v1/assets/ast-verified-1/content"},
+	}, okVerifier)
+	if err != nil {
+		t.Fatalf("verified production_asset failed: %v", err)
+	}
+	if resOK.FallbackUsed || len(resOK.AuthorizedAssets) != 1 || !resOK.AuthorizedAssets[0].AuthorizedForProduction {
+		t.Fatalf("expected verified production_asset in AuthorizedAssets, got fallback=%t auth=%+v", resOK.FallbackUsed, resOK.AuthorizedAssets)
+	}
+
+	// 7. Audio plan timing & volume validation
+	badPlan := NewYearCodeRainFireworksSpec().AudioPlan
+	badPlan.SFXCues[0].TimeSec = 99.0
+	if err := ValidateAudioPlan(badPlan, 10.0); err == nil {
+		t.Fatalf("expected ValidateAudioPlan to reject out-of-range cue timeSec")
+	}
+}

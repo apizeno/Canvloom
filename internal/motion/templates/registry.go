@@ -1,0 +1,416 @@
+package templates
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/apizeno/Canvloom/internal/motion/critic"
+	"github.com/apizeno/Canvloom/internal/motion/spec"
+)
+
+// SyntheticFixtureTags explicitly mark T1/T2 synthetic audio fixtures as non-commercial test placeholders.
+var SyntheticFixtureTags = []string{
+	"synthetic_test_fixture",
+	"not_commercial_audio",
+	"not_licensed_bgm",
+	"not_final_sound_design",
+}
+
+// StrictCSPMetaTag is injected into every template HTML document when Security.StrictCSP == true.
+const StrictCSPMetaTag = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none';" />`
+
+// TemplateRendererFunc renders a template given validated, governance-filtered parameters.
+type TemplateRendererFunc func(params RenderParams) *RenderResult
+
+type registeredTemplate struct {
+	spec     TemplateSpec
+	renderer TemplateRendererFunc
+}
+
+// TemplateRegistry is the authoritative registry for Canvloom Motion Studio templates.
+// Templates are strictly opt-in and never replace Static Compatibility as the default entry.
+type TemplateRegistry struct {
+	mu      sync.RWMutex
+	entries map[string]registeredTemplate
+}
+
+var (
+	defaultRegistryOnce sync.Once
+	defaultRegistry     *TemplateRegistry
+)
+
+// NewTemplateRegistry constructs an empty TemplateRegistry.
+func NewTemplateRegistry() *TemplateRegistry {
+	return &TemplateRegistry{entries: make(map[string]registeredTemplate)}
+}
+
+// DefaultRegistry returns the singleton authoritative registry containing verified flagship templates.
+func DefaultRegistry() *TemplateRegistry {
+	defaultRegistryOnce.Do(func() {
+		reg := NewTemplateRegistry()
+		_ = reg.Register(NewYearCodeRainFireworksSpec(), RenderNewYearCodeRainFireworks)
+		_ = reg.Register(SeasideBirthdayPostcardSpec(), RenderSeasideBirthdayPostcard)
+		defaultRegistry = reg
+	})
+	return defaultRegistry
+}
+
+// Register validates and registers a template specification and its deterministic renderer.
+func (r *TemplateRegistry) Register(ts TemplateSpec, fn TemplateRendererFunc) error {
+	if err := ValidateTemplateSpec(ts); err != nil {
+		return err
+	}
+	if fn == nil {
+		return &TemplateError{Code: "invalid_renderer", Field: "renderer", Message: "template renderer function is required"}
+	}
+	// Ensure synthetic fixture tags are always present on placeholder audio plans.
+	ts.AudioPlan = normalizeAudioPlanFixtureTags(ts.AudioPlan)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.entries[ts.TemplateID] = registeredTemplate{spec: ts, renderer: fn}
+	return nil
+}
+
+// List returns all registered TemplateSpecs in deterministic templateId order.
+func (r *TemplateRegistry) List() []TemplateSpec {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	ids := make([]string, 0, len(r.entries))
+	for id := range r.entries {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]TemplateSpec, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, r.entries[id].spec)
+	}
+	return out
+}
+
+// Get retrieves a registered TemplateSpec by ID.
+func (r *TemplateRegistry) Get(templateID string) (TemplateSpec, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	entry, ok := r.entries[strings.TrimSpace(templateID)]
+	if !ok {
+		return TemplateSpec{}, false
+	}
+	return entry.spec, true
+}
+
+// ValidateTemplateSpec enforces structural, layout-lock, audio, provenance, and security invariants.
+func ValidateTemplateSpec(ts TemplateSpec) error {
+	if strings.TrimSpace(ts.TemplateID) == "" {
+		return &TemplateError{Code: "invalid_template_spec", Field: "templateId", Message: "templateId is required"}
+	}
+	if strings.TrimSpace(ts.Version) == "" {
+		return &TemplateError{Code: "invalid_template_spec", Field: "version", Message: "version is required"}
+	}
+	if strings.TrimSpace(ts.License) == "" {
+		return &TemplateError{Code: "invalid_template_spec", Field: "license", Message: "license is required"}
+	}
+	if len(ts.Renderer.SupportedAspectRatios) == 0 || ts.Renderer.DefaultDurationSec <= 0 {
+		return &TemplateError{Code: "invalid_template_spec", Field: "renderer", Message: "supportedAspectRatios and defaultDurationSec are required"}
+	}
+	if !ts.Security.StrictCSP || ts.Security.Sandbox != "allow-scripts" || !ts.Security.ExternalNetworkForbidden || !ts.Security.DeterministicSeedRequired {
+		return &TemplateError{Code: "security_contract_violation", Field: "security", Message: "template must enforce StrictCSP=true, sandbox=allow-scripts, externalNetworkForbidden=true, and deterministicSeedRequired=true"}
+	}
+	if len(ts.Scenes) == 0 {
+		return &TemplateError{Code: "invalid_template_spec", Field: "scenes", Message: "at least one scene declaration is required"}
+	}
+	seenScenes := map[string]bool{}
+	for _, sc := range ts.Scenes {
+		if strings.TrimSpace(sc.SceneID) == "" || seenScenes[sc.SceneID] {
+			return &TemplateError{Code: "invalid_template_spec", Field: "scenes", Message: fmt.Sprintf("invalid or duplicate sceneId %q", sc.SceneID)}
+		}
+		if !sc.LockedLayout {
+			return &TemplateError{Code: "layout_lock_violation", Field: "scenes." + sc.SceneID, Message: "template scenes must enforce lockedLayout=true"}
+		}
+		if sc.EndSec <= sc.StartSec {
+			return &TemplateError{Code: "invalid_template_spec", Field: "scenes." + sc.SceneID, Message: "scene endSec must be greater than startSec"}
+		}
+		seenScenes[sc.SceneID] = true
+	}
+	if err := ValidateAudioPlan(ts.AudioPlan, float64(ts.Renderer.DefaultDurationSec)); err != nil {
+		return err
+	}
+	for _, am := range ts.AssetManifest {
+		if strings.TrimSpace(am.AssetID) == "" || strings.TrimSpace(am.License) == "" || strings.TrimSpace(am.SHA256) == "" {
+			return &TemplateError{Code: "invalid_asset_manifest", Field: "assetManifest", Message: fmt.Sprintf("asset %q must declare license and sha256", am.AssetID)}
+		}
+	}
+	return nil
+}
+
+// ValidateAudioPlan checks deterministic timing, fade bounds, loudness/volume limits, and provenance.
+func ValidateAudioPlan(plan TemplateAudioPlan, videoDurationSec float64) error {
+	if videoDurationSec <= 0 {
+		videoDurationSec = 10
+	}
+	checkTrack := func(field string, tr TemplateAudioAssetRef) error {
+		if strings.TrimSpace(tr.AssetID) == "" {
+			return &TemplateError{Code: "invalid_audio_plan", Field: field + ".assetId", Message: "audio assetId is required"}
+		}
+		if tr.TimeSec < 0 || tr.TimeSec > videoDurationSec {
+			return &TemplateError{Code: "invalid_audio_timing", Field: field + ".timeSec", Message: fmt.Sprintf("timeSec %.2f out of [0, %.2f]", tr.TimeSec, videoDurationSec)}
+		}
+		if tr.FadeInSec < 0 || tr.FadeOutSec < 0 {
+			return &TemplateError{Code: "invalid_audio_timing", Field: field + ".fade", Message: "fadeInSec and fadeOutSec must be non-negative"}
+		}
+		if tr.VolumeDB < -60 || tr.VolumeDB > 6 {
+			return &TemplateError{Code: "invalid_audio_volume", Field: field + ".volumeDb", Message: fmt.Sprintf("volumeDb %.1f out of [-60, 6]", tr.VolumeDB)}
+		}
+		if strings.TrimSpace(tr.License) == "" || strings.TrimSpace(tr.SHA256) == "" {
+			return &TemplateError{Code: "invalid_audio_provenance", Field: field, Message: "audio track must declare license and sha256"}
+		}
+		return nil
+	}
+	if err := checkTrack("bgmSlot", plan.BGMSlot); err != nil {
+		return err
+	}
+	for i, cue := range plan.SFXCues {
+		if strings.TrimSpace(cue.CueID) == "" {
+			return &TemplateError{Code: "invalid_audio_plan", Field: fmt.Sprintf("sfxCues[%d].cueId", i), Message: "cueId is required"}
+		}
+		if err := checkTrack(fmt.Sprintf("sfxCues[%d]", i), cue); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateRenderParams checks aspect ratio support, required slots, maxChars clamping notes,
+// deterministic seed bounds, and rejects external network URLs on asset slots.
+func ValidateRenderParams(ts TemplateSpec, p RenderParams) ([]string, error) {
+	var notes []string
+	if strings.TrimSpace(p.AspectRatio) != "" {
+		supported := false
+		for _, ar := range ts.Renderer.SupportedAspectRatios {
+			if ar == strings.TrimSpace(p.AspectRatio) {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			return nil, &TemplateError{
+				Code:    "unsupported_aspect_ratio",
+				Field:   "aspectRatio",
+				Message: fmt.Sprintf("aspectRatio %q is not supported by %s (supported: %s)", p.AspectRatio, ts.TemplateID, strings.Join(ts.Renderer.SupportedAspectRatios, ", ")),
+			}
+		}
+	}
+
+	if p.Seed < 0 {
+		return nil, &TemplateError{Code: "invalid_seed", Field: "seed", Message: "seed must be non-negative"}
+	}
+
+	for _, slot := range ts.Slots {
+		switch slot.Kind {
+		case "text":
+			if val, ok := p.TextSlots[slot.SlotID]; ok && slot.MaxChars > 0 && utf8.RuneCountInString(strings.TrimSpace(val)) > slot.MaxChars {
+				notes = append(notes, fmt.Sprintf("slot %q exceeded maxChars=%d and was deterministically clamped", slot.SlotID, slot.MaxChars))
+			}
+		case "image_asset":
+			raw := strings.TrimSpace(p.AssetSlots[slot.SlotID])
+			if raw != "" {
+				low := strings.ToLower(raw)
+				if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(low, "//") {
+					return nil, &TemplateError{
+						Code:    "external_asset_forbidden",
+						Field:   "assetSlots." + slot.SlotID,
+						Message: "external network URLs are strictly forbidden under template CSP/sandbox policy",
+					}
+				}
+			}
+		}
+	}
+	return notes, nil
+}
+
+// ResolveTemplateInstance is the single authoritative runtime entrypoint for template instantiation.
+// It validates TemplateSpec & RenderParams, enforces fail-closed asset governance via verifier,
+// injects real Strict CSP meta tags, verifies zero external URLs, validates MotionSpec + HTML bindings,
+// and tags template provenance into Spec.ExtraFields.
+func (r *TemplateRegistry) ResolveTemplateInstance(
+	templateID string,
+	params RenderParams,
+	verifier AssetGovernanceVerifier,
+) (*RenderResult, error) {
+	id := strings.TrimSpace(templateID)
+	r.mu.RLock()
+	entry, ok := r.entries[id]
+	r.mu.RUnlock()
+	if !ok {
+		return nil, &TemplateError{
+			Code:    "unknown_template",
+			Field:   "templateId",
+			Message: fmt.Sprintf("template %q is not registered in TemplateRegistry", id),
+		}
+	}
+
+	if err := ValidateTemplateSpec(entry.spec); err != nil {
+		return nil, err
+	}
+	paramNotes, err := ValidateRenderParams(entry.spec, params)
+	if err != nil {
+		return nil, err
+	}
+
+	// Copy params so we never mutate caller maps during fail-closed governance filtering.
+	safeParams := params
+	safeParams.AssetSlots = make(map[string]string, len(params.AssetSlots))
+	for k, v := range params.AssetSlots {
+		safeParams.AssetSlots[k] = v
+	}
+
+	var degraded []string
+	degraded = append(degraded, paramNotes...)
+	var authorizedManifest []spec.MotionAssetManifestEntry
+
+	for _, slot := range entry.spec.Slots {
+		if slot.Kind != "image_asset" {
+			continue
+		}
+		rawURL := strings.TrimSpace(safeParams.AssetSlots[slot.SlotID])
+		if rawURL == "" {
+			continue
+		}
+		if assetID, isLocalAPI := extractLocalAssetID(rawURL); isLocalAPI {
+			if verifier == nil {
+				delete(safeParams.AssetSlots, slot.SlotID)
+				degraded = append(degraded, fmt.Sprintf("asset_governance_unverified:%s:no authoritative governance verifier configured; fell back to built-in template graphic", slot.SlotID))
+				continue
+			}
+			ev, vErr := verifier(slot.SlotID, assetID)
+			if vErr != nil || ev == nil || !ev.Verified || ev.UsageClass != "production_asset" {
+				delete(safeParams.AssetSlots, slot.SlotID)
+				reason := "failed governance verification"
+				if vErr != nil {
+					reason = vErr.Error()
+				} else if ev != nil {
+					reason = fmt.Sprintf("usageClass=%q verified=%t", ev.UsageClass, ev.Verified)
+				}
+				degraded = append(degraded, fmt.Sprintf("asset_governance_rejected:%s:%s; fail-closed fallback applied", slot.SlotID, reason))
+				continue
+			}
+			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
+				AssetID:                 ev.AssetID,
+				URL:                     ev.URL,
+				MimeType:                ev.MimeType,
+				SHA256:                  ev.SHA256,
+				UsageClass:              ev.UsageClass,
+				OriginKind:              ev.OriginKind,
+				SemanticRole:            "hero_subject",
+				AuthorizedForProduction: true,
+				Label:                   slot.SlotID,
+			})
+		} else if sanitizeLocalAssetURL(rawURL) == "" {
+			delete(safeParams.AssetSlots, slot.SlotID)
+			degraded = append(degraded, fmt.Sprintf("asset_path_rejected:%s:unsupported asset path; fail-closed fallback applied", slot.SlotID))
+		}
+	}
+
+	res := entry.renderer(safeParams)
+	if res == nil {
+		return nil, &TemplateError{Code: "render_failed", Message: "template renderer returned nil result"}
+	}
+
+	// Enforce real Strict CSP execution in HTML & verify zero external URLs.
+	if entry.spec.Security.StrictCSP {
+		securedHTML, cspErr := EnforceStrictCSP(res.HTML)
+		if cspErr != nil {
+			return nil, cspErr
+		}
+		res.HTML = securedHTML
+		res.HTMLSHA256 = sha256Hex(securedHTML)
+		res.StrictCSPEnabled = true
+	}
+
+	// Normalize synthetic audio fixture tags honestly.
+	res.AudioPlan = normalizeAudioPlanFixtureTags(res.AudioPlan)
+	res.AuthorizedAssets = authorizedManifest
+	res.DegradedReasons = degraded
+
+	if res.Spec != nil {
+		if len(authorizedManifest) > 0 {
+			res.Spec.AssetManifest = authorizedManifest
+		}
+		if res.Spec.ExtraFields == nil {
+			res.Spec.ExtraFields = map[string]json.RawMessage{}
+		}
+		tidB, _ := json.Marshal(res.TemplateID)
+		tverB, _ := json.Marshal(res.TemplateVer)
+		res.Spec.ExtraFields["templateId"] = tidB
+		res.Spec.ExtraFields["templateVersion"] = tverB
+
+		if err := res.Spec.Validate(); err != nil {
+			return nil, &TemplateError{Code: "spec_validation_failed", Message: err.Error()}
+		}
+		bindRep := critic.AuditHTMLObjectBindings(res.HTML, res.Spec)
+		if bindRep == nil || bindRep.EditableObjectCount == 0 {
+			return nil, &TemplateError{Code: "object_binding_failed", Message: "template HTML has zero verified editable object bindings"}
+		}
+	}
+	return res, nil
+}
+
+// EnforceStrictCSP injects the strict CSP <meta> policy into <head> and rejects any external network URLs.
+func EnforceStrictCSP(htmlDoc string) (string, error) {
+	stripped := strings.ReplaceAll(htmlDoc, "http://www.w3.org/2000/svg", "")
+	stripped = strings.ReplaceAll(stripped, "http://www.w3.org/1999/xhtml", "")
+	stripped = strings.ReplaceAll(stripped, "http://www.w3.org/1999/xlink", "")
+	if strings.Contains(stripped, "http://") || strings.Contains(stripped, "https://") {
+		return "", &TemplateError{
+			Code:    "external_network_forbidden",
+			Field:   "html",
+			Message: "template HTML contains external network URL forbidden under Strict CSP",
+		}
+	}
+	if strings.Contains(htmlDoc, "Content-Security-Policy") {
+		return htmlDoc, nil
+	}
+	idx := strings.Index(strings.ToLower(htmlDoc), "<head>")
+	if idx < 0 {
+		return "", &TemplateError{Code: "invalid_html", Field: "html", Message: "missing <head> tag for Strict CSP injection"}
+	}
+	insertAt := idx + len("<head>")
+	return htmlDoc[:insertAt] + "\n" + StrictCSPMetaTag + htmlDoc[insertAt:], nil
+}
+
+func extractLocalAssetID(rawURL string) (string, bool) {
+	const prefix = "/api/v1/assets/"
+	if !strings.HasPrefix(rawURL, prefix) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(rawURL, prefix)
+	rest = strings.TrimSuffix(rest, "/content")
+	rest = strings.Trim(rest, "/")
+	if rest == "" || strings.Contains(rest, "/") || strings.Contains(rest, "..") {
+		return "", false
+	}
+	return rest, true
+}
+
+func normalizeAudioPlanFixtureTags(plan TemplateAudioPlan) TemplateAudioPlan {
+	isFixture := false
+	if plan.BGMSlot.PlaceholderKind == "synthetic_test_tone" || plan.BGMSlot.PlaceholderKind == "silence" {
+		isFixture = true
+		plan.BGMSlot.FixtureTags = append([]string(nil), SyntheticFixtureTags...)
+	}
+	for i := range plan.SFXCues {
+		if plan.SFXCues[i].PlaceholderKind == "synthetic_test_tone" || plan.SFXCues[i].PlaceholderKind == "silence" {
+			isFixture = true
+			plan.SFXCues[i].FixtureTags = append([]string(nil), SyntheticFixtureTags...)
+		}
+	}
+	if isFixture {
+		plan.IsTestFixture = true
+		plan.FixtureTags = append([]string(nil), SyntheticFixtureTags...)
+	}
+	return plan
+}

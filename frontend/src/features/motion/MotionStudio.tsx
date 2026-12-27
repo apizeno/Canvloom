@@ -47,6 +47,8 @@ import {
   type MotionCreativeExploration,
   type MotionCritiqueResult,
   type MotionDesignRunResponse,
+  instantiateMotionTemplateApi,
+  listMotionTemplatesApi,
   type MotionEntryMode,
   type MotionFrozenArtDirection,
   type MotionMode,
@@ -61,6 +63,7 @@ import {
   type MotionSpec,
   type MotionStageTrace,
   type MotionStyleframeArtifact,
+  type MotionTemplateSpec,
   type MotionVisualReference,
   type Provider,
   type RegisteredModel,
@@ -273,6 +276,8 @@ export function MotionStudio({
   const [entryMode, setEntryMode] = useState<MotionEntryMode>('free')
   const [autoStyle, setAutoStyle] = useState(true)
   const [motionRecipes, setMotionRecipes] = useState<MotionRecipeSummary[]>([])
+  const [t2Templates, setT2Templates] = useState<MotionTemplateSpec[]>([])
+  const [loadingT2TemplateId, setLoadingT2TemplateId] = useState<string | null>(null)
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [autoFilledRecipePrompt, setAutoFilledRecipePrompt] = useState<string | null>(null)
   const [lastModePolicy, setLastModePolicy] = useState<MotionModePolicy | null>(null)
@@ -472,6 +477,13 @@ export function MotionStudio({
         if (active) {
           setQ5VisualRefs(data.visualReferences ?? [])
           setMotionRecipes(data.recipes ?? [])
+        }
+      })
+      .catch(() => {})
+    void listMotionTemplatesApi()
+      .then((res) => {
+        if (active) {
+          setT2Templates(res.templates ?? [])
         }
       })
       .catch(() => {})
@@ -1699,6 +1711,89 @@ export function MotionStudio({
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Opt-In Experimental T2 Deterministic Templates (0 Model Calls; only inside template entry) */}
+          {entryMode === 'template' && t2Templates.length > 0 && (
+            <div
+              data-testid="motion-t2-templates-panel"
+              className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px]"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--cv-text)]">
+                  {t('motion.t2TemplatesTitle')}
+                </span>
+                <span className="font-mono text-[9px] text-[var(--cv-text-muted)]">
+                  {t2Templates.length}
+                </span>
+              </div>
+              <div className="space-y-1">
+                {t2Templates.map((tpl) => {
+                  const busy = loadingT2TemplateId === tpl.templateId
+                  return (
+                    <div
+                      key={tpl.templateId}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-[var(--cv-text)]">
+                          {locale === 'en' ? tpl.title.en : tpl.title.zh}
+                        </div>
+                        <div className="truncate font-mono text-[9px] text-[var(--cv-text-muted)]">
+                          {tpl.templateId} · v{tpl.version}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        data-testid={`motion-t2-load-${tpl.templateId}`}
+                        onClick={async () => {
+                          setLoadingT2TemplateId(tpl.templateId)
+                          setMotionErr(null)
+                          try {
+                            const inst = await instantiateMotionTemplateApi({
+                              templateId: tpl.templateId,
+                              aspectRatio: scene.aspectRatio === '9:16' ? '9:16' : '16:9',
+                              assetSlots: logoAsset ? { logoUrl: logoAsset.url, photoUrl: logoAsset.url } : undefined,
+                            })
+                            const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                            setAiHtml(inst.html)
+                            setAiSpec(inst.spec)
+                            setAiVersion(nextVer)
+                            setLastRunReport(inst.runReport ?? null)
+                            setVersionHistory((prev) => [
+                              ...prev,
+                              {
+                                version: nextVer,
+                                revisionId: inst.revisionId,
+                                label: `${tpl.templateId} (${inst.templateVersion})`,
+                                html: inst.html,
+                                spec: inst.spec,
+                                model: null,
+                                assetManifest: inst.authorizedAssets ?? [],
+                              },
+                            ])
+                            setQ6ActiveRun({
+                              runId: inst.runId,
+                              revisionId: inst.revisionId,
+                              htmlSha256: inst.htmlSha256,
+                              specSha256: inst.specSha256,
+                            })
+                          } catch (err) {
+                            setMotionErr(err instanceof Error ? err.message : String(err))
+                          } finally {
+                            setLoadingT2TemplateId(null)
+                          }
+                        }}
+                        className="shrink-0 rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 py-1 text-[9px] font-semibold text-[var(--cv-accent-text)] transition hover:opacity-90 disabled:opacity-50"
+                      >
+                        {busy ? '...' : t('motion.t2TemplatesLoad')}
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           )}
 
