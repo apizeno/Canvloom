@@ -19,10 +19,15 @@
     "blindDiscipline": "unblinded_only_after_all_scores_saved",
     "historicalQ0ToQ7FrozenEvidenceModified": false,
     "zeroPaidProductionChainReplays": {
-      "svgSnapshot6Cases": "PASS (0 paid calls, FFmpeg non-blank verified)",
-      "motionSpecLifecycle7CasesAndAPI": "PASS (0 paid calls, before/after snapshot & runReport verified)",
-      "geminiStreamEOF7CasesAndAPI": "PASS (0 paid calls, 0 duplicate calls verified)",
-      "note": "Zero-paid engineering replay PASS does NOT alter Q8.4=NOT_ACHIEVED or artisticQuality=NOT_PROVEN."
+      "svgSnapshot6Cases": "PASS (0 paid calls; known Markdown xmlns pattern & FFmpeg verified; does NOT imply all future SVG/browser compatibility issues eliminated)",
+      "motionSpecLifecycle7CasesAndAPI": "PASS (0 paid calls; fixed M4-A3 & 7-case local Go/SQLite/Orchestrator/Mock Gemini verified; does NOT imply all live model plans pass)",
+      "geminiStreamEOF7CasesAndAPI": "PASS (0 paid calls; STOP trailing EOF/partial/empty/non-STOP/parse error budget safety verified; does NOT imply universal live provider streaming stability)",
+      "externalStreamEofClarification": {
+        "classification": "external_execution_environment_error",
+        "source": "Antigravity host execution environment own model call, NOT Canvloom evaluation runner or zero-paid replay tests",
+        "belongsToCanvloomCallLedger": false
+      },
+      "note": "Zero-paid engineering replay PASS proves engineering guards/error boundaries only and does NOT alter Q8.4=NOT_ACHIEVED or artisticQuality=NOT_PROVEN."
     }
   },
   "budgetAndCalls": {

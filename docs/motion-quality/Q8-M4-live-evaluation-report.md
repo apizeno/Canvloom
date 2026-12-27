@@ -121,11 +121,17 @@
 ### 7.1 三项修复的严格边界复核与生产链路回放
 | 回放项 | 测试文件与类型 | 是否调用真实模型（文本/图像） | 本地 Mock / 真实路径 | 核心断言与严格边界 | 结果 |
 | --- | --- | --- | --- | --- | --- |
-| **SVG 快照 6 场景回放** | `scripts/test_q8_m4_svg_snapshot_regression.py`（浏览器 E2E + FFmpeg 解码） | 否（`0` 文本 / `0` 图像） | 无 Mock；真实 `canvloom-runtime.js` `captureSnapshot` + `sandbox="allow-scripts"` iframe + 真实 FFmpeg | 白名单仅限 W3C `svg`/`xhtml`/`xlink` 且 `label==uri`；非 W3C 伪造链接与畸形 XML 严格拒收并返回 `stage=svg_snapshot_rasterize`；正常 SVG 字节语义不变；FFmpeg 验证非空白帧（`rgbMad=17.4~22.8`） | **PASS（6/6）** |
-| **MotionSpec 生命周期 7 场景与 API 回放** | `internal/motion/spec/v2_test.go`、`internal/api/motion_q8_m4_replay_test.go`（单元 + 真实 Go API 集成） | 否（`0` 文本 / `0` 图像） | 本地 `httptest` Mock Gemini；真实 Go 路由 + SQLite + `Orchestrator` | 区分合法进出场 / `<=0.25s` 容差 / `0.25s~1.0s` 局部安全钳制（如 `M4-A3` `obj-s04-horizon-sun`，记录于 `spec.lifecycleRepairs` 与 `runReport.degradedReasons`，保留对象绑定与前后可比较快照） / `>1.0s` 或超出总时长结构性错误 fail-closed（含 `objectId`/`sceneId`/`window`/`suggestedAction`） | **PASS** |
-| **Gemini 流式 EOF 7 场景与 API 回放** | `internal/protocol/adapters/gemini/generate_test.go`、`internal/api/motion_q8_m4_replay_test.go`（单元 + 真实 Go API 集成） | 否（`0` 文本 / `0` 图像） | 本地 `RoundTripper` / `httptest` Hijack 断流；真实 Go 路由 + 适配器 | `finishReason=STOP` 后尾帧断流与重复结束帧保留完整结果；部分响应、非 STOP（`MAX_TOKENS`）、空流与纯解析错误严格 fail-closed 并分类（`incomplete_stream`/`upstream_interrupted`/`parse_error`），`Retryable=false`，绝不触发第二次付费调用 | **PASS（7/7 + API）** |
+| **SVG 快照 6 场景回放** | `scripts/test_q8_m4_svg_snapshot_regression.py`（浏览器 E2E + FFmpeg 解码） | 否（`0` 文本 / `0` 图像） | 无 Mock；真实 `captureSnapshot` + `sandbox="allow-scripts"` iframe + 真实 FFmpeg | 已完成已知 Markdown `xmlns` 故障的 6 场景零付费生产链路回放，包含真实 `captureSnapshot`、沙盒 iframe 和 FFmpeg。该结果证明已知故障模式有保护修复和回归证据，**不代表所有未来 SVG 序列化和浏览器兼容问题均已消除**。 | **PASS（6/6）** |
+| **MotionSpec 生命周期 7 场景与 API 回放** | `internal/motion/spec/v2_test.go`、`internal/api/motion_q8_m4_replay_test.go`（单元 + 真实 Go API 集成） | 否（`0` 文本 / `0` 图像） | 本地 `httptest` Mock Gemini；真实 Go 路由 + SQLite + `Orchestrator` | 已完成固定 M4-A3 输入的 7 场景零付费 API 集成回放，包含真实 Go 路由、SQLite、Orchestrator 和本地 Mock Gemini。该结果证明三档生命周期门禁和结构化错误可以在本地生产调用链中工作，**不代表所有真实模型规划结果都已稳定通过**。 | **PASS** |
+| **Gemini 流式 EOF 7 场景与 API 回放** | `internal/protocol/adapters/gemini/generate_test.go`、`internal/api/motion_q8_m4_replay_test.go`（单元 + 真实 Go API 集成） | 否（`0` 文本 / `0` 图像） | 本地 `RoundTripper` / `httptest` Hijack 断流；真实 Go 路由 + 适配器 | 已完成 7 场景适配器和 API 集成回放，证明 STOP 后尾帧、部分流、空流、非 STOP 结束和解析错误的预算安全边界有效。**该结果不代表所有真实供应商的流式稳定性已经证明**。 | **PASS（7/7 + API）** |
 
-### 7.2 五类事项严格区分清单
+### 7.2 执行期 EOF 错误归属与调用账本澄清
+- **会话执行期观测到的 `API error ... streamGenerateContent ... EOF`**：标记为 **`external_execution_environment_error`**，来源于 **Antigravity 宿主工作环境自身的模型调用链路**，并非由 Canvloom 评测脚本或零付费回放测试发起，因此**不属于 Canvloom 评测程序调用账本**。
+- **Canvloom 自身调用账本区分**：
+  - Q8-M4 真实评测批次（`q8-m4-live-20261226`）：文本调用 **`15/18`**、图像调用 **`0`**、Tokens **`257,359`**、费用 **`unknown`**（其中 `M4-C1` 的 `read gemini stream: unexpected EOF` 已完整计入该 `15/18` 账本中的 `2` 次文本调用，未隐藏）。
+  - 零付费工程诊断与回放阶段（`77a1234a1`）：全部使用本地 `httptest` / `RoundTripper` Mock 与固定素材，Canvloom 真实模型调用为 **`0` 文本 / `0` 图像**。
+
+### 7.3 五类事项严格区分清单
 1. **根因已经定位的事项**：`M4-A1/A2`（Markdown 链接 `xmlns` 导致 `foreignObject` XML 拒收）、`M4-A3`（`0.50s` 局部前摇被无区分拦截）、`M4-C1`（Gemini 流式实现阶段 `unexpected EOF`）、`M4-B2`（测试 GLB 仅为 4 块占位几何体导致视觉 `1.00/5`）。
 2. **零付费保护修复已经通过的事项**：白名单 SVG `xmlns` 清洗与结构化 `DOMParser` 报错、MotionSpec v2 三档生命周期门禁与结构化日志、Gemini 流式 EOF 分类与零重复调用保护。
 3. **原始失败样本已经完成生产回放的事项**：基于 `M4-A1/A2`、`M4-A3`、`M4-C1` 真实失败结构构造的固定输入均已完成零付费生产调用链回放并通过。
