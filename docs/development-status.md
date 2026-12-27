@@ -43,8 +43,8 @@
 
 ## Next approved order
 
-1. Complete independent technical advisor review of the newly authored **Template-First AI Motion Studio** roadmap (`docs/roadmap/Canvloom_Template_First_AI_Motion_Studio_Roadmap.md`) and updated product roadmap (`docs/roadmap/Canvloom_Product_Development_Roadmap.md`) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
-2. Await explicit maintainer decision on Draft PR #51 closeout and authorization for Template-First Phase **T1 (Template Prototypes: `TemplateSpec` + Code Rain & Fireworks New Year Short + Seaside Birthday Postcard Short)**. No production code changes or paid evaluations until authorized.
+1. Complete independent technical advisor review of **Template-First Phase T1** deterministic prototypes (`internal/motion/templates`: `TemplateSpec` v1.0 + `tpl-newyear-code-rain-fireworks` + `tpl-seaside-birthday-postcard`, verified across 14 parameter variants + 4 FFmpeg/FFprobe H.264+AAC MP4 exports in `scripts/test_q8_t1_templates_e2e.py`, 0 text/0 image/0 external calls) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
+2. Await explicit maintainer decision on Draft PR #51 closeout and authorization for Template-First Phase **T2 (Template Runtime & Licensed Audio Mix)**. No AI template selection, paid model calls, or unlicensed audio downloads until authorized.
 
 ## Handoff notes
 
