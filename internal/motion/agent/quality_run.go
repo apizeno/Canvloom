@@ -446,11 +446,12 @@ type QualityRun struct {
 	ObjectBindingReport *critic.ObjectBindingReport
 
 	// Q7 Multimodal Assets, Verified Styleframe & Three.js Hybrid unified run state
-	Q7EffectiveFlags       *Q7EffectiveFlags
-	Q7Report               *Q7MultimodalReport
-	AuthorizedAssets       []spec.MotionAssetManifestEntry
-	NativeStyleframeImages []protocol.ImageInput
-	AssetManifestAudit     *critic.AssetManifestAuditReport
+	Q7EffectiveFlags         *Q7EffectiveFlags
+	Q7Report                 *Q7MultimodalReport
+	AuthorizedAssets         []spec.MotionAssetManifestEntry
+	NativeStyleframeImages   []protocol.ImageInput
+	AssetManifestAudit       *critic.AssetManifestAuditReport
+	VisualQualityDiagnostics *critic.VisualQualityDiagnosticReport
 
 	// Idempotency response cache keyed by "action:revisionId:idempotencyKey"
 	IdempotencyCache map[string]CachedHTTPResponse
@@ -837,6 +838,9 @@ func (r *QualityRun) BuildRunReportLocked() *RunReport {
 	}
 	if r.AssetManifestAudit != nil {
 		rep.AssetManifestAudit = r.AssetManifestAudit
+	}
+	if r.VisualQualityDiagnostics != nil {
+		rep.VisualQualityDiagnostics = r.VisualQualityDiagnostics
 	}
 	if r.Tracker != nil {
 		ledger := r.Tracker.ImageLedger()

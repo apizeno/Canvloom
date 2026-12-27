@@ -22,44 +22,45 @@ type TextInvoker func(ctx context.Context, req protocol.ChatRequest) (*protocol.
 
 // GenerateInput captures a user's motion creation request.
 type GenerateInput struct {
-	Prompt                       string
-	StylePreset                  string
-	AspectRatio                  string
-	DurationSec                  int
-	LogoURL                      string
-	Language                     string
-	Mode                         string // fast | standard | pro
-	EntryMode                    string // free | template | pro (Q8-16)
-	RecipeID                     string // optional explicit trusted Motion Recipe ID (Q8-P0-04)
-	ModelID                      string
-	ProtocolType                 string
-	Budget                       *BudgetRequest
-	Capabilities                 *ModelCapabilities
-	DisableDynamicBudget         bool
-	DisableQualityLoop           bool
-	EnableTaskRouting            bool
-	DisableTaskRouting           bool
-	EnableCreativeDesign         bool
-	DisableCreativeDesign        bool
-	EnableVisualReferences       bool
-	DisableVisualReferences      bool
-	EnableQ5Primitives           bool
-	DisableQ5Primitives          bool
-	ReferenceIDs                 []string
-	Q6Flags                      Q6RequestedFlags
-	StrictMotionSpecV2           bool
-	NarrativeOverride            *NarrativeOverride
-	Q7Flags                      Q7RequestedFlags
-	Q7EffectiveFlags             *Q7EffectiveFlags
-	AuthorizedAssets             []spec.MotionAssetManifestEntry
-	SharedTracker                *BudgetTracker
-	JobDeadline                  time.Time
-	Q7Report                     *Q7MultimodalReport
-	NativeStyleframeImages       []protocol.ImageInput
-	NativeStyleframeArtifact     *StyleframeArtifact
-	NativeStyleframeArtDirection *FrozenArtDirection
-	ProductionAssetImages        []protocol.ImageInput
-	ProductionAssetAttachments   []PreparedProductionAssetAttachment
+	Prompt                         string
+	StylePreset                    string
+	AspectRatio                    string
+	DurationSec                    int
+	LogoURL                        string
+	Language                       string
+	Mode                           string // fast | standard | pro
+	EntryMode                      string // free | template | pro (Q8-16)
+	RecipeID                       string // optional explicit trusted Motion Recipe ID (Q8-P0-04)
+	ModelID                        string
+	ProtocolType                   string
+	Budget                         *BudgetRequest
+	Capabilities                   *ModelCapabilities
+	DisableDynamicBudget           bool
+	DisableQualityLoop             bool
+	EnableTaskRouting              bool
+	DisableTaskRouting             bool
+	EnableCreativeDesign           bool
+	DisableCreativeDesign          bool
+	EnableVisualReferences         bool
+	DisableVisualReferences        bool
+	EnableQ5Primitives             bool
+	DisableQ5Primitives            bool
+	ReferenceIDs                   []string
+	Q6Flags                        Q6RequestedFlags
+	StrictMotionSpecV2             bool
+	NarrativeOverride              *NarrativeOverride
+	Q7Flags                        Q7RequestedFlags
+	Q7EffectiveFlags               *Q7EffectiveFlags
+	AuthorizedAssets               []spec.MotionAssetManifestEntry
+	SharedTracker                  *BudgetTracker
+	JobDeadline                    time.Time
+	Q7Report                       *Q7MultimodalReport
+	EnableVisualQualityDiagnostics bool
+	NativeStyleframeImages         []protocol.ImageInput
+	NativeStyleframeArtifact       *StyleframeArtifact
+	NativeStyleframeArtDirection   *FrozenArtDirection
+	ProductionAssetImages          []protocol.ImageInput
+	ProductionAssetAttachments     []PreparedProductionAssetAttachment
 }
 
 // StageTrace records latency and status of each orchestration stage for observability.
@@ -97,55 +98,56 @@ const (
 // RunReport provides a sanitized, structured summary of Q1 task analysis, resolved
 // capabilities, dynamic budget allocation, per-stage execution, and degradation state (Q1-11).
 type RunReport struct {
-	SchemaVersion             string                           `json:"schemaVersion"`
-	Status                    string                           `json:"status"` // succeeded | degraded | failed
-	DynamicBudgetEnabled      bool                             `json:"dynamicBudgetEnabled"`
-	TaskAnalysis              TaskAnalysis                     `json:"taskAnalysis"`
-	Capabilities              ModelCapabilities                `json:"capabilities"`
-	BudgetPlan                BudgetPlan                       `json:"budgetPlan"`
-	ModePolicy                *ModePolicy                      `json:"modePolicy,omitempty"`
-	PlanningStatus            string                           `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
-	StageReports              []StageExecutionReport           `json:"stageReports"`
-	TotalCalls                int                              `json:"totalCalls"`
-	TextCalls                 int                              `json:"textCalls,omitempty"`
-	ImageCalls                int                              `json:"imageCalls,omitempty"`
-	ImageCallsCap             int                              `json:"imageCallsCap,omitempty"`
-	ImageUnknownUsageCalls    int                              `json:"imageUnknownUsageCalls,omitempty"`
-	ImageLedger               []ImageCallLedgerEntry           `json:"imageLedger,omitempty"`
-	UnknownUsageCalls         int                              `json:"unknownUsageCalls"`
-	UnknownPricingCalls       int                              `json:"unknownPricingCalls,omitempty"`
-	TotalInputTokens          *int                             `json:"totalInputTokens,omitempty"`
-	TotalOutputTokens         *int                             `json:"totalOutputTokens,omitempty"`
-	TotalBillableOutputTokens *int                             `json:"totalBillableOutputTokens,omitempty"`
-	TotalTokens               *int                             `json:"totalTokens,omitempty"`
-	TotalReasoningTokens      *int                             `json:"totalReasoningTokens,omitempty"`
-	EstimatedCostUSD          *float64                         `json:"estimatedCostUsd,omitempty"`
-	CostEnforcementStatus     string                           `json:"costEnforcementStatus"`
-	CostLimitExceeded         bool                             `json:"costLimitExceeded"`
-	CostOvershootUSD          *float64                         `json:"costOvershootUsd,omitempty"`
-	TokenCapEnforcementStatus string                           `json:"tokenCapEnforcementStatus"`
-	ProviderReturnedModel     string                           `json:"providerReturnedModel,omitempty"`
-	Truncated                 bool                             `json:"truncated"`
-	TechnicalPassed           bool                             `json:"technicalPassed"`
-	BudgetExhausted           bool                             `json:"budgetExhausted"`
-	DegradedReasons           []string                         `json:"degradedReasons,omitempty"`
-	RetrievalTrace            *RetrievalTrace                  `json:"retrievalTrace,omitempty"`
-	QualityLoop               *QualityLoopReport               `json:"qualityLoop,omitempty"`
-	CreativeDesignEnabled     bool                             `json:"creativeDesignEnabled,omitempty"`
-	Exploration               *CreativeExplorationRecord       `json:"exploration,omitempty"`
-	CreativeBrief             *CreativeBrief                   `json:"creativeBrief,omitempty"`
-	FrozenArtDirection        *FrozenArtDirection              `json:"frozenArtDirection,omitempty"`
-	Styleframes               []StyleframeArtifact             `json:"styleframes,omitempty"`
-	DesignRevisions           []DesignRevisionEvent            `json:"designRevisions,omitempty"`
-	ConsistencyReport         *StyleframeConsistencyReport     `json:"consistencyReport,omitempty"`
-	PromptFootprints          []PromptFootprint                `json:"promptFootprints,omitempty"`
-	DesignEvidenceAssetID     string                           `json:"designEvidenceAssetId,omitempty"`
-	Q6Flags                   *Q6EffectiveFlags                `json:"q6Flags,omitempty"`
-	ObjectBindingReport       *critic.ObjectBindingReport      `json:"objectBindingReport,omitempty"`
-	Q7Flags                   *Q7EffectiveFlags                `json:"q7Flags,omitempty"`
-	Q7Report                  *Q7MultimodalReport              `json:"q7Report,omitempty"`
-	AssetManifest             []spec.MotionAssetManifestEntry  `json:"assetManifest,omitempty"`
-	AssetManifestAudit        *critic.AssetManifestAuditReport `json:"assetManifestAudit,omitempty"`
+	SchemaVersion             string                                `json:"schemaVersion"`
+	Status                    string                                `json:"status"` // succeeded | degraded | failed
+	DynamicBudgetEnabled      bool                                  `json:"dynamicBudgetEnabled"`
+	TaskAnalysis              TaskAnalysis                          `json:"taskAnalysis"`
+	Capabilities              ModelCapabilities                     `json:"capabilities"`
+	BudgetPlan                BudgetPlan                            `json:"budgetPlan"`
+	ModePolicy                *ModePolicy                           `json:"modePolicy,omitempty"`
+	PlanningStatus            string                                `json:"planningStatus"` // planning_succeeded | planning_repaired | planning_degraded | planning_failed | skipped_fast
+	StageReports              []StageExecutionReport                `json:"stageReports"`
+	TotalCalls                int                                   `json:"totalCalls"`
+	TextCalls                 int                                   `json:"textCalls,omitempty"`
+	ImageCalls                int                                   `json:"imageCalls,omitempty"`
+	ImageCallsCap             int                                   `json:"imageCallsCap,omitempty"`
+	ImageUnknownUsageCalls    int                                   `json:"imageUnknownUsageCalls,omitempty"`
+	ImageLedger               []ImageCallLedgerEntry                `json:"imageLedger,omitempty"`
+	UnknownUsageCalls         int                                   `json:"unknownUsageCalls"`
+	UnknownPricingCalls       int                                   `json:"unknownPricingCalls,omitempty"`
+	TotalInputTokens          *int                                  `json:"totalInputTokens,omitempty"`
+	TotalOutputTokens         *int                                  `json:"totalOutputTokens,omitempty"`
+	TotalBillableOutputTokens *int                                  `json:"totalBillableOutputTokens,omitempty"`
+	TotalTokens               *int                                  `json:"totalTokens,omitempty"`
+	TotalReasoningTokens      *int                                  `json:"totalReasoningTokens,omitempty"`
+	EstimatedCostUSD          *float64                              `json:"estimatedCostUsd,omitempty"`
+	CostEnforcementStatus     string                                `json:"costEnforcementStatus"`
+	CostLimitExceeded         bool                                  `json:"costLimitExceeded"`
+	CostOvershootUSD          *float64                              `json:"costOvershootUsd,omitempty"`
+	TokenCapEnforcementStatus string                                `json:"tokenCapEnforcementStatus"`
+	ProviderReturnedModel     string                                `json:"providerReturnedModel,omitempty"`
+	Truncated                 bool                                  `json:"truncated"`
+	TechnicalPassed           bool                                  `json:"technicalPassed"`
+	BudgetExhausted           bool                                  `json:"budgetExhausted"`
+	DegradedReasons           []string                              `json:"degradedReasons,omitempty"`
+	RetrievalTrace            *RetrievalTrace                       `json:"retrievalTrace,omitempty"`
+	QualityLoop               *QualityLoopReport                    `json:"qualityLoop,omitempty"`
+	CreativeDesignEnabled     bool                                  `json:"creativeDesignEnabled,omitempty"`
+	Exploration               *CreativeExplorationRecord            `json:"exploration,omitempty"`
+	CreativeBrief             *CreativeBrief                        `json:"creativeBrief,omitempty"`
+	FrozenArtDirection        *FrozenArtDirection                   `json:"frozenArtDirection,omitempty"`
+	Styleframes               []StyleframeArtifact                  `json:"styleframes,omitempty"`
+	DesignRevisions           []DesignRevisionEvent                 `json:"designRevisions,omitempty"`
+	ConsistencyReport         *StyleframeConsistencyReport          `json:"consistencyReport,omitempty"`
+	PromptFootprints          []PromptFootprint                     `json:"promptFootprints,omitempty"`
+	DesignEvidenceAssetID     string                                `json:"designEvidenceAssetId,omitempty"`
+	Q6Flags                   *Q6EffectiveFlags                     `json:"q6Flags,omitempty"`
+	ObjectBindingReport       *critic.ObjectBindingReport           `json:"objectBindingReport,omitempty"`
+	Q7Flags                   *Q7EffectiveFlags                     `json:"q7Flags,omitempty"`
+	Q7Report                  *Q7MultimodalReport                   `json:"q7Report,omitempty"`
+	AssetManifest             []spec.MotionAssetManifestEntry       `json:"assetManifest,omitempty"`
+	AssetManifestAudit        *critic.AssetManifestAuditReport      `json:"assetManifestAudit,omitempty"`
+	VisualQualityDiagnostics  *critic.VisualQualityDiagnosticReport `json:"visualQualityDiagnostics,omitempty"`
 }
 
 // GenerateOutput is the structured result returned by the Motion Agent Orchestrator.
@@ -1929,6 +1931,39 @@ func (o *Orchestrator) Generate(ctx context.Context, in GenerateInput, invoke Te
 	retrievalTrace.ReferencedInOutput = ExtractReferencedResources(out.HTML, out.Spec, out.PrimitiveRefs)
 	retrievalTrace.ReferencedPrimitivesCode = ScanReferencedPrimitivesInHTML(out.HTML, o.resources)
 	out.Status = report.Status
+	if in.EnableVisualQualityDiagnostics {
+		var semInputs []critic.SemanticAssetInput
+		for _, entry := range in.AuthorizedAssets {
+			semInputs = append(semInputs, critic.SemanticAssetInput{
+				AssetID:                entry.AssetID,
+				FileName:               entry.Label,
+				MimeType:               entry.MimeType,
+				Source:                 entry.OriginKind,
+				UsageClass:             entry.UsageClass,
+				GovernancePresent:      entry.UsageClass != "",
+				Verified:               entry.AuthorizedForProduction || entry.UsageClass == "reference_only",
+				RequestedForProduction: entry.AuthorizedForProduction,
+				IsGLB:                  strings.EqualFold(entry.MimeType, "model/gltf-binary") || strings.HasSuffix(strings.ToLower(entry.Label), ".glb"),
+			})
+		}
+		narCov := critic.EvaluateNarrativeCoverage(out.Spec)
+		semCon := critic.ClassifySemanticAssets(semInputs)
+		vq := &critic.VisualQualityDiagnosticReport{
+			SchemaVersion:     "1.0",
+			DiagnosticOnly:    true,
+			DefaultPolicyKept: "static_compatibility",
+			SemanticAssets:    semCon,
+			NarrativeCoverage: narCov,
+			ArtisticQuality:   "NOT_PROVEN",
+		}
+		if semCon != nil {
+			vq.Issues = append(vq.Issues, semCon.Issues...)
+		}
+		if narCov != nil {
+			vq.Issues = append(vq.Issues, narCov.Issues...)
+		}
+		report.VisualQualityDiagnostics = vq
+	}
 	out.RunReport = report
 
 	// Q1-03: Never report truncated/incomplete HTML or technical hard-gate failures as normal success.
