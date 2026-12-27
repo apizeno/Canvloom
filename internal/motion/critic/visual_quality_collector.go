@@ -594,13 +594,14 @@ func buildExportIntegrityInput(
 	exp *ExportResultEvidence,
 	comp *CompositionQualityContract,
 ) ExportIntegrityContract {
+	// Honest non-optimistic defaults: missing evidence NEVER defaults to ok/true.
 	out := ExportIntegrityContract{
-		SubjectBoundsStatus:           "ok",
-		TextVisibilityStatus:          "visible",
-		MultiTimestampSubjectPresence: true,
-		NonBlankFrames:                true,
-		SvgSnapshotStatus:             "ok",
-		FfmpegDecodeStatus:            "not_run",
+		SubjectBoundsStatus:           "not_provided",
+		TextVisibilityStatus:          "not_provided",
+		MultiTimestampSubjectPresence: false,
+		NonBlankFrames:                false,
+		SvgSnapshotStatus:             "not_provided",
+		FfmpegDecodeStatus:            "not_provided",
 	}
 	if s != nil {
 		out.LogicalCanvasWidth = s.Canvas.Width
@@ -610,7 +611,6 @@ func buildExportIntegrityInput(
 	if len(probes) > 0 {
 		out.ExportViewportWidth = probes[0].ViewportWidth
 		out.ExportViewportHeight = probes[0].ViewportHeight
-		// Check multi-timestamp presence of primary subjects across probes.
 		presentCount := 0
 		clippedAny := false
 		for _, p := range probes {
@@ -629,28 +629,31 @@ func buildExportIntegrityInput(
 				presentCount++
 			}
 		}
-		if presentCount < len(probes) {
+		if presentCount == 0 {
+			out.SubjectBoundsStatus = "missing"
 			out.MultiTimestampSubjectPresence = false
-			if presentCount == 0 {
-				out.SubjectBoundsStatus = "missing"
-			} else {
-				out.SubjectBoundsStatus = "clipped"
-			}
-		} else if clippedAny {
+		} else if presentCount < len(probes) {
 			out.SubjectBoundsStatus = "clipped"
+			out.MultiTimestampSubjectPresence = false
+		} else {
+			if clippedAny {
+				out.SubjectBoundsStatus = "clipped"
+			} else {
+				out.SubjectBoundsStatus = "ok"
+			}
+			// Multi-timestamp presence requires >= 2 sampled timestamps unless explicitly verified by export evidence.
+			out.MultiTimestampSubjectPresence = len(probes) >= 2
 		}
 	}
-	if comp != nil {
+	if comp != nil && len(probes) > 0 {
 		out.TextVisibilityStatus = comp.TextVisibility
 		if !comp.HasPrimarySubject {
 			out.SubjectBoundsStatus = "missing"
 			out.MultiTimestampSubjectPresence = false
 		}
 	}
-	if integrity != nil {
-		if integrity.TotalSampledFrames > 0 && integrity.BlankFrameCount >= integrity.TotalSampledFrames {
-			out.NonBlankFrames = false
-		}
+	if integrity != nil && integrity.TotalSampledFrames > 0 {
+		out.NonBlankFrames = integrity.BlankFrameCount < integrity.TotalSampledFrames
 		if integrity.ActualTimelineDuration != nil {
 			out.VideoDurationSec = *integrity.ActualTimelineDuration
 		}

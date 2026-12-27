@@ -489,8 +489,8 @@ func TestQ8VisualQualityProductionReplay9Scenarios(t *testing.T) {
 			t.Fatalf("expected placeholder GLB detected from SQLite governance, got %+v", vq.SemanticAssets)
 		}
 		e := vq.SemanticAssets.Entries[0]
-		if e.AssetClass != critic.AssetClassPlaceholderGeometry || !e.EngineeringChainPassed || e.VisualSemanticsPassed || e.AllowedInCommercialEval || !e.TestAssetOnly {
-			t.Fatalf("placeholder GLB must not become semantic_3d_asset/commercial_ready_asset: %+v", e)
+		if e.AssetClass != critic.AssetClassPlaceholderGeometry || e.AuthorizedForProduction || !e.EngineeringChainPassed || e.VisualSemanticsPassed || e.AllowedInCommercialEval || !e.TestAssetOnly {
+			t.Fatalf("placeholder GLB must have authorizedForProduction=false & visualSemanticsPassed=false while engineeringChainPassed=true: %+v", e)
 		}
 	})
 
@@ -766,11 +766,54 @@ func TestQ8VisualQualityProductionReplay9Scenarios(t *testing.T) {
 		if !vq.NarrativeCoverage.HasClosingTakeaway || vq.NarrativeCoverage.DecorationOnly || vq.NarrativeCoverage.TextSubjectMismatch {
 			t.Fatalf("expected clean narrative coverage, got %+v", vq.NarrativeCoverage)
 		}
-		if !vq.ExportIntegrity.Passed || len(vq.Issues) != 0 {
-			t.Fatalf("expected 0 diagnostic issues on structured control, got export=%+v issues=%+v", vq.ExportIntegrity, vq.Issues)
+		if !vq.ExportIntegrity.Passed || vq.ExportIntegrity.EvidenceStatus != "verified_passed" || len(vq.Issues) != 0 {
+			t.Fatalf("expected verified_passed and 0 diagnostic issues on structured control, got export=%+v issues=%+v", vq.ExportIntegrity, vq.Issues)
 		}
 		if vq.ArtisticQuality != "NOT_PROVEN" {
 			t.Fatalf("automated diagnostic pass MUST still keep ArtisticQuality=NOT_PROVEN")
+		}
+	})
+
+	// 10. Production path coverage: audit without critique -> evidence_unavailable; critique without ExportEvidence -> not_run (never optimistic Passed=true!)
+	t.Run("10_export_evidence_missing_honest_status", func(t *testing.T) {
+		sp := &spec.MotionSpec{
+			SchemaVersion: spec.SchemaVersionV2, Title: "Canvloom Lens",
+			Canvas:       spec.CanvasSpec{Width: 960, Height: 540, FPS: 24, Duration: 6},
+			ArtDirection: spec.ArtDirection{Palette: []string{"#0F172A", "#F8FAFC"}},
+			Scenes: []spec.Scene{{
+				ID: "s01", Start: 0, End: 6, Purpose: "intro", Visual: "hero",
+				Objects: []spec.SceneObject{
+					{ID: "obj-hero", Label: "Canvloom Lens", Role: "hero_subject", RenderKind: "svg", Lifecycle: [2]float64{0, 6}},
+					{ID: "obj-title", Label: "Title", Role: "headline", RenderKind: "html", CopyText: "Canvloom Lens", Lifecycle: [2]float64{0, 6}},
+				},
+			}},
+		}
+		// Audit step alone (no probes, no capture, no export evidence)
+		code, auditRes := postJSON("/api/v1/motion/runs/audit", map[string]any{
+			"currentHtml":                    validHTML,
+			"spec":                           sp,
+			"durationSec":                    6,
+			"aspectRatio":                    "16:9",
+			"mode":                           "standard",
+			"routeMode":                      "manual",
+			"providerId":                     prov.ID,
+			"channelId":                      prov.Channels[0].ID,
+			"model":                          "text-only-zero-paid",
+			"visionEnabled":                  false,
+			"enableVisualQualityDiagnostics": true,
+		})
+		if code != http.StatusOK {
+			t.Fatalf("audit failed: %d %+v", code, auditRes)
+		}
+		rawAuditRep, _ := json.Marshal(auditRes["runReport"])
+		var auditRep agent.RunReport
+		_ = json.Unmarshal(rawAuditRep, &auditRep)
+		if auditRep.VisualQualityDiagnostics == nil || auditRep.VisualQualityDiagnostics.ExportIntegrity == nil {
+			t.Fatalf("expected initial audit diagnostic report")
+		}
+		ae := auditRep.VisualQualityDiagnostics.ExportIntegrity
+		if ae.Passed || ae.EvidenceStatus != "evidence_unavailable" || ae.MultiTimestampSubjectPresence || ae.NonBlankFrames || ae.SvgSnapshotStatus != "not_provided" || ae.FfmpegDecodeStatus != "not_provided" {
+			t.Fatalf("audit without runtime/export evidence must report evidence_unavailable, got %+v", ae)
 		}
 	})
 }

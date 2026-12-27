@@ -102,18 +102,18 @@ func TestQ8VisualQualityPlaceholderGLBAndSemanticAssets(t *testing.T) {
 		byID[e.AssetID] = e
 	}
 
-	// Placeholder GLBs MUST NOT be semantic_3d_asset or commercial_ready_asset even when GLBLoadedInRuntime=true!
+	// Placeholder GLBs MUST NOT be semantic_3d_asset, commercial_ready_asset, OR authorizedForProduction even when usageClass=production_asset & GLBLoadedInRuntime=true!
 	for _, pid := range []string{"ast-4blocks", "ast-cyl", "ast-blender-nosem"} {
 		e := byID[pid]
-		if e.AssetClass != AssetClassPlaceholderGeometry || e.AllowedInCommercialEval || !e.TestAssetOnly || e.VisualSemanticsPassed {
-			t.Fatalf("%s must be placeholder_geometry test-only with visualSemanticsPassed=false, got %+v", pid, e)
+		if e.AssetClass != AssetClassPlaceholderGeometry || e.AuthorizedForProduction || e.AllowedInCommercialEval || !e.TestAssetOnly || e.VisualSemanticsPassed {
+			t.Fatalf("%s must be placeholder_geometry test-only with authorizedForProduction=false and visualSemanticsPassed=false, got %+v", pid, e)
 		}
 		if !e.EngineeringChainPassed {
 			t.Fatalf("%s should honestly record engineeringChainPassed=true while visualSemanticsPassed=false", pid)
 		}
 	}
-	if byID["ast-sem-test"].AssetClass != AssetClassTestAsset || byID["ast-sem-test"].AllowedInCommercialEval {
-		t.Fatalf("semantic test fixture must stay test_asset and not commercial eval: %+v", byID["ast-sem-test"])
+	if byID["ast-sem-test"].AssetClass != AssetClassTestAsset || byID["ast-sem-test"].AuthorizedForProduction || byID["ast-sem-test"].AllowedInCommercialEval || !byID["ast-sem-test"].HeuristicHintUsed {
+		t.Fatalf("semantic test fixture must stay test_asset with authorizedForProduction=false and heuristicHintUsed=true: %+v", byID["ast-sem-test"])
 	}
 	if byID["ast-nogov"].AuthorizedForProduction || byID["ast-nogov"].GovernanceStatus != "missing" {
 		t.Fatalf("missing governance must fail-closed: %+v", byID["ast-nogov"])
@@ -121,8 +121,20 @@ func TestQ8VisualQualityPlaceholderGLBAndSemanticAssets(t *testing.T) {
 	if byID["ast-ref"].AssetClass != AssetClassReferenceOnly || byID["ast-ref"].AuthorizedForProduction || byID["ast-ref"].GovernanceStatus != "forbidden_for_production" {
 		t.Fatalf("reference_only must never be authorized for production: %+v", byID["ast-ref"])
 	}
-	if byID["ast-commercial-3d"].AssetClass != AssetClassCommercialReady || !byID["ast-commercial-3d"].AllowedInCommercialEval {
-		t.Fatalf("semantic multi-material 3D asset should classify as commercial_ready_asset: %+v", byID["ast-commercial-3d"])
+	if byID["ast-commercial-3d"].AssetClass != AssetClassCommercialReady || !byID["ast-commercial-3d"].AuthorizedForProduction || !byID["ast-commercial-3d"].AllowedInCommercialEval || byID["ast-commercial-3d"].ClassificationBasis != "structured_governance_and_glb_metadata" {
+		t.Fatalf("semantic multi-material 3D asset should classify as commercial_ready_asset via structured metadata: %+v", byID["ast-commercial-3d"])
+	}
+
+	// Filename alone (without structured semantic parts) MUST NEVER grant commercial_ready_asset or semantic_3d_asset.
+	filenameOnly := ClassifySemanticAssets([]SemanticAssetInput{{
+		AssetID: "ast-nice-name-no-parts", FileName: "luxury_watch_commercial_pro.glb", Source: "studio_cad",
+		UsageClass: "production_asset", GovernancePresent: true, Verified: true,
+		RequestedForProduction: true, IsGLB: true, GLBLoadedInRuntime: true,
+		PrimitiveCount: 10, MaterialCount: 3, SemanticPartNames: nil,
+	}})
+	fnEntry := filenameOnly.Entries[0]
+	if fnEntry.AssetClass != AssetClassPlaceholderGeometry || fnEntry.AuthorizedForProduction || fnEntry.AllowedInCommercialEval || fnEntry.VisualSemanticsPassed {
+		t.Fatalf("filename alone without semantic part metadata must fail semantic 3D check: %+v", fnEntry)
 	}
 }
 
@@ -181,8 +193,41 @@ func TestQ8VisualQualityExportIntegrity(t *testing.T) {
 		VideoDurationSec: 8.0, ExpectedDurationSec: 8.0,
 		VideoFrameCount: 192, ExpectedMinFrames: 190,
 	})
-	if !good.Passed || len(good.Issues) != 0 {
-		t.Fatalf("expected valid export integrity PASS, got %+v", good)
+	if !good.Passed || good.EvidenceStatus != "verified_passed" || len(good.Issues) != 0 {
+		t.Fatalf("expected valid export integrity PASS (verified_passed), got %+v", good)
+	}
+
+	// Missing all evidence -> MUST be evidence_unavailable & Passed=false (never optimistic success!).
+	unavail := EvaluateExportIntegrity(ExportIntegrityContract{
+		LogicalCanvasWidth: 960, LogicalCanvasHeight: 540,
+	})
+	if unavail.Passed || unavail.EvidenceStatus != "evidence_unavailable" || len(unavail.MissingEvidenceFields) == 0 || !hasIssueCode(unavail.Issues, "export_evidence_unavailable") {
+		t.Fatalf("missing export evidence must report evidence_unavailable and Passed=false, got %+v", unavail)
+	}
+
+	// FfmpegDecodeStatus=not_run MUST NEVER be interpreted as export success.
+	notRun := EvaluateExportIntegrity(ExportIntegrityContract{
+		LogicalCanvasWidth: 960, LogicalCanvasHeight: 540,
+		ExportViewportWidth: 960, ExportViewportHeight: 540,
+		SubjectBoundsStatus: "ok", TextVisibilityStatus: "visible",
+		MultiTimestampSubjectPresence: true, NonBlankFrames: true,
+		SvgSnapshotStatus: "ok", FfmpegDecodeStatus: "not_run",
+	})
+	if notRun.Passed || notRun.EvidenceStatus != "not_run" || !hasIssueCode(notRun.Issues, "export_step_not_run") {
+		t.Fatalf("ffmpegDecodeStatus=not_run must report not_run and Passed=false, got %+v", notRun)
+	}
+
+	// Collector with NO probe, NO integrity report, and NO export evidence must never fill optimistic true/ok defaults.
+	colRep := CollectVisualQualityDiagnostics(VisualQualityCollectionInput{
+		Spec: &spec.MotionSpec{
+			SchemaVersion: spec.SchemaVersionV2, Title: "No Evidence",
+			Canvas: spec.CanvasSpec{Width: 960, Height: 540, FPS: 24, Duration: 6},
+			Scenes: []spec.Scene{{ID: "s01", Start: 0, End: 6, Purpose: "intro", Visual: "hero"}},
+		},
+	})
+	ex := colRep.ExportIntegrity
+	if ex == nil || ex.Passed || ex.EvidenceStatus != "evidence_unavailable" || ex.MultiTimestampSubjectPresence || ex.NonBlankFrames || ex.SvgSnapshotStatus != "not_provided" || ex.FfmpegDecodeStatus != "not_provided" {
+		t.Fatalf("collector with missing export evidence must not fill optimistic defaults: %+v", ex)
 	}
 }
 

@@ -115,6 +115,9 @@ type SemanticAssetEntry struct {
 	AllowedInCommercialEval bool                 `json:"allowedInCommercialEval"`
 	TestAssetOnly           bool                 `json:"testAssetOnly"`
 	AuthorizedForProduction bool                 `json:"authorizedForProduction"`
+	ClassificationBasis     string               `json:"classificationBasis,omitempty"` // structured_governance_and_glb_metadata | heuristic_filename_or_provenance_hint
+	HeuristicHintUsed       bool                 `json:"heuristicHintUsed,omitempty"`
+	HeuristicHintNote       string               `json:"heuristicHintNote,omitempty"`
 	Issues                  []VisualQualityIssue `json:"issues,omitempty"`
 }
 
@@ -151,16 +154,18 @@ type NarrativeCoverageContract struct {
 
 // ExportIntegrityContract unifies preview-to-export technical & geometric verification.
 type ExportIntegrityContract struct {
+	EvidenceStatus                string               `json:"evidenceStatus"` // verified_passed | verified_failed | not_run | evidence_unavailable
+	MissingEvidenceFields         []string             `json:"missingEvidenceFields,omitempty"`
 	LogicalCanvasWidth            int                  `json:"logicalCanvasWidth"`
 	LogicalCanvasHeight           int                  `json:"logicalCanvasHeight"`
 	ExportViewportWidth           int                  `json:"exportViewportWidth"`
 	ExportViewportHeight          int                  `json:"exportViewportHeight"`
-	SubjectBoundsStatus           string               `json:"subjectBoundsStatus"` // ok | clipped | missing
+	SubjectBoundsStatus           string               `json:"subjectBoundsStatus"` // ok | clipped | missing | not_provided
 	TextVisibilityStatus          string               `json:"textVisibilityStatus"`
 	MultiTimestampSubjectPresence bool                 `json:"multiTimestampSubjectPresence"`
 	NonBlankFrames                bool                 `json:"nonBlankFrames"`
-	SvgSnapshotStatus             string               `json:"svgSnapshotStatus"`  // ok | sanitized_ok | failed
-	FfmpegDecodeStatus            string               `json:"ffmpegDecodeStatus"` // ok | failed | not_run
+	SvgSnapshotStatus             string               `json:"svgSnapshotStatus"`  // ok | sanitized_ok | failed | not_provided | not_run
+	FfmpegDecodeStatus            string               `json:"ffmpegDecodeStatus"` // ok | failed | not_run | not_provided
 	VideoDurationSec              float64              `json:"videoDurationSec"`
 	ExpectedDurationSec           float64              `json:"expectedDurationSec"`
 	VideoFrameCount               int                  `json:"videoFrameCount"`
@@ -430,9 +435,11 @@ func ClassifySemanticAssets(inputs []SemanticAssetInput) *SemanticAssetContract 
 		if !in.GovernancePresent {
 			entry.AssetClass = AssetClassTestAsset
 			entry.GovernanceStatus = "missing"
+			entry.VisualSemanticsPassed = false
 			entry.AuthorizedForProduction = false
 			entry.AllowedInCommercialEval = false
 			entry.TestAssetOnly = true
+			entry.ClassificationBasis = "structured_governance_and_glb_metadata"
 			out.HasUnverifiedGovernance = true
 			out.AllCommercialReady = false
 			iss := VisualQualityIssue{
@@ -454,6 +461,8 @@ func ClassifySemanticAssets(inputs []SemanticAssetInput) *SemanticAssetContract 
 		if usageL == "reference_only" {
 			entry.AssetClass = AssetClassReferenceOnly
 			entry.GovernanceStatus = "verified"
+			entry.VisualSemanticsPassed = false
+			entry.ClassificationBasis = "structured_governance_and_glb_metadata"
 			if in.RequestedForProduction {
 				entry.GovernanceStatus = "forbidden_for_production"
 				iss := VisualQualityIssue{
@@ -479,9 +488,11 @@ func ClassifySemanticAssets(inputs []SemanticAssetInput) *SemanticAssetContract 
 		if !in.Verified {
 			entry.AssetClass = AssetClassTestAsset
 			entry.GovernanceStatus = "unverified"
+			entry.VisualSemanticsPassed = false
 			entry.AuthorizedForProduction = false
 			entry.AllowedInCommercialEval = false
 			entry.TestAssetOnly = true
+			entry.ClassificationBasis = "structured_governance_and_glb_metadata"
 			out.HasUnverifiedGovernance = true
 			out.AllCommercialReady = false
 			iss := VisualQualityIssue{
@@ -502,21 +513,32 @@ func ClassifySemanticAssets(inputs []SemanticAssetInput) *SemanticAssetContract 
 
 		entry.GovernanceStatus = "verified"
 
-		// 2. Placeholder 3D / GLB geometry detection
-		isPlaceholderGeom := strings.Contains(srcL, "four_color_blocks") ||
+		// 2. Placeholder 3D / GLB geometry detection:
+		// Separate structured GLB metadata checks from heuristic filename/provenance hints.
+		heuristicPlaceholderHint := strings.Contains(srcL, "four_color_blocks") ||
 			strings.Contains(srcL, "single_cylinder") ||
 			strings.Contains(srcL, "simple_box") ||
 			strings.Contains(srcL, "placeholder") ||
-			strings.Contains(srcL, "b01_real_blender") ||
-			(in.IsGLB && (len(in.SemanticPartNames) == 0 || in.PrimitiveCount <= 4 && in.MaterialCount <= 1))
+			strings.Contains(srcL, "b01_real_blender")
+		structuredSemantic3DFailed := in.IsGLB && (len(in.SemanticPartNames) == 0 || (in.PrimitiveCount > 0 && in.PrimitiveCount <= 4 && in.MaterialCount <= 1))
+		heuristicTestHint := strings.Contains(srcL, "test") || strings.Contains(srcL, "fixture")
 
 		if in.IsGLB {
-			if isPlaceholderGeom {
+			if structuredSemantic3DFailed || heuristicPlaceholderHint {
 				entry.AssetClass = AssetClassPlaceholderGeometry
 				entry.VisualSemanticsPassed = false
 				entry.AllowedInCommercialEval = false
 				entry.TestAssetOnly = true
-				entry.AuthorizedForProduction = usageL == "production_asset"
+				entry.AuthorizedForProduction = false // Never authorize placeholder geometry for production even if usageClass=production_asset
+				if structuredSemantic3DFailed {
+					entry.ClassificationBasis = "structured_governance_and_glb_metadata"
+				} else {
+					entry.ClassificationBasis = "heuristic_filename_or_provenance_hint"
+				}
+				if heuristicPlaceholderHint {
+					entry.HeuristicHintUsed = true
+					entry.HeuristicHintNote = "matched filename/provenance test hint; structured GLB metadata is authoritative for semantic/commercial promotion"
+				}
 				out.HasPlaceholderGeometry = true
 				out.AllCommercialReady = false
 				iss := VisualQualityIssue{
@@ -524,36 +546,68 @@ func ClassifySemanticAssets(inputs []SemanticAssetInput) *SemanticAssetContract 
 					Code:             "placeholder_3d_geometry_detected",
 					Severity:         "warning",
 					ObjectIDs:        []string{in.AssetID},
-					MetricValue:      fmt.Sprintf("primitives=%d,materials=%d,semanticParts=%d", in.PrimitiveCount, in.MaterialCount, len(in.SemanticPartNames)),
-					Reason:           fmt.Sprintf("GLB asset %q is placeholder/test geometry without product semantics (loaded=%t); cannot be marked semantic_3d_asset or commercial_ready_asset", in.AssetID, in.GLBLoadedInRuntime),
+					MetricValue:      fmt.Sprintf("primitives=%d,materials=%d,semanticParts=%d,basis=%s", in.PrimitiveCount, in.MaterialCount, len(in.SemanticPartNames), entry.ClassificationBasis),
+					Reason:           fmt.Sprintf("GLB asset %q is placeholder/unsemantic geometry (loaded=%t); authorizedForProduction=false and cannot be marked semantic_3d_asset or commercial_ready_asset", in.AssetID, in.GLBLoadedInRuntime),
 					SuggestedAction:  "use_engineering_chain_verification_only_or_supply_semantic_commercial_3d_asset",
 					DiagnosticOnly:   true,
 					AllowSafeDegrade: true,
 				}
 				entry.Issues = append(entry.Issues, iss)
 				out.Issues = append(out.Issues, iss)
-			} else if strings.Contains(srcL, "test") || strings.Contains(srcL, "fixture") {
+			} else if heuristicTestHint {
 				entry.AssetClass = AssetClassTestAsset
-				entry.VisualSemanticsPassed = true
+				entry.VisualSemanticsPassed = false
 				entry.AllowedInCommercialEval = false
 				entry.TestAssetOnly = true
-				entry.AuthorizedForProduction = usageL == "production_asset"
+				entry.AuthorizedForProduction = false // Test assets must never be authorized for production
+				entry.ClassificationBasis = "heuristic_filename_or_provenance_hint"
+				entry.HeuristicHintUsed = true
+				entry.HeuristicHintNote = "filename/source indicates test fixture; excluded from production authorization and commercial evaluation"
 				out.AllCommercialReady = false
-			} else {
-				entry.AssetClass = AssetClassSemantic3DAsset
+			} else if usageL == "production_asset" && in.GLBLoadedInRuntime && in.MaterialCount >= 2 && len(in.SemanticPartNames) >= 3 {
+				entry.AssetClass = AssetClassCommercialReady
 				entry.VisualSemanticsPassed = true
 				entry.AllowedInCommercialEval = true
 				entry.TestAssetOnly = false
-				entry.AuthorizedForProduction = usageL == "production_asset"
-				if in.MaterialCount >= 2 && len(in.SemanticPartNames) >= 3 && in.GLBLoadedInRuntime {
-					entry.AssetClass = AssetClassCommercialReady
-				}
+				entry.AuthorizedForProduction = true
+				entry.ClassificationBasis = "structured_governance_and_glb_metadata"
+			} else if usageL == "production_asset" && len(in.SemanticPartNames) > 0 {
+				entry.AssetClass = AssetClassSemantic3DAsset
+				entry.VisualSemanticsPassed = true
+				entry.AllowedInCommercialEval = false
+				entry.TestAssetOnly = false
+				entry.AuthorizedForProduction = true
+				entry.ClassificationBasis = "structured_governance_and_glb_metadata"
+				out.AllCommercialReady = false
+			} else {
+				entry.AssetClass = AssetClassPlaceholderGeometry
+				entry.VisualSemanticsPassed = false
+				entry.AllowedInCommercialEval = false
+				entry.TestAssetOnly = true
+				entry.AuthorizedForProduction = false
+				entry.ClassificationBasis = "structured_governance_and_glb_metadata"
+				out.HasPlaceholderGeometry = true
+				out.AllCommercialReady = false
 			}
 		} else {
-			entry.AssetClass = AssetClassProductionAsset
-			entry.VisualSemanticsPassed = true
-			entry.AllowedInCommercialEval = true
-			entry.AuthorizedForProduction = usageL == "production_asset"
+			entry.ClassificationBasis = "structured_governance_and_glb_metadata"
+			if usageL == "production_asset" && !heuristicTestHint {
+				entry.AssetClass = AssetClassProductionAsset
+				entry.VisualSemanticsPassed = true
+				entry.AllowedInCommercialEval = true
+				entry.AuthorizedForProduction = true
+			} else {
+				entry.AssetClass = AssetClassTestAsset
+				entry.VisualSemanticsPassed = false
+				entry.AllowedInCommercialEval = false
+				entry.TestAssetOnly = true
+				entry.AuthorizedForProduction = false
+				if heuristicTestHint {
+					entry.HeuristicHintUsed = true
+					entry.HeuristicHintNote = "filename/source indicates test asset; excluded from production authorization"
+				}
+				out.AllCommercialReady = false
+			}
 		}
 
 		out.Entries = append(out.Entries, entry)
@@ -709,19 +763,57 @@ func EvaluateNarrativeCoverage(s *spec.MotionSpec) *NarrativeCoverageContract {
 }
 
 // EvaluateExportIntegrity validates logical canvas vs export viewport, non-blank frames, SVG snapshot, and FFmpeg output.
+// Never defaults missing/not_run evidence to passed; explicitly distinguishes verified_passed, verified_failed,
+// not_run, and evidence_unavailable.
 func EvaluateExportIntegrity(in ExportIntegrityContract) *ExportIntegrityContract {
 	out := in
-	out.Passed = true
-	if in.LogicalCanvasWidth > 0 && in.LogicalCanvasHeight > 0 && in.ExportViewportWidth > 0 && in.ExportViewportHeight > 0 {
-		r1 := float64(in.LogicalCanvasWidth) / float64(in.LogicalCanvasHeight)
-		r2 := float64(in.ExportViewportWidth) / float64(in.ExportViewportHeight)
+	if strings.TrimSpace(out.SubjectBoundsStatus) == "" {
+		out.SubjectBoundsStatus = "not_provided"
+	}
+	if strings.TrimSpace(out.TextVisibilityStatus) == "" {
+		out.TextVisibilityStatus = "not_provided"
+	}
+	if strings.TrimSpace(out.SvgSnapshotStatus) == "" {
+		out.SvgSnapshotStatus = "not_provided"
+	}
+	if strings.TrimSpace(out.FfmpegDecodeStatus) == "" {
+		out.FfmpegDecodeStatus = "not_provided"
+	}
+
+	var missing []string
+	hasHardFailure := false
+	hasNotRun := false
+
+	svgSt := strings.ToLower(strings.TrimSpace(out.SvgSnapshotStatus))
+	ffSt := strings.ToLower(strings.TrimSpace(out.FfmpegDecodeStatus))
+	subjSt := strings.ToLower(strings.TrimSpace(out.SubjectBoundsStatus))
+
+	if subjSt == "not_provided" {
+		missing = append(missing, "subjectBoundsStatus", "multiTimestampSubjectPresence")
+	}
+	if svgSt == "not_provided" || svgSt == "not_run" {
+		missing = append(missing, "svgSnapshotStatus")
+		if svgSt == "not_run" {
+			hasNotRun = true
+		}
+	}
+	if ffSt == "not_provided" || ffSt == "not_run" {
+		missing = append(missing, "ffmpegDecodeStatus")
+		if ffSt == "not_run" {
+			hasNotRun = true
+		}
+	}
+
+	if out.LogicalCanvasWidth > 0 && out.LogicalCanvasHeight > 0 && out.ExportViewportWidth > 0 && out.ExportViewportHeight > 0 {
+		r1 := float64(out.LogicalCanvasWidth) / float64(out.LogicalCanvasHeight)
+		r2 := float64(out.ExportViewportWidth) / float64(out.ExportViewportHeight)
 		if math.Abs(r1-r2) > 0.05 {
-			out.Passed = false
+			hasHardFailure = true
 			out.Issues = append(out.Issues, VisualQualityIssue{
 				Category:         "post_export_quality",
 				Code:             "viewport_canvas_aspect_mismatch",
 				Severity:         "warning",
-				MetricValue:      fmt.Sprintf("logical=%dx%d,export=%dx%d", in.LogicalCanvasWidth, in.LogicalCanvasHeight, in.ExportViewportWidth, in.ExportViewportHeight),
+				MetricValue:      fmt.Sprintf("logical=%dx%d,export=%dx%d", out.LogicalCanvasWidth, out.LogicalCanvasHeight, out.ExportViewportWidth, out.ExportViewportHeight),
 				Reason:           "export viewport aspect ratio diverges from logical design canvas",
 				SuggestedAction:  "align_export_viewport_with_logical_canvas_aspect",
 				FailClosed:       true,
@@ -729,19 +821,27 @@ func EvaluateExportIntegrity(in ExportIntegrityContract) *ExportIntegrityContrac
 			})
 		}
 	}
-	if !in.NonBlankFrames {
-		out.Passed = false
-		out.Issues = append(out.Issues, VisualQualityIssue{
-			Category:        "post_export_quality",
-			Code:            "blank_exported_frames",
-			Severity:        "blocking_governance",
-			Reason:          "exported frames are blank or uniform",
-			SuggestedAction: "inspect_svg_snapshot_and_runtime_seek_before_ffmpeg",
-			FailClosed:      true,
-		})
+
+	if !out.NonBlankFrames {
+		if ffSt == "not_provided" && svgSt == "not_provided" && subjSt == "not_provided" {
+			missing = append(missing, "nonBlankFrames")
+		} else if ffSt == "not_run" || ffSt == "not_provided" {
+			missing = append(missing, "nonBlankFrames")
+		} else {
+			hasHardFailure = true
+			out.Issues = append(out.Issues, VisualQualityIssue{
+				Category:        "post_export_quality",
+				Code:            "blank_exported_frames",
+				Severity:        "blocking_governance",
+				Reason:          "exported frames are blank or uniform",
+				SuggestedAction: "inspect_svg_snapshot_and_runtime_seek_before_ffmpeg",
+				FailClosed:      true,
+			})
+		}
 	}
-	if !in.MultiTimestampSubjectPresence {
-		out.Passed = false
+
+	if !out.MultiTimestampSubjectPresence && subjSt != "not_provided" {
+		hasHardFailure = true
 		out.Issues = append(out.Issues, VisualQualityIssue{
 			Category:         "post_export_quality",
 			Code:             "subject_missing_across_timestamps",
@@ -752,8 +852,9 @@ func EvaluateExportIntegrity(in ExportIntegrityContract) *ExportIntegrityContrac
 			AllowSafeDegrade: true,
 		})
 	}
-	if in.SvgSnapshotStatus == "failed" {
-		out.Passed = false
+
+	if svgSt == "failed" {
+		hasHardFailure = true
 		out.Issues = append(out.Issues, VisualQualityIssue{
 			Category:        "post_export_quality",
 			Code:            "svg_snapshot_failed",
@@ -763,18 +864,56 @@ func EvaluateExportIntegrity(in ExportIntegrityContract) *ExportIntegrityContrac
 			FailClosed:      true,
 		})
 	}
-	if in.FfmpegDecodeStatus == "failed" || (in.ExpectedMinFrames > 0 && in.VideoFrameCount < in.ExpectedMinFrames) ||
-		(in.ExpectedDurationSec > 0 && math.Abs(in.VideoDurationSec-in.ExpectedDurationSec) > 0.25) {
-		out.Passed = false
+
+	if ffSt == "failed" ||
+		(ffSt == "ok" && out.ExpectedMinFrames > 0 && out.VideoFrameCount < out.ExpectedMinFrames) ||
+		(ffSt == "ok" && out.ExpectedDurationSec > 0 && math.Abs(out.VideoDurationSec-out.ExpectedDurationSec) > 0.25) {
+		hasHardFailure = true
 		out.Issues = append(out.Issues, VisualQualityIssue{
 			Category:        "post_export_quality",
 			Code:            "ffmpeg_output_invalid",
 			Severity:        "blocking_governance",
-			MetricValue:     fmt.Sprintf("decode=%s,frames=%d/%d,dur=%.2f/%.2fs", in.FfmpegDecodeStatus, in.VideoFrameCount, in.ExpectedMinFrames, in.VideoDurationSec, in.ExpectedDurationSec),
+			MetricValue:     fmt.Sprintf("decode=%s,frames=%d/%d,dur=%.2f/%.2fs", out.FfmpegDecodeStatus, out.VideoFrameCount, out.ExpectedMinFrames, out.VideoDurationSec, out.ExpectedDurationSec),
 			Reason:          "FFmpeg decode status, frame count, or duration failed integrity bounds",
 			SuggestedAction: "re_encode_valid_frames_and_verify_ffprobe",
 			FailClosed:      true,
 		})
+	}
+
+	out.MissingEvidenceFields = missing
+
+	if len(missing) > 0 {
+		code := "export_evidence_unavailable"
+		reason := fmt.Sprintf("export integrity evidence incomplete (missing: %s); cannot claim export verified_passed", strings.Join(missing, ", "))
+		if hasNotRun {
+			code = "export_step_not_run"
+			reason = fmt.Sprintf("export verification step not run (missing/not_run: %s); FfmpegDecodeStatus=not_run never counts as export passed", strings.Join(missing, ", "))
+		}
+		out.Issues = append(out.Issues, VisualQualityIssue{
+			Category:         "post_export_quality",
+			Code:             code,
+			Severity:         "info",
+			MetricValue:      fmt.Sprintf("svg=%s,ffmpeg=%s,subjectBounds=%s", out.SvgSnapshotStatus, out.FfmpegDecodeStatus, out.SubjectBoundsStatus),
+			Reason:           reason,
+			SuggestedAction:  "run_browser_snapshot_and_ffmpeg_export_to_collect_verified_export_evidence",
+			DiagnosticOnly:   true,
+			AllowSafeDegrade: true,
+		})
+	}
+
+	switch {
+	case hasHardFailure:
+		out.EvidenceStatus = "verified_failed"
+		out.Passed = false
+	case subjSt == "not_provided" && svgSt == "not_provided" && ffSt == "not_provided":
+		out.EvidenceStatus = "evidence_unavailable"
+		out.Passed = false
+	case hasNotRun || len(missing) > 0:
+		out.EvidenceStatus = "not_run"
+		out.Passed = false
+	default:
+		out.EvidenceStatus = "verified_passed"
+		out.Passed = true
 	}
 	return &out
 }

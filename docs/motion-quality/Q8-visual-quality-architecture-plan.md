@@ -155,5 +155,46 @@ Recipe 必须以结构化方式指导「主体是谁、表达什么、内容与�
 ### 6.4 9 场景真实 Go API + SQLite 零付费回放矩阵（`TestQ8VisualQualityProductionReplay9Scenarios`）
 
 - **测试路径**：真实 Gin HTTP 路由（`POST /api/v1/motion/runs/audit` + `POST /api/v1/motion/runs/:runId/critique`）+ 真实 SQLite（9 个 Goose 迁移 + `assets` / `asset_governance` 表）+ 真实 `EvaluatePieceIntegrity` + 真实 `CollectVisualQualityDiagnostics` + 本地 Mock 上游零调用守卫（`upstreamCalls == 0`）。
-- **覆盖场景**：`0_default_off_static_compatibility`（验证默认关闭时 `VisualQualityDiagnostics == nil`）+ `1_content_hollowness`、`2_primary_subject_too_small`、`3_text_occluded_by_graphic`、`4_placeholder_glb_asset`、`5_missing_governance_and_fail_closed_assets`、`6_recipe_surface_only`、`7_recipe_substantive_content_impact`、`8_post_export_subject_lost`、`9_high_quality_structured_control`。
+- **覆盖场景**：`0_default_off_static_compatibility`（验证默认关闭时 `VisualQualityDiagnostics == nil`）+ `1_content_hollowness`、`2_primary_subject_too_small`、`3_text_occluded_by_graphic`、`4_placeholder_glb_asset`、`5_missing_governance_and_fail_closed_assets`、`6_recipe_surface_only`、`7_recipe_substantive_content_impact`、`8_post_export_subject_lost`、`9_high_quality_structured_control`、`10_export_evidence_missing_honest_status`。
 - **调用账本**：文本调用 `0` 次、图像调用 `0` 次、外部供应商访问 `0` 次、费用 `0`；所有场景 `artisticQuality` 严格保持 `NOT_PROVEN`。
+
+---
+
+## 七、导出证据完整性与三维资产授权收紧规则
+
+### 7.1 导出证据四态模型（杜绝乐观默认通过）
+
+`ExportIntegrityContract` 强制通过 `evidenceStatus` 区分四种真实状态，任何缺失证据均不得默认返回 `passed = true`：
+
+- `verified_passed`：已提供 SVG 快照、FFmpeg 解码、非空帧与多时间点主体证据且全部通过校验。
+- `verified_failed`：已提供证据但存在视口比例偏差、空白帧、主体丢失、SVG 失败或 FFmpeg 帧数/时长异常。
+- `not_run`：存在部分证据但 `ffmpegDecodeStatus = not_run` 或某项导出步骤未执行（`passed = false`，绝不将 `not_run` 解释为导出成功）。
+- `evidence_unavailable`：缺少 `RuntimeProbe`、`IntegrityReport` 与 `ExportEvidence`（默认 `subjectBoundsStatus = not_provided`、`svgSnapshotStatus = not_provided`、`ffmpegDecodeStatus = not_provided`、`multiTimestampSubjectPresence = false`、`nonBlankFrames = false`、`passed = false`）。
+
+### 7.2 三维资产授权与启发式边界
+
+- `placeholder_geometry`、`test_asset`、`reference_only`、`verified=false`、治理记录缺失及语义三维验证失败六类情形统一强制 `authorizedForProduction = false`、`allowedInCommercialEval = false`（即使 `usageClass = production_asset` 亦不得自动授予生产授权）；`engineeringChainPassed` 与 `visualSemanticsPassed` 保持两个独立字段。
+- 文件名与 `provenance` 字符串仅作为测试辅助信号，在 `SemanticAssetEntry` 中显式标记 `classificationBasis`（`structured_governance_and_glb_metadata` vs `heuristic_filename_or_provenance_hint`）、`heuristicHintUsed` 与 `heuristicHintNote`；绝不允许仅凭文件名将无语义节点信息的 GLB 认定为 `semantic_3d_asset` 或 `commercial_ready_asset`。
+
+---
+
+## 八、生产路径覆盖矩阵（11 条路径如实核对）
+
+| 生产路径 | 是否自动采集视觉质量诊断 | 使用的真实输入 | 是否仅读取已有报告 | 证据缺失时安全降级 | 是否影响默认 `Static Compatibility` |
+| --- | --- | --- | --- | --- | --- |
+| `design`（Q4 Creative Design 探索/Brief/Styleframe） | **否**（未自动采集；仅透传治理与预算状态） | 无（设计阶段尚无最终 MotionSpec 与导出产物） | 是（保持为 `nil`） | 是（不阻断） | 否（默认关闭） |
+| `implement`（`Orchestrator.Generate`） | **是（仅当 `EnableVisualQualityDiagnostics=true`）** | `MotionSpec`、`AssetManifest`、`AssetGovernanceByID`、`RecipeID` | 否（生成初始静态诊断） | 是（导出证据标为 `evidence_unavailable`，`passed=false`） | 否（默认 `false`，返回 `nil`） |
+| `preview`（隔离沙盒预览 `canvloom-runtime.js`） | **否**（预览本身不写后端报告；按需提供 `canvloom-inspect-objects` 探针与 `canvloom-capture-frame` 快照） | 实时 DOM/SVG/Three.js 布局与画布帧 | 是（只读展示已有报告） | 是（预览不受影响） | 否 |
+| `export`（`POST /api/v1/motion/export-mp4`） | **否**（负责 FFmpeg 编码与资产落盘；由 `critique` 消费其 `ExportResultEvidence`） | 浏览器抽帧序列与 FPS | 否（产生真实 MP4 与 FFprobe 事实） | 是（独立导出链路不阻断） | 否 |
+| `audit`（`POST /api/v1/motion/runs/audit`） | **是（仅当 `EnableVisualQualityDiagnostics=true`）** | `MotionSpec`、`AssetManifest` + 真实 SQLite `assets`/`asset_governance`、`BaselineSpec`/`RecipeID` | 否（执行采集并写入 `QualityRun`） | 是（无探针/导出时 `exportIntegrity.evidenceStatus=evidence_unavailable`） | 否（默认 `false`，返回 `nil`） |
+| `critique`（`POST /api/v1/motion/runs/:runId/critique`） | **是（仅当 `EnableVisualQualityDiagnostics=true`）** | `MotionSpec` + SQLite 治理 + `RuntimeProbeSnapshot` + `RenderCaptureResult` + `IntegrityReport` + `ExportResultEvidence` + `BaselineSpec`/`RecipeID` | 否（更新 `QualityRun.VisualQualityDiagnostics` 并返回 `RunReport`） | 是（缺失 `ExportEvidence` 时 `exportIntegrity.evidenceStatus=not_run`，`passed=false`） | 否（默认 `false`，返回 `nil`） |
+| `QualityLoop 候选比较`（`CandidateSelector`） | **否**（继续由技术门禁与 VLM 审片主导；可选 `EvaluateVisualDiagnosticFallback` 仅作辅助回归保护） | 候选修订 `Technical` / `Critique` / 诊断分数 | 是 | 是（保留更优候选） | 否 |
+| `Local Patch`（对象级局部编辑） | **否**（未自动重跑视觉诊断；保留原 `QualityRun` 报告） | 局部补丁与对象绑定审计 | 是 | 是 | 否 |
+| `Undo`（前端/版本撤销） | **否**（前端历史栈回退） | 历史 HTML / Spec 快照 | 是 | 是 | 否 |
+| `失败回退`（`RollbackMotionRun` / `EvaluateVisualDiagnosticFallback`） | **否**（回退至上一个更优已验证修订） | 修订历史与分数对比 | 是（阻止更差候选覆盖更优版本） | 是（强制保留原版） | 否 |
+| `版本持久化`（`project` 保存与导入导出） | **否**（仅持久化画布/版本与引用，不触发诊断采集） | 项目 JSON / SQLite 记录 | 是 | 是 | 否 |
+
+### 8.1 真实浏览器沙盒 → SVG Snapshot → FFmpeg/FFprobe 零付费闭环实测（`scripts/test_q8_visual_quality_browser_ffmpeg_e2e.py`）
+
+- **链路**：真实 Go 服务（临时 SQLite）+ 本地零调用 Mock 守卫 + 真实 Chromium `sandbox="allow-scripts"` iframe + 真实 `canvloom-inspect-objects`（3 时间点探针）+ 真实 `canvloom-capture-frame`（16 帧 SVG 快照）+ 真实 `POST /api/v1/motion/export-mp4`（真实 FFmpeg H.264 编码 + `ffprobe` + 像素非空解码 `rgbMad=31.016`）→ 真实 `POST /api/v1/motion/runs/:runId/critique` 自动生成 `RunReport.VisualQualityDiagnostics`。
+- **实测结果**：`verdict=PASS`，`exportIntegrity.evidenceStatus=verified_passed`、`passed=true`、`960x540`、`16` 帧、`4.0s`，`collectionSources=["capture_frames","export_probe","integrity_report","motion_spec","runtime_probe"]`，`artisticQuality=NOT_PROVEN`，文本调用 `0`、图像调用 `0`、外部供应商调用 `0`。
