@@ -412,13 +412,19 @@ func SelectAndValidateTemplate(reg *TemplateRegistry, req TemplateSelectionReque
 				code = "invalid_asset_slot_reuse"
 				msg = fmt.Sprintf("cross-slot reuse forbidden: %q cannot be bound to template %s", slotKey, ts.TemplateID)
 			}
+			sev := "warning"
+			act := "stripped"
+			if req.StrictMode {
+				sev = "error"
+				act = "rejected"
+			}
 			res.FallbackUsed = true
 			res.ValidationIssues = append(res.ValidationIssues, TemplateValidationIssue{
 				Code:     code,
 				Field:    "assetBindings." + slotKey,
-				Severity: "error",
+				Severity: sev,
 				Message:  msg,
-				Action:   "rejected",
+				Action:   act,
 			})
 			if req.StrictMode {
 				res.Accepted = false

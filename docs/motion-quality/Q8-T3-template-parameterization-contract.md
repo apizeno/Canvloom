@@ -35,5 +35,5 @@
 1. 海边生日模板拥有独立照片上传/替换/移除控件（`motion-t3-birthday-photo-slot`），绝不复用品牌 `logoAsset`。
 2. 更换生日照片后清理旧的 `photoUrl` 授权与绑定状态（`replaceBirthdayPhotoState`）。
 3. 切换模板时清理旧照片、旧 Logo、旧音频绑定与旧回退提示（`switchTemplateSlotState`），不残留跨模板状态。
-4. 前端实例化载荷必须经 `buildInstantiatePayloadFromSelection(sel)` 严格从 `/templates/select` 校验后的字段（`templateId`、`aspectRatio`、`palette`、`fieldValues`、`keywords`、`assetBindings`）构造，禁止提交未经选择契约校验的模板 ID、字段或素材绑定。
-5. 发生降级或回退时，前端显式展示回退徽章与原因（`motion-t3-selection-status` / `motion-t3-fallback-badge` / `motion-t2-slot-notice`），绝不伪装为无降级成功。
+4. 前端实例化载荷必须经 `buildInstantiatePayloadFromSelection(sel)` 严格从 `/templates/select` 校验后的字段（`templateId`、`aspectRatio`、`palette`、`fieldValues`、`keywords`、`assetBindings`）构造；按提示词选择路径通过 `buildPromptSelectionAssetBindings` 携带当前已上传的 Logo 与生日照片交由选择器按最终模板结构化过滤，禁止静默丢弃用户素材，也禁止跨模板复用。
+5. 发生降级、跨槽位清理或回退时，前端显式展示回退徽章与原因（`motion-t3-selection-status` / `motion-t3-fallback-badge` / `motion-t2-slot-notice`），绝不伪装为无降级成功。

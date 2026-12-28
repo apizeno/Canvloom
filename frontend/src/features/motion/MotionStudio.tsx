@@ -95,6 +95,7 @@ import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtim
 import { loadBundledMotionExample } from './motionExamples'
 import {
   buildInstantiatePayloadFromSelection,
+  buildPromptSelectionAssetBindings,
   buildTemplateAssetSlots,
   buildTemplateFallbackStatus,
   validateTemplateClientParams,
@@ -1756,9 +1757,14 @@ export function MotionStudio({
                   setT2FallbackActive(false)
                   try {
                     const targetAR = scene.aspectRatio === '9:16' ? '9:16' : '16:9'
+                    const promptAssetBindings = buildPromptSelectionAssetBindings({
+                      logoUrl: logoAsset?.url ?? null,
+                      photoUrl: birthdayPhotoAsset?.url ?? null,
+                    })
                     const sel = await selectMotionTemplateApi({
                       prompt: prompt,
                       aspectRatio: targetAR,
+                      assetBindings: promptAssetBindings,
                     })
                     setT3LastSelection(sel)
                     if (!sel.accepted) {
@@ -1798,12 +1804,18 @@ export function MotionStudio({
                     })
                     setT3SelectionSummary(fbStatus)
                     setT2FallbackActive(fbStatus.isFallback)
+                    const noticeParts: string[] = []
                     if (mapped.fallbackNoticeKey) {
-                      setT2TemplateNotice(t(mapped.fallbackNoticeKey))
-                    } else if (fbStatus.reasons.length > 0) {
-                      setT2TemplateNotice(fbStatus.reasons.join('; '))
-                    } else if (fbStatus.validationIssues.length > 0) {
-                      setT2TemplateNotice(fbStatus.validationIssues.map((i) => `${i.code}: ${i.message}`).join('; '))
+                      noticeParts.push(t(mapped.fallbackNoticeKey))
+                    }
+                    if (fbStatus.reasons.length > 0) {
+                      noticeParts.push(fbStatus.reasons.join('; '))
+                    }
+                    if (fbStatus.validationIssues.length > 0) {
+                      noticeParts.push(fbStatus.validationIssues.map((i) => `${i.code}: ${i.message}`).join('; '))
+                    }
+                    if (noticeParts.length > 0) {
+                      setT2TemplateNotice(noticeParts.join(' | '))
                     }
                     const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
                     setAiHtml(inst.html)

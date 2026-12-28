@@ -41,6 +41,28 @@ export function createInitialTemplateSlotState(): TemplateSlotSessionState {
   }
 }
 
+export interface PromptSelectionAssetInput {
+  logoUrl?: string | null
+  photoUrl?: string | null
+}
+
+/**
+ * Collects currently uploaded user assets (Logo and/or dedicated Birthday Photo)
+ * to pass into `POST /api/v1/motion/templates/select` during prompt-based selection.
+ * The backend selector retains only the slot applicable to the matched template and
+ * records structured warnings for any stripped cross-template slot.
+ */
+export function buildPromptSelectionAssetBindings(
+  opts: PromptSelectionAssetInput,
+): Record<string, string> | undefined {
+  const bindings: Record<string, string> = {}
+  const logo = (opts.logoUrl ?? '').trim()
+  const photo = (opts.photoUrl ?? '').trim()
+  if (logo) bindings.logoUrl = logo
+  if (photo) bindings.photoUrl = photo
+  return Object.keys(bindings).length > 0 ? bindings : undefined
+}
+
 /**
  * Strictly maps user assets to template-specific slots without cross-contamination:
  * - `tpl-newyear-code-rain-fireworks` accepts ONLY `logoUrl` (never `photoUrl`).

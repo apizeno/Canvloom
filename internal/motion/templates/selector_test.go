@@ -150,6 +150,42 @@ func TestT3TemplateSelectionAndParameterizationContractUnit(t *testing.T) {
 	if !ambig.Accepted || !ambig.FallbackUsed || ambig.SelectorMode != "fallback_default" || !hasIssueCode(ambig.ValidationIssues, "ambiguous_template_intent") {
 		t.Fatalf("expected ambiguous prompt to trigger safe default fallback, got %+v", ambig)
 	}
+
+	// 11. Prompt-based selection with BOTH logoUrl and photoUrl retains ONLY the matched template's slot
+	//     and records a structured warning for the stripped cross-template slot (Option A)
+	bothSea := SelectAndValidateTemplate(reg, TemplateSelectionRequest{
+		Prompt: "海边生日明信片祝福",
+		AssetBindings: map[string]string{
+			"logoUrl":  "/api/v1/assets/logo-1/content",
+			"photoUrl": "/api/v1/assets/photo-1/content",
+		},
+	})
+	if !bothSea.Accepted || bothSea.TemplateID != TemplateIDSeasideBirthdayPostcard {
+		t.Fatalf("expected seaside prompt selection accepted, got %+v", bothSea)
+	}
+	if bothSea.AssetBindings["photoUrl"] != "/api/v1/assets/photo-1/content" || bothSea.AssetBindings["logoUrl"] != "" {
+		t.Fatalf("seaside prompt selection must retain ONLY photoUrl, got %+v", bothSea.AssetBindings)
+	}
+	if !hasIssueCode(bothSea.ValidationIssues, "invalid_asset_slot_reuse") {
+		t.Fatalf("expected structured invalid_asset_slot_reuse warning for stripped logoUrl, got %+v", bothSea.ValidationIssues)
+	}
+
+	bothNY := SelectAndValidateTemplate(reg, TemplateSelectionRequest{
+		Prompt: "2027代码雨烟花跨年倒计时",
+		AssetBindings: map[string]string{
+			"logoUrl":  "/api/v1/assets/logo-1/content",
+			"photoUrl": "/api/v1/assets/photo-1/content",
+		},
+	})
+	if !bothNY.Accepted || bothNY.TemplateID != TemplateIDNewYearCodeRainFireworks {
+		t.Fatalf("expected newyear prompt selection accepted, got %+v", bothNY)
+	}
+	if bothNY.AssetBindings["logoUrl"] != "/api/v1/assets/logo-1/content" || bothNY.AssetBindings["photoUrl"] != "" {
+		t.Fatalf("newyear prompt selection must retain ONLY logoUrl, got %+v", bothNY.AssetBindings)
+	}
+	if !hasIssueCode(bothNY.ValidationIssues, "invalid_asset_slot_reuse") {
+		t.Fatalf("expected structured invalid_asset_slot_reuse warning for stripped photoUrl, got %+v", bothNY.ValidationIssues)
+	}
 }
 
 func hasIssueCode(issues []TemplateValidationIssue, code string) bool {

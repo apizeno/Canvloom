@@ -10,17 +10,21 @@ const src = readFileSync(tsPath, 'utf8')
   .replace(/:\s*TemplateSlotSessionState/g, '')
   .replace(/:\s*TemplateParamValidationResult/g, '')
   .replace(/:\s*TemplateClientParamInput/g, '')
+  .replace(/:\s*PromptSelectionAssetInput/g, '')
   .replace(/:\s*TemplateSelectionContractResult/g, '')
   .replace(/:\s*TemplateInstantiateContractPayload/g, '')
   .replace(/:\s*TemplateFallbackInput/g, '')
   .replace(/:\s*TemplateFallbackStatus/g, '')
   .replace(/:\s*TemplatePhotoBinding\s*\|\s*null/g, '')
+  .replace(/:\s*Record<string,\s*string>\s*\|\s*undefined/g, '')
+  .replace(/:\s*Record<string,\s*string>/g, '')
   .replace(/:\s*\{\s*logoUrl\?:\s*string\s*\|\s*null;\s*photoUrl\?:\s*string\s*\|\s*null\s*\}/g, '')
   .replace(/:\s*string/g, '')
 
 const mod = await import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`)
 const {
   buildInstantiatePayloadFromSelection,
+  buildPromptSelectionAssetBindings,
   buildTemplateAssetSlots,
   createInitialTemplateSlotState,
   replaceBirthdayPhotoState,
@@ -159,4 +163,38 @@ assert.throws(() => {
   })
 }, /rejected/)
 
-console.log('PASS: T3 templateSlotMapping & select->instantiate contract tests verified')
+// 9. Prompt-based selection asset binding collection (retains uploaded photo, logo, or both for selector filtering)
+assert.equal(buildPromptSelectionAssetBindings({ logoUrl: null, photoUrl: null }), undefined)
+assert.deepEqual(
+  buildPromptSelectionAssetBindings({ logoUrl: null, photoUrl: '/api/v1/assets/photo-1/content' }),
+  { photoUrl: '/api/v1/assets/photo-1/content' },
+)
+assert.deepEqual(
+  buildPromptSelectionAssetBindings({ logoUrl: '/api/v1/assets/logo-1/content', photoUrl: null }),
+  { logoUrl: '/api/v1/assets/logo-1/content' },
+)
+assert.deepEqual(
+  buildPromptSelectionAssetBindings({
+    logoUrl: '/api/v1/assets/logo-1/content',
+    photoUrl: '/api/v1/assets/photo-1/content',
+  }),
+  {
+    logoUrl: '/api/v1/assets/logo-1/content',
+    photoUrl: '/api/v1/assets/photo-1/content',
+  },
+)
+
+// Cross-slot warning from selector surfaces visibly in fallback status
+const crossWarn = buildTemplateFallbackStatus({
+  fallbackUsed: true,
+  validationIssues: [{ code: 'invalid_asset_slot_reuse', message: 'cross-slot reuse forbidden: logoUrl stripped' }],
+  templateId: 'tpl-seaside-birthday-postcard',
+  templateVersion: '1.0.0-t1',
+  selectorMode: 'deterministic_keyword_matcher',
+  modelCalls: 0,
+})
+assert.equal(crossWarn.isFallback, true)
+assert.equal(crossWarn.badge, 'fallback')
+assert.equal(crossWarn.validationIssues[0].code, 'invalid_asset_slot_reuse')
+
+console.log('PASS: T3 templateSlotMapping, prompt asset retention & select->instantiate contract tests verified')

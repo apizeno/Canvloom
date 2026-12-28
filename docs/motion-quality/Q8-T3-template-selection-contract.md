@@ -63,4 +63,4 @@
 
 ### MotionStudio 生产调用链接入
 
-MotionStudio 实验性模板入口已统一接入 `selectMotionTemplateApi`（`POST /api/v1/motion/templates/select`）→ `buildInstantiatePayloadFromSelection` → `instantiateMotionTemplateApi`（`POST /api/v1/motion/templates/instantiate`），不再绕过选择契约直接实例化；前端面板 `motion-t3-selection-status` 与 `motion-t3-fallback-badge` 始终如实展示 `templateId`、`templateVersion`、`selectorMode`、`modelCalls=0`、`fallbackUsed`、`validationIssues` 与 `degradedReasons`。
+MotionStudio 实验性模板入口已统一接入 `selectMotionTemplateApi`（`POST /api/v1/motion/templates/select`）→ `buildInstantiatePayloadFromSelection` → `instantiateMotionTemplateApi`（`POST /api/v1/motion/templates/instantiate`），不再绕过选择契约直接实例化；其中「按提示词确定性匹配模板」按钮通过 `buildPromptSelectionAssetBindings` 将当前已上传的 `logoAsset` 与 `birthdayPhotoAsset` 纳入 `/templates/select`，由后端选择器仅保留最终模板适用的槽位（新年保留 `logoUrl`、海边生日保留 `photoUrl`）并对跨模板被剔除槽位记录结构化 `warning`（`invalid_asset_slot_reuse`）；前端面板 `motion-t3-selection-status` 与 `motion-t3-fallback-badge` 始终如实展示 `templateId`、`templateVersion`、`selectorMode`、`modelCalls=0`、`fallbackUsed`、`validationIssues` 与 `degradedReasons`。

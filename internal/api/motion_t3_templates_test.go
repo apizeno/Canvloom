@@ -145,6 +145,55 @@ func TestQ8T3TemplateSelectionPhotoSlotAndAudioSHA256API(t *testing.T) {
 		t.Fatalf("explicit user template selection must win over keywords, got %d %+v", prioCode, prioRes)
 	}
 
+	// 1d. Prompt-based selection with BOTH logoUrl and photoUrl retains ONLY applicable slot & propagates to instantiate
+	_, logoBytes, _ := decodeDataURLFrame(makeReplayPNGDataURL(24, 144, 255))
+	logoAsset, err := assetSvc.SaveWithGovernanceAndRef(ctx, logoBytes, "brand_logo.png", "image/png", "user_upload", &asset.AssetGovernance{
+		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, License: "CC0-1.0", Verified: true,
+	}, nil, false)
+	if err != nil {
+		t.Fatalf("save logo: %v", err)
+	}
+	dualSeaCode, dualSeaRes := doReq(http.MethodPost, "/api/v1/motion/templates/select", map[string]any{
+		"prompt":      "海边生日明信片祝福",
+		"aspectRatio": "16:9",
+		"assetBindings": map[string]string{
+			"logoUrl":  "/api/v1/assets/" + logoAsset.ID + "/content",
+			"photoUrl": "/api/v1/assets/" + photoAsset.ID + "/content",
+		},
+	})
+	if dualSeaCode != http.StatusOK || dualSeaRes["accepted"] != true || dualSeaRes["templateId"] != templates.TemplateIDSeasideBirthdayPostcard {
+		t.Fatalf("expected dual-asset seaside prompt selection 200, got %d %+v", dualSeaCode, dualSeaRes)
+	}
+	dualSeaAssets, _ := dualSeaRes["assetBindings"].(map[string]any)
+	if dualSeaAssets["photoUrl"] == nil || dualSeaAssets["logoUrl"] != nil {
+		t.Fatalf("seaside prompt selection must keep ONLY photoUrl, got %+v", dualSeaAssets)
+	}
+
+	dualNYCode, dualNYRes := doReq(http.MethodPost, "/api/v1/motion/templates/select", map[string]any{
+		"prompt":      "2027代码雨烟花跨年倒计时",
+		"aspectRatio": "16:9",
+		"assetBindings": map[string]string{
+			"logoUrl":  "/api/v1/assets/" + logoAsset.ID + "/content",
+			"photoUrl": "/api/v1/assets/" + photoAsset.ID + "/content",
+		},
+	})
+	if dualNYCode != http.StatusOK || dualNYRes["accepted"] != true || dualNYRes["templateId"] != templates.TemplateIDNewYearCodeRainFireworks {
+		t.Fatalf("expected dual-asset newyear prompt selection 200, got %d %+v", dualNYCode, dualNYRes)
+	}
+	dualNYAssets, _ := dualNYRes["assetBindings"].(map[string]any)
+	if dualNYAssets["logoUrl"] == nil || dualNYAssets["photoUrl"] != nil {
+		t.Fatalf("newyear prompt selection must keep ONLY logoUrl, got %+v", dualNYAssets)
+	}
+	dualNYInstCode, dualNYInstRes := doReq(http.MethodPost, "/api/v1/motion/templates/instantiate", map[string]any{
+		"templateId":  dualNYRes["templateId"],
+		"aspectRatio": dualNYRes["aspectRatio"],
+		"textSlots":   dualNYRes["fieldValues"],
+		"assetSlots":  dualNYRes["assetBindings"],
+	})
+	if dualNYInstCode != http.StatusOK || dualNYInstRes["fallbackUsed"] != false {
+		t.Fatalf("expected dual-asset newyear instantiate with retained logoUrl to succeed, got %d %+v", dualNYInstCode, dualNYInstRes)
+	}
+
 	// 2. Unknown template ID -> 422 rejected
 	uCode, uRes := doReq(http.MethodPost, "/api/v1/motion/templates/select", map[string]any{
 		"mockProposalJson": `{"templateId":"tpl-unknown-x"}`,

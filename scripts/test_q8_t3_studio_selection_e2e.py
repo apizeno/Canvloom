@@ -139,14 +139,30 @@ def main() -> int:
                 page.on("response", on_response)
 
                 # 1. Open real Canvloom app and enter Motion Studio
-                page.goto(base_url, wait_until="networkidle")
+                page.goto(base_url, wait_until="domcontentloaded")
                 motion_tab = page.locator('[data-testid="nav-motion"], button:has-text("Motion"), button:has-text("动效")').first
+                motion_tab.wait_for(state="visible", timeout=15000)
                 motion_tab.click()
                 page.wait_for_selector('[data-testid="motion-entry-template"]', timeout=15000)
 
                 # 2. Switch to experimental Template entry
                 page.click('[data-testid="motion-entry-template"]')
                 page.wait_for_selector('[data-testid="motion-t3-select-by-prompt"]', timeout=10000)
+
+                # 2b. Upload a real governed birthday photo via the independent birthday photo file input
+                png_bytes = base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+                )
+                photo_file = tmp / "birthday_sunset_photo.png"
+                photo_file.write_bytes(png_bytes)
+                page.set_input_files('[data-testid="motion-t3-birthday-photo-input"]', str(photo_file))
+                page.wait_for_function(
+                    """() => {
+                        const el = document.querySelector('[data-testid="motion-t3-birthday-photo-slot"]');
+                        return el && el.innerText.includes('birthday_sunset_photo.png');
+                    }""",
+                    timeout=10000,
+                )
 
                 # 3. Enter seaside birthday intent & trigger deterministic /templates/select -> /templates/instantiate
                 prompt_box = page.locator("textarea").first
@@ -157,26 +173,33 @@ def main() -> int:
 
                 assert len(api_events) >= 2, f"expected select+instantiate calls, got {api_events}"
                 assert api_events[0]["kind"] == "select" and api_events[0]["status"] == 200
+                assert api_events[0]["req"].get("assetBindings", {}).get("photoUrl"), f"select req must include uploaded photoUrl: {api_events[0]['req']}"
                 assert api_events[0]["res"]["templateId"] == "tpl-seaside-birthday-postcard"
+                assert api_events[0]["res"].get("assetBindings", {}).get("photoUrl"), f"select res must preserve photoUrl: {api_events[0]['res']}"
                 assert api_events[0]["res"]["modelCalls"] == 0
                 assert api_events[1]["kind"] == "instantiate" and api_events[1]["status"] == 200
                 assert api_events[1]["req"]["templateId"] == "tpl-seaside-birthday-postcard"
+                assert api_events[1]["req"].get("assetSlots", {}).get("photoUrl"), f"instantiate req must pass selected photoUrl: {api_events[1]['req']}"
+                assert len(api_events[1]["res"].get("authorizedAssets", [])) == 1, f"seaside instantiate must authorize uploaded photo in assetManifest: {api_events[1]['res']}"
+                assert api_events[1]["res"].get("fallbackUsed") is False
 
-                # Visible fallback status (no birthday photo uploaded -> default illustration + fallback badge)
                 status_text = page.locator('[data-testid="motion-t3-selection-status"]').inner_text()
                 assert "tpl-seaside-birthday-postcard" in status_text and "calls=0" in status_text, f"unexpected status: {status_text}"
-                assert page.locator('[data-testid="motion-t3-fallback-badge"]').is_visible(), "fallback badge must be visible when photo is absent"
 
-                # 4. Explicit user selection (New Year) MUST take Priority 1 even with birthday prompt still filled
+                # 4. Switch to explicit New Year template -> MUST clear birthday photo & MUST NOT send photoUrl
                 prev_len = len(api_events)
                 page.click('[data-testid="motion-t2-load-tpl-newyear-code-rain-fireworks"]')
                 page.wait_for_timeout(600)
                 new_events = api_events[prev_len:]
                 assert len(new_events) >= 2 and new_events[0]["kind"] == "select" and new_events[1]["kind"] == "instantiate"
                 assert new_events[0]["req"].get("preferredTemplateId") == "tpl-newyear-code-rain-fireworks"
+                assert "photoUrl" not in (new_events[0]["req"].get("assetBindings") or {}), f"newyear select must NOT carry birthday photoUrl: {new_events[0]['req']}"
                 assert new_events[0]["res"]["templateId"] == "tpl-newyear-code-rain-fireworks"
                 assert new_events[0]["res"]["selectorMode"] == "explicit_user_selection"
                 assert new_events[1]["req"]["templateId"] == "tpl-newyear-code-rain-fireworks"
+                assert "photoUrl" not in (new_events[1]["req"].get("assetSlots") or {}), f"newyear instantiate must NOT carry birthday photoUrl: {new_events[1]['req']}"
+                slot_after_switch = page.locator('[data-testid="motion-t3-birthday-photo-slot"]').inner_text()
+                assert "birthday_sunset_photo.png" not in slot_after_switch, f"birthday photo must be cleared after template switch: {slot_after_switch}"
 
                 # 5. Verify HTML, MotionSpec, templateVersion, and sandbox probe + frame capture
                 assert last_inst_body.get("strictCspEnabled") is True
