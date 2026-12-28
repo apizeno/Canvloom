@@ -34,7 +34,7 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221") -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
@@ -42,7 +42,8 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221") -> dic
     m7_blind = root / m7_batch_id / "blind-review"
     m7_live = root / m7_batch_id
     m7_rec = root / "q7-m7-render-recovery"
-    return {
+    t4_blind = root / t4_batch_id / "blind-review"
+    m = {
         "m7_a_1.mp4": m7_blind / "M7_A_1.mp4",
         "m7_a_2.mp4": m7_blind / "M7_A_2.mp4",
         "m7_b_1.mp4": m7_blind / "M7_B_1.mp4",
@@ -88,6 +89,9 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221") -> dic
         "m45a_s04_before_kf.png": m45a / "s04_before_1.85s.png",
         "m45a_s04_after_kf.png": m45a / "s04_after_1.85s.png",
     }
+    for i in range(1, 9):
+        m[f"t4_c0{i}.mp4"] = t4_blind / f"T4-C0{i}.mp4"
+    return m
 
 
 HTML = r"""<!DOCTYPE html>
@@ -154,6 +158,7 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" onclick="switchTab('m45c2', this)">6. M4.5-C2 真实 Blender GLB 对比</button>
     <button class="tab" onclick="switchTab('m7', this)">7. M7 原始盲评（只读留档）</button>
     <button class="tab active" onclick="switchTab('m7rec', this)">8. M7 渲染恢复对照复评（非盲评）</button>
+    <button class="tab" id="tab-btn-q8t4" onclick="switchTab('q8t4', this)">9. Q8-T4 匿名盲评</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -397,6 +402,21 @@ HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div id="m7-recovery-list"></div>
+  </section>
+
+  <section id="tab-q8t4" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">Q8-T4 独立匿名盲评工作台（完成全部打分前严格隐藏组别、模型、供应商与模板身份）</strong>
+        <span id="t4BatchBadge" style="font-size:12px;color:var(--muted)">独立保存至 q8-t4-blind-scores.json（绝不覆盖 Q0～Q8 历史冻结评分）</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" id="t4CopySummaryBtn" onclick="copyT4Summary()">复制评分汇总</button>
+        <button class="btn" id="t4ExportJsonBtn" onclick="exportT4Json()">导出评分 JSON</button>
+        <button class="btn primary" id="t4SaveBtn" onclick="saveT4Scores(false)">保存 T4 盲评</button>
+      </div>
+    </div>
+    <div id="q8-t4-sets"></div>
   </section>
 </main>
 
@@ -860,18 +880,234 @@ function copyMarkdown() {
   });
 }
 
+const T4_SETS = [
+  { id: "Set-1", title: "匿名对照集 1（3 条样本）", clips: ["T4-C01", "T4-C02", "T4-C03"] },
+  { id: "Set-2", title: "匿名对照集 2（2 条样本）", clips: ["T4-C04", "T4-C05"] },
+  { id: "Set-3", title: "匿名对照集 3（1 条样本）", clips: ["T4-C06"] },
+  { id: "Set-4", title: "匿名对照集 4（2 条样本）", clips: ["T4-C07", "T4-C08"] }
+];
+const T4_DIMS = [
+  ["visual", "视觉质量"],
+  ["motion", "动效节奏"],
+  ["layout", "构图与安全区"],
+  ["narrative", "叙事表达"],
+  ["overall", "综合评分"]
+];
+const t4State = { batchId: "q8-t4-live-pending", samples: {} };
+
+function renderT4Workbench() {
+  const host = document.getElementById('q8-t4-sets');
+  if (!host || host.dataset.built === '1') {
+    updateT4Controls();
+    return;
+  }
+  host.dataset.built = '1';
+  host.innerHTML = '';
+  T4_SETS.forEach(setObj => {
+    const wrap = document.createElement('div');
+    wrap.style.marginBottom = '20px';
+    const vids = setObj.clips.map(c => 'v-' + c);
+    const bar = document.createElement('div');
+    bar.className = 'toolbar';
+    bar.innerHTML = `
+      <div class="toolbar-left">
+        <strong style="font-size:13px">${setObj.title}</strong>
+        <button class="btn" onclick="syncPlay(${JSON.stringify(vids)})">▶ 同步播放</button>
+        <button class="btn" onclick="syncPause(${JSON.stringify(vids)})">⏸ 暂停</button>
+        <button class="btn" onclick="syncReset(${JSON.stringify(vids)})">⏮ 0.0s</button>
+        <input type="range" min="0" max="8" step="0.1" value="0" aria-label="${setObj.id} seek" oninput="syncSeek(${JSON.stringify(vids)}, parseFloat(this.value))" />
+      </div>`;
+    wrap.appendChild(bar);
+    const grid = document.createElement('div');
+    grid.className = setObj.clips.length >= 3 ? 'grid-3' : (setObj.clips.length === 2 ? 'grid-2' : 'grid-2');
+    setObj.clips.forEach(cid => {
+      const mediaKey = cid.toLowerCase().replace('-', '_') + '.mp4';
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.dataset.clipId = cid;
+      card.innerHTML = `
+        <div class="card-head">
+          <strong>${cid}</strong>
+          <span style="font-size:11px;color:var(--muted)">匿名盲评样本</span>
+        </div>
+        <div class="video-wrap"><video id="v-${cid}" src="/media/${mediaKey}" controls muted playsinline preload="metadata"></video></div>
+        <div class="card-body">
+          ${T4_DIMS.map(([dk, lbl]) => `
+            <div class="metric" style="margin-bottom:8px">
+              <label><span>${lbl}</span><strong id="t4-val-${cid}-${dk}">-</strong></label>
+              <div class="stars" id="t4-stars-${cid}-${dk}">
+                ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT4Score('${cid}','${dk}',${n})">${n}</button>`).join('')}
+              </div>
+            </div>
+          `).join('')}
+          <div style="display:flex;gap:8px;align-items:center;margin:8px 0">
+            <span style="font-size:12px;color:var(--muted)">商业可用：</span>
+            <button type="button" class="btn" id="t4-comm-yes-${cid}" onclick="setT4Commercial('${cid}', true)">可用</button>
+            <button type="button" class="btn" id="t4-comm-no-${cid}" onclick="setT4Commercial('${cid}', false)">不可用</button>
+          </div>
+          <textarea id="t4-note-${cid}" placeholder="${cid} 盲评文字评价（构图、清晰度、节奏、瑕疵等）" oninput="setT4Note('${cid}', this.value)"></textarea>
+        </div>`;
+      grid.appendChild(card);
+    });
+    wrap.appendChild(grid);
+    host.appendChild(wrap);
+  });
+  updateT4Controls();
+}
+
+function syncSeek(ids, sec) {
+  ids.forEach(id => { const v = document.getElementById(id); if (v) v.currentTime = sec; });
+}
+
+function ensureT4Entry(cid) {
+  if (!t4State.samples[cid]) {
+    t4State.samples[cid] = { anonymousId: cid, scores: {}, commercialUsable: null, note: "", ratedAtUtc: null };
+  }
+  return t4State.samples[cid];
+}
+
+function setT4Score(cid, dim, val) {
+  const e = ensureT4Entry(cid);
+  e.scores[dim] = val;
+  e.ratedAtUtc = new Date().toISOString();
+  updateT4Controls();
+  saveT4Scores(true);
+}
+
+function setT4Commercial(cid, usable) {
+  const e = ensureT4Entry(cid);
+  e.commercialUsable = usable;
+  e.ratedAtUtc = new Date().toISOString();
+  updateT4Controls();
+  saveT4Scores(true);
+}
+
+function setT4Note(cid, text) {
+  const e = ensureT4Entry(cid);
+  e.note = text;
+  e.ratedAtUtc = new Date().toISOString();
+  saveT4Scores(true);
+}
+
+function isT4Completed() {
+  return T4_SETS.flatMap(s => s.clips).every(cid => {
+    const e = t4State.samples[cid];
+    return e && T4_DIMS.every(([dk]) => Number.isInteger(e.scores[dk]));
+  });
+}
+
+function buildT4Payload() {
+  const samples = T4_SETS.flatMap(s => s.clips).map(cid => {
+    const e = ensureT4Entry(cid);
+    const mediaKey = cid.toLowerCase().replace('-', '_') + '.mp4';
+    return {
+      anonymousId: cid,
+      scores: e.scores,
+      commercialUsable: e.commercialUsable,
+      note: e.note || "",
+      ratedAtUtc: e.ratedAtUtc,
+      videoSha256: (state.artifactMeta && state.artifactMeta[mediaKey]) || null
+    };
+  });
+  return {
+    schemaVersion: "1.0",
+    batchId: t4State.batchId,
+    blindAnonymous: true,
+    completed: isT4Completed(),
+    updatedAtUtc: new Date().toISOString(),
+    samples
+  };
+}
+
+function updateT4Controls() {
+  T4_SETS.flatMap(s => s.clips).forEach(cid => {
+    const e = ensureT4Entry(cid);
+    T4_DIMS.forEach(([dk]) => {
+      const vEl = document.getElementById(`t4-val-${cid}-${dk}`);
+      if (vEl) vEl.textContent = e.scores[dk] ? `${e.scores[dk]} / 5` : '-';
+      const sEl = document.getElementById(`t4-stars-${cid}-${dk}`);
+      if (sEl) {
+        Array.from(sEl.children).forEach((btn, idx) => {
+          btn.classList.toggle('selected', e.scores[dk] === idx + 1);
+        });
+      }
+    });
+    const yBtn = document.getElementById(`t4-comm-yes-${cid}`);
+    const nBtn = document.getElementById(`t4-comm-no-${cid}`);
+    if (yBtn) yBtn.classList.toggle('primary', e.commercialUsable === true);
+    if (nBtn) nBtn.classList.toggle('primary', e.commercialUsable === false);
+    const ta = document.getElementById(`t4-note-${cid}`);
+    if (ta && document.activeElement !== ta && ta.value !== (e.note || '')) ta.value = e.note || '';
+  });
+}
+
+async function saveT4Scores(silent) {
+  const payload = buildT4Payload();
+  try {
+    await fetch('/api/q8-t4-scores', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (!silent) document.getElementById('saveStatus').textContent = '✅ 已保存 T4 匿名盲评';
+  } catch (err) {
+    document.getElementById('saveStatus').textContent = '❌ T4 保存失败';
+  }
+}
+
+function copyT4Summary() {
+  const p = buildT4Payload();
+  const lines = [`### Q8-T4 匿名盲评汇总（batchId=${p.batchId}，completed=${p.completed}）`];
+  p.samples.forEach(s => {
+    const sc = T4_DIMS.map(([dk, lbl]) => `${lbl}:${s.scores[dk] || '-'}`).join(' / ');
+    lines.push(`- ${s.anonymousId} | ${sc} | 商业可用:${s.commercialUsable === null ? '未选' : (s.commercialUsable ? '是' : '否')} | 评语:${s.note || '无'}`);
+  });
+  const text = lines.join('\n');
+  window.__lastT4Summary = text;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+  document.getElementById('saveStatus').textContent = '📋 已复制 T4 盲评汇总';
+}
+
+function exportT4Json() {
+  const p = buildT4Payload();
+  const blob = new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `q8-t4-blind-scores-${p.batchId}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  document.getElementById('saveStatus').textContent = '⬇ 已导出 T4 评分 JSON';
+}
+
+async function initT4() {
+  try {
+    const r = await fetch('/api/q8-t4-scores');
+    if (r.ok) {
+      const data = await r.json();
+      if (data.batchId) t4State.batchId = data.batchId;
+      (data.samples || []).forEach(s => {
+        if (s && s.anonymousId) t4State.samples[s.anonymousId] = s;
+      });
+    }
+  } catch (_) {}
+  renderT4Workbench();
+}
+
 init();
+initT4();
 </script>
 </body>
 </html>
 """
 
 
-def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221"):
-    media_map = build_media_map(root, m7_batch_id=m7_batch_id)
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending"):
+    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
     m7_scores_file = root / "q7-m7-human-blind-scores.json"
     m7_rec_scores_file = root / "q7-m7-recovery-rereview-scores.json"
+    q8_t4_scores_file = root / t4_batch_id / "q8-t4-blind-scores.json"
     write_lock = threading.Lock()
 
     def atomic_write_json(target: Path, obj: dict):
@@ -906,8 +1142,18 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221"):
                 return
 
             if parsed.path == "/api/meta":
-                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_"))}
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_"))}
                 raw = json.dumps(meta).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/q8-t4-scores":
+                default_t4 = json.dumps({"schemaVersion": "1.0", "batchId": t4_batch_id, "blindAnonymous": True, "completed": False, "samples": []}).encode("utf-8")
+                raw = q8_t4_scores_file.read_bytes() if q8_t4_scores_file.exists() else default_t4
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -979,6 +1225,21 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221"):
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/api/q8-t4-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(q8_t4_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
             if parsed.path == "/api/m7-recovery-scores":
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
@@ -1038,8 +1299,9 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "data" / "motion-quality")
     parser.add_argument("--m7-batch-id", default="q7-m7-live-20261221")
+    parser.add_argument("--t4-batch-id", default="q8-t4-live-pending")
     args = parser.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id))
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
     srv.serve_forever()
 

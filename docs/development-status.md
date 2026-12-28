@@ -43,8 +43,8 @@
 
 ## Next approved order
 
-1. Complete independent technical advisor review of **Template-First Phase T3 Zero-Paid Closeout** (`SelectAndValidateTemplate` + `POST /api/v1/motion/templates/select` wired into both prompt-match and explicit-template paths of MotionStudio via `buildPromptSelectionAssetBindings -> selectMotionTemplateApi -> buildInstantiatePayloadFromSelection -> instantiateMotionTemplateApi`, retaining uploaded Logo/Birthday Photo on prompt selection with structured cross-slot filtering, explicit user selection Priority 1, visible fallback status/badge, template-switch cleanup, fail-closed 3-way `audio_sha256_mismatch` 422 gate, and real browser Studio+FFmpeg E2E `scripts/test_q8_t3_studio_selection_e2e.py`; report at `docs/motion-quality/Q8-T3-template-ai-integration-acceptance-report.md`, `0` text / `0` image / `0` external calls) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
-2. Await explicit maintainer decision on Draft PR #51 closeout and written authorization (model, call/token/budget caps, stop criteria, blind review plan) before any live paid model evaluation or licensed commercial audio ingestion.
+1. Await explicit maintainer written authorization to execute **Template-First Phase T4 Live Evaluation** (`docs/motion-quality/Q8-T4-live-evaluation-prep-plan.md`, frozen manifest `docs/motion-quality/Q8-T4-eval-manifest.json`, zero-paid validator `scripts/run_q8_t4_eval_prep.py`, and reusable Tab 9 Q8-T4 anonymous blind workbench in `scripts/motion_review_workbench.py`; 8 controlled samples G1=3/G2=2/G3=1/G4=2, hard cap `<=18` text / `0` image / `costUsd=unknown`, `0` paid calls executed in preparation) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
+2. Await explicit maintainer decision on Draft PR #51 closeout before any Ready-for-Review, Merge, Version bump, Tag, or Release.
 
 ## Handoff notes
 
