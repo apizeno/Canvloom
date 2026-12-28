@@ -34,7 +34,7 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending") -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-birthday-template-live-20261228") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
@@ -43,6 +43,7 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
     m7_live = root / m7_batch_id
     m7_rec = root / "q7-m7-render-recovery"
     t4_blind = root / t4_batch_id / "blind-review"
+    t5_blind = root / t5_bday_batch_id / "blind-review"
     m = {
         "m7_a_1.mp4": m7_blind / "M7_A_1.mp4",
         "m7_a_2.mp4": m7_blind / "M7_A_2.mp4",
@@ -91,6 +92,8 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
     }
     for i in range(1, 9):
         m[f"t4_c0{i}.mp4"] = t4_blind / f"T4-C0{i}.mp4"
+    for i in range(1, 4):
+        m[f"t5_b0{i}.mp4"] = t5_blind / f"T5-B0{i}.mp4"
     return m
 
 
@@ -160,6 +163,7 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" onclick="switchTab('m7', this)">7. M7 原始盲评（只读留档）</button>
     <button class="tab active" onclick="switchTab('m7rec', this)">8. M7 渲染恢复对照复评（非盲评）</button>
     <button class="tab" id="tab-btn-q8t4" onclick="switchTab('q8t4', this)">9. Q8-T4 匿名盲评</button>
+    <button class="tab" id="tab-btn-t5bday" onclick="switchTab('t5bday', this)">10. T5 生日模板盲评</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -418,6 +422,21 @@ HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div id="q8-t4-sets"></div>
+  </section>
+
+  <section id="tab-t5bday" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">T5 生日模板专用匿名盲评（完成全部打分前严格隐藏变体、实现方式、模型与实验组身份）</strong>
+        <span style="font-size:12px;color:var(--muted)">独立保存至 q8-t5-birthday-blind-scores.json（绝不覆盖 Q0～Q8 历史冻结评分）</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" id="t5CopySummaryBtn" onclick="copyT5Summary()">复制评分汇总</button>
+        <button class="btn" id="t5ExportJsonBtn" onclick="exportT5Json()">导出评分 JSON</button>
+        <button class="btn primary" id="t5SaveBtn" onclick="saveT5Scores(false)">保存 T5 盲评</button>
+      </div>
+    </div>
+    <div id="t5-bday-sets"></div>
   </section>
 </main>
 
@@ -1126,20 +1145,257 @@ async function initT4() {
   renderT4Workbench();
 }
 
+const T5_BDAY_CLIPS = ["T5-B01", "T5-B02", "T5-B03"];
+const T5_DIMS = [
+  ["visual", "视觉质量"],
+  ["motion", "动效节奏"],
+  ["layout", "构图与安全区"],
+  ["narrative", "13段生日叙事表达"],
+  ["overall", "综合评分"]
+];
+const t5State = { batchId: "q8-t5-birthday-template-live-20261228", samples: {} };
+
+function ensureT5Entry(cid) {
+  if (!t5State.samples[cid]) {
+    t5State.samples[cid] = { anonymousId: cid, scores: {}, commercialUsable: null, note: "", ratedAtUtc: null };
+  }
+  return t5State.samples[cid];
+}
+
+function renderT5Workbench() {
+  const host = document.getElementById('q8-t5-bday-sets');
+  if (!host || host.dataset.built === '1') {
+    updateT5Controls();
+    return;
+  }
+  host.dataset.built = '1';
+  host.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.style.marginBottom = '20px';
+  const vids = T5_BDAY_CLIPS.map(c => 'v-' + c);
+  const bar = document.createElement('div');
+  bar.className = 'toolbar';
+  const left = document.createElement('div');
+  left.className = 'toolbar-left';
+  const titleEl = document.createElement('strong');
+  titleEl.style.fontSize = '13px';
+  titleEl.textContent = '生日模板匿名对照集（3 条样本：T5-B01 / T5-B02 / T5-B03）';
+  left.appendChild(titleEl);
+
+  const playBtn = document.createElement('button');
+  playBtn.type = 'button';
+  playBtn.className = 'btn';
+  playBtn.textContent = '▶ 同步播放';
+  playBtn.addEventListener('click', () => syncPlay(vids));
+  left.appendChild(playBtn);
+
+  const pauseBtn = document.createElement('button');
+  pauseBtn.type = 'button';
+  pauseBtn.className = 'btn';
+  pauseBtn.textContent = '⏸ 暂停';
+  pauseBtn.addEventListener('click', () => syncPause(vids));
+  left.appendChild(pauseBtn);
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'btn';
+  resetBtn.textContent = '⏮ 0.0s';
+  resetBtn.addEventListener('click', () => syncReset(vids));
+  left.appendChild(resetBtn);
+
+  const scrubber = document.createElement('input');
+  scrubber.type = 'range';
+  scrubber.min = '0';
+  scrubber.max = '10';
+  scrubber.step = '0.1';
+  scrubber.value = '0';
+  scrubber.setAttribute('aria-label', 'T5 birthday seek');
+  scrubber.addEventListener('input', () => syncSeek(vids, parseFloat(scrubber.value)));
+  left.appendChild(scrubber);
+
+  bar.appendChild(left);
+  wrap.appendChild(bar);
+
+  const grid = document.createElement('div');
+  grid.className = 'grid-3';
+  T5_BDAY_CLIPS.forEach(cid => {
+    const mediaKey = cid.toLowerCase().replace('-', '_') + '.mp4';
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.dataset.clipId = cid;
+    card.innerHTML = `
+      <div class="card-head">
+        <strong>${cid}</strong>
+        <span style="font-size:11px;color:var(--muted)">匿名生日模板盲评样本</span>
+      </div>
+      <div class="media-wrap"><video id="v-${cid}" src="/media/${mediaKey}" controls muted playsinline preload="metadata"></video></div>
+      <div class="card-body">
+        ${T5_DIMS.map(([dk, lbl]) => `
+          <div class="metric" style="margin-bottom:8px">
+            <label><span>${lbl}</span><strong id="t5-val-${cid}-${dk}">-</strong></label>
+            <div class="stars" id="t5-stars-${cid}-${dk}">
+              ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT5Score('${cid}','${dk}',${n})">${n}</button>`).join('')}
+            </div>
+          </div>
+        `).join('')}
+        <div style="display:flex;gap:8px;align-items:center;margin:8px 0">
+          <span style="font-size:12px;color:var(--muted)">商业可用：</span>
+          <button type="button" class="btn" id="t5-comm-yes-${cid}" onclick="setT5Commercial('${cid}', true)">可用</button>
+          <button type="button" class="btn" id="t5-comm-no-${cid}" onclick="setT5Commercial('${cid}', false)">不可用</button>
+        </div>
+        <textarea id="t5-note-${cid}" placeholder="${cid} 盲评文字评价（海边开场、心形云、照片爱心、草莓蛋糕、烛烟写字、结尾安全区等）" oninput="setT5Note('${cid}', this.value)"></textarea>
+      </div>`;
+    grid.appendChild(card);
+  });
+  wrap.appendChild(grid);
+  host.appendChild(wrap);
+  updateT5Controls();
+}
+
+function setT5Score(cid, dim, val) {
+  const e = ensureT5Entry(cid);
+  e.scores[dim] = val;
+  e.ratedAtUtc = new Date().toISOString();
+  updateT5Controls();
+  saveT5Scores(true);
+}
+
+function setT5Commercial(cid, usable) {
+  const e = ensureT5Entry(cid);
+  e.commercialUsable = usable;
+  e.ratedAtUtc = new Date().toISOString();
+  updateT5Controls();
+  saveT5Scores(true);
+}
+
+function setT5Note(cid, text) {
+  const e = ensureT5Entry(cid);
+  e.note = text;
+  e.ratedAtUtc = new Date().toISOString();
+  saveT5Scores(true);
+}
+
+function isT5Completed() {
+  return T5_BDAY_CLIPS.every(cid => {
+    const e = t5State.samples[cid];
+    return e && T5_DIMS.every(([dk]) => Number.isInteger(e.scores[dk]));
+  });
+}
+
+function buildT5Payload() {
+  const samples = T5_BDAY_CLIPS.map(cid => {
+    const e = ensureT5Entry(cid);
+    const mediaKey = cid.toLowerCase().replace('-', '_') + '.mp4';
+    return {
+      anonymousId: cid,
+      scores: e.scores,
+      commercialUsable: e.commercialUsable,
+      note: e.note || "",
+      ratedAtUtc: e.ratedAtUtc,
+      videoSha256: (state.artifactMeta && state.artifactMeta[mediaKey]) || null
+    };
+  });
+  return {
+    schemaVersion: "1.0",
+    batchId: t5State.batchId,
+    blindAnonymous: true,
+    completed: isT5Completed(),
+    updatedAtUtc: new Date().toISOString(),
+    samples
+  };
+}
+
+function updateT5Controls() {
+  T5_BDAY_CLIPS.forEach(cid => {
+    const e = ensureT5Entry(cid);
+    T5_DIMS.forEach(([dk]) => {
+      const vEl = document.getElementById(`t5-val-${cid}-${dk}`);
+      if (vEl) vEl.textContent = e.scores[dk] ? `${e.scores[dk]} / 5` : '-';
+      const sEl = document.getElementById(`t5-stars-${cid}-${dk}`);
+      if (sEl) {
+        Array.from(sEl.children).forEach((btn, idx) => {
+          btn.classList.toggle('selected', e.scores[dk] === idx + 1);
+        });
+      }
+    });
+    const yBtn = document.getElementById(`t5-comm-yes-${cid}`);
+    const nBtn = document.getElementById(`t5-comm-no-${cid}`);
+    if (yBtn) yBtn.classList.toggle('primary', e.commercialUsable === true);
+    if (nBtn) nBtn.classList.toggle('primary', e.commercialUsable === false);
+    const ta = document.getElementById(`t5-note-${cid}`);
+    if (ta && document.activeElement !== ta && ta.value !== (e.note || '')) ta.value = e.note || '';
+  });
+}
+
+async function saveT5Scores(silent) {
+  const payload = buildT5Payload();
+  try {
+    await fetch('/api/t5-birthday-scores', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (!silent) document.getElementById('saveStatus').textContent = '✅ 已保存 T5 生日模板匿名盲评';
+  } catch (err) {
+    document.getElementById('saveStatus').textContent = '❌ T5 生日模板保存失败';
+  }
+}
+
+function copyT5Summary() {
+  const p = buildT5Payload();
+  const lines = [`### T5 生日模板匿名盲评汇总（batchId=${p.batchId}，completed=${p.completed}）`];
+  p.samples.forEach(s => {
+    const sc = T5_DIMS.map(([dk, lbl]) => `${lbl}:${s.scores[dk] || '-'}`).join(' / ');
+    lines.push(`- ${s.anonymousId} | ${sc} | 商业可用:${s.commercialUsable === null ? '未选' : (s.commercialUsable ? '是' : '否')} | 评语:${s.note || '无'}`);
+  });
+  const text = lines.join('\n');
+  window.__lastT5Summary = text;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+  document.getElementById('saveStatus').textContent = '📋 已复制 T5 生日模板盲评汇总';
+}
+
+function exportT5Json() {
+  const p = buildT5Payload();
+  const blob = new Blob([JSON.stringify(p, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `q8-t5-birthday-blind-scores-${p.batchId}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  document.getElementById('saveStatus').textContent = '⬇ 已导出 T5 生日模板评分 JSON';
+}
+
+async function initT5() {
+  try {
+    const r = await fetch('/api/t5-birthday-scores');
+    if (r.ok) {
+      const data = await r.json();
+      if (data.batchId) t5State.batchId = data.batchId;
+      (data.samples || []).forEach(s => {
+        if (s && s.anonymousId) t5State.samples[s.anonymousId] = s;
+      });
+    }
+  } catch (_) {}
+  renderT5Workbench();
+}
+
 init();
 initT4();
+initT5();
 </script>
 </body>
 </html>
 """
 
 
-def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending"):
-    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id)
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-birthday-template-live-20261228"):
+    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
     m7_scores_file = root / "q7-m7-human-blind-scores.json"
     m7_rec_scores_file = root / "q7-m7-recovery-rereview-scores.json"
     q8_t4_scores_file = root / t4_batch_id / "q8-t4-blind-scores.json"
+    t5_bday_scores_file = root / t5_bday_batch_id / "q8-t5-birthday-blind-scores.json"
     write_lock = threading.Lock()
 
     def atomic_write_json(target: Path, obj: dict):
@@ -1174,8 +1430,18 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
                 return
 
             if parsed.path == "/api/meta":
-                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_"))}
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_"))}
                 raw = json.dumps(meta).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/t5-birthday-scores":
+                default_t5 = json.dumps({"schemaVersion": "1.0", "batchId": t5_bday_batch_id, "blindAnonymous": True, "completed": False, "samples": []}).encode("utf-8")
+                raw = t5_bday_scores_file.read_bytes() if t5_bday_scores_file.exists() else default_t5
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -1257,6 +1523,21 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/api/t5-birthday-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(t5_bday_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
             if parsed.path == "/api/q8-t4-scores":
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
@@ -1332,8 +1613,9 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "data" / "motion-quality")
     parser.add_argument("--m7-batch-id", default="q7-m7-live-20261221")
     parser.add_argument("--t4-batch-id", default="q8-t4-live-pending")
+    parser.add_argument("--t5-birthday-batch-id", default="q8-t5-birthday-template-live-20261228")
     args = parser.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id))
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
     srv.serve_forever()
 
