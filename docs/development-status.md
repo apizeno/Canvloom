@@ -43,8 +43,8 @@
 
 ## Next approved order
 
-1. Await explicit maintainer written authorization to execute **Template-First Phase T4 Live Evaluation** (`docs/motion-quality/Q8-T4-live-evaluation-prep-plan.md`, frozen manifest `docs/motion-quality/Q8-T4-eval-manifest.json`, zero-paid validator `scripts/run_q8_t4_eval_prep.py`, and reusable Tab 9 Q8-T4 anonymous blind workbench in `scripts/motion_review_workbench.py`; 8 controlled samples G1=3/G2=2/G3=1/G4=2, hard cap `<=18` text / `0` image / `costUsd=unknown`, `0` paid calls executed in preparation) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
-2. Await explicit maintainer decision on Draft PR #51 closeout before any Ready-for-Review, Merge, Version bump, Tag, or Release.
+1. Completed maintainer-authorized **Template-First Phase T4 Controlled Live Evaluation & Blind Review** (`q8-t4-live-20261228`, executed on `65a5489a6bdf189a8ec72483aa680af7cde3de56`: `7/8` valid MP4s, `18/18` cumulative text calls, `0` image calls, `233,036` tokens, `costUsd=unknown`; blind mean `3.63/5.00` overall [`gemini-4-neon` `4.04/5` with `4/5` commercial usable, peak `4.60/5` on `T4-G1-03` Pro + frozen `reference_only` styleframe; `gpt-6.2-sol` `2.60/5` with `0/2` commercial usable]; `T4-G2-02` Three.js+Blender GLB failed at upstream EOF so true-3D live comparison remains `INCOMPLETE/NOT_VERIFIED`; archived at `docs/motion-quality/Q8-T4-live-evaluation-report.md` & `docs/motion-quality/Q8-T4-live-baseline-index.json`) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Static Compatibility` default kept, historical Q8-M4 conclusions preserved).
+2. Await independent technical advisor review and explicit maintainer decision on Draft PR #51 closeout before any Ready-for-Review, Merge, Version bump, Tag, or Release.
 
 ## Handoff notes
 

@@ -126,7 +126,8 @@ HTML = r"""<!DOCTYPE html>
   .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
   @media (max-width: 980px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } }
-  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; min-width: 0; }
+  .card-body { padding: 12px 14px; }
   .card-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--panel-2); border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; }
   .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(79, 140, 255, 0.16); color: #93b8ff; border: 1px solid rgba(79, 140, 255, 0.35); }
   .media-wrap { background: #000; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
@@ -909,14 +910,45 @@ function renderT4Workbench() {
     const vids = setObj.clips.map(c => 'v-' + c);
     const bar = document.createElement('div');
     bar.className = 'toolbar';
-    bar.innerHTML = `
-      <div class="toolbar-left">
-        <strong style="font-size:13px">${setObj.title}</strong>
-        <button class="btn" onclick="syncPlay(${JSON.stringify(vids)})">▶ 同步播放</button>
-        <button class="btn" onclick="syncPause(${JSON.stringify(vids)})">⏸ 暂停</button>
-        <button class="btn" onclick="syncReset(${JSON.stringify(vids)})">⏮ 0.0s</button>
-        <input type="range" min="0" max="8" step="0.1" value="0" aria-label="${setObj.id} seek" oninput="syncSeek(${JSON.stringify(vids)}, parseFloat(this.value))" />
-      </div>`;
+    const left = document.createElement('div');
+    left.className = 'toolbar-left';
+    const titleEl = document.createElement('strong');
+    titleEl.style.fontSize = '13px';
+    titleEl.textContent = setObj.title;
+    left.appendChild(titleEl);
+
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'btn';
+    playBtn.textContent = '▶ 同步播放';
+    playBtn.addEventListener('click', () => syncPlay(vids));
+    left.appendChild(playBtn);
+
+    const pauseBtn = document.createElement('button');
+    pauseBtn.type = 'button';
+    pauseBtn.className = 'btn';
+    pauseBtn.textContent = '⏸ 暂停';
+    pauseBtn.addEventListener('click', () => syncPause(vids));
+    left.appendChild(pauseBtn);
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn';
+    resetBtn.textContent = '⏮ 0.0s';
+    resetBtn.addEventListener('click', () => syncReset(vids));
+    left.appendChild(resetBtn);
+
+    const scrubber = document.createElement('input');
+    scrubber.type = 'range';
+    scrubber.min = '0';
+    scrubber.max = '8';
+    scrubber.step = '0.1';
+    scrubber.value = '0';
+    scrubber.setAttribute('aria-label', `${setObj.id} seek`);
+    scrubber.addEventListener('input', () => syncSeek(vids, parseFloat(scrubber.value)));
+    left.appendChild(scrubber);
+
+    bar.appendChild(left);
     wrap.appendChild(bar);
     const grid = document.createElement('div');
     grid.className = setObj.clips.length >= 3 ? 'grid-3' : (setObj.clips.length === 2 ? 'grid-2' : 'grid-2');
@@ -930,7 +962,7 @@ function renderT4Workbench() {
           <strong>${cid}</strong>
           <span style="font-size:11px;color:var(--muted)">匿名盲评样本</span>
         </div>
-        <div class="video-wrap"><video id="v-${cid}" src="/media/${mediaKey}" controls muted playsinline preload="metadata"></video></div>
+        <div class="media-wrap"><video id="v-${cid}" src="/media/${mediaKey}" controls muted playsinline preload="metadata"></video></div>
         <div class="card-body">
           ${T4_DIMS.map(([dk, lbl]) => `
             <div class="metric" style="margin-bottom:8px">

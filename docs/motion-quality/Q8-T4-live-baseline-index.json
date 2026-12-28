@@ -1,0 +1,137 @@
+{
+  "schemaVersion": "1.0",
+  "batchId": "q8-t4-live-20261228",
+  "status": "COMPLETED_WITH_PARTIAL_FAILURE_AND_BLIND_SCORED",
+  "sourceCommit": "65a5489a6bdf189a8ec72483aa680af7cde3de56",
+  "productVersion": "0.5.0",
+  "defaultStrategy": "Static Compatibility",
+  "unblindedAfterBlindScoring": true,
+  "localArtifactsRoot": "data/motion-quality/q8-t4-live-20261228",
+  "files": {
+    "runManifestSha256": "937ad46baf9baa9ccf25bb7919e0d3817e497023316b62e2bb132ca0eca51f05",
+    "blindScoresSha256": "546d85c58460459420b08d6275cce4981bb38ff4ed889b33401cbad0b746ed06"
+  },
+  "totals": {
+    "plannedSamples": 8,
+    "executedSamples": 8,
+    "validMp4Count": 7,
+    "failedSampleCount": 1,
+    "commercialUsableCount": 4,
+    "commercialUsableRateValid": "4/7",
+    "blindMeanAllValid": 3.63,
+    "blindMeanGemini4Neon": 4.04,
+    "blindMeanGpt62Sol": 2.6,
+    "cumulativeTextCallsUsed": 18,
+    "textCallsHardCap": 18,
+    "imageCallsUsed": 0,
+    "cumulativeTotalTokens": 233036,
+    "costUsd": "unknown"
+  },
+  "historicalQ8M4Preserved": {
+    "Q8.4": "NOT_ACHIEVED",
+    "artisticQuality": "NOT_PROVEN",
+    "commercialUsability": "FAIL",
+    "validMp4Rate": "4/8",
+    "blindMean": 1.85,
+    "commercialRate": "0/4"
+  },
+  "samples": [
+    {
+      "sampleId": "T4-G1-01",
+      "anonymousId": "T4-C01",
+      "group": "G1_input_ablation",
+      "variant": "text_only_template_baseline",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "status": "VALID_MP4",
+      "videoSha256": "15b01dde56959032ee1021cca84ff3286bfc8e42983ca452c89f3c5aae3f3d94",
+      "blindMean": 4.0,
+      "commercialUsable": true
+    },
+    {
+      "sampleId": "T4-G1-02",
+      "anonymousId": "T4-C02",
+      "group": "G1_input_ablation",
+      "variant": "explicit_recipe_template",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "status": "VALID_MP4",
+      "videoSha256": "ec73c8286497b7bf84150e9661c279cbe70cb721514694f02473879264c1d098",
+      "blindMean": 4.0,
+      "commercialUsable": true
+    },
+    {
+      "sampleId": "T4-G1-03",
+      "anonymousId": "T4-C03",
+      "group": "G1_input_ablation",
+      "variant": "pro_with_frozen_reference_only_styleframe",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "status": "VALID_MP4",
+      "videoSha256": "f976b206bb49d41fd27c7a812c3fa2dca5d95335f05f74281970c043c3322ac7",
+      "blindMean": 4.6,
+      "commercialUsable": true
+    },
+    {
+      "sampleId": "T4-G2-01",
+      "anonymousId": "T4-C04",
+      "group": "G2_true_3d_reverify",
+      "variant": "2d_template_baseline",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "status": "VALID_MP4",
+      "videoSha256": "236593dedf8c31a26b3698fbe5d6dc0dad9c935c7917582a907957aa0ef73ec7",
+      "blindMean": 4.0,
+      "commercialUsable": true
+    },
+    {
+      "sampleId": "T4-G2-02",
+      "anonymousId": "T4-C05",
+      "group": "G2_true_3d_reverify",
+      "variant": "threejs_with_real_blender_glb",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "status": "GENERATE_FAILED",
+      "error": "read gemini stream [incomplete_stream]: unexpected EOF (partialBytes=196, retryable=false)",
+      "videoSha256": null,
+      "blindMean": null,
+      "commercialUsable": false
+    },
+    {
+      "sampleId": "T4-G3-01",
+      "anonymousId": "T4-C06",
+      "group": "G3_quality_loop_reverify",
+      "variant": "standard_max_1_targeted_repair",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "status": "VALID_MP4",
+      "videoSha256": "8c8b8ca51332a057f8910e74c84c0efe0d4ecf74308b20f2ef6b55c01ccd60f0",
+      "blindMean": 3.6,
+      "commercialUsable": false
+    },
+    {
+      "sampleId": "T4-G4-01",
+      "anonymousId": "T4-C07",
+      "group": "G4_cross_protocol_control",
+      "variant": "secondary_protocol_baseline",
+      "modelId": "gpt-6.2-sol",
+      "protocol": "openai.responses",
+      "status": "VALID_MP4",
+      "videoSha256": "527b38337d62531bec4a4f7afc6a14bb0ce5c4b842cccad8846e6326ed2d9153",
+      "blindMean": 2.8,
+      "commercialUsable": false
+    },
+    {
+      "sampleId": "T4-G4-02",
+      "anonymousId": "T4-C08",
+      "group": "G4_cross_protocol_control",
+      "variant": "secondary_protocol_explicit_recipe_template",
+      "modelId": "gpt-6.2-sol",
+      "protocol": "openai.responses",
+      "status": "VALID_MP4",
+      "videoSha256": "cd86275e9746e39ca8d93f224fadd105776e4767c437441aacc77e49f3b0f809",
+      "blindMean": 2.4,
+      "commercialUsable": false
+    }
+  ]
+}
