@@ -1691,372 +1691,6 @@ export function MotionStudio({
             ))}
           </div>
 
-          {/* Featured Productized Birthday Template Card (Visible in default MotionStudio; 0 Paid Calls; /templates/select -> /templates/instantiate) */}
-          {(entryMode === 'free' || entryMode === 'template') && (() => {
-            const bStatus = computeBirthdayStatusSummary(
-              {
-                ...birthdayForm,
-                photoAsset: birthdayPhotoAsset
-                  ? {
-                      id: birthdayPhotoAsset.id,
-                      url: birthdayPhotoAsset.url,
-                      fileName: birthdayPhotoAsset.fileName,
-                    }
-                  : null,
-              },
-              birthdayDegradedReasons,
-            )
-            const bBusy = loadingT2TemplateId === 'tpl-seaside-birthday-postcard'
-            const applyBirthdayTemplate = async (nextForm?: BirthdayTemplateFormState) => {
-              const effectiveForm = nextForm ?? {
-                ...birthdayForm,
-                photoAsset: birthdayPhotoAsset
-                  ? {
-                      id: birthdayPhotoAsset.id,
-                      url: birthdayPhotoAsset.url,
-                      fileName: birthdayPhotoAsset.fileName,
-                    }
-                  : null,
-              }
-              setActiveT2TemplateId('tpl-seaside-birthday-postcard')
-              setLoadingT2TemplateId('tpl-seaside-birthday-postcard')
-              setMotionErr(null)
-              setT2TemplateNotice(null)
-              setT2FallbackActive(false)
-              try {
-                const req = buildBirthdaySelectRequest(effectiveForm)
-                const sel = await selectMotionTemplateApi(req)
-                setT3LastSelection(sel)
-                if (!sel.accepted) {
-                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Birthday template selection rejected')
-                  return
-                }
-                const payload = buildInstantiatePayloadFromSelection(sel)
-                const inst = await instantiateMotionTemplateApi(payload)
-                setBirthdayForm((prev) => ({
-                  ...prev,
-                  templateActive: true,
-                  exportStatus: 'ready',
-                }))
-                setBirthdayDegradedReasons(inst.degradedReasons ?? [])
-                const fbStatus = buildTemplateFallbackStatus({
-                  fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || !effectiveForm.photoAsset),
-                  degradedReasons: inst.degradedReasons,
-                  validationIssues: sel.validationIssues,
-                  templateId: inst.templateId,
-                  templateVersion: inst.templateVersion,
-                  selectorMode: sel.selectorMode,
-                  modelCalls: sel.modelCalls,
-                })
-                setT3SelectionSummary(fbStatus)
-                setT2FallbackActive(fbStatus.isFallback)
-                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
-                setAiHtml(inst.html)
-                setAiSpec(inst.spec)
-                setAiVersion(nextVer)
-                setLastRunReport(inst.runReport ?? null)
-                setVersionHistory((prev) => [
-                  ...prev,
-                  {
-                    version: nextVer,
-                    revisionId: inst.revisionId,
-                    label: `${t('motion.t5BirthdayCardTitle')} (${inst.templateVersion})`,
-                    html: inst.html,
-                    spec: inst.spec,
-                    model: null,
-                    assetManifest: inst.authorizedAssets ?? [],
-                  },
-                ])
-                setQ6ActiveRun({
-                  runId: inst.runId,
-                  revisionId: inst.revisionId,
-                  htmlSha256: inst.htmlSha256,
-                  specSha256: inst.specSha256,
-                })
-              } catch (err) {
-                setMotionErr(err instanceof Error ? err.message : String(err))
-              } finally {
-                setLoadingT2TemplateId(null)
-              }
-            }
-
-            return (
-              <div
-                data-testid="motion-t5-birthday-card"
-                className="space-y-2 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
-              >
-                <div className="flex items-start gap-2.5">
-                  {/* Inline SVG Miniature Preview (Strict CSP safe, 0 external network) */}
-                  <div
-                    data-testid="motion-t5-birthday-preview"
-                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-sky-100"
-                  >
-                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="Seaside Birthday Preview">
-                      <defs>
-                        <linearGradient id="t5CardSky" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#0284C7" />
-                          <stop offset="65%" stopColor="#BAE6FD" />
-                          <stop offset="100%" stopColor="#0369A1" />
-                        </linearGradient>
-                      </defs>
-                      <rect width="160" height="90" fill="url(#t5CardSky)" />
-                      <path d="M80 34 C72 28 60 22 60 14 C60 8 65 5 70 5 C75 5 78 8 80 12 C82 8 85 5 90 5 C95 5 100 8 100 14 C100 22 88 28 80 34 Z" fill="#FFFFFF" opacity="0.92" />
-                      <path d="M0 64 Q40 58 80 64 T160 64 L160 90 L0 90 Z" fill="#0369A1" />
-                      <rect x="44" y="38" width="72" height="40" rx="6" fill="#FFFDF8" stroke="#FDA4AF" strokeWidth="1.5" />
-                      <circle cx="80" cy="56" r="6" fill="#E11D48" />
-                      <rect x="66" y="60" width="28" height="12" rx="3" fill="#FB7185" />
-                    </svg>
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
-                        {t('motion.t5BirthdayCardTitle')}
-                      </span>
-                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
-                        10s · 24fps
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      <span className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-rose-400">
-                        {t('motion.t5BirthdayTagHappy')}
-                      </span>
-                      <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-400">
-                        {t('motion.t5BirthdayTagPostcard')}
-                      </span>
-                    </div>
-                    <div className="text-[9px] text-[var(--cv-text-muted)]">
-                      {bStatus.audioBound
-                        ? t('motion.t5BirthdayAudioLicensed')
-                        : t('motion.t5BirthdayAudioPlaceholder')}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
-                    {(['16:9', '9:16'] as const).map((ar) => (
-                      <button
-                        key={ar}
-                        type="button"
-                        data-testid={`motion-t5-birthday-ar-${ar}`}
-                        onClick={() => setBirthdayForm((prev) => ({ ...prev, aspectRatio: ar }))}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
-                          birthdayForm.aspectRatio === ar
-                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
-                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
-                        }`}
-                      >
-                        {ar}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={bBusy}
-                    data-testid="motion-t5-birthday-use"
-                    onClick={() => {
-                      setBirthdayFormOpen(true)
-                      void applyBirthdayTemplate()
-                    }}
-                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
-                  >
-                    {bBusy ? '...' : t('motion.t5BirthdayUseBtn')}
-                  </button>
-                </div>
-
-                {birthdayFormOpen && (
-                  <div
-                    data-testid="motion-t5-birthday-form"
-                    className="space-y-1.5 border-t border-[var(--cv-border)] pt-2"
-                  >
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <label className="space-y-0.5">
-                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldOpening')}</span>
-                        <input
-                          type="text"
-                          value={birthdayForm.openingTitle}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, openingTitle: e.target.value }))}
-                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldRecipient')}</span>
-                        <input
-                          type="text"
-                          value={birthdayForm.recipient}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, recipient: e.target.value }))}
-                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                        />
-                      </label>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <label className="space-y-0.5">
-                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldNote')}</span>
-                        <input
-                          type="text"
-                          value={birthdayForm.postcardNote}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, postcardNote: e.target.value }))}
-                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldClosing')}</span>
-                        <input
-                          type="text"
-                          value={birthdayForm.closingTitle}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, closingTitle: e.target.value }))}
-                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                        />
-                      </label>
-                    </div>
-                    <label className="block space-y-0.5">
-                      <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldMessage')}</span>
-                      <input
-                        type="text"
-                        value={birthdayForm.message}
-                        onChange={(e) => setBirthdayForm((p) => ({ ...p, message: e.target.value }))}
-                        className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                      />
-                    </label>
-
-                    {/* Dedicated Birthday Photo Uploader (never reuses brand logo) */}
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px]">
-                      <input
-                        ref={birthdayFeaturedPhotoRef}
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        data-testid="motion-t5-birthday-photo-input"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0]
-                          e.target.value = ''
-                          if (!file) return
-                          setUploadingBirthdayPhoto(true)
-                          setMotionErr(null)
-                          try {
-                            const uploaded = await uploadAsset(file)
-                            setBirthdayPhotoAsset(uploaded)
-                          } catch (err) {
-                            setMotionErr(err instanceof Error ? err.message : String(err))
-                          } finally {
-                            setUploadingBirthdayPhoto(false)
-                          }
-                        }}
-                      />
-                      <span className="truncate text-[var(--cv-text-muted)]">
-                        {birthdayPhotoAsset ? birthdayPhotoAsset.fileName : t('motion.t3BirthdayPhotoLabel')}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={uploadingBirthdayPhoto}
-                          data-testid="motion-t5-birthday-photo-upload"
-                          onClick={() => birthdayFeaturedPhotoRef.current?.click()}
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text)]"
-                        >
-                          {birthdayPhotoAsset ? t('motion.t3BirthdayPhotoReplace') : t('motion.t3BirthdayPhotoUpload')}
-                        </button>
-                        {birthdayPhotoAsset && (
-                          <button
-                            type="button"
-                            data-testid="motion-t5-birthday-photo-clear"
-                            onClick={() => setBirthdayPhotoAsset(null)}
-                            className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)]"
-                          >
-                            {t('motion.t3BirthdayPhotoClear')}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Collapsible Advanced Fields */}
-                    <button
-                      type="button"
-                      data-testid="motion-t5-birthday-advanced-toggle"
-                      onClick={() => setBirthdayAdvancedOpen((v) => !v)}
-                      className="text-[9px] text-[var(--cv-text-muted)] underline"
-                    >
-                      {t('motion.t5BirthdayAdvancedToggle')}
-                    </button>
-                    {birthdayAdvancedOpen && (
-                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
-                        <input
-                          type="text"
-                          value={birthdayForm.dateText}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, dateText: e.target.value }))}
-                          placeholder="2027.06.18"
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                        <input
-                          type="text"
-                          value={birthdayForm.locationText}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, locationText: e.target.value }))}
-                          placeholder="SANYA BAY"
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                        <input
-                          type="text"
-                          value={birthdayForm.signoff}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, signoff: e.target.value }))}
-                          placeholder="With Warmth"
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                        <select
-                          value={birthdayForm.palette}
-                          onChange={(e) =>
-                            setBirthdayForm((p) => ({
-                              ...p,
-                              palette: e.target.value === 'warm_sunset' ? 'warm_sunset' : 'azure_breeze',
-                            }))
-                          }
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1 py-0.5 text-[9px]"
-                        >
-                          <option value="azure_breeze">azure_breeze</option>
-                          <option value="warm_sunset">warm_sunset</option>
-                        </select>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={bBusy}
-                      data-testid="motion-t5-birthday-apply"
-                      onClick={() => void applyBirthdayTemplate()}
-                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
-                    >
-                      {bBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
-                    </button>
-                  </div>
-                )}
-
-                {/* Honest Birthday Template Status Summary (never disguises fallback/degradation) */}
-                {bStatus.usingBirthdayTemplate && (
-                  <div
-                    data-testid="motion-t5-birthday-status"
-                    className="space-y-0.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-[var(--cv-text)]">{t('motion.t5BirthdayStatusActive')}</span>
-                      <span>·</span>
-                      <span>
-                        {bStatus.photoBound
-                          ? t('motion.t5BirthdayStatusPhotoOk')
-                          : t('motion.t5BirthdayStatusPhotoFallback')}
-                      </span>
-                      <span>·</span>
-                      <span>export={bStatus.exportStatus}</span>
-                    </div>
-                    {bStatus.hasDegradation && (
-                      <div data-testid="motion-t5-birthday-degraded" className="font-semibold text-amber-500">
-                        {t('motion.t5BirthdayStatusDegraded')} ({bStatus.missingAssets.join(', ')})
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })()}
-
           {/* Template Entry: Curated Motion Recipes Selector (Q8-16) */}
           {entryMode === 'template' && (
             <div
@@ -4384,6 +4018,368 @@ export function MotionStudio({
               })}
             </div>
           </div>
+
+          {/* 4.5 Featured Productized Birthday Template Card (Visible in default MotionStudio below Style DNA; 0 Paid Calls) */}
+          {(entryMode === 'free' || entryMode === 'template') && (() => {
+            const bStatus = computeBirthdayStatusSummary(
+              {
+                ...birthdayForm,
+                photoAsset: birthdayPhotoAsset
+                  ? {
+                      id: birthdayPhotoAsset.id,
+                      url: birthdayPhotoAsset.url,
+                      fileName: birthdayPhotoAsset.fileName,
+                    }
+                  : null,
+              },
+              birthdayDegradedReasons,
+            )
+            const bBusy = loadingT2TemplateId === 'tpl-seaside-birthday-postcard'
+            const applyBirthdayTemplate = async (nextForm?: BirthdayTemplateFormState) => {
+              const effectiveForm = nextForm ?? {
+                ...birthdayForm,
+                photoAsset: birthdayPhotoAsset
+                  ? {
+                      id: birthdayPhotoAsset.id,
+                      url: birthdayPhotoAsset.url,
+                      fileName: birthdayPhotoAsset.fileName,
+                    }
+                  : null,
+              }
+              setActiveT2TemplateId('tpl-seaside-birthday-postcard')
+              setLoadingT2TemplateId('tpl-seaside-birthday-postcard')
+              setMotionErr(null)
+              setT2TemplateNotice(null)
+              setT2FallbackActive(false)
+              try {
+                const req = buildBirthdaySelectRequest(effectiveForm)
+                const sel = await selectMotionTemplateApi(req)
+                setT3LastSelection(sel)
+                if (!sel.accepted) {
+                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Birthday template selection rejected')
+                  return
+                }
+                const payload = buildInstantiatePayloadFromSelection(sel)
+                const inst = await instantiateMotionTemplateApi(payload)
+                setBirthdayForm((prev) => ({
+                  ...prev,
+                  templateActive: true,
+                  exportStatus: 'ready',
+                }))
+                setBirthdayDegradedReasons(inst.degradedReasons ?? [])
+                const fbStatus = buildTemplateFallbackStatus({
+                  fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || !effectiveForm.photoAsset),
+                  degradedReasons: inst.degradedReasons,
+                  validationIssues: sel.validationIssues,
+                  templateId: inst.templateId,
+                  templateVersion: inst.templateVersion,
+                  selectorMode: sel.selectorMode,
+                  modelCalls: sel.modelCalls,
+                })
+                setT3SelectionSummary(fbStatus)
+                setT2FallbackActive(fbStatus.isFallback)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label: `${t('motion.t5BirthdayCardTitle')} (${inst.templateVersion})`,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              } catch (err) {
+                setMotionErr(err instanceof Error ? err.message : String(err))
+              } finally {
+                setLoadingT2TemplateId(null)
+              }
+            }
+
+            return (
+              <div
+                data-testid="motion-t5-birthday-card"
+                className="space-y-2 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    data-testid="motion-t5-birthday-preview"
+                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-sky-100"
+                  >
+                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="Seaside Birthday Preview">
+                      <defs>
+                        <linearGradient id="t5CardSky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#0284C7" />
+                          <stop offset="65%" stopColor="#BAE6FD" />
+                          <stop offset="100%" stopColor="#0369A1" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="160" height="90" fill="url(#t5CardSky)" />
+                      <path d="M80 34 C72 28 60 22 60 14 C60 8 65 5 70 5 C75 5 78 8 80 12 C82 8 85 5 90 5 C95 5 100 8 100 14 C100 22 88 28 80 34 Z" fill="#FFFFFF" opacity="0.92" />
+                      <path d="M0 64 Q40 58 80 64 T160 64 L160 90 L0 90 Z" fill="#0369A1" />
+                      <rect x="44" y="38" width="72" height="40" rx="6" fill="#FFFDF8" stroke="#FDA4AF" strokeWidth="1.5" />
+                      <circle cx="80" cy="56" r="6" fill="#E11D48" />
+                      <rect x="66" y="60" width="28" height="12" rx="3" fill="#FB7185" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
+                        {t('motion.t5BirthdayCardTitle')}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                        10s · 24fps
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <span className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-rose-400">
+                        {t('motion.t5BirthdayTagHappy')}
+                      </span>
+                      <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-400">
+                        {t('motion.t5BirthdayTagPostcard')}
+                      </span>
+                    </div>
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {bStatus.audioBound
+                        ? t('motion.t5BirthdayAudioLicensed')
+                        : t('motion.t5BirthdayAudioPlaceholder')}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {(['16:9', '9:16'] as const).map((ar) => (
+                      <button
+                        key={ar}
+                        type="button"
+                        data-testid={`motion-t5-birthday-ar-${ar}`}
+                        onClick={() => setBirthdayForm((prev) => ({ ...prev, aspectRatio: ar }))}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                          birthdayForm.aspectRatio === ar
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
+                        }`}
+                      >
+                        {ar}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={bBusy}
+                    data-testid="motion-t5-birthday-use"
+                    onClick={() => {
+                      setBirthdayFormOpen(true)
+                      void applyBirthdayTemplate()
+                    }}
+                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {bBusy ? '...' : t('motion.t5BirthdayUseBtn')}
+                  </button>
+                </div>
+
+                {birthdayFormOpen && (
+                  <div
+                    data-testid="motion-t5-birthday-form"
+                    className="space-y-1.5 border-t border-[var(--cv-border)] pt-2"
+                  >
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldOpening')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.openingTitle}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, openingTitle: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldRecipient')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.recipient}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, recipient: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldNote')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.postcardNote}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, postcardNote: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldClosing')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.closingTitle}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, closingTitle: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-0.5">
+                      <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldMessage')}</span>
+                      <input
+                        type="text"
+                        value={birthdayForm.message}
+                        onChange={(e) => setBirthdayForm((p) => ({ ...p, message: e.target.value }))}
+                        className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                    </label>
+
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px]">
+                      <input
+                        ref={birthdayFeaturedPhotoRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        data-testid="motion-t5-birthday-photo-input"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0]
+                          e.target.value = ''
+                          if (!file) return
+                          setUploadingBirthdayPhoto(true)
+                          setMotionErr(null)
+                          try {
+                            const uploaded = await uploadAsset(file)
+                            setBirthdayPhotoAsset(uploaded)
+                          } catch (err) {
+                            setMotionErr(err instanceof Error ? err.message : String(err))
+                          } finally {
+                            setUploadingBirthdayPhoto(false)
+                          }
+                        }}
+                      />
+                      <span className="truncate text-[var(--cv-text-muted)]">
+                        {birthdayPhotoAsset ? birthdayPhotoAsset.fileName : t('motion.t3BirthdayPhotoLabel')}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={uploadingBirthdayPhoto}
+                          data-testid="motion-t5-birthday-photo-upload"
+                          onClick={() => birthdayFeaturedPhotoRef.current?.click()}
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text)]"
+                        >
+                          {birthdayPhotoAsset ? t('motion.t3BirthdayPhotoReplace') : t('motion.t3BirthdayPhotoUpload')}
+                        </button>
+                        {birthdayPhotoAsset && (
+                          <button
+                            type="button"
+                            data-testid="motion-t5-birthday-photo-clear"
+                            onClick={() => setBirthdayPhotoAsset(null)}
+                            className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)]"
+                          >
+                            {t('motion.t3BirthdayPhotoClear')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="motion-t5-birthday-advanced-toggle"
+                      onClick={() => setBirthdayAdvancedOpen((v) => !v)}
+                      className="text-[9px] text-[var(--cv-text-muted)] underline"
+                    >
+                      {t('motion.t5BirthdayAdvancedToggle')}
+                    </button>
+                    {birthdayAdvancedOpen && (
+                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
+                        <input
+                          type="text"
+                          value={birthdayForm.dateText}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, dateText: e.target.value }))}
+                          placeholder="2027.06.18"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={birthdayForm.locationText}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, locationText: e.target.value }))}
+                          placeholder="SANYA BAY"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={birthdayForm.signoff}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, signoff: e.target.value }))}
+                          placeholder="With Warmth"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <select
+                          value={birthdayForm.palette}
+                          onChange={(e) =>
+                            setBirthdayForm((p) => ({
+                              ...p,
+                              palette: e.target.value === 'warm_sunset' ? 'warm_sunset' : 'azure_breeze',
+                            }))
+                          }
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1 py-0.5 text-[9px]"
+                        >
+                          <option value="azure_breeze">azure_breeze</option>
+                          <option value="warm_sunset">warm_sunset</option>
+                        </select>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={bBusy}
+                      data-testid="motion-t5-birthday-apply"
+                      onClick={() => void applyBirthdayTemplate()}
+                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
+                    >
+                      {bBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
+                    </button>
+                  </div>
+                )}
+
+                {bStatus.usingBirthdayTemplate && (
+                  <div
+                    data-testid="motion-t5-birthday-status"
+                    className="space-y-0.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[var(--cv-text)]">{t('motion.t5BirthdayStatusActive')}</span>
+                      <span>·</span>
+                      <span>
+                        {bStatus.photoBound
+                          ? t('motion.t5BirthdayStatusPhotoOk')
+                          : t('motion.t5BirthdayStatusPhotoFallback')}
+                      </span>
+                      <span>·</span>
+                      <span>export={bStatus.exportStatus}</span>
+                    </div>
+                    {bStatus.hasDegradation && (
+                      <div data-testid="motion-t5-birthday-degraded" className="font-semibold text-amber-500">
+                        {t('motion.t5BirthdayStatusDegraded')} ({bStatus.missingAssets.join(', ')})
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
 
           {/* 5. Live Stage Properties (Instant Edit when using Preset) */}
           {!aiHtml && (
