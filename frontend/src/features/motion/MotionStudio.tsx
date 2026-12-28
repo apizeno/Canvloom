@@ -49,6 +49,8 @@ import {
   type MotionDesignRunResponse,
   instantiateMotionTemplateApi,
   listMotionTemplatesApi,
+  selectMotionTemplateApi,
+  type MotionTemplateSelectionResponse,
   type MotionEntryMode,
   type MotionFrozenArtDirection,
   type MotionMode,
@@ -92,9 +94,11 @@ import { BlenderExtensionPanel } from './BlenderExtensionPanel'
 import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
+  buildInstantiatePayloadFromSelection,
   buildTemplateAssetSlots,
   buildTemplateFallbackStatus,
   validateTemplateClientParams,
+  type TemplateFallbackStatus,
 } from './templateSlotMapping'
 import {
   buildDemoMotionHtml,
@@ -289,6 +293,8 @@ export function MotionStudio({
   const [uploadingBirthdayPhoto, setUploadingBirthdayPhoto] = useState(false)
   const [t2TemplateNotice, setT2TemplateNotice] = useState<string | null>(null)
   const [t2FallbackActive, setT2FallbackActive] = useState(false)
+  const [t3SelectionSummary, setT3SelectionSummary] = useState<TemplateFallbackStatus | null>(null)
+  const [t3LastSelection, setT3LastSelection] = useState<MotionTemplateSelectionResponse | null>(null)
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [autoFilledRecipePrompt, setAutoFilledRecipePrompt] = useState<string | null>(null)
   const [lastModePolicy, setLastModePolicy] = useState<MotionModePolicy | null>(null)
@@ -1725,13 +1731,13 @@ export function MotionStudio({
             </div>
           )}
 
-          {/* Opt-In Experimental T2 Deterministic Templates (0 Model Calls; only inside template entry) */}
+          {/* Opt-In Experimental T2/T3 Deterministic Templates (0 Model Calls; /templates/select -> /templates/instantiate) */}
           {entryMode === 'template' && t2Templates.length > 0 && (
             <div
               data-testid="motion-t2-templates-panel"
               className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px]"
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-[var(--cv-text)]">
                   {t('motion.t2TemplatesTitle')}
                 </span>
@@ -1739,6 +1745,99 @@ export function MotionStudio({
                   {t2Templates.length}
                 </span>
               </div>
+              <button
+                type="button"
+                disabled={loadingT2TemplateId !== null}
+                data-testid="motion-t3-select-by-prompt"
+                onClick={async () => {
+                  setLoadingT2TemplateId('__prompt_match__')
+                  setMotionErr(null)
+                  setT2TemplateNotice(null)
+                  setT2FallbackActive(false)
+                  try {
+                    const targetAR = scene.aspectRatio === '9:16' ? '9:16' : '16:9'
+                    const sel = await selectMotionTemplateApi({
+                      prompt: prompt,
+                      aspectRatio: targetAR,
+                    })
+                    setT3LastSelection(sel)
+                    if (!sel.accepted) {
+                      const msg = sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Template selection rejected'
+                      setMotionErr(msg)
+                      setT2FallbackActive(true)
+                      setT3SelectionSummary(
+                        buildTemplateFallbackStatus({
+                          fallbackUsed: true,
+                          validationIssues: sel.validationIssues,
+                          templateId: sel.templateId,
+                          templateVersion: sel.templateVersion,
+                          selectorMode: sel.selectorMode,
+                          modelCalls: sel.modelCalls,
+                        }),
+                      )
+                      return
+                    }
+                    if (activeT2TemplateId && activeT2TemplateId !== sel.templateId && sel.templateId !== 'tpl-seaside-birthday-postcard') {
+                      setBirthdayPhotoAsset(null)
+                    }
+                    setActiveT2TemplateId(sel.templateId)
+                    const payload = buildInstantiatePayloadFromSelection(sel)
+                    const inst = await instantiateMotionTemplateApi(payload)
+                    const mapped = buildTemplateAssetSlots(sel.templateId, {
+                      logoUrl: sel.assetBindings?.logoUrl ?? null,
+                      photoUrl: sel.assetBindings?.photoUrl ?? null,
+                    })
+                    const fbStatus = buildTemplateFallbackStatus({
+                      fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || mapped.usesFallbackIllustration),
+                      degradedReasons: inst.degradedReasons,
+                      validationIssues: sel.validationIssues,
+                      templateId: inst.templateId,
+                      templateVersion: inst.templateVersion,
+                      selectorMode: sel.selectorMode,
+                      modelCalls: sel.modelCalls,
+                    })
+                    setT3SelectionSummary(fbStatus)
+                    setT2FallbackActive(fbStatus.isFallback)
+                    if (mapped.fallbackNoticeKey) {
+                      setT2TemplateNotice(t(mapped.fallbackNoticeKey))
+                    } else if (fbStatus.reasons.length > 0) {
+                      setT2TemplateNotice(fbStatus.reasons.join('; '))
+                    } else if (fbStatus.validationIssues.length > 0) {
+                      setT2TemplateNotice(fbStatus.validationIssues.map((i) => `${i.code}: ${i.message}`).join('; '))
+                    }
+                    const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                    setAiHtml(inst.html)
+                    setAiSpec(inst.spec)
+                    setAiVersion(nextVer)
+                    setLastRunReport(inst.runReport ?? null)
+                    setVersionHistory((prev) => [
+                      ...prev,
+                      {
+                        version: nextVer,
+                        revisionId: inst.revisionId,
+                        label: `${inst.templateId} (${inst.templateVersion})`,
+                        html: inst.html,
+                        spec: inst.spec,
+                        model: null,
+                        assetManifest: inst.authorizedAssets ?? [],
+                      },
+                    ])
+                    setQ6ActiveRun({
+                      runId: inst.runId,
+                      revisionId: inst.revisionId,
+                      htmlSha256: inst.htmlSha256,
+                      specSha256: inst.specSha256,
+                    })
+                  } catch (err) {
+                    setMotionErr(err instanceof Error ? err.message : String(err))
+                  } finally {
+                    setLoadingT2TemplateId(null)
+                  }
+                }}
+                className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 py-1 text-[9px] font-semibold text-[var(--cv-accent-text)] transition hover:opacity-90 disabled:opacity-50"
+              >
+                {loadingT2TemplateId === '__prompt_match__' ? '...' : t('motion.t3SelectByPrompt')}
+              </button>
               <div className="space-y-1">
                 {t2Templates.map((tpl) => {
                   const busy = loadingT2TemplateId === tpl.templateId
@@ -1790,17 +1889,49 @@ export function MotionStudio({
                                 setMotionErr(paramCheck.message ?? 'Invalid template parameters')
                                 return
                               }
-                              const inst = await instantiateMotionTemplateApi({
-                                templateId: tpl.templateId,
+                              // Unified T3 chain: ALWAYS select & validate via /templates/select BEFORE /templates/instantiate
+                              const sel = await selectMotionTemplateApi({
+                                prompt: prompt,
+                                preferredTemplateId: tpl.templateId,
                                 aspectRatio: targetAR,
-                                assetSlots: mapped.assetSlots,
+                                assetBindings: mapped.assetSlots,
                               })
-                              const fbStatus = buildTemplateFallbackStatus(inst)
+                              setT3LastSelection(sel)
+                              if (!sel.accepted) {
+                                const msg = sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Template selection rejected'
+                                setMotionErr(msg)
+                                setT2FallbackActive(true)
+                                setT3SelectionSummary(
+                                  buildTemplateFallbackStatus({
+                                    fallbackUsed: true,
+                                    validationIssues: sel.validationIssues,
+                                    templateId: sel.templateId,
+                                    templateVersion: sel.templateVersion,
+                                    selectorMode: sel.selectorMode,
+                                    modelCalls: sel.modelCalls,
+                                  }),
+                                )
+                                return
+                              }
+                              const payload = buildInstantiatePayloadFromSelection(sel)
+                              const inst = await instantiateMotionTemplateApi(payload)
+                              const fbStatus = buildTemplateFallbackStatus({
+                                fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || mapped.usesFallbackIllustration),
+                                degradedReasons: inst.degradedReasons,
+                                validationIssues: sel.validationIssues,
+                                templateId: inst.templateId,
+                                templateVersion: inst.templateVersion,
+                                selectorMode: sel.selectorMode,
+                                modelCalls: sel.modelCalls,
+                              })
+                              setT3SelectionSummary(fbStatus)
                               setT2FallbackActive(fbStatus.isFallback)
                               if (mapped.fallbackNoticeKey) {
                                 setT2TemplateNotice(t(mapped.fallbackNoticeKey))
-                              } else if (fbStatus.isFallback && fbStatus.reasons.length > 0) {
+                              } else if (fbStatus.reasons.length > 0) {
                                 setT2TemplateNotice(fbStatus.reasons.join('; '))
+                              } else if (fbStatus.validationIssues.length > 0) {
+                                setT2TemplateNotice(fbStatus.validationIssues.map((i) => `${i.code}: ${i.message}`).join('; '))
                               }
                               const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
                               setAiHtml(inst.html)
@@ -1812,7 +1943,7 @@ export function MotionStudio({
                                 {
                                   version: nextVer,
                                   revisionId: inst.revisionId,
-                                  label: `${tpl.templateId} (${inst.templateVersion})`,
+                                  label: `${inst.templateId} (${inst.templateVersion})`,
                                   html: inst.html,
                                   spec: inst.spec,
                                   model: null,
@@ -1905,11 +2036,21 @@ export function MotionStudio({
                   )
                 })}
               </div>
-              {(t2TemplateNotice || t2FallbackActive) && (
+              {(t3SelectionSummary || t2TemplateNotice || t2FallbackActive) && (
                 <div
                   data-testid="motion-t2-slot-notice"
                   className="space-y-0.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
                 >
+                  {t3SelectionSummary && (
+                    <div
+                      data-testid="motion-t3-selection-status"
+                      className="font-mono text-[8.5px] text-[var(--cv-text)]"
+                    >
+                      {t3SelectionSummary.templateId} · v{t3SelectionSummary.templateVersion} ·{' '}
+                      {t3SelectionSummary.selectorMode} · calls={t3SelectionSummary.modelCalls}
+                      {t3LastSelection?.lockedConstraints?.strictCsp ? ' · StrictCSP' : ''}
+                    </div>
+                  )}
                   {t2FallbackActive && (
                     <div
                       data-testid="motion-t3-fallback-badge"

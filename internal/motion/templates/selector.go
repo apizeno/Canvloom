@@ -149,16 +149,21 @@ func SelectAndValidateTemplate(reg *TemplateRegistry, req TemplateSelectionReque
 		}
 	}
 
-	// 3. Determine candidate templateId (explicit proposal > preferredTemplateId > deterministic prompt matcher).
+	// 3. Determine candidate templateId strictly following T3 priority:
+	//    1. User's explicit registered template selection (PreferredTemplateID)
+	//    2. Valid fixed Mock Proposal (MockProposalJSON)
+	//    3. Deterministic keyword matching
+	//    4. Safe default template
 	candidateID := ""
-	if hasProposal && strings.TrimSpace(prop.TemplateID) != "" {
-		candidateID = strings.TrimSpace(prop.TemplateID)
-		res.Confidence = prop.Confidence
-		res.Reason = strings.TrimSpace(prop.Reason)
-	} else if strings.TrimSpace(req.PreferredTemplateID) != "" {
+	if strings.TrimSpace(req.PreferredTemplateID) != "" {
 		candidateID = strings.TrimSpace(req.PreferredTemplateID)
 		res.Confidence = 1.0
 		res.Reason = "explicitly selected registered template"
+		res.SelectorMode = "explicit_user_selection"
+	} else if hasProposal && strings.TrimSpace(prop.TemplateID) != "" {
+		candidateID = strings.TrimSpace(prop.TemplateID)
+		res.Confidence = prop.Confidence
+		res.Reason = strings.TrimSpace(prop.Reason)
 	} else {
 		candidateID, res.Confidence, res.Reason = matchTemplateByPrompt(req.Prompt)
 		if res.Confidence < 0.5 {

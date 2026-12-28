@@ -132,6 +132,24 @@ func TestT3TemplateSelectionAndParameterizationContractUnit(t *testing.T) {
 	if !preserveDeg {
 		t.Fatalf("expected degraded candidate to preserve existing high-scoring version")
 	}
+
+	// 9. Explicit user selection priority (Priority 1) MUST NOT be overridden by Mock Proposal or keywords
+	explicitWins := SelectAndValidateTemplate(reg, TemplateSelectionRequest{
+		Prompt:              "海边生日明信片祝福",
+		PreferredTemplateID: TemplateIDNewYearCodeRainFireworks,
+		MockProposalJSON:    `{"templateId":"tpl-seaside-birthday-postcard","confidence":0.95,"reason":"mock proposal"}`,
+	})
+	if !explicitWins.Accepted || explicitWins.TemplateID != TemplateIDNewYearCodeRainFireworks || explicitWins.SelectorMode != "explicit_user_selection" {
+		t.Fatalf("explicit user selection must take priority 1 over mock proposal and keywords, got %+v", explicitWins)
+	}
+
+	// 10. Ambiguous prompt (Priority 4) falls back safely to default template with fallbackUsed=true
+	ambig := SelectAndValidateTemplate(reg, TemplateSelectionRequest{
+		Prompt: "随便做一段抽象测试动画",
+	})
+	if !ambig.Accepted || !ambig.FallbackUsed || ambig.SelectorMode != "fallback_default" || !hasIssueCode(ambig.ValidationIssues, "ambiguous_template_intent") {
+		t.Fatalf("expected ambiguous prompt to trigger safe default fallback, got %+v", ambig)
+	}
 }
 
 func hasIssueCode(issues []TemplateValidationIssue, code string) bool {

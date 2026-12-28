@@ -1707,6 +1707,84 @@ export async function listMotionTemplatesApi(): Promise<{
   return apiJson('/api/v1/motion/templates')
 }
 
+export interface MotionTemplateValidationIssue {
+  code: string
+  field?: string
+  severity: 'error' | 'warning'
+  message: string
+  action: string
+}
+
+export interface MotionTemplateLockedConstraints {
+  sceneCount: number
+  sceneIds: string[]
+  lockedLayout: boolean
+  strictCsp: boolean
+  sandbox: string
+  externalNetworkForbidden: boolean
+  supportedAspectRatios: string[]
+  defaultFps: number
+  defaultDurationSec: number
+}
+
+export interface MotionTemplateAudioBindings {
+  bgmAssetId?: string
+  bgmSha256?: string
+  sfxAssets?: Record<string, string>
+  sfxSha256s?: Record<string, string>
+}
+
+export interface MotionTemplateSelectionRequest {
+  prompt?: string
+  preferredTemplateId?: string
+  templateVersion?: string
+  aspectRatio?: string
+  palette?: string
+  seed?: number
+  fieldValues?: Record<string, string>
+  keywords?: string[]
+  assetBindings?: Record<string, string>
+  audioBindings?: MotionTemplateAudioBindings
+  mockProposalJson?: string
+  strictMode?: boolean
+}
+
+export interface MotionTemplateSelectionResponse {
+  accepted: boolean
+  templateId: string
+  templateVersion: string
+  confidence: number
+  reason: string
+  aspectRatio: string
+  palette: string
+  fieldValues: Record<string, string>
+  keywords?: string[]
+  assetBindings: Record<string, string>
+  audioBindings?: MotionTemplateAudioBindings | null
+  fallbackUsed: boolean
+  validationIssues: MotionTemplateValidationIssue[]
+  lockedConstraints: MotionTemplateLockedConstraints
+  selectorMode: string
+  modelCalls: number
+  renderParams?: {
+    aspectRatio?: string
+    seed?: number
+    palette?: string
+    textSlots?: Record<string, string>
+    keywords?: string[]
+    assetSlots?: Record<string, string>
+  }
+}
+
+export async function selectMotionTemplateApi(
+  params: MotionTemplateSelectionRequest,
+): Promise<MotionTemplateSelectionResponse> {
+  return apiJson<MotionTemplateSelectionResponse>('/api/v1/motion/templates/select', {
+    method: 'POST',
+    body: JSON.stringify(params),
+  })
+}
+
 export async function instantiateMotionTemplateApi(params: {
   templateId: string
   aspectRatio?: string

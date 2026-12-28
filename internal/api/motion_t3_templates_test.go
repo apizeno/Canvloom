@@ -115,6 +115,36 @@ func TestQ8T3TemplateSelectionPhotoSlotAndAudioSHA256API(t *testing.T) {
 		t.Fatalf("expected valid T3 seaside selection, got %d %+v", sCode, sRes)
 	}
 
+	// 1b. Chain selection output directly into /templates/instantiate (verifying templateId, fieldValues, assetBindings propagation)
+	chainICode, chainIRes := doReq(http.MethodPost, "/api/v1/motion/templates/instantiate", map[string]any{
+		"templateId":  sRes["templateId"],
+		"aspectRatio": sRes["aspectRatio"],
+		"palette":     sRes["palette"],
+		"textSlots":   sRes["fieldValues"],
+		"assetSlots":  sRes["assetBindings"],
+	})
+	if chainICode != http.StatusOK || chainIRes["templateId"] != templates.TemplateIDSeasideBirthdayPostcard || chainIRes["fallbackUsed"] != false {
+		t.Fatalf("chained select->instantiate failed: %d %+v", chainICode, chainIRes)
+	}
+	resolvedParams, _ := chainIRes["resolvedParams"].(map[string]any)
+	if resolvedParams == nil || resolvedParams["recipient"] != "致好友" {
+		t.Fatalf("expected selected fieldValues to propagate into instantiate resolvedParams, got %+v", resolvedParams)
+	}
+	authAssets, _ := chainIRes["authorizedAssets"].([]any)
+	if len(authAssets) != 1 {
+		t.Fatalf("expected selected birthday photo assetBinding to enter authorizedAssets, got %+v", authAssets)
+	}
+
+	// 1c. Explicit user selection priority over conflicting keywords
+	prioCode, prioRes := doReq(http.MethodPost, "/api/v1/motion/templates/select", map[string]any{
+		"prompt":              "海边生日明信片",
+		"preferredTemplateId": templates.TemplateIDNewYearCodeRainFireworks,
+		"aspectRatio":         "16:9",
+	})
+	if prioCode != http.StatusOK || prioRes["templateId"] != templates.TemplateIDNewYearCodeRainFireworks || prioRes["selectorMode"] != "explicit_user_selection" {
+		t.Fatalf("explicit user template selection must win over keywords, got %d %+v", prioCode, prioRes)
+	}
+
 	// 2. Unknown template ID -> 422 rejected
 	uCode, uRes := doReq(http.MethodPost, "/api/v1/motion/templates/select", map[string]any{
 		"mockProposalJson": `{"templateId":"tpl-unknown-x"}`,

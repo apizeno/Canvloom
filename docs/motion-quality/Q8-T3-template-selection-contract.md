@@ -43,7 +43,16 @@
 
 ---
 
-## 3. 拒绝与回退策略
+## 3. 选择优先级与拒绝/回退策略
+
+选择优先级严格按以下顺序执行（已纳入单元测试、API 集成测试与真实浏览器 E2E 回归）：
+
+1. **用户显式选择的已注册模板**（`preferredTemplateId` → `selectorMode="explicit_user_selection"`），绝不被低置信度关键词或冲突提示词静默替换；
+2. **合法的固定 Mock Proposal**（`mockProposalJson` → `selectorMode="deterministic_mock_replay"`）；
+3. **确定性关键词匹配**（`selectorMode="deterministic_keyword_matcher"`）；
+4. **安全默认模板**（`selectorMode="fallback_default"`，显式置 `fallbackUsed=true` 并记录 `ambiguous_template_intent`）。
+
+### 拒绝与回退规则
 
 1. **JSON 无法解析** → `invalid_selection_json`，`fallbackUsed=true`（`strictMode=true` 时拒绝）。
 2. **携带 `rawHtml` / `rawCss` / `rawGsap` / `unknownObjectBindings`** → `raw_layout_override_forbidden`，强制拒绝。
@@ -51,3 +60,7 @@
 4. **模板版本不兼容** → `incompatible_template_version`。
 5. **跨槽位资产复用**（如在海边模板传 `logoUrl`、新年模板传 `photoUrl`）→ `invalid_asset_slot_reuse`，强制剔除。
 6. **更优版本保护**（`ShouldPreserveBetterVersion`）：失败、被拒或降级候选不得覆盖已有的高分已验证版本。
+
+### MotionStudio 生产调用链接入
+
+MotionStudio 实验性模板入口已统一接入 `selectMotionTemplateApi`（`POST /api/v1/motion/templates/select`）→ `buildInstantiatePayloadFromSelection` → `instantiateMotionTemplateApi`（`POST /api/v1/motion/templates/instantiate`），不再绕过选择契约直接实例化；前端面板 `motion-t3-selection-status` 与 `motion-t3-fallback-badge` 始终如实展示 `templateId`、`templateVersion`、`selectorMode`、`modelCalls=0`、`fallbackUsed`、`validationIssues` 与 `degradedReasons`。

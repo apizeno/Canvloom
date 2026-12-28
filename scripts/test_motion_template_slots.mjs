@@ -10,6 +10,8 @@ const src = readFileSync(tsPath, 'utf8')
   .replace(/:\s*TemplateSlotSessionState/g, '')
   .replace(/:\s*TemplateParamValidationResult/g, '')
   .replace(/:\s*TemplateClientParamInput/g, '')
+  .replace(/:\s*TemplateSelectionContractResult/g, '')
+  .replace(/:\s*TemplateInstantiateContractPayload/g, '')
   .replace(/:\s*TemplateFallbackInput/g, '')
   .replace(/:\s*TemplateFallbackStatus/g, '')
   .replace(/:\s*TemplatePhotoBinding\s*\|\s*null/g, '')
@@ -18,6 +20,7 @@ const src = readFileSync(tsPath, 'utf8')
 
 const mod = await import(`data:text/javascript;base64,${Buffer.from(src).toString('base64')}`)
 const {
+  buildInstantiatePayloadFromSelection,
   buildTemplateAssetSlots,
   createInitialTemplateSlotState,
   replaceBirthdayPhotoState,
@@ -100,12 +103,60 @@ assert.equal(
 )
 
 // 7. Fallback status is explicit and never disguises fallback/degradation as clean verified success
-const fb = buildTemplateFallbackStatus({ fallbackUsed: true, degradedReasons: ['asset_governance_rejected:photoUrl'] })
+const fb = buildTemplateFallbackStatus({
+  fallbackUsed: true,
+  degradedReasons: ['asset_governance_rejected:photoUrl'],
+  validationIssues: [{ code: 'ambiguous_template_intent', message: 'fell back to default' }],
+  templateId: 'tpl-newyear-code-rain-fireworks',
+  templateVersion: '1.0.0-t1',
+  selectorMode: 'fallback_default',
+  modelCalls: 0,
+})
 assert.equal(fb.isFallback, true)
 assert.equal(fb.badge, 'fallback')
 assert.equal(fb.reasons.length, 1)
-const ok = buildTemplateFallbackStatus({ fallbackUsed: false, degradedReasons: [] })
+assert.equal(fb.validationIssues.length, 1)
+assert.equal(fb.templateId, 'tpl-newyear-code-rain-fireworks')
+assert.equal(fb.modelCalls, 0)
+const ok = buildTemplateFallbackStatus({ fallbackUsed: false, degradedReasons: [], validationIssues: [] })
 assert.equal(ok.isFallback, false)
 assert.equal(ok.badge, 'verified')
 
-console.log('PASS: T3 templateSlotMapping tests verified (both templates, photo upload/replace, switch cleanup, validation errors, explicit fallback status)')
+// 8. buildInstantiatePayloadFromSelection enforces /templates/select -> /templates/instantiate contract
+const nyPayload = buildInstantiatePayloadFromSelection({
+  accepted: true,
+  templateId: 'tpl-newyear-code-rain-fireworks',
+  templateVersion: '1.0.0-t1',
+  aspectRatio: '16:9',
+  palette: 'midnight_cyber',
+  fieldValues: { title: '2027 跨年' },
+  assetBindings: { logoUrl: '/api/v1/assets/logo-1/content' },
+  modelCalls: 0,
+})
+assert.equal(nyPayload.templateId, 'tpl-newyear-code-rain-fireworks')
+assert.deepEqual(nyPayload.textSlots, { title: '2027 跨年' })
+assert.deepEqual(nyPayload.assetSlots, { logoUrl: '/api/v1/assets/logo-1/content' })
+
+const seaPayload = buildInstantiatePayloadFromSelection({
+  accepted: true,
+  templateId: 'tpl-seaside-birthday-postcard',
+  templateVersion: '1.0.0-t1',
+  aspectRatio: '9:16',
+  fieldValues: { recipient: '致好友', openingTitle: '生日快乐' },
+  assetBindings: { photoUrl: '/api/v1/assets/photo-9/content' },
+  modelCalls: 0,
+})
+assert.equal(seaPayload.templateId, 'tpl-seaside-birthday-postcard')
+assert.deepEqual(seaPayload.assetSlots, { photoUrl: '/api/v1/assets/photo-9/content' })
+
+assert.throws(() => {
+  buildInstantiatePayloadFromSelection({
+    accepted: false,
+    templateId: 'tpl-unknown',
+    templateVersion: '',
+    aspectRatio: '16:9',
+    validationIssues: [{ code: 'unknown_template_id', severity: 'error', message: 'rejected', action: 'rejected' }],
+  })
+}, /rejected/)
+
+console.log('PASS: T3 templateSlotMapping & select->instantiate contract tests verified')

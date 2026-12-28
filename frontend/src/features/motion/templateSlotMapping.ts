@@ -147,15 +147,76 @@ export interface TemplateClientParamInput {
   assetSlots?: Record<string, string>
 }
 
+export interface TemplateSelectionContractResult {
+  accepted: boolean
+  templateId: string
+  templateVersion: string
+  aspectRatio: string
+  palette?: string
+  fieldValues?: Record<string, string>
+  keywords?: string[]
+  assetBindings?: Record<string, string>
+  audioBindings?: TemplateAudioBindingState | null
+  fallbackUsed?: boolean
+  validationIssues?: Array<{ code: string; field?: string; severity: string; message: string; action: string }>
+  lockedConstraints?: { strictCsp: boolean; lockedLayout: boolean }
+  selectorMode?: string
+  modelCalls?: number
+  renderParams?: { seed?: number }
+}
+
+export interface TemplateInstantiateContractPayload {
+  templateId: string
+  aspectRatio: string
+  seed?: number
+  palette?: string
+  textSlots?: Record<string, string>
+  keywords?: string[]
+  assetSlots?: Record<string, string>
+}
+
 export interface TemplateFallbackInput {
   fallbackUsed?: boolean
   degradedReasons?: string[]
+  validationIssues?: Array<{ code: string; message: string }>
+  templateId?: string
+  templateVersion?: string
+  selectorMode?: string
+  modelCalls?: number
 }
 
 export interface TemplateFallbackStatus {
   isFallback: boolean
   badge: 'fallback' | 'verified'
+  templateId: string
+  templateVersion: string
+  selectorMode: string
+  modelCalls: number
+  validationIssues: Array<{ code: string; message: string }>
   reasons: string[]
+}
+
+/**
+ * Builds the authoritative `/api/v1/motion/templates/instantiate` payload STRICTLY from
+ * a validated `/api/v1/motion/templates/select` result. Unaccepted selections are rejected.
+ */
+export function buildInstantiatePayloadFromSelection(
+  sel: TemplateSelectionContractResult,
+): TemplateInstantiateContractPayload {
+  if (!sel || !sel.accepted) {
+    const firstIssue = sel?.validationIssues?.[0]?.message ?? 'Template selection was rejected by contract'
+    throw new Error(firstIssue)
+  }
+  const hasAssets = sel.assetBindings && Object.keys(sel.assetBindings).length > 0
+  return {
+    templateId: sel.templateId,
+    aspectRatio: sel.aspectRatio || '16:9',
+    seed: sel.renderParams?.seed,
+    palette: sel.palette || undefined,
+    textSlots: sel.fieldValues && Object.keys(sel.fieldValues).length > 0 ? sel.fieldValues : undefined,
+    keywords: sel.keywords && sel.keywords.length > 0 ? sel.keywords : undefined,
+    assetSlots: hasAssets ? sel.assetBindings : undefined,
+  }
 }
 
 /**
@@ -207,17 +268,23 @@ export function validateTemplateClientParams(
 }
 
 /**
- * Produces an explicit non-deceptive status summary when template instantiation falls back
- * or degrades (never disguising fallback/degradation as clean success).
+ * Produces an explicit non-deceptive status summary when template selection or instantiation
+ * falls back or degrades (never disguising fallback/degradation as clean success).
  */
 export function buildTemplateFallbackStatus(
   resp: TemplateFallbackInput,
 ): TemplateFallbackStatus {
   const reasons = Array.isArray(resp.degradedReasons) ? resp.degradedReasons.filter(Boolean) : []
-  const isFallback = Boolean(resp.fallbackUsed) || reasons.length > 0
+  const validationIssues = Array.isArray(resp.validationIssues) ? resp.validationIssues : []
+  const isFallback = Boolean(resp.fallbackUsed) || reasons.length > 0 || validationIssues.length > 0
   return {
     isFallback,
     badge: isFallback ? 'fallback' : 'verified',
+    templateId: resp.templateId ?? '',
+    templateVersion: resp.templateVersion ?? '',
+    selectorMode: resp.selectorMode ?? 'deterministic',
+    modelCalls: typeof resp.modelCalls === 'number' ? resp.modelCalls : 0,
+    validationIssues,
     reasons,
   }
 }
