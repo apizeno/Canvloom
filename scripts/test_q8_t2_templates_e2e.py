@@ -174,9 +174,21 @@ def main() -> int:
         try:
             wait_health(base_url)
 
-            # 1. Verify template registry API
+            # 1. Verify template registry API & T3 zero-paid selection API
             st, list_res = http_json(f"{base_url}/api/v1/motion/templates", method="GET")
             assert st == 200 and list_res["count"] == 2 and list_res["staticCompatibilityDefaultKept"] is True
+
+            sst, sres = http_json(
+                f"{base_url}/api/v1/motion/templates/select",
+                {"prompt": "2027 代码雨烟花跨年倒计时", "aspectRatio": "16:9", "strictMode": True},
+            )
+            assert sst == 200 and sres["accepted"] is True and sres["templateId"] == "tpl-newyear-code-rain-fireworks" and sres["modelCalls"] == 0
+
+            ust, ures = http_json(
+                f"{base_url}/api/v1/motion/templates/select",
+                {"mockProposalJson": json.dumps({"templateId": "tpl-unknown-999"})},
+            )
+            assert ust == 422 and ures["accepted"] is False
 
             # 2. Upload real verified production_asset to SQLite
             uploaded = upload_png_asset(base_url)
@@ -472,6 +484,25 @@ def main() -> int:
                             _, assets_after = http_json(f"{base_url}/api/v1/assets", method="GET")
                             assert len(assets_after) == len(assets_before), "rejected audio export must NOT persist an MP4 asset!"
                             summary["audioGovernanceFailClosedVerified"] = True
+
+                            # T3: Audio Plan declared SHA-256 mismatch -> 422 audio_sha256_mismatch, 0 MP4 saved
+                            bad_sha_plan = json.loads(json.dumps(real_audio_plan))
+                            bad_sha_plan["sfxCues"][0]["sha256"] = "0000000000000000000000000000000000000000000000000000000000000000"
+                            shast, shares = http_json(
+                                f"{base_url}/api/v1/motion/export-mp4",
+                                {
+                                    "frames": res["frames"],
+                                    "fps": 2,
+                                    "title": "bad_sha256_audio_plan",
+                                    "audioPlan": bad_sha_plan,
+                                    "allowSyntheticAudioFixture": False,
+                                    "requireAudio": True,
+                                },
+                            )
+                            assert shast == 422 and shares["code"] == "audio_sha256_mismatch", f"expected 422 audio_sha256_mismatch, got {shast} {shares}"
+                            _, assets_after_sha = http_json(f"{base_url}/api/v1/assets", method="GET")
+                            assert len(assets_after_sha) == len(assets_before), "SHA-256 mismatch export must NOT persist an MP4 asset!"
+                            summary["audioSha256MismatchFailClosedVerified"] = True
 
                 browser.close()
 

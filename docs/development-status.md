@@ -43,8 +43,8 @@
 
 ## Next approved order
 
-1. Complete independent technical advisor review of **Template-First Phase T2 Final Closeout** (`EvaluateExportProbeGate` fail-closed FFprobe gating before MP4 save, `resolveAudioPlanForExport` + `verifyRealAudioAssetGovernance` unified fail-closed governance for both real BGM and real SFX assets, real SFX FFmpeg `adelay/volume/afade/amix/alimiter` mixing, strict opt-in synthetic SFX preventing implicit sine generation when `allowSyntheticAudioFixture=false`, explicit audio status/counters, hardened `ValidateAudioPlan`, and template-aware `buildTemplateAssetSlots`; full report at `docs/motion-quality/Q8-T2-template-runtime-acceptance-report.md`, 0 text/0 image/0 external calls) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
-2. Await explicit maintainer decision on Draft PR #51 closeout and written authorization before any T3 AI template selection/parameterization, licensed audio ingestion, or paid evaluation.
+1. Complete independent technical advisor review of **Template-First Phase T3 Zero-Paid Engineering** (`SelectAndValidateTemplate` + `POST /api/v1/motion/templates/select` enforcing registered templates, locked layout/CSP, and better-version preservation; independent birthday photo slot & template-switch state cleanup in `MotionStudio.tsx` + `templateSlotMapping.ts`; fail-closed 3-way `audio_sha256_mismatch` 422 gate in `motion_export.go`; contracts & report at `docs/motion-quality/Q8-T3-template-ai-integration-acceptance-report.md`, `0` text / `0` image / `0` external calls) on Draft PR #51 (`antigravity/motion-q8-integration`, kept `DRAFT`, `VERSION=0.5.0`, `Q8.4=NOT_ACHIEVED` / `artisticQuality=NOT_PROVEN` preserved).
+2. Await explicit maintainer decision on Draft PR #51 closeout and written authorization (model, call/token/budget caps, stop criteria, blind review plan) before any live paid model evaluation or licensed commercial audio ingestion.
 
 ## Handoff notes
 

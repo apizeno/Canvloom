@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -210,8 +211,13 @@ func EvaluateExportProbeGate(
 	return sum, nil
 }
 
-// verifyRealAudioAssetGovernance enforces fail-closed production governance for real audio assets.
-func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID string) (string, error) {
+// errAudioSHA256Mismatch indicates that a real audio asset's declared, SQLite, or disk SHA-256 did not match.
+var errAudioSHA256Mismatch = fmt.Errorf("audio_sha256_mismatch")
+
+// verifyRealAudioAssetGovernance enforces fail-closed production governance and SHA-256 integrity
+// for real audio assets. When requireDeclaredSHA is true (real audioPlan BGM/SFX), declaredSHA256
+// must match both the SQLite asset record and the actual disk file SHA-256.
+func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID string, declaredSHA256 string, requireDeclaredSHA bool) (string, error) {
 	if h.assets == nil {
 		return "", fmt.Errorf("asset service unavailable")
 	}
@@ -257,8 +263,25 @@ func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID s
 	}
 	sum := sha256.Sum256(data)
 	actualSHA := hex.EncodeToString(sum[:])
-	if strings.TrimSpace(meta.SHA256) == "" || !strings.EqualFold(meta.SHA256, actualSHA) {
-		return "", fmt.Errorf("audio asset %q SHA-256 integrity mismatch", id)
+	dbSHA := strings.TrimSpace(meta.SHA256)
+	if dbSHA == "" || !strings.EqualFold(dbSHA, actualSHA) {
+		return "", fmt.Errorf("%w: audio asset %q disk SHA-256 %q does not match SQLite record %q", errAudioSHA256Mismatch, id, actualSHA, dbSHA)
+	}
+	decl := strings.TrimSpace(declaredSHA256)
+	if requireDeclaredSHA || decl != "" {
+		if decl == "" || !strings.EqualFold(decl, actualSHA) || !strings.EqualFold(decl, dbSHA) {
+			return "", fmt.Errorf("%w: audio asset %q declared SHA-256 %q does not match verified disk/SQLite SHA-256 %q", errAudioSHA256Mismatch, id, decl, actualSHA)
+		}
+	}
+	if strings.TrimSpace(gov.ProvenanceJSON) != "" {
+		var prov struct {
+			SHA256 string `json:"sha256"`
+		}
+		if json.Unmarshal([]byte(gov.ProvenanceJSON), &prov) == nil && strings.TrimSpace(prov.SHA256) != "" {
+			if !strings.EqualFold(strings.TrimSpace(prov.SHA256), actualSHA) {
+				return "", fmt.Errorf("%w: audio asset %q governance provenance SHA-256 %q does not match disk SHA-256 %q", errAudioSHA256Mismatch, id, prov.SHA256, actualSHA)
+			}
+		}
 	}
 	return audioPath, nil
 }
@@ -346,11 +369,15 @@ func (h *Handlers) resolveAudioPlanForExport(
 	// 1. Resolve BGM slot
 	syntheticBGM := false
 	if !isPlaceholderAudioKind(plan.BGMSlot.PlaceholderKind) {
-		p, govErr := h.verifyRealAudioAssetGovernance(ctx, plan.BGMSlot.AssetID)
+		p, govErr := h.verifyRealAudioAssetGovernance(ctx, plan.BGMSlot.AssetID, plan.BGMSlot.SHA256, true)
 		if govErr != nil {
+			code := "audio_governance_rejected"
+			if errors.Is(govErr, errAudioSHA256Mismatch) {
+				code = "audio_sha256_mismatch"
+			}
 			return nil, &audioPlanGateError{
 				HTTPStatus:  http.StatusUnprocessableEntity,
-				Code:        "audio_governance_rejected",
+				Code:        code,
 				AudioStatus: "governance_rejected",
 				Message:     govErr.Error(),
 			}
@@ -388,11 +415,15 @@ func (h *Handlers) resolveAudioPlanForExport(
 		}
 
 		if !isPlaceholderAudioKind(cue.PlaceholderKind) {
-			p, govErr := h.verifyRealAudioAssetGovernance(ctx, cue.AssetID)
+			p, govErr := h.verifyRealAudioAssetGovernance(ctx, cue.AssetID, cue.SHA256, true)
 			if govErr != nil {
+				code := "audio_governance_rejected"
+				if errors.Is(govErr, errAudioSHA256Mismatch) {
+					code = "audio_sha256_mismatch"
+				}
 				return nil, &audioPlanGateError{
 					HTTPStatus:  http.StatusUnprocessableEntity,
-					Code:        "audio_governance_rejected",
+					Code:        code,
 					AudioStatus: "governance_rejected",
 					Message:     fmt.Sprintf("sfx cue %q: %v", cue.CueID, govErr),
 				}
@@ -584,10 +615,14 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 	var resolvedPlan *resolvedAudioPlan
 
 	if aid := strings.TrimSpace(body.AudioAssetID); aid != "" {
-		audioPath, govErr := h.verifyRealAudioAssetGovernance(ctx, aid)
+		audioPath, govErr := h.verifyRealAudioAssetGovernance(ctx, aid, "", false)
 		if govErr != nil {
+			code := "audio_governance_rejected"
+			if errors.Is(govErr, errAudioSHA256Mismatch) {
+				code = "audio_sha256_mismatch"
+			}
 			c.JSON(http.StatusUnprocessableEntity, gin.H{
-				"code":                 "audio_governance_rejected",
+				"code":                 code,
 				"audioStatus":          "governance_rejected",
 				"exportEvidenceStatus": "verified_failed",
 				"degradedReason":       govErr.Error(),

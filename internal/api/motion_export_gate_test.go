@@ -180,8 +180,12 @@ func TestQ8T2RealAudioGovernanceAndFailClosedExportAPI(t *testing.T) {
 			"audioAssetId": bad.ID,
 			"title":        "bad_audio_check",
 		})
-		if code != http.StatusUnprocessableEntity || res["code"] != "audio_governance_rejected" {
-			t.Fatalf("expected 422 audio_governance_rejected for %s, got %d %+v", bad.FileName, code, res)
+		wantCode := "audio_governance_rejected"
+		if bad.ID == tamperedAudio.ID {
+			wantCode = "audio_sha256_mismatch"
+		}
+		if code != http.StatusUnprocessableEntity || res["code"] != wantCode {
+			t.Fatalf("expected 422 %s for %s, got %d %+v", wantCode, bad.FileName, code, res)
 		}
 	}
 	if after := countAssets(); after != beforeCount {

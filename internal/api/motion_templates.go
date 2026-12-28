@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,7 +26,100 @@ type motionTemplateInstantiateReq struct {
 	TextSlots                      map[string]string `json:"textSlots,omitempty"`
 	Keywords                       []string          `json:"keywords,omitempty"`
 	AssetSlots                     map[string]string `json:"assetSlots,omitempty"`
+	StrictAssetGovernance          bool              `json:"strictAssetGovernance,omitempty"`
 	EnableVisualQualityDiagnostics bool              `json:"enableVisualQualityDiagnostics,omitempty"`
+}
+
+// SelectMotionTemplate runs the zero-paid T3 template selection & parameterization contract
+// against TemplateRegistry (0 LLM calls). Rejects unknown template IDs, raw HTML/CSS/GSAP overrides,
+// cross-slot asset reuse, and invalid assets when strictMode=true.
+func (h *Handlers) SelectMotionTemplate(c *gin.Context) {
+	var req templates.TemplateSelectionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_request", "error": "invalid selection request body"})
+		return
+	}
+
+	sel := templates.SelectAndValidateTemplate(templates.DefaultRegistry(), req)
+
+	// Verify any bound /api/v1/assets/<id> image assets against authoritative SQLite governance.
+	ctx := c.Request.Context()
+	for slotID, rawURL := range sel.AssetBindings {
+		if assetID, ok := extractTemplateLocalAssetID(rawURL); ok {
+			if _, vErr := h.verifyTemplateImageAssetGovernance(ctx, slotID, assetID); vErr != nil {
+				delete(sel.AssetBindings, slotID)
+				delete(sel.RenderParams.AssetSlots, slotID)
+				sel.FallbackUsed = true
+				sel.ValidationIssues = append(sel.ValidationIssues, templates.TemplateValidationIssue{
+					Code:     "asset_governance_rejected",
+					Field:    "assetBindings." + slotID,
+					Severity: "error",
+					Message:  vErr.Error(),
+					Action:   "rejected",
+				})
+				if req.StrictMode {
+					sel.Accepted = false
+				}
+			}
+		}
+	}
+
+	status := http.StatusOK
+	if !sel.Accepted {
+		status = http.StatusUnprocessableEntity
+	}
+	c.JSON(status, sel)
+}
+
+func extractTemplateLocalAssetID(rawURL string) (string, bool) {
+	const prefix = "/api/v1/assets/"
+	if !strings.HasPrefix(rawURL, prefix) {
+		return "", false
+	}
+	rest := strings.TrimPrefix(rawURL, prefix)
+	rest = strings.TrimSuffix(rest, "/content")
+	rest = strings.Trim(rest, "/")
+	if rest == "" || strings.Contains(rest, "/") || strings.Contains(rest, "..") {
+		return "", false
+	}
+	return rest, true
+}
+
+func (h *Handlers) verifyTemplateImageAssetGovernance(ctx context.Context, slotID, assetID string) (*templates.VerifiedAssetEvidence, error) {
+	if h.assets == nil {
+		return nil, errors.New("asset service unavailable")
+	}
+	data, meta, err := h.assets.ReadBytes(ctx, assetID)
+	if err != nil || meta == nil {
+		return nil, fmt.Errorf("asset %q not found or unreadable", assetID)
+	}
+	gov, gErr := h.assets.GetGovernance(ctx, assetID)
+	if gErr != nil || gov == nil {
+		return nil, fmt.Errorf("asset %q lacks governance record", assetID)
+	}
+	if gov.UsageClass == asset.UsageReferenceOnly {
+		return nil, fmt.Errorf("reference_only asset %q is forbidden in production template slot %q", assetID, slotID)
+	}
+	if gov.UsageClass == asset.UsageSubjectAnchor {
+		return nil, fmt.Errorf("subject_anchor asset %q is forbidden in production template slot %q", assetID, slotID)
+	}
+	if gov.UsageClass != asset.UsageProductionAsset || !gov.Verified {
+		return nil, fmt.Errorf("asset %q governance not authorized (usageClass=%q verified=%t)", assetID, gov.UsageClass, gov.Verified)
+	}
+	sum := sha256.Sum256(data)
+	actualSHA := hex.EncodeToString(sum[:])
+	if strings.TrimSpace(meta.SHA256) != "" && !strings.EqualFold(meta.SHA256, actualSHA) {
+		return nil, fmt.Errorf("asset %q SHA-256 mismatch", assetID)
+	}
+	return &templates.VerifiedAssetEvidence{
+		AssetID:    meta.ID,
+		URL:        fmt.Sprintf("/api/v1/assets/%s/content", meta.ID),
+		MimeType:   meta.MimeType,
+		SHA256:     actualSHA,
+		UsageClass: gov.UsageClass,
+		OriginKind: gov.OriginKind,
+		Verified:   gov.Verified,
+	}, nil
 }
 
 // ListMotionTemplates returns registered T1/T2 templates from the authoritative TemplateRegistry.
@@ -56,41 +150,13 @@ func (h *Handlers) InstantiateMotionTemplate(c *gin.Context) {
 
 	ctx := c.Request.Context()
 	// Authoritative SQLite asset governance verifier (strict fail-closed).
+	var strictAssetErr error
 	verifier := func(slotID, assetID string) (*templates.VerifiedAssetEvidence, error) {
-		if h.assets == nil {
-			return nil, errors.New("asset service unavailable")
+		ev, err := h.verifyTemplateImageAssetGovernance(ctx, slotID, assetID)
+		if err != nil && body.StrictAssetGovernance && strictAssetErr == nil {
+			strictAssetErr = err
 		}
-		data, meta, err := h.assets.ReadBytes(ctx, assetID)
-		if err != nil || meta == nil {
-			return nil, fmt.Errorf("asset %q not found or unreadable", assetID)
-		}
-		gov, gErr := h.assets.GetGovernance(ctx, assetID)
-		if gErr != nil || gov == nil {
-			return nil, fmt.Errorf("asset %q lacks governance record", assetID)
-		}
-		if gov.UsageClass == asset.UsageReferenceOnly {
-			return nil, fmt.Errorf("reference_only asset %q is forbidden in production template slot %q", assetID, slotID)
-		}
-		if gov.UsageClass == asset.UsageSubjectAnchor {
-			return nil, fmt.Errorf("subject_anchor asset %q is forbidden in production template slot %q", assetID, slotID)
-		}
-		if gov.UsageClass != asset.UsageProductionAsset || !gov.Verified {
-			return nil, fmt.Errorf("asset %q governance not authorized (usageClass=%q verified=%t)", assetID, gov.UsageClass, gov.Verified)
-		}
-		sum := sha256.Sum256(data)
-		actualSHA := hex.EncodeToString(sum[:])
-		if strings.TrimSpace(meta.SHA256) != "" && !strings.EqualFold(meta.SHA256, actualSHA) {
-			return nil, fmt.Errorf("asset %q SHA-256 mismatch", assetID)
-		}
-		return &templates.VerifiedAssetEvidence{
-			AssetID:    meta.ID,
-			URL:        fmt.Sprintf("/api/v1/assets/%s/content", meta.ID),
-			MimeType:   meta.MimeType,
-			SHA256:     actualSHA,
-			UsageClass: gov.UsageClass,
-			OriginKind: gov.OriginKind,
-			Verified:   gov.Verified,
-		}, nil
+		return ev, err
 	}
 
 	res, err := templates.DefaultRegistry().ResolveTemplateInstance(body.TemplateID, templates.RenderParams{
@@ -101,6 +167,13 @@ func (h *Handlers) InstantiateMotionTemplate(c *gin.Context) {
 		Keywords:    body.Keywords,
 		AssetSlots:  body.AssetSlots,
 	}, verifier)
+	if strictAssetErr != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"code":  "asset_governance_rejected",
+			"error": strictAssetErr.Error(),
+		})
+		return
+	}
 	if err != nil {
 		var te *templates.TemplateError
 		if errors.As(err, &te) {

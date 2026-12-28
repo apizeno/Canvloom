@@ -91,7 +91,11 @@ import { Q6DirectorPanel } from './Q6DirectorPanel'
 import { BlenderExtensionPanel } from './BlenderExtensionPanel'
 import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
-import { buildTemplateAssetSlots } from './templateSlotMapping'
+import {
+  buildTemplateAssetSlots,
+  buildTemplateFallbackStatus,
+  validateTemplateClientParams,
+} from './templateSlotMapping'
 import {
   buildDemoMotionHtml,
   MOTION_ASPECT_RATIOS,
@@ -137,6 +141,7 @@ export function MotionStudio({
   const locale = useI18nStore((s) => s.locale)
   const queryClient = useQueryClient()
   const logoInputRef = useRef<HTMLInputElement>(null)
+  const birthdayPhotoInputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLElement>(null)
   const workspaceRef = useRef<HTMLDivElement>(null)
   const [workspaceWidth, setWorkspaceWidth] = useState(1440)
@@ -279,7 +284,11 @@ export function MotionStudio({
   const [motionRecipes, setMotionRecipes] = useState<MotionRecipeSummary[]>([])
   const [t2Templates, setT2Templates] = useState<MotionTemplateSpec[]>([])
   const [loadingT2TemplateId, setLoadingT2TemplateId] = useState<string | null>(null)
+  const [activeT2TemplateId, setActiveT2TemplateId] = useState<string | null>(null)
+  const [birthdayPhotoAsset, setBirthdayPhotoAsset] = useState<AssetItem | null>(null)
+  const [uploadingBirthdayPhoto, setUploadingBirthdayPhoto] = useState(false)
   const [t2TemplateNotice, setT2TemplateNotice] = useState<string | null>(null)
+  const [t2FallbackActive, setT2FallbackActive] = useState(false)
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [autoFilledRecipePrompt, setAutoFilledRecipePrompt] = useState<string | null>(null)
   const [lastModePolicy, setLastModePolicy] = useState<MotionModePolicy | null>(null)
@@ -1733,83 +1742,183 @@ export function MotionStudio({
               <div className="space-y-1">
                 {t2Templates.map((tpl) => {
                   const busy = loadingT2TemplateId === tpl.templateId
+                  const isSeaside = tpl.templateId === 'tpl-seaside-birthday-postcard'
                   return (
                     <div
                       key={tpl.templateId}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1.5"
+                      className="space-y-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1.5"
                     >
-                      <div className="min-w-0">
-                        <div className="truncate font-semibold text-[var(--cv-text)]">
-                          {locale === 'en' ? tpl.title.en : tpl.title.zh}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-[var(--cv-text)]">
+                            {locale === 'en' ? tpl.title.en : tpl.title.zh}
+                          </div>
+                          <div className="truncate font-mono text-[9px] text-[var(--cv-text-muted)]">
+                            {tpl.templateId} · v{tpl.version}
+                          </div>
                         </div>
-                        <div className="truncate font-mono text-[9px] text-[var(--cv-text-muted)]">
-                          {tpl.templateId} · v{tpl.version}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        data-testid={`motion-t2-load-${tpl.templateId}`}
-                        onClick={async () => {
-                          setLoadingT2TemplateId(tpl.templateId)
-                          setMotionErr(null)
-                          setT2TemplateNotice(null)
-                          try {
-                            const mapped = buildTemplateAssetSlots(tpl.templateId, {
-                              logoUrl: logoAsset?.url ?? null,
-                              photoUrl: null,
-                            })
-                            const inst = await instantiateMotionTemplateApi({
-                              templateId: tpl.templateId,
-                              aspectRatio: scene.aspectRatio === '9:16' ? '9:16' : '16:9',
-                              assetSlots: mapped.assetSlots,
-                            })
-                            if (mapped.fallbackNoticeKey) {
-                              setT2TemplateNotice(t(mapped.fallbackNoticeKey))
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`motion-t2-load-${tpl.templateId}`}
+                          onClick={async () => {
+                            // Clear stale bindings when switching between templates
+                            if (activeT2TemplateId && activeT2TemplateId !== tpl.templateId) {
+                              if (!isSeaside) {
+                                setBirthdayPhotoAsset(null)
+                              }
+                              setT2TemplateNotice(null)
+                              setT2FallbackActive(false)
                             }
-                            const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
-                            setAiHtml(inst.html)
-                            setAiSpec(inst.spec)
-                            setAiVersion(nextVer)
-                            setLastRunReport(inst.runReport ?? null)
-                            setVersionHistory((prev) => [
-                              ...prev,
-                              {
-                                version: nextVer,
+                            setActiveT2TemplateId(tpl.templateId)
+                            setLoadingT2TemplateId(tpl.templateId)
+                            setMotionErr(null)
+                            setT2TemplateNotice(null)
+                            setT2FallbackActive(false)
+                            try {
+                              const targetAR = scene.aspectRatio === '9:16' ? '9:16' : '16:9'
+                              const mapped = buildTemplateAssetSlots(tpl.templateId, {
+                                logoUrl: isSeaside ? null : (logoAsset?.url ?? null),
+                                photoUrl: isSeaside ? (birthdayPhotoAsset?.url ?? null) : null,
+                              })
+                              const paramCheck = validateTemplateClientParams({
+                                templateId: tpl.templateId,
+                                aspectRatio: targetAR,
+                                assetSlots: mapped.assetSlots,
+                              })
+                              if (!paramCheck.valid) {
+                                setMotionErr(paramCheck.message ?? 'Invalid template parameters')
+                                return
+                              }
+                              const inst = await instantiateMotionTemplateApi({
+                                templateId: tpl.templateId,
+                                aspectRatio: targetAR,
+                                assetSlots: mapped.assetSlots,
+                              })
+                              const fbStatus = buildTemplateFallbackStatus(inst)
+                              setT2FallbackActive(fbStatus.isFallback)
+                              if (mapped.fallbackNoticeKey) {
+                                setT2TemplateNotice(t(mapped.fallbackNoticeKey))
+                              } else if (fbStatus.isFallback && fbStatus.reasons.length > 0) {
+                                setT2TemplateNotice(fbStatus.reasons.join('; '))
+                              }
+                              const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                              setAiHtml(inst.html)
+                              setAiSpec(inst.spec)
+                              setAiVersion(nextVer)
+                              setLastRunReport(inst.runReport ?? null)
+                              setVersionHistory((prev) => [
+                                ...prev,
+                                {
+                                  version: nextVer,
+                                  revisionId: inst.revisionId,
+                                  label: `${tpl.templateId} (${inst.templateVersion})`,
+                                  html: inst.html,
+                                  spec: inst.spec,
+                                  model: null,
+                                  assetManifest: inst.authorizedAssets ?? [],
+                                },
+                              ])
+                              setQ6ActiveRun({
+                                runId: inst.runId,
                                 revisionId: inst.revisionId,
-                                label: `${tpl.templateId} (${inst.templateVersion})`,
-                                html: inst.html,
-                                spec: inst.spec,
-                                model: null,
-                                assetManifest: inst.authorizedAssets ?? [],
-                              },
-                            ])
-                            setQ6ActiveRun({
-                              runId: inst.runId,
-                              revisionId: inst.revisionId,
-                              htmlSha256: inst.htmlSha256,
-                              specSha256: inst.specSha256,
-                            })
-                          } catch (err) {
-                            setMotionErr(err instanceof Error ? err.message : String(err))
-                          } finally {
-                            setLoadingT2TemplateId(null)
-                          }
-                        }}
-                        className="shrink-0 rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 py-1 text-[9px] font-semibold text-[var(--cv-accent-text)] transition hover:opacity-90 disabled:opacity-50"
-                      >
-                        {busy ? '...' : t('motion.t2TemplatesLoad')}
-                      </button>
+                                htmlSha256: inst.htmlSha256,
+                                specSha256: inst.specSha256,
+                              })
+                            } catch (err) {
+                              setMotionErr(err instanceof Error ? err.message : String(err))
+                            } finally {
+                              setLoadingT2TemplateId(null)
+                            }
+                          }}
+                          className="shrink-0 rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 py-1 text-[9px] font-semibold text-[var(--cv-accent-text)] transition hover:opacity-90 disabled:opacity-50"
+                        >
+                          {busy ? '...' : t('motion.t2TemplatesLoad')}
+                        </button>
+                      </div>
+
+                      {/* Independent Birthday Photo Slot for tpl-seaside-birthday-postcard (never reuses brand logo) */}
+                      {isSeaside && (
+                        <div
+                          data-testid="motion-t3-birthday-photo-slot"
+                          className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px]"
+                        >
+                          <input
+                            ref={birthdayPhotoInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            data-testid="motion-t3-birthday-photo-input"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0]
+                              e.target.value = ''
+                              if (!file) return
+                              setUploadingBirthdayPhoto(true)
+                              setMotionErr(null)
+                              setT2TemplateNotice(null)
+                              setT2FallbackActive(false)
+                              try {
+                                const uploaded = await uploadAsset(file)
+                                setBirthdayPhotoAsset(uploaded)
+                              } catch (err) {
+                                setMotionErr(err instanceof Error ? err.message : String(err))
+                              } finally {
+                                setUploadingBirthdayPhoto(false)
+                              }
+                            }}
+                          />
+                          <div className="min-w-0 truncate text-[var(--cv-text-muted)]">
+                            {birthdayPhotoAsset
+                              ? birthdayPhotoAsset.fileName
+                              : t('motion.t3BirthdayPhotoLabel')}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={uploadingBirthdayPhoto}
+                              data-testid="motion-t3-birthday-photo-upload"
+                              onClick={() => birthdayPhotoInputRef.current?.click()}
+                              className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text)] hover:border-[var(--cv-accent-border)] disabled:opacity-50"
+                            >
+                              {birthdayPhotoAsset
+                                ? t('motion.t3BirthdayPhotoReplace')
+                                : t('motion.t3BirthdayPhotoUpload')}
+                            </button>
+                            {birthdayPhotoAsset && (
+                              <button
+                                type="button"
+                                data-testid="motion-t3-birthday-photo-clear"
+                                onClick={() => {
+                                  setBirthdayPhotoAsset(null)
+                                  setT2TemplateNotice(t('motion.t2PhotoFallbackNotice'))
+                                  setT2FallbackActive(true)
+                                }}
+                                className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]"
+                              >
+                                {t('motion.t3BirthdayPhotoClear')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )
                 })}
               </div>
-              {t2TemplateNotice && (
+              {(t2TemplateNotice || t2FallbackActive) && (
                 <div
                   data-testid="motion-t2-slot-notice"
-                  className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
+                  className="space-y-0.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
                 >
-                  {t2TemplateNotice}
+                  {t2FallbackActive && (
+                    <div
+                      data-testid="motion-t3-fallback-badge"
+                      className="font-semibold text-amber-500"
+                    >
+                      {t('motion.t3FallbackActiveBadge')}
+                    </div>
+                  )}
+                  {t2TemplateNotice && <div>{t2TemplateNotice}</div>}
                 </div>
               )}
             </div>
