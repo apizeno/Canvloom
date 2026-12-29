@@ -13,7 +13,7 @@ import check_public_repo_hygiene as hygiene
 def main() -> None:
     # 1. Negative tests: MUST catch real-looking secrets, private UUIDs, private URLs, Windows user paths
     bad_samples = [
-        ("docs/leak.md", "key = sk-prod9876543210abcdef12345678", "P0_secret_api_key"),
+        ("docs/leak.md", "key = " + "sk-" + "prod9876543210abcdef12345678", "P0_secret_api_key"),
         ("docs/leak.md", "providerId: prov_12345678-1234-1234-1234-123456789abc", "P1_private_provider_uuid"),
         ("docs/leak.md", "channelId: chan_12345678-1234-1234-1234-123456789abc", "P1_private_channel_uuid"),
         ("docs/leak.md", "modelId: mdl_12345678-1234-1234-1234-123456789abc", "P1_private_model_uuid"),
