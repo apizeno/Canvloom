@@ -217,13 +217,92 @@ var errAudioSHA256Mismatch = fmt.Errorf("audio_sha256_mismatch")
 // verifyRealAudioAssetGovernance enforces fail-closed production governance and SHA-256 integrity
 // for real audio assets. When requireDeclaredSHA is true (real audioPlan BGM/SFX), declaredSHA256
 // must match both the SQLite asset record and the actual disk file SHA-256.
-func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID string, declaredSHA256 string, requireDeclaredSHA bool) (string, error) {
-	if h.assets == nil {
-		return "", fmt.Errorf("asset service unavailable")
+// verifyBuiltinT5OriginalAudio verifies a built-in Canvloom MIT-licensed T5 original audio track
+// (`builtin:t5/<fileName>`) fail-closed against `frontend/public/motion/audio/t5/manifest.json`
+// and the actual disk file SHA-256.
+func (h *Handlers) verifyBuiltinT5OriginalAudio(assetID string, declaredSHA256 string, requireDeclaredSHA bool) (string, error) {
+	const prefix = "builtin:t5/"
+	fileName := strings.TrimPrefix(assetID, prefix)
+	if fileName == "" || strings.Contains(fileName, "/") || strings.Contains(fileName, "\\") || strings.Contains(fileName, "..") {
+		return "", fmt.Errorf("invalid builtin audio assetId %q", assetID)
 	}
+	candidates := []string{
+		filepath.Join("frontend", "public", "motion", "audio", "t5"),
+		filepath.Join("frontend", "dist", "motion", "audio", "t5"),
+		filepath.Join("..", "..", "frontend", "public", "motion", "audio", "t5"),
+	}
+	var baseDir string
+	for _, c := range candidates {
+		if st, err := os.Stat(filepath.Join(c, "manifest.json")); err == nil && !st.IsDir() {
+			baseDir = c
+			break
+		}
+	}
+	if baseDir == "" {
+		return "", fmt.Errorf("builtin T5 audio manifest unavailable for %q", assetID)
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(baseDir, "manifest.json"))
+	if err != nil {
+		return "", fmt.Errorf("failed reading builtin T5 audio manifest: %w", err)
+	}
+	var manifest struct {
+		License string `json:"license"`
+		Tracks  []struct {
+			FileName             string `json:"fileName"`
+			License              string `json:"license"`
+			CommercialUseAllowed bool   `json:"commercialUseAllowed"`
+			MimeType             string `json:"mimeType"`
+			SHA256               string `json:"sha256"`
+		} `json:"tracks"`
+	}
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return "", fmt.Errorf("invalid builtin T5 audio manifest JSON: %w", err)
+	}
+	for _, tr := range manifest.Tracks {
+		if tr.FileName != fileName {
+			continue
+		}
+		if strings.TrimSpace(tr.License) != "MIT" || !tr.CommercialUseAllowed {
+			return "", fmt.Errorf("builtin audio %q lacks verified MIT commercial license", assetID)
+		}
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(tr.MimeType)), "audio/") {
+			return "", fmt.Errorf("builtin audio %q mimeType %q invalid", assetID, tr.MimeType)
+		}
+		diskPath := filepath.Join(baseDir, fileName)
+		data, rErr := os.ReadFile(diskPath)
+		if rErr != nil {
+			return "", fmt.Errorf("builtin audio %q unreadable: %w", assetID, rErr)
+		}
+		sum := sha256.Sum256(data)
+		actualSHA := hex.EncodeToString(sum[:])
+		if !strings.EqualFold(strings.TrimSpace(tr.SHA256), actualSHA) {
+			return "", fmt.Errorf("%w: builtin audio %q disk SHA-256 %q != manifest SHA-256 %q", errAudioSHA256Mismatch, assetID, actualSHA, tr.SHA256)
+		}
+		decl := strings.TrimSpace(declaredSHA256)
+		if requireDeclaredSHA || decl != "" {
+			if decl == "" || !strings.EqualFold(decl, actualSHA) {
+				return "", fmt.Errorf("%w: builtin audio %q declared SHA-256 %q != verified SHA-256 %q", errAudioSHA256Mismatch, assetID, decl, actualSHA)
+			}
+		}
+		absPath, _ := filepath.Abs(diskPath)
+		if absPath != "" {
+			return absPath, nil
+		}
+		return diskPath, nil
+	}
+	return "", fmt.Errorf("builtin audio %q not registered in manifest", assetID)
+}
+
+func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID string, declaredSHA256 string, requireDeclaredSHA bool) (string, error) {
 	id := strings.TrimSpace(assetID)
 	if id == "" {
 		return "", fmt.Errorf("empty audio assetId")
+	}
+	if strings.HasPrefix(id, "builtin:t5/") {
+		return h.verifyBuiltinT5OriginalAudio(id, declaredSHA256, requireDeclaredSHA)
+	}
+	if h.assets == nil {
+		return "", fmt.Errorf("asset service unavailable")
 	}
 	data, meta, err := h.assets.ReadBytes(ctx, id)
 	if err != nil || meta == nil {
@@ -403,9 +482,9 @@ func (h *Handlers) resolveAudioPlanForExport(
 
 	// 2. Resolve every SFXCue (real governed files vs explicit opt-in synthetic fixtures)
 	for i, cue := range plan.SFXCues {
-		if len(res.SFXTracks) >= 8 {
+		if len(res.SFXTracks) >= 12 {
 			res.SkippedSfxCount++
-			res.DegradedReasons = append(res.DegradedReasons, fmt.Sprintf("sfx cue %q skipped: exceeds maximum 8 mixed cues", cue.CueID))
+			res.DegradedReasons = append(res.DegradedReasons, fmt.Sprintf("sfx cue %q skipped: exceeds maximum 12 mixed cues", cue.CueID))
 			continue
 		}
 		if cue.TimeSec >= videoDurSec {

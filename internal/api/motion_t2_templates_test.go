@@ -245,6 +245,13 @@ func TestQ8T2TemplateProductionIntegration(t *testing.T) {
 		frameB := makeReplayPNGDataURL(220, 140, 40)
 		frames := []string{frameA, frameB, frameA, frameB, frameA, frameB}
 		plan := templates.NewYearCodeRainFireworksSpec().AudioPlan
+		// Explicitly simulate an unprovisioned synthetic placeholder plan to verify fail-closed audio_missing gate
+		plan.BGMSlot.PlaceholderKind = "synthetic_test_tone"
+		plan.BGMSlot.License = "MIT-synthetic-placeholder"
+		for i := range plan.SFXCues {
+			plan.SFXCues[i].PlaceholderKind = "synthetic_test_tone"
+			plan.SFXCues[i].License = "MIT-synthetic-placeholder"
+		}
 
 		// 7a. Missing audio with requireAudio=true -> HTTP 422 structured error
 		eCode, eRes, _ := doReq(http.MethodPost, "/api/v1/motion/export-mp4", map[string]any{

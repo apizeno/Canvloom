@@ -95,10 +95,13 @@ import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtim
 import { loadBundledMotionExample } from './motionExamples'
 import {
   buildBirthdaySelectRequest,
+  buildNewYearSelectRequest,
   computeBirthdayStatusSummary,
   createDefaultBirthdayTemplateForm,
+  createDefaultNewYearTemplateForm,
   resetBirthdayTemplateOnSwitch,
   type BirthdayTemplateFormState,
+  type NewYearTemplateFormState,
 } from './birthdayTemplateState'
 import {
   buildInstantiatePayloadFromSelection,
@@ -308,8 +311,17 @@ export function MotionStudio({
   const [birthdayForm, setBirthdayForm] = useState<BirthdayTemplateFormState>(() =>
     createDefaultBirthdayTemplateForm(),
   )
+  const [birthdayExtraPhotos, setBirthdayExtraPhotos] = useState<AssetItem[]>([])
   const [birthdayDegradedReasons, setBirthdayDegradedReasons] = useState<string[]>([])
   const birthdayFeaturedPhotoRef = useRef<HTMLInputElement>(null)
+  const [newYearFormOpen, setNewYearFormOpen] = useState(false)
+  const [newYearAdvancedOpen, setNewYearAdvancedOpen] = useState(false)
+  const [newYearForm, setNewYearForm] = useState<NewYearTemplateFormState>(() =>
+    createDefaultNewYearTemplateForm(),
+  )
+  // P0-03: Authoritative active audioPlan & fps synced on every template instantiation
+  const [activeAudioPlan, setActiveAudioPlan] = useState<Record<string, unknown> | null>(null)
+  const [activeFps, setActiveFps] = useState<number>(24)
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
   const [autoFilledRecipePrompt, setAutoFilledRecipePrompt] = useState<string | null>(null)
   const [lastModePolicy, setLastModePolicy] = useState<MotionModePolicy | null>(null)
@@ -4045,6 +4057,11 @@ export function MotionStudio({
                       fileName: birthdayPhotoAsset.fileName,
                     }
                   : null,
+                extraPhotos: birthdayExtraPhotos.map((item) => ({
+                  id: item.id,
+                  url: item.url,
+                  fileName: item.fileName,
+                })),
               }
               setActiveT2TemplateId('tpl-seaside-birthday-postcard')
               setLoadingT2TemplateId('tpl-seaside-birthday-postcard')
@@ -4064,8 +4081,20 @@ export function MotionStudio({
                 setBirthdayForm((prev) => ({
                   ...prev,
                   templateActive: true,
+                  licensedAudioBound: Boolean(
+                    (inst.audioPlan as { bgmSlot?: { placeholderKind?: string } } | undefined)?.bgmSlot?.placeholderKind === 'licensed_asset',
+                  ),
                   exportStatus: 'ready',
                 }))
+                // P0-03: Sync authoritative scene durationSec, aspectRatio, title, fps & audioPlan
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: Number(inst.spec?.canvas?.duration) || 20,
+                  aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                  title: inst.spec?.title || effectiveForm.openingTitle || prev.title,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
                 setBirthdayDegradedReasons(inst.degradedReasons ?? [])
                 const fbStatus = buildTemplateFallbackStatus({
                   fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || !effectiveForm.photoAsset),
@@ -4140,7 +4169,7 @@ export function MotionStudio({
                         {t('motion.t5BirthdayCardTitle')}
                       </span>
                       <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
-                        10s · 24fps
+                        20s · 24fps
                       </span>
                     </div>
                     <div className="flex flex-wrap gap-1">
@@ -4250,18 +4279,23 @@ export function MotionStudio({
                       <input
                         ref={birthdayFeaturedPhotoRef}
                         type="file"
+                        multiple
                         accept="image/png,image/jpeg,image/webp"
                         data-testid="motion-t5-birthday-photo-input"
                         className="hidden"
                         onChange={async (e) => {
-                          const file = e.target.files?.[0]
+                          const files = Array.from(e.target.files ?? []).slice(0, 6)
                           e.target.value = ''
-                          if (!file) return
+                          if (files.length === 0) return
                           setUploadingBirthdayPhoto(true)
                           setMotionErr(null)
                           try {
-                            const uploaded = await uploadAsset(file)
-                            setBirthdayPhotoAsset(uploaded)
+                            const uploadedAll: AssetItem[] = []
+                            for (const f of files) {
+                              uploadedAll.push(await uploadAsset(f))
+                            }
+                            setBirthdayPhotoAsset(uploadedAll[0] ?? null)
+                            setBirthdayExtraPhotos(uploadedAll.slice(1, 6))
                           } catch (err) {
                             setMotionErr(err instanceof Error ? err.message : String(err))
                           } finally {
@@ -4286,7 +4320,10 @@ export function MotionStudio({
                           <button
                             type="button"
                             data-testid="motion-t5-birthday-photo-clear"
-                            onClick={() => setBirthdayPhotoAsset(null)}
+                            onClick={() => {
+                              setBirthdayPhotoAsset(null)
+                              setBirthdayExtraPhotos([])
+                            }}
                             className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)]"
                           >
                             {t('motion.t3BirthdayPhotoClear')}
@@ -4368,13 +4405,214 @@ export function MotionStudio({
                           : t('motion.t5BirthdayStatusPhotoFallback')}
                       </span>
                       <span>·</span>
-                      <span>export={bStatus.exportStatus}</span>
+                      <span>{scene.durationSec}s · {scene.aspectRatio} · {activeFps}fps</span>
                     </div>
                     {bStatus.hasDegradation && (
                       <div data-testid="motion-t5-birthday-degraded" className="font-semibold text-amber-500">
                         {t('motion.t5BirthdayStatusDegraded')} ({bStatus.missingAssets.join(', ')})
                       </div>
                     )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* 4.6 Featured Productized New Year Code-Rain & Fireworks Card (20s · 24fps · 0 Paid Calls) */}
+          {(entryMode === 'free' || entryMode === 'template') && (() => {
+            const nyBusy = loadingT2TemplateId === 'tpl-newyear-code-rain-fireworks'
+            const applyNewYearTemplate = async (nextForm?: NewYearTemplateFormState) => {
+              const eff = nextForm ?? newYearForm
+              setActiveT2TemplateId('tpl-newyear-code-rain-fireworks')
+              setLoadingT2TemplateId('tpl-newyear-code-rain-fireworks')
+              setMotionErr(null)
+              setT2TemplateNotice(null)
+              setT2FallbackActive(false)
+              try {
+                const req = buildNewYearSelectRequest(eff)
+                const sel = await selectMotionTemplateApi(req)
+                setT3LastSelection(sel)
+                if (!sel.accepted) {
+                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'New Year template selection rejected')
+                  return
+                }
+                const payload = buildInstantiatePayloadFromSelection(sel)
+                const inst = await instantiateMotionTemplateApi(payload)
+                setNewYearForm((prev) => ({ ...prev, templateActive: true, exportStatus: 'ready' }))
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: Number(inst.spec?.canvas?.duration) || 20,
+                  aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                  title: inst.spec?.title || `${eff.year} · ${eff.greeting}`,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label: `代码雨与烟花跨年 (${inst.templateVersion})`,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              } catch (err) {
+                setMotionErr(err instanceof Error ? err.message : String(err))
+              } finally {
+                setLoadingT2TemplateId(null)
+              }
+            }
+            return (
+              <div
+                data-testid="motion-t5-newyear-card"
+                className="space-y-2 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    data-testid="motion-t5-newyear-preview"
+                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-[#040A1C]"
+                  >
+                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="New Year Code Rain Preview">
+                      <rect width="160" height="90" fill="#040A1C" />
+                      <circle cx="80" cy="34" r="22" fill="none" stroke="#5EEAD4" strokeWidth="1.5" strokeDasharray="3 3" />
+                      <circle cx="122" cy="28" r="14" fill="none" stroke="#FBCFE8" strokeWidth="1.5" strokeDasharray="2 3" />
+                      <text x="80" y="42" textAnchor="middle" fontSize="16" fontWeight="900" fill="#EEF4FF">2027</text>
+                      <rect x="0" y="72" width="160" height="18" fill="#0B1836" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
+                        {locale === 'zh' ? '代码雨与烟花跨年' : 'Code Rain & Fireworks'}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                        20s · 24fps
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <span className="rounded-full bg-teal-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-teal-400">
+                        {locale === 'zh' ? '跨年烟花' : 'New Year'}
+                      </span>
+                      <span className="rounded-full bg-purple-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-purple-300">
+                        {locale === 'zh' ? '代码雨' : 'Code Rain'}
+                      </span>
+                    </div>
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {locale === 'zh' ? '原创 MIT 电子编曲 + 7 项音效' : 'Original MIT Electronic Score + 7 SFX'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {(['16:9', '9:16'] as const).map((ar) => (
+                      <button
+                        key={ar}
+                        type="button"
+                        data-testid={`motion-t5-newyear-ar-${ar}`}
+                        onClick={() => setNewYearForm((prev) => ({ ...prev, aspectRatio: ar }))}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                          newYearForm.aspectRatio === ar
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
+                        }`}
+                      >
+                        {ar}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={nyBusy}
+                    data-testid="motion-t5-newyear-use"
+                    onClick={() => {
+                      setNewYearFormOpen(true)
+                      void applyNewYearTemplate()
+                    }}
+                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {nyBusy ? '...' : t('motion.t5BirthdayUseBtn')}
+                  </button>
+                </div>
+                {newYearFormOpen && (
+                  <div data-testid="motion-t5-newyear-form" className="space-y-1.5 border-t border-[var(--cv-border)] pt-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={newYearForm.year}
+                        onChange={(e) => setNewYearForm((p) => ({ ...p, year: e.target.value }))}
+                        placeholder="2027"
+                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                      <input
+                        type="text"
+                        value={newYearForm.greeting}
+                        onChange={(e) => setNewYearForm((p) => ({ ...p, greeting: e.target.value }))}
+                        placeholder="新年快乐"
+                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={newYearForm.keywordsText}
+                      onChange={(e) => setNewYearForm((p) => ({ ...p, keywordsText: e.target.value }))}
+                      placeholder="年度关键词（以 | 分隔）"
+                      className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setNewYearAdvancedOpen((v) => !v)}
+                      className="text-[9px] text-[var(--cv-text-muted)] underline"
+                    >
+                      {t('motion.t5BirthdayAdvancedToggle')}
+                    </button>
+                    {newYearAdvancedOpen && (
+                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
+                        <input
+                          type="text"
+                          value={newYearForm.reviewYear}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, reviewYear: e.target.value }))}
+                          placeholder="2026"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={newYearForm.dateText}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, dateText: e.target.value }))}
+                          placeholder="2027.01.01"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={newYearForm.commandsText}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, commandsText: e.target.value }))}
+                          placeholder="旧年存档|烦恼清零|热爱常驻|好运载入"
+                          className="col-span-2 rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={nyBusy}
+                      data-testid="motion-t5-newyear-apply"
+                      onClick={() => void applyNewYearTemplate()}
+                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
+                    >
+                      {nyBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
+                    </button>
                   </div>
                 )}
               </div>
@@ -5000,7 +5238,9 @@ export function MotionStudio({
             durationSec: scene.durationSec,
             aspectRatio: scene.aspectRatio,
             title: scene.title,
+            fps: activeFps,
             audioAssetId: selectedAudioId || undefined,
+            audioPlan: !selectedAudioId && activeAudioPlan ? activeAudioPlan : undefined,
             profile: exportProfile,
             assetManifest: !aiHtml
               ? []

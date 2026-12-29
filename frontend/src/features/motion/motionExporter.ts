@@ -17,7 +17,7 @@ import {
 
 export { TRUSTED_MOTION_SCRIPTS }
 
-export type MotionExportProfile = '540p24' | '1080p30'
+export type MotionExportProfile = '540p24' | '1080p24' | '1080p30'
 
 function resolveExportSize(
   ratio: MotionAspectRatio,
@@ -26,7 +26,7 @@ function resolveExportSize(
   width: number
   height: number
 } {
-  if (profile === '1080p30') {
+  if (profile === '1080p30' || profile === '1080p24') {
     switch (ratio) {
       case '9:16':
         return { width: 1080, height: 1920 }
@@ -328,7 +328,10 @@ export async function exportMotionVideo(opts: {
   durationSec: number
   aspectRatio: MotionAspectRatio
   title: string
+  fps?: number
   audioAssetId?: string
+  audioPlan?: Record<string, unknown> | null
+  requireAudio?: boolean
   profile?: MotionExportProfile
   assetManifest?: AuthoritativeAssetManifestEntry[] | null
   legacyLogoUrl?: string | null
@@ -338,8 +341,17 @@ export async function exportMotionVideo(opts: {
   throwIfAborted(opts.signal)
   const profile: MotionExportProfile = opts.profile ?? '540p24'
   const { width, height } = resolveExportSize(opts.aspectRatio, profile)
-  const capDuration = Math.min(opts.durationSec, 30)
-  const fps = profile === '1080p30' ? 30 : capDuration <= 10 ? 24 : 15
+  const capDuration = Math.min(Math.max(1, opts.durationSec), 30)
+  const fps =
+    typeof opts.fps === 'number' && opts.fps >= 12 && opts.fps <= 60
+      ? Math.round(opts.fps)
+      : profile === '1080p30'
+        ? 30
+        : profile === '1080p24'
+          ? 24
+          : capDuration <= 10
+            ? 24
+            : 24
   const totalFrames = Math.max(2, Math.round(capDuration * fps))
 
   const session = await openIsolatedSandbox(
@@ -374,6 +386,8 @@ export async function exportMotionVideo(opts: {
       frames,
       fps,
       audioAssetId: opts.audioAssetId || undefined,
+      audioPlan: !opts.audioAssetId && opts.audioPlan ? opts.audioPlan : undefined,
+      requireAudio: Boolean(opts.requireAudio),
       title: opts.title,
     })
     opts.onProgress?.(100, 'encode')

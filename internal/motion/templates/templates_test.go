@@ -283,8 +283,8 @@ func TestT2RegistryValidationGovernanceStrictCSPAndAudio(t *testing.T) {
 	if !res.StrictCSPEnabled || !strings.Contains(res.HTML, "Content-Security-Policy") {
 		t.Fatalf("expected real Strict CSP meta tag in rendered HTML")
 	}
-	if !res.AudioPlan.IsTestFixture || len(res.AudioPlan.FixtureTags) < 4 {
-		t.Fatalf("expected synthetic fixture tags on placeholder audio plan: %+v", res.AudioPlan)
+	if res.AudioPlan.BGMSlot.PlaceholderKind != "licensed_asset" || res.AudioPlan.BGMSlot.License != "MIT" || res.AudioPlan.BGMSlot.SHA256 == "" {
+		t.Fatalf("expected original MIT licensed_asset audio plan with SHA-256: %+v", res.AudioPlan)
 	}
 	if _, cspErr := EnforceStrictCSP(`<html><head></head><body><img src="https://cdn.example.com/a.png"/></body></html>`); cspErr == nil {
 		t.Fatalf("expected EnforceStrictCSP to reject external network URL")
@@ -350,8 +350,9 @@ func TestT2RegistryValidationGovernanceStrictCSPAndAudio(t *testing.T) {
 	}
 
 	misleadingLicPlan := NewYearCodeRainFireworksSpec().AudioPlan
+	misleadingLicPlan.BGMSlot.PlaceholderKind = "synthetic_test_tone"
 	misleadingLicPlan.BGMSlot.License = "Commercial-Pro-Licensed"
-	if err := ValidateAudioPlan(misleadingLicPlan, 10.0); err == nil || !strings.Contains(err.Error(), "misleading_audio_fixture_license") {
+	if err := ValidateAudioPlan(misleadingLicPlan, 20.0); err == nil || !strings.Contains(err.Error(), "misleading_audio_fixture_license") {
 		t.Fatalf("expected misleading_audio_fixture_license rejection, got %v", err)
 	}
 }

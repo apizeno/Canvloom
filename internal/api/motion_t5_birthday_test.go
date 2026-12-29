@@ -116,7 +116,7 @@ func TestQ8T5SeasideBirthdayTemplateFullAPI(t *testing.T) {
 		"textSlots":   sRes["fieldValues"],
 		"assetSlots":  sRes["assetBindings"],
 	})
-	if iCode != http.StatusOK || iRes["fallbackUsed"] != false || iRes["templateVersion"] != "1.1.0-t5" {
+	if iCode != http.StatusOK || iRes["fallbackUsed"] != false || iRes["templateVersion"] != "2.0.0-t5" {
 		t.Fatalf("birthday instantiate failed: %d %+v", iCode, iRes)
 	}
 

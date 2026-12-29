@@ -34,7 +34,7 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-birthday-template-live-20261228") -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
@@ -92,8 +92,9 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
     }
     for i in range(1, 9):
         m[f"t4_c0{i}.mp4"] = t4_blind / f"T4-C0{i}.mp4"
-    for i in range(1, 4):
+    for i in range(1, 5):
         m[f"t5_b0{i}.mp4"] = t5_blind / f"T5-B0{i}.mp4"
+        m[f"t5_n0{i}.mp4"] = t5_blind / f"T5-N0{i}.mp4"
     return m
 
 
@@ -1145,21 +1146,53 @@ async function initT4() {
   renderT4Workbench();
 }
 
-const T5_BDAY_CLIPS = ["T5-B01", "T5-B02", "T5-B03"];
-const T5_DIMS = [
-  ["visual", "视觉质量"],
-  ["motion", "动效节奏"],
-  ["layout", "构图与安全区"],
-  ["narrative", "13段生日叙事表达"],
-  ["overall", "综合评分"]
+const T5_GROUPS = [
+  { id: "birthday", title: "匿名盲评对照组 A（海边生日祝福 · 4 条样本：T5-B01 ~ T5-B04）", clips: ["T5-B01", "T5-B02", "T5-B03", "T5-B04"] },
+  { id: "newyear", title: "匿名盲评对照组 B（代码雨与烟花跨年 · 4 条样本：T5-N01 ~ T5-N04）", clips: ["T5-N01", "T5-N02", "T5-N03", "T5-N04"] }
 ];
-const t5State = { batchId: "q8-t5-birthday-template-live-20261228", samples: {} };
+const T5_BDAY_CLIPS = T5_GROUPS.flatMap(g => g.clips);
+const T5_DIMS = [
+  ["visual", "视觉设计"],
+  ["motion", "动效表现"],
+  ["layout", "构图层级"],
+  ["narrative", "叙事情感"],
+  ["av_sync", "音画同步"],
+  ["wow", "整体惊艳程度"]
+];
+const t5State = { batchId: "q8-t5-dual-remake-20261229", samples: {}, soloClip: null, unplayable: {} };
 
 function ensureT5Entry(cid) {
   if (!t5State.samples[cid]) {
     t5State.samples[cid] = { anonymousId: cid, scores: {}, commercialUsable: null, note: "", ratedAtUtc: null };
   }
   return t5State.samples[cid];
+}
+
+function toggleSoloAudio(cid) {
+  const next = t5State.soloClip === cid ? null : cid;
+  t5State.soloClip = next;
+  T5_BDAY_CLIPS.forEach(id => {
+    const v = document.getElementById('v-' + id);
+    if (v) v.muted = (id !== next);
+    const btn = document.getElementById('t5-solo-' + id);
+    if (btn) {
+      btn.classList.toggle('primary', id === next);
+      btn.textContent = id === next ? '🔊 正在单独试听' : '🔇 单独试听音轨';
+    }
+  });
+}
+
+function markT5Unplayable(cid, reason) {
+  t5State.unplayable[cid] = reason || '视频缺失或无法解码';
+  const wrap = document.getElementById('t5-media-' + cid);
+  if (wrap) {
+    wrap.innerHTML = `<div class="t5-missing-err" style="padding:20px;text-align:center;color:#f87171;font-size:12px;font-weight:600">❌ ${cid} 不可播放（${reason}），禁止纳入正常评分</div>`;
+  }
+  const body = document.getElementById('t5-body-' + cid);
+  if (body) {
+    body.querySelectorAll('button, textarea').forEach(el => { el.disabled = true; });
+    body.style.opacity = '0.45';
+  }
 }
 
 function renderT5Workbench() {
@@ -1170,85 +1203,115 @@ function renderT5Workbench() {
   }
   host.dataset.built = '1';
   host.innerHTML = '';
-  const wrap = document.createElement('div');
-  wrap.style.marginBottom = '20px';
-  const vids = T5_BDAY_CLIPS.map(c => 'v-' + c);
-  const bar = document.createElement('div');
-  bar.className = 'toolbar';
-  const left = document.createElement('div');
-  left.className = 'toolbar-left';
-  const titleEl = document.createElement('strong');
-  titleEl.style.fontSize = '13px';
-  titleEl.textContent = '生日模板匿名对照集（3 条样本：T5-B01 / T5-B02 / T5-B03）';
-  left.appendChild(titleEl);
 
-  const playBtn = document.createElement('button');
-  playBtn.type = 'button';
-  playBtn.className = 'btn';
-  playBtn.textContent = '▶ 同步播放';
-  playBtn.addEventListener('click', () => syncPlay(vids));
-  left.appendChild(playBtn);
+  T5_GROUPS.forEach(grp => {
+    const wrap = document.createElement('div');
+    wrap.style.marginBottom = '26px';
+    const vids = grp.clips.map(c => 'v-' + c);
+    const bar = document.createElement('div');
+    bar.className = 'toolbar';
+    const left = document.createElement('div');
+    left.className = 'toolbar-left';
+    const titleEl = document.createElement('strong');
+    titleEl.style.fontSize = '13px';
+    titleEl.textContent = grp.title;
+    left.appendChild(titleEl);
 
-  const pauseBtn = document.createElement('button');
-  pauseBtn.type = 'button';
-  pauseBtn.className = 'btn';
-  pauseBtn.textContent = '⏸ 暂停';
-  pauseBtn.addEventListener('click', () => syncPause(vids));
-  left.appendChild(pauseBtn);
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'btn';
+    playBtn.textContent = '▶ 同步播放';
+    playBtn.addEventListener('click', () => syncPlay(vids));
+    left.appendChild(playBtn);
 
-  const resetBtn = document.createElement('button');
-  resetBtn.type = 'button';
-  resetBtn.className = 'btn';
-  resetBtn.textContent = '⏮ 0.0s';
-  resetBtn.addEventListener('click', () => syncReset(vids));
-  left.appendChild(resetBtn);
+    const pauseBtn = document.createElement('button');
+    pauseBtn.type = 'button';
+    pauseBtn.className = 'btn';
+    pauseBtn.textContent = '⏸ 暂停';
+    pauseBtn.addEventListener('click', () => syncPause(vids));
+    left.appendChild(pauseBtn);
 
-  const scrubber = document.createElement('input');
-  scrubber.type = 'range';
-  scrubber.min = '0';
-  scrubber.max = '10';
-  scrubber.step = '0.1';
-  scrubber.value = '0';
-  scrubber.setAttribute('aria-label', 'T5 birthday seek');
-  scrubber.addEventListener('input', () => syncSeek(vids, parseFloat(scrubber.value)));
-  left.appendChild(scrubber);
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn';
+    resetBtn.textContent = '⏮ 0.0s';
+    resetBtn.addEventListener('click', () => syncReset(vids));
+    left.appendChild(resetBtn);
 
-  bar.appendChild(left);
-  wrap.appendChild(bar);
+    const scrubber = document.createElement('input');
+    scrubber.type = 'range';
+    scrubber.min = '0';
+    scrubber.max = '20';
+    scrubber.step = '0.1';
+    scrubber.value = '0';
+    scrubber.setAttribute('aria-label', `${grp.id} seek`);
+    const timeLbl = document.createElement('span');
+    timeLbl.style.cssText = 'font-size:12px;color:var(--muted);font-family:monospace';
+    timeLbl.textContent = '0.0s / 20.0s';
+    scrubber.addEventListener('input', () => {
+      const sec = parseFloat(scrubber.value);
+      syncSeek(vids, sec);
+      timeLbl.textContent = `${sec.toFixed(1)}s / ${parseFloat(scrubber.max).toFixed(1)}s`;
+    });
+    left.appendChild(scrubber);
+    left.appendChild(timeLbl);
 
-  const grid = document.createElement('div');
-  grid.className = 'grid-3';
-  T5_BDAY_CLIPS.forEach(cid => {
-    const mediaKey = cid.toLowerCase().replace('-', '_') + '.mp4';
-    const card = document.createElement('div');
-    card.className = 'card';
-    card.dataset.clipId = cid;
-    card.innerHTML = `
-      <div class="card-head">
-        <strong>${cid}</strong>
-        <span style="font-size:11px;color:var(--muted)">匿名生日模板盲评样本</span>
-      </div>
-      <div class="media-wrap"><video id="v-${cid}" src="/media/${mediaKey}" controls muted playsinline preload="metadata"></video></div>
-      <div class="card-body">
-        ${T5_DIMS.map(([dk, lbl]) => `
-          <div class="metric" style="margin-bottom:8px">
-            <label><span>${lbl}</span><strong id="t5-val-${cid}-${dk}">-</strong></label>
-            <div class="stars" id="t5-stars-${cid}-${dk}">
-              ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT5Score('${cid}','${dk}',${n})">${n}</button>`).join('')}
-            </div>
+    bar.appendChild(left);
+    wrap.appendChild(bar);
+
+    const grid = document.createElement('div');
+    grid.className = 'grid-2';
+    grp.clips.forEach(cid => {
+      const mediaKey = cid.toLowerCase().replace('-', '_') + '.mp4';
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.dataset.clipId = cid;
+      card.innerHTML = `
+        <div class="card-head">
+          <strong>${cid}</strong>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button type="button" class="btn" style="padding:3px 8px;font-size:11px" id="t5-solo-${cid}">🔇 单独试听音轨</button>
+            <span style="font-size:11px;color:var(--muted)">匿名盲评样本</span>
           </div>
-        `).join('')}
-        <div style="display:flex;gap:8px;align-items:center;margin:8px 0">
-          <span style="font-size:12px;color:var(--muted)">商业可用：</span>
-          <button type="button" class="btn" id="t5-comm-yes-${cid}" onclick="setT5Commercial('${cid}', true)">可用</button>
-          <button type="button" class="btn" id="t5-comm-no-${cid}" onclick="setT5Commercial('${cid}', false)">不可用</button>
         </div>
-        <textarea id="t5-note-${cid}" placeholder="${cid} 盲评文字评价（海边开场、心形云、照片爱心、草莓蛋糕、烛烟写字、结尾安全区等）" oninput="setT5Note('${cid}', this.value)"></textarea>
-      </div>`;
-    grid.appendChild(card);
+        <div class="media-wrap" id="t5-media-${cid}"><video id="v-${cid}" src="/media/${mediaKey}" controls muted playsinline preload="metadata"></video></div>
+        <div class="card-body" id="t5-body-${cid}">
+          ${T5_DIMS.map(([dk, lbl]) => `
+            <div class="metric" style="margin-bottom:6px">
+              <label><span>${lbl}</span><strong id="t5-val-${cid}-${dk}">-</strong></label>
+              <div class="stars" id="t5-stars-${cid}-${dk}">
+                ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT5Score('${cid}','${dk}',${n})">${n}</button>`).join('')}
+              </div>
+            </div>
+          `).join('')}
+          <div style="display:flex;gap:8px;align-items:center;margin:8px 0">
+            <span style="font-size:12px;color:var(--muted)">商业可用：</span>
+            <button type="button" class="btn" id="t5-comm-yes-${cid}" onclick="setT5Commercial('${cid}', true)">可用</button>
+            <button type="button" class="btn" id="t5-comm-no-${cid}" onclick="setT5Commercial('${cid}', false)">不可用</button>
+          </div>
+          <textarea id="t5-note-${cid}" placeholder="${cid} 盲评文字评价（视觉质感、节奏、构图、音画同步、惊艳度与瑕疵）" oninput="setT5Note('${cid}', this.value)"></textarea>
+        </div>`;
+      grid.appendChild(card);
+
+      const soloBtn = card.querySelector('#t5-solo-' + cid);
+      if (soloBtn) soloBtn.addEventListener('click', () => toggleSoloAudio(cid));
+      const vid = card.querySelector('#v-' + cid);
+      if (vid) {
+        vid.addEventListener('loadedmetadata', () => {
+          if (vid.duration && isFinite(vid.duration) && vid.duration > parseFloat(scrubber.max)) {
+            scrubber.max = vid.duration.toFixed(1);
+            timeLbl.textContent = `0.0s / ${parseFloat(scrubber.max).toFixed(1)}s`;
+          }
+        });
+        vid.addEventListener('error', () => markT5Unplayable(cid, '视频文件缺失或解码失败'));
+      }
+      if (state.artifactMeta && Object.prototype.hasOwnProperty.call(state.artifactMeta, mediaKey) && !state.artifactMeta[mediaKey]) {
+        markT5Unplayable(cid, '文件不存在');
+      }
+    });
+    wrap.appendChild(grid);
+    host.appendChild(wrap);
   });
-  wrap.appendChild(grid);
-  host.appendChild(wrap);
   updateT5Controls();
 }
 
@@ -1389,7 +1452,7 @@ initT5();
 """
 
 
-def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-birthday-template-live-20261228"):
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229"):
     media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
     m7_scores_file = root / "q7-m7-human-blind-scores.json"
@@ -1613,7 +1676,7 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=REPO_ROOT / "data" / "motion-quality")
     parser.add_argument("--m7-batch-id", default="q7-m7-live-20261221")
     parser.add_argument("--t4-batch-id", default="q8-t4-live-pending")
-    parser.add_argument("--t5-birthday-batch-id", default="q8-t5-birthday-template-live-20261228")
+    parser.add_argument("--t5-birthday-batch-id", default="q8-t5-dual-remake-20261229")
     args = parser.parse_args()
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)

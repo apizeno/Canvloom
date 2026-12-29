@@ -11,18 +11,18 @@ func TestT5SeasideBirthday13BeatNarrativeAndAudioPlanUnit(t *testing.T) {
 	if !ok {
 		t.Fatalf("seaside birthday template must be registered")
 	}
-	if specDecl.Version != "1.1.0-t5" {
-		t.Fatalf("expected version 1.1.0-t5, got %q", specDecl.Version)
+	if specDecl.Version != "2.0.0-t5" {
+		t.Fatalf("expected version 2.0.0-t5, got %q", specDecl.Version)
 	}
 
-	// Verify 5 required SFX cues + lightweight birthday BGM with explicit synthetic fixture tags
-	if len(specDecl.AudioPlan.SFXCues) != 5 {
-		t.Fatalf("expected 5 SFX cues (waves, photo drop, paper flip, candle blow, postmark), got %d", len(specDecl.AudioPlan.SFXCues))
+	// Verify 6 original MIT SFX cues + original MIT birthday BGM (20.0s)
+	if len(specDecl.AudioPlan.SFXCues) != 6 {
+		t.Fatalf("expected 6 SFX cues (waves, heart like, photo drop, paper flip, candle blow, smoke sparkle), got %d", len(specDecl.AudioPlan.SFXCues))
 	}
-	if !specDecl.AudioPlan.IsTestFixture || len(specDecl.AudioPlan.FixtureTags) < 3 {
-		t.Fatalf("expected explicit synthetic test fixture tags on placeholder audio plan, got %+v", specDecl.AudioPlan)
+	if specDecl.AudioPlan.BGMSlot.License != "MIT" || specDecl.AudioPlan.BGMSlot.PlaceholderKind != "licensed_asset" {
+		t.Fatalf("expected original MIT licensed_asset birthday BGM, got %+v", specDecl.AudioPlan.BGMSlot)
 	}
-	if err := ValidateAudioPlan(specDecl.AudioPlan, 10.0); err != nil {
+	if err := ValidateAudioPlan(specDecl.AudioPlan, 20.0); err != nil {
 		t.Fatalf("birthday audio plan validation failed: %v", err)
 	}
 
@@ -57,13 +57,11 @@ func TestT5SeasideBirthday13BeatNarrativeAndAudioPlanUnit(t *testing.T) {
 		`id="obj-photo-slot"`,
 		`id="obj-recipient"`,
 		`id="obj-postcard-note"`,
-		`id="obj-birthday-cake"`,
+		`id="obj-strawberry-cake"`,
 		`id="obj-candle-flame"`,
-		`id="obj-sea-breeze"`,
-		`id="obj-candle-smoke"`,
-		`id="obj-smoke-text"`,
+		`id="obj-smoke-happy-birthday"`,
+		`id="obj-handwritten-blessing"`,
 		`Happy Birthday`,
-		`id="obj-message"`,
 		`id="obj-closing-title"`,
 		`缺省插画`,
 	}

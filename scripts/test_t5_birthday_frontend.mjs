@@ -5,6 +5,8 @@ import { resolve } from 'node:path'
 const tsPath = resolve('frontend/src/features/motion/birthdayTemplateState.ts')
 const src = readFileSync(tsPath, 'utf8')
   .replace(/export interface [\s\S]*?\n\}\n/g, '')
+  .replace(/:\s*Record<string,\s*string>/g, '')
+  .replace(/:\s*NewYearTemplateFormState/g, '')
   .replace(/:\s*BirthdayTemplateFormState/g, '')
   .replace(/:\s*BirthdayTemplateStatusSummary/g, '')
   .replace(/:\s*BirthdaySelectRequestPayload/g, '')
