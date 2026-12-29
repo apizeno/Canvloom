@@ -34,7 +34,7 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229") -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
@@ -44,6 +44,7 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
     m7_rec = root / "q7-m7-render-recovery"
     t4_blind = root / t4_batch_id / "blind-review"
     t5_blind = root / t5_bday_batch_id / "blind-review"
+    t6a_dir = root / t6a_batch_id
     m = {
         "m7_a_1.mp4": m7_blind / "M7_A_1.mp4",
         "m7_a_2.mp4": m7_blind / "M7_A_2.mp4",
@@ -95,6 +96,10 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
     for i in range(1, 5):
         m[f"t5_b0{i}.mp4"] = t5_blind / f"T5-B0{i}.mp4"
         m[f"t5_n0{i}.mp4"] = t5_blind / f"T5-N0{i}.mp4"
+    for concept in ("A", "B", "C"):
+        m[f"t6a_overview_{concept}.png"] = t6a_dir / f"overview_{concept}.png"
+        for i in range(1, 7):
+            m[f"t6a_{concept}_0{i}.png"] = t6a_dir / "storyboards" / f"{concept}-0{i}.png"
     return m
 
 
@@ -146,6 +151,19 @@ HTML = r"""<!DOCTYPE html>
   .star-btn.selected { background: var(--accent); color: #fff; border-color: var(--accent); }
   textarea { width: 100%; min-height: 76px; margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-family: inherit; font-size: 13px; }
   input[type="range"] { width: 200px; accent-color: var(--accent); }
+  .t6a-thumb { cursor: zoom-in; transition: transform .15s ease; }
+  .t6a-thumb:hover { transform: scale(1.01); }
+  .t6a-subnav { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+  .t6a-subview { display: none; }
+  .t6a-subview.active { display: block; }
+  .t6a-meta-list { font-size: 12px; color: var(--muted); margin: 6px 0 10px; line-height: 1.55; }
+  .t6a-meta-list strong { color: var(--text); font-weight: 600; }
+  .t6a-curve-box { background: #10141e; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+  .t6a-lightbox { position: fixed; inset: 0; z-index: 100; background: rgba(5, 7, 12, 0.92); display: none; align-items: center; justify-content: center; padding: 24px; }
+  .t6a-lightbox.open { display: flex; }
+  .t6a-lightbox-inner { max-width: 1280px; width: 100%; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+  .t6a-lightbox-media { background: #000; max-height: 72vh; display: flex; align-items: center; justify-content: center; }
+  .t6a-lightbox-media img { max-width: 100%; max-height: 72vh; object-fit: contain; display: block; }
 </style>
 </head>
 <body>
@@ -165,12 +183,13 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab active" onclick="switchTab('m7rec', this)">8. M7 渲染恢复对照复评（非盲评）</button>
     <button class="tab" id="tab-btn-q8t4" onclick="switchTab('q8t4', this)">9. Q8-T4 匿名盲评</button>
     <button class="tab" id="tab-btn-t5bday" onclick="switchTab('t5bday', this)">10. T5 生日模板盲评</button>
+    <button class="tab" id="tab-btn-t6a" onclick="switchTab('t6a', this)">11. T6-A 跨年分镜评审</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
-    <button class="btn" onclick="copyMarkdown()">复制评分汇总</button>
-    <button class="btn" onclick="exportScoresJson()">导出评分 JSON</button>
-    <button class="btn primary" onclick="saveScores()">保存评分</button>
+    <button class="btn" id="topCopyBtn" onclick="copyMarkdown()">复制评分汇总</button>
+    <button class="btn" id="topExportBtn" onclick="exportScoresJson()">导出评分 JSON</button>
+    <button class="btn primary" id="topSaveBtn" onclick="saveScores(false)">保存评分</button>
   </div>
 </header>
 
@@ -439,7 +458,57 @@ HTML = r"""<!DOCTYPE html>
     </div>
     <div id="t5-bday-sets"></div>
   </section>
+
+  <section id="tab-t6a" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">T6-A 跨年代码雨与烟花 · 三套独立创意分镜评审（A / B / C · 共 18 张高清分镜）</strong>
+        <span style="font-size:12px;color:var(--muted)">独立保存至 q8-t6a-storyboard-review-scores.json（点击任意分镜可高清放大）</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" id="t6aCopySummaryBtn" onclick="copyT6ASummary()">复制分镜评审汇总</button>
+        <button class="btn" id="t6aExportJsonBtn" onclick="exportT6AJson()">导出分镜评分 JSON</button>
+        <button class="btn primary" id="t6aSaveBtn" onclick="saveT6AScores(false)">保存 T6-A 评审</button>
+      </div>
+    </div>
+    <div class="score-box" style="margin-top:0;margin-bottom:16px">
+      <h3>维护者最终方向拍板（选定前不进入 T6-B 正式视频制作）</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" id="t6a-decision-btns">
+        <button type="button" class="btn t6a-dec-btn" data-val="concept_A" onclick="setT6ADecision('concept_A')">选定方案 A：数字宇宙 · 星辰重启</button>
+        <button type="button" class="btn t6a-dec-btn" data-val="concept_B" onclick="setT6ADecision('concept_B')">选定方案 B：未来城市 · 零点觉醒</button>
+        <button type="button" class="btn t6a-dec-btn" data-val="concept_C" onclick="setT6ADecision('concept_C')">选定方案 C：时间档案馆 · 记忆绽放</button>
+        <button type="button" class="btn t6a-dec-btn" data-val="hybrid" onclick="setT6ADecision('hybrid')">混合方案（请在下方注明融合点）</button>
+        <button type="button" class="btn t6a-dec-btn" data-val="reject_all" onclick="setT6ADecision('reject_all')">全部否决（需重做创意方向）</button>
+      </div>
+      <textarea id="t6a-final-note" placeholder="填写最终拍板意见、需要保留的镜头、音乐节奏偏好或修改建议..." oninput="setT6AFinalNote(this.value)"></textarea>
+    </div>
+    <div class="t6a-subnav">
+      <button type="button" class="tab active" id="t6a-nav-overview" onclick="switchT6AView('overview', this)">1. 三方案总览对比</button>
+      <button type="button" class="tab" id="t6a-nav-strips" onclick="switchT6AView('strips', this)">2. 按方案逐镜浏览 (18 镜)</button>
+      <button type="button" class="tab" id="t6a-nav-beats" onclick="switchT6AView('beats', this)">3. 按叙事阶段横向对照 (Beat 1~6)</button>
+      <button type="button" class="tab" id="t6a-nav-climax" onclick="switchT6AView('climax', this)">4. 高潮镜头专项对照 (A-05 vs B-05 vs C-05)</button>
+    </div>
+    <div id="t6a-view-overview" class="t6a-subview active"></div>
+    <div id="t6a-view-strips" class="t6a-subview"></div>
+    <div id="t6a-view-beats" class="t6a-subview"></div>
+    <div id="t6a-view-climax" class="t6a-subview"></div>
+  </section>
 </main>
+
+<div id="t6a-lightbox" class="t6a-lightbox" onclick="if(event.target===this) closeT6ALightbox()">
+  <div class="t6a-lightbox-inner">
+    <div class="card-head">
+      <strong id="t6a-lb-title">分镜大图</strong>
+      <div style="display:flex;gap:8px">
+        <button type="button" class="btn" onclick="stepT6ALightbox(-1)">← 上一张</button>
+        <button type="button" class="btn" onclick="stepT6ALightbox(1)">下一张 →</button>
+        <button type="button" class="btn" onclick="closeT6ALightbox()">✕ 关闭 (ESC)</button>
+      </div>
+    </div>
+    <div class="t6a-lightbox-media"><img id="t6a-lb-img" src="" alt="Storyboard HD" /></div>
+    <div class="card-body" id="t6a-lb-caption" style="font-size:13px;color:var(--muted)"></div>
+  </div>
+</div>
 
 <script>
 const state = { scores: {}, notes: { m45a: "", m45c1: "", m45c2: "" }, artifactMeta: {} };
@@ -551,23 +620,58 @@ function buildM7StructuredPayload() {
   };
 }
 
-async function saveM7Scores(silent) {
-  const res = await fetch('/api/m7-scores', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildM7StructuredPayload())
+async function postScoreJson(endpoint, payload) {
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
   });
-  document.getElementById('saveStatus').textContent = res.ok
-    ? (silent ? 'M7 盲评已自动保存 ' + new Date().toLocaleTimeString() : '✅ M7 盲评已保存至 q7-m7-human-blind-scores.json')
-    : '❌ M7 盲评保存失败';
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (_) {
+    throw new Error('响应非有效 JSON');
+  }
+  if (!data || data.ok !== true) {
+    throw new Error('服务端未确认持久化成功');
+  }
+  return data;
+}
+
+function setSaveStatus(msg, isError) {
+  const el = document.getElementById('saveStatus');
+  if (!el) return;
+  el.textContent = msg;
+  el.style.color = isError ? '#f87171' : 'var(--accent-2)';
+}
+
+function downloadJsonFile(filename, payload) {
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function saveM7Scores(silent) {
+  try {
+    await postScoreJson('/api/m7-scores', buildM7StructuredPayload());
+    setSaveStatus(silent ? 'M7 盲评已自动保存 ' + new Date().toLocaleTimeString() : '✅ M7 盲评已保存至 q7-m7-human-blind-scores.json', false);
+  } catch (err) {
+    setSaveStatus('❌ M7 盲评保存失败（' + err.message + '）', true);
+  }
 }
 
 function exportM7Json() {
-  const blob = new Blob([JSON.stringify(buildM7StructuredPayload(), null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = 'q7-m7-human-blind-scores.json'; a.click();
-  URL.revokeObjectURL(url);
-  document.getElementById('saveStatus').textContent = '⬇ 已导出 M7 评分 JSON';
+  downloadJsonFile('q7-m7-human-blind-scores.json', buildM7StructuredPayload());
+  setSaveStatus('⬇ 已导出 M7 评分 JSON', false);
 }
 
 function copyM7Markdown() {
@@ -719,22 +823,17 @@ function buildRecStructuredPayload() {
 }
 
 async function saveRecScores(silent) {
-  const res = await fetch('/api/m7-recovery-scores', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildRecStructuredPayload())
-  });
-  document.getElementById('saveStatus').textContent = res.ok
-    ? (silent ? '渲染恢复复评已自动保存 ' + new Date().toLocaleTimeString() : '✅ 复评已保存至 q7-m7-recovery-rereview-scores.json')
-    : '❌ 复评保存失败';
+  try {
+    await postScoreJson('/api/m7-recovery-scores', buildRecStructuredPayload());
+    setSaveStatus(silent ? '渲染恢复复评已自动保存 ' + new Date().toLocaleTimeString() : '✅ 复评已保存至 q7-m7-recovery-rereview-scores.json', false);
+  } catch (err) {
+    setSaveStatus('❌ 复评保存失败（' + err.message + '）', true);
+  }
 }
 
 function exportRecJson() {
-  const blob = new Blob([JSON.stringify(buildRecStructuredPayload(), null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = 'q7-m7-recovery-rereview-scores.json'; a.click();
-  URL.revokeObjectURL(url);
-  document.getElementById('saveStatus').textContent = '⬇ 已导出渲染恢复复评 JSON';
+  downloadJsonFile('q7-m7-recovery-rereview-scores.json', buildRecStructuredPayload());
+  setSaveStatus('⬇ 已导出渲染恢复复评 JSON', false);
 }
 
 function copyRecMarkdown() {
@@ -750,11 +849,21 @@ function copyRecMarkdown() {
   });
 }
 
+let activeTab = 'm7rec';
+
 function switchTab(id, btn) {
+  const sec = document.getElementById('tab-' + id);
+  if (!sec) return;
+  activeTab = id;
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-  document.getElementById('tab-' + id).classList.add('active');
-  btn.classList.add('active');
+  document.querySelectorAll('header .tab').forEach(t => t.classList.remove('active'));
+  sec.classList.add('active');
+  if (btn) {
+    btn.classList.add('active');
+  } else {
+    const autoBtn = document.getElementById('tab-btn-' + id);
+    if (autoBtn) autoBtn.classList.add('active');
+  }
 }
 function syncPlay(ids) {
   const vids = ids.map(id => document.getElementById(id)).filter(Boolean);
@@ -813,7 +922,7 @@ function renderControls() {
       const b = document.createElement('button');
       b.className = 'star-btn' + (state.scores[key] === i ? ' selected' : '');
       b.textContent = i;
-      b.onclick = () => { state.scores[key] = i; renderControls(); saveScores(true); };
+      b.onclick = () => { state.scores[key] = i; renderControls(); saveM45AScores(true); };
       el.appendChild(b);
     }
     const lbl = document.getElementById('val-' + key);
@@ -866,26 +975,21 @@ async function init() {
   });
 }
 
-async function saveScores(silent) {
-  const res = await fetch('/api/m45a-scores', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(buildStructuredPayload())
-  });
-  document.getElementById('saveStatus').textContent = res.ok
-    ? (silent ? '已自动保存 ' + new Date().toLocaleTimeString() : '✅ 评分已保存（历史冻结评分未改动）')
-    : '❌ 保存失败';
+async function saveM45AScores(silent) {
+  try {
+    await postScoreJson('/api/m45a-scores', buildStructuredPayload());
+    setSaveStatus(silent ? '已自动保存 ' + new Date().toLocaleTimeString() : '✅ 评分已保存（历史冻结评分未改动）', false);
+  } catch (err) {
+    setSaveStatus('❌ 保存失败（' + err.message + '）', true);
+  }
 }
 
-function exportScoresJson() {
-  const blob = new Blob([JSON.stringify(buildStructuredPayload(), null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = 'q7-m45a-defect-review-scores.json'; a.click();
-  URL.revokeObjectURL(url);
-  document.getElementById('saveStatus').textContent = '⬇ 已导出评分 JSON';
+function exportM45AJson() {
+  downloadJsonFile('q7-m45a-defect-review-scores.json', buildStructuredPayload());
+  setSaveStatus('⬇ 已导出 M4.5-A 评分 JSON', false);
 }
 
-function copyMarkdown() {
+function copyM45AMarkdown() {
   const md = [
     "### M4.5-A & M4.5-C1 人工核验汇总",
     `- [M4.5-A] S03 旋转锚点与槽位边界修正：${state.scores.m45a_s03_fix || '-'}/5`,
@@ -896,9 +1000,37 @@ function copyMarkdown() {
     `- M4.5-A 评语：${state.notes.m45a || '无'}`,
     `- M4.5-C1 评语：${state.notes.m45c1 || '无'}`
   ].join("\n");
-  navigator.clipboard.writeText(md).then(() => {
-    document.getElementById('saveStatus').textContent = '📋 已复制评分汇总';
-  });
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(md).catch(() => {});
+  }
+  setSaveStatus('📋 已复制评分汇总', false);
+}
+
+async function saveScores(silent) {
+  if (activeTab === 't6a') return saveT6AScores(silent);
+  if (activeTab === 't5bday') return saveT5Scores(silent);
+  if (activeTab === 'q8t4') return saveT4Scores(silent);
+  if (activeTab === 'm7rec') return saveRecScores(silent);
+  if (activeTab === 'm7') return saveM7Scores(silent);
+  return saveM45AScores(silent);
+}
+
+function exportScoresJson() {
+  if (activeTab === 't6a') return exportT6AJson();
+  if (activeTab === 't5bday') return exportT5Json();
+  if (activeTab === 'q8t4') return exportT4Json();
+  if (activeTab === 'm7rec') return exportRecJson();
+  if (activeTab === 'm7') return exportM7Json();
+  return exportM45AJson();
+}
+
+function copyMarkdown() {
+  if (activeTab === 't6a') return copyT6ASummary();
+  if (activeTab === 't5bday') return copyT5Summary();
+  if (activeTab === 'q8t4') return copyT4Summary();
+  if (activeTab === 'm7rec') return copyRecMarkdown();
+  if (activeTab === 'm7') return copyM7Markdown();
+  return copyM45AMarkdown();
 }
 
 const T4_SETS = [
@@ -1096,10 +1228,10 @@ function updateT4Controls() {
 async function saveT4Scores(silent) {
   const payload = buildT4Payload();
   try {
-    await fetch('/api/q8-t4-scores', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    if (!silent) document.getElementById('saveStatus').textContent = '✅ 已保存 T4 匿名盲评';
+    await postScoreJson('/api/q8-t4-scores', payload);
+    setSaveStatus(silent ? 'T4 盲评已自动保存 ' + new Date().toLocaleTimeString() : '✅ 已保存 T4 匿名盲评', false);
   } catch (err) {
-    document.getElementById('saveStatus').textContent = '❌ T4 保存失败';
+    setSaveStatus('❌ T4 保存失败（' + err.message + '）', true);
   }
 }
 
@@ -1393,10 +1525,10 @@ function updateT5Controls() {
 async function saveT5Scores(silent) {
   const payload = buildT5Payload();
   try {
-    await fetch('/api/t5-birthday-scores', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    if (!silent) document.getElementById('saveStatus').textContent = '✅ 已保存 T5 生日模板匿名盲评';
+    await postScoreJson('/api/t5-birthday-scores', payload);
+    setSaveStatus(silent ? 'T5 盲评已自动保存 ' + new Date().toLocaleTimeString() : '✅ 已保存 T5 生日模板匿名盲评', false);
   } catch (err) {
-    document.getElementById('saveStatus').textContent = '❌ T5 生日模板保存失败';
+    setSaveStatus('❌ T5 生日模板保存失败（' + err.message + '）', true);
   }
 }
 
@@ -1443,22 +1575,495 @@ async function initT5() {
   renderT5Workbench();
 }
 
+const T6A_CONCEPTS = [
+  {
+    id: "A",
+    title: "方案 A：数字宇宙 · 星辰重启",
+    subtitle: "COSMIC REBOOT · 28s · 126 BPM · 科幻宇宙 × 生命演化 × 超新星烟花",
+    world: "深空星渊 → 轨道光环星云 → 宇宙能量奇点 → 行星地平线黎明",
+    musicSummary: "Electronic Orchestral + Ambient Sci-Fi · 126 BPM · 前奏深空 Sub 呼吸，00:00 前 1.2s 全轨骤停真空呼吸，00:00 零点铜管/合成器重低音 Drop + 空间感高频粒子炸裂",
+    curvePoints: "10,62 60,55 115,44 165,30 205,22 218,64 232,8 265,16 300,34 340,48",
+    shots: [
+      { id: "A-01", beat: 1, time: "00:00–00:04", title: "星渊唤醒 · 微观代码星尘", camera: "超微距极慢推近，浅景深光斑呼吸", director: "深空虚空中青蓝/暖金微光代码星尘由暗渐亮，如生命最初的脉冲被唤醒", audio: "深空低频 Sub 脉冲 + 晶莹星尘高频滴答" },
+      { id: "A-02", beat: 2, time: "00:04–00:09", title: "年度星轨 · 记忆光带编织", camera: "360° 轨道弧线穿行，视差穿越星带", director: "代码星尘汇聚为环绕银河的双螺旋光流，承载年度关键词与高光节点", audio: "脉冲合成器 Arpeggio 渐强 + 柔和弦乐铺底" },
+      { id: "A-03", beat: 3, time: "00:09–00:14", title: "引力汇聚 · 3-2-1 能量坍缩", camera: "高速螺旋推进至奇点中心，镜头微震", director: "全部星轨光流向奇点急剧坍缩，中心浮现能量立体倒计时数字 3→2→1", audio: "Taiko 战鼓心跳加速 + Riser 气压攀升" },
+      { id: "A-04", beat: 4, time: "00:14–00:17", title: "星流升空 · 零点前一瞬呼吸", camera: "极速垂直仰拍追踪，冲破云顶入宇宙", director: "奇点迸发纯白金光束冲破宇宙大气层，零点前 1 秒画面凝固屏息", audio: "全轨骤停 0.8s 真空呼吸 + 极轻高频共鸣" },
+      { id: "A-05", beat: 5, time: "00:17–00:23", title: "超新星烟花 · 2027 宇宙诞辰高潮", camera: "广角急速拉远 + 史诗冲击波微震", director: "零点超新星级金青紫星尘烟花席卷全屏，冲击波星环中央绽放立体 2027", audio: "00:00 史诗 Drop + 三层烟花音爆（低频胸腔感+中频绽放+高频星尘尾韵）" },
+      { id: "A-06", beat: 6, time: "00:23–00:28", title: "新世界黎明 · 祝福与品牌落版", camera: "平稳滑轨拉升，俯瞰行星黎明金边", director: "烟花星尘温柔沉降为行星黎明地平线，中心澄净呈现新年祝福、日期与品牌位", audio: "温暖弦乐与钢琴尾奏渐弱，星尘余韵自然淡出" }
+    ]
+  },
+  {
+    id: "B",
+    title: "方案 B：未来城市 · 零点觉醒",
+    subtitle: "MIDNIGHT AWAKENING · 28s · 128 BPM · 现实感未来都会 × 航拍穿行 × 全城跨年",
+    world: "雨夜霓虹街角倒影 → 摩天楼幕墙航拍 → 海湾跨年人潮 → 全城 IMAX 烟花穹顶",
+    musicSummary: "Modern Festival Electronic + Cinematic Brass · 128 BPM · 电影级低音脉冲与城市环境声交织，00:00 前万人屏息心跳鼓点，零点全频段盛典 Drop + 远近空间分层烟花炮响",
+    curvePoints: "10,58 60,48 115,36 165,24 205,18 218,62 232,6 265,12 300,32 340,46",
+    shots: [
+      { id: "B-01", beat: 1, time: "00:00–00:04", title: "雨夜街角 · 光影苏醒", camera: "低机位贴地推轨，透过湿润路面倒影抬头", director: "跨年夜细雨初歇，霓虹与代码流光在城市柏油水面苏醒并倒映整座都会", audio: "城市雨夜空间环境底噪 + 温暖模拟合成器铺垫" },
+      { id: "B-02", beat: 2, time: "00:04–00:09", title: "摩天幕墙 · 城市年度光影穿行", camera: "无人机第一视角穿梭玻璃幕墙峡谷", director: "数十栋摩天楼巨幅 LED 同步点亮年度关键词流光，形成宏大纵深都市画廊", audio: "128 BPM 电子律动切入 + 呼啸空气穿行音" },
+      { id: "B-03", beat: 3, time: "00:09–00:14", title: "海湾沸腾 · 探照灯与欢呼前奏", camera: "海湾长焦慢摇后仰拍探照灯矩阵", director: "滨海广场跨年人群剪影举起光点，金色探照灯光束穿透薄雾指向地标塔尖", audio: "铜管长音爬升 + 远处人群期待感氛围 + 军鼓滚奏" },
+      { id: "B-04", beat: 4, time: "00:14–00:17", title: "地标塔尖 · 全城倒计时冲刺", camera: "高速垂直爬升至地标塔尖与高空代码束齐飞", director: "地标高塔巨幅 3-2-1 倒计时点亮全城，金色能量流直冲夜空引爆前一瞬", audio: "全城时钟滴答重击 + 1 秒静音吸气张力" },
+      { id: "B-05", beat: 5, time: "00:17–00:23", title: "全城烟花 · IMAX 级跨年盛典高潮", camera: "IMAX 广角航拍环绕，水面倒映双倍烟花", director: "地标与海湾上空百束巨型礼花与无人机立体 2027 同框盛放，全城灯火辉煌", audio: "00:00 盛典 Drop + 真实远近分层礼花炮响与空气混响" },
+      { id: "B-06", beat: 6, time: "00:23–00:28", title: "余温海湾 · 祝福与品牌落版", camera: "高空缓缓拉升定格，烟火余烬随风轻落", director: "璀璨烟火余烬映照宁静海湾天际线，画面中上方清晰落版新年祝福、日期与品牌位", audio: "大提琴与钢琴暖色调尾声，海风与零星远景烟花余音" }
+    ]
+  },
+  {
+    id: "C",
+    title: "方案 C：时间档案馆 · 记忆绽放",
+    subtitle: "ARCHIVE OF TOMORROW · 28s · 108→120 BPM · 东方诗意 × 黄金机械美学 × 记忆花雨",
+    world: "黄铜玻璃时间档案馆 → 悬浮记忆灯笼走廊 → 穹顶星轨漩涡 → 镜湖花雨与灯海",
+    musicSummary: "Neo-Classical Piano & Strings + Delicate Electronic · 108→120 BPM · 钢片琴与大提琴诉说回忆，机械怀表齿轮精准卡点倒计时，零点交响弦乐华彩盛放 + 丝绒质感金色烟花",
+    curvePoints: "10,64 60,56 115,46 165,34 205,26 218,65 232,10 265,18 300,38 340,54",
+    shots: [
+      { id: "C-01", beat: 1, time: "00:00–00:04", title: "时间档案馆 · 温暖记忆苏醒", camera: "平稳推轨进入拱形穹顶长廊，丁达尔光束流动", director: "宏伟的黄铜与玻璃时间档案馆内，金色时光代码从古老书架与光柱中苏醒", audio: "温暖独奏钢琴 + 轻柔机械齿轮滴答声" },
+      { id: "C-02", beat: 2, time: "00:04–00:09", title: "记忆灯笼 · 年度片刻悬浮长廊", camera: "优雅漂浮跟拍，穿梭于发光记忆玻璃灯笼间", director: "金色代码化作半透明水晶灯笼与浮雕关键词，承载过去一年的温暖与珍藏", audio: "大提琴温柔拉奏 + 晶莹风铃与光点微响" },
+      { id: "C-03", beat: 3, time: "00:09–00:14", title: "穹顶开启 · 记忆光流冲向夜空", camera: "仰拍旋转拉升，玻璃穹顶徐徐向两侧开启", director: "所有记忆灯笼汇成金色螺旋光河，穿透开启的黄铜玻璃穹顶飞向午夜繁星", audio: "弦乐群层层叠加至 120 BPM + 穹顶机械开启宏大低鸣" },
+      { id: "C-04", beat: 4, time: "00:14–00:17", title: "天文钟楼 · 零点前屏息瞬间", camera: "特写缓慢推进至金色天文钟指针重合瞬间", director: "巨型天文钟指针逼近 XII，金色星环与倒计时 3-2-1 交织，钟声敲响前一秒屏息", audio: "古老钟摆最后三声重击 + 1 秒静谧空气呼吸" },
+      { id: "C-05", beat: 5, time: "00:17–00:23", title: "镜湖花雨 · 记忆绽放 2027 高潮", camera: "镜面湖岸大广角慢推，天水镜像对称盛放", director: "所有记忆化作漫天柳叶金与樱绯花雨烟花，镜湖完美倒映星空与 2027 璀璨字样", audio: "00:00 交响弦乐华彩 Drop + 丝绒质地礼花绽放与流金沙沙声" },
+      { id: "C-06", beat: 6, time: "00:23–00:28", title: "星灯映湖 · 温暖祝福落版", camera: "低空水平轻移，水面漂浮温暖河灯与星屑", director: "满湖星灯与花雨余光映照宁静夜色，画面中央雅致呈现新年祝福、日期与品牌位", audio: "钢琴高音区清澈收尾，余韵悠长温柔渐隐" }
+    ]
+  }
+];
+const T6A_ALL_SHOTS = T6A_CONCEPTS.flatMap(c => c.shots.map(s => ({ ...s, concept: c.id, conceptTitle: c.title })));
+const t6aState = {
+  batchId: "q8-t6a-newyear-storyboards-20261229",
+  finalDecision: null,
+  finalNote: "",
+  concepts: { A: { score: null, note: "" }, B: { score: null, note: "" }, C: { score: null, note: "" } },
+  shots: {},
+  lightboxItems: [],
+  lightboxIdx: 0
+};
+
+function ensureT6AShot(sid) {
+  if (!t6aState.shots[sid]) {
+    t6aState.shots[sid] = { score: null, note: "", ratedAtUtc: null };
+  }
+  return t6aState.shots[sid];
+}
+
+function renderCurveSvg(points, color) {
+  return `<svg viewBox="0 0 350 74" style="width:100%;height:74px;display:block">
+    <line x1="10" y1="66" x2="340" y2="66" stroke="#2a3142" stroke-width="1"/>
+    <line x1="218" y1="6" x2="218" y2="66" stroke="#f59e0b" stroke-dasharray="3,3" stroke-width="1"/>
+    <line x1="232" y1="6" x2="232" y2="66" stroke="#ef4444" stroke-dasharray="3,3" stroke-width="1"/>
+    <polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" points="${points}"/>
+    <text x="12" y="13" fill="#98a2b3" font-size="9">0s 开场</text>
+    <text x="155" y="13" fill="#98a2b3" font-size="9">倒计时</text>
+    <text x="200" y="72" fill="#f59e0b" font-size="8.5">屏息</text>
+    <text x="234" y="13" fill="#f87171" font-size="9">00:00 Drop</text>
+    <text x="308" y="13" fill="#98a2b3" font-size="9">28s 尾声</text>
+  </svg>`;
+}
+
+function openT6ALightbox(items, idx) {
+  t6aState.lightboxItems = items;
+  t6aState.lightboxIdx = Math.max(0, Math.min(idx, items.length - 1));
+  updateT6ALightbox();
+  const lb = document.getElementById('t6a-lightbox');
+  if (lb) lb.classList.add('open');
+}
+
+function closeT6ALightbox() {
+  const lb = document.getElementById('t6a-lightbox');
+  if (lb) lb.classList.remove('open');
+}
+
+function stepT6ALightbox(delta) {
+  if (!t6aState.lightboxItems.length) return;
+  t6aState.lightboxIdx = (t6aState.lightboxIdx + delta + t6aState.lightboxItems.length) % t6aState.lightboxItems.length;
+  updateT6ALightbox();
+}
+
+function updateT6ALightbox() {
+  const item = t6aState.lightboxItems[t6aState.lightboxIdx];
+  if (!item) return;
+  document.getElementById('t6a-lb-title').textContent = `${item.title}（${t6aState.lightboxIdx + 1} / ${t6aState.lightboxItems.length}）`;
+  document.getElementById('t6a-lb-img').src = item.src;
+  document.getElementById('t6a-lb-caption').innerHTML = item.caption || '';
+}
+
+document.addEventListener('keydown', (e) => {
+  const lb = document.getElementById('t6a-lightbox');
+  if (!lb || !lb.classList.contains('open')) return;
+  if (e.key === 'Escape') closeT6ALightbox();
+  if (e.key === 'ArrowLeft') stepT6ALightbox(-1);
+  if (e.key === 'ArrowRight') stepT6ALightbox(1);
+});
+
+function switchT6AView(viewId, btn) {
+  document.querySelectorAll('.t6a-subview').forEach(el => el.classList.remove('active'));
+  document.querySelectorAll('.t6a-subnav .tab').forEach(el => el.classList.remove('active'));
+  const target = document.getElementById('t6a-view-' + viewId);
+  if (target) target.classList.add('active');
+  if (btn) btn.classList.add('active');
+}
+
+function setT6ADecision(val) {
+  t6aState.finalDecision = val;
+  updateT6AControls();
+  saveT6AScores(true);
+}
+
+function setT6AFinalNote(val) {
+  t6aState.finalNote = val;
+  saveT6AScores(true);
+}
+
+function setT6AConceptScore(cid, val) {
+  t6aState.concepts[cid].score = val;
+  updateT6AControls();
+  saveT6AScores(true);
+}
+
+function setT6AConceptNote(cid, val) {
+  t6aState.concepts[cid].note = val;
+  saveT6AScores(true);
+}
+
+function setT6AShotScore(sid, val) {
+  const e = ensureT6AShot(sid);
+  e.score = val;
+  e.ratedAtUtc = new Date().toISOString();
+  updateT6AControls();
+  saveT6AScores(true);
+}
+
+function setT6AShotNote(sid, val) {
+  const e = ensureT6AShot(sid);
+  e.note = val;
+  e.ratedAtUtc = new Date().toISOString();
+  saveT6AScores(true);
+}
+
+function t6aShotMediaKey(sid) {
+  return 't6a_' + sid.replace('-', '_') + '.png';
+}
+
+function attachT6AImgFallback(imgEl, sid) {
+  if (!imgEl) return;
+  imgEl.addEventListener('error', () => {
+    const p = imgEl.parentElement;
+    if (p) {
+      p.innerHTML = `<div style="padding:20px;text-align:center;color:#f87171;font-size:12px;line-height:1.6">⚠️ ${sid} 本轮未出图（上游临时 502，已达调用上限并严格停止）</div>`;
+    }
+  });
+}
+
+function renderT6AWorkbench() {
+  const ovHost = document.getElementById('t6a-view-overview');
+  const stHost = document.getElementById('t6a-view-strips');
+  const btHost = document.getElementById('t6a-view-beats');
+  const clHost = document.getElementById('t6a-view-climax');
+  if (!ovHost || ovHost.dataset.built === '1') {
+    updateT6AControls();
+    return;
+  }
+  ovHost.dataset.built = '1';
+
+  const allLightboxShots = T6A_ALL_SHOTS.map(s => ({
+    title: `${s.id} · ${s.title} (${s.time})`,
+    src: `/media/${t6aShotMediaKey(s.id)}`,
+    caption: `<strong>所属方案：</strong>${s.conceptTitle}<br><strong>镜头调度：</strong>${s.camera}<br><strong>导演说明：</strong>${s.director}<br><strong>音乐/音效锚点：</strong>${s.audio}`
+  }));
+  const overviewItems = T6A_CONCEPTS.map(c => ({
+    title: `${c.title} · 六镜分镜总览图`,
+    src: `/media/t6a_overview_${c.id}.png`,
+    caption: `<strong>世界观：</strong>${c.world}<br><strong>音乐方案：</strong>${c.musicSummary}`
+  }));
+
+  // 1. Overview View
+  const ovGrid = document.createElement('div');
+  ovGrid.className = 'grid-3';
+  const colors = { A: '#38bdf8', B: '#f59e0b', C: '#f472b6' };
+  T6A_CONCEPTS.forEach((c, cIdx) => {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <div class="card-head"><strong>${c.title}</strong><span class="badge">6 镜 · 28s</span></div>
+      <div class="media-wrap"><img class="t6a-thumb" src="/media/t6a_overview_${c.id}.png" alt="${c.title} 总览图" /></div>
+      <div class="card-body">
+        <div class="t6a-meta-list">
+          <div><strong>风格定位：</strong>${c.subtitle}</div>
+          <div><strong>空间场景演进：</strong>${c.world}</div>
+          <div><strong>原创音乐设计：</strong>${c.musicSummary}</div>
+        </div>
+        <div class="t6a-curve-box">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:4px">音乐情绪能量曲线（0s → 28s）</div>
+          ${renderCurveSvg(c.curvePoints, colors[c.id])}
+        </div>
+        <div class="metric" style="margin-top:10px">
+          <label><span>整套方案综合评分（1～5 分）</span><strong id="t6a-concept-val-${c.id}">-</strong></label>
+          <div class="stars" id="t6a-concept-stars-${c.id}">
+            ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT6AConceptScore('${c.id}',${n})">${n}</button>`).join('')}
+          </div>
+        </div>
+        <textarea id="t6a-concept-note-${c.id}" placeholder="填写对方案 ${c.id} 整体世界观、视觉冲击力、音乐节奏和可落地性的评价..." oninput="setT6AConceptNote('${c.id}', this.value)"></textarea>
+      </div>`;
+    card.querySelector('img').addEventListener('click', () => openT6ALightbox(overviewItems, cIdx));
+    ovGrid.appendChild(card);
+  });
+  ovHost.appendChild(ovGrid);
+
+  // 2. Chronological Strips View (18 shots grouped by A / B / C)
+  T6A_CONCEPTS.forEach((c) => {
+    const box = document.createElement('div');
+    box.className = 'score-box';
+    box.style.marginBottom = '18px';
+    box.innerHTML = `<h3>${c.title} · 6 镜时间线逐镜评审（${c.subtitle}）</h3>`;
+    const grid = document.createElement('div');
+    grid.className = 'grid-3';
+    c.shots.forEach((s) => {
+      const globalIdx = T6A_ALL_SHOTS.findIndex(x => x.id === s.id);
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="card-head"><strong>${s.id} · ${s.title}</strong><span class="badge">${s.time}</span></div>
+        <div class="media-wrap"><img class="t6a-thumb" src="/media/${t6aShotMediaKey(s.id)}" alt="${s.id}" /></div>
+        <div class="card-body">
+          <div class="t6a-meta-list">
+            <div><strong>镜头运动：</strong>${s.camera}</div>
+            <div><strong>导演说明：</strong>${s.director}</div>
+            <div><strong>声画锚点：</strong>${s.audio}</div>
+          </div>
+          <div class="metric">
+            <label><span>单镜评分</span><strong id="t6a-shot-val-${s.id}">-</strong></label>
+            <div class="stars" id="t6a-shot-stars-${s.id}">
+              ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT6AShotScore('${s.id}',${n})">${n}</button>`).join('')}
+            </div>
+          </div>
+          <textarea id="t6a-shot-note-${s.id}" style="min-height:52px" placeholder="${s.id} 单镜评语..." oninput="setT6AShotNote('${s.id}', this.value)"></textarea>
+        </div>`;
+      const imgEl = card.querySelector('img');
+      attachT6AImgFallback(imgEl, s.id);
+      imgEl.addEventListener('click', () => openT6ALightbox(allLightboxShots, globalIdx));
+      grid.appendChild(card);
+    });
+    box.appendChild(grid);
+    stHost.appendChild(box);
+  });
+
+  // 3. Cross-Concept Comparison by Narrative Stage (Beats 1..6)
+  const beatLabels = [
+    "Beat 1 · 00:00–00:04 · 世界观建立与视觉钩子",
+    "Beat 2 · 00:04–00:09 · 代码光影与年度记忆展开",
+    "Beat 3 · 00:09–00:14 · 情绪蓄势与倒计时前奏",
+    "Beat 4 · 00:14–00:17 · 零点前屏息与冲顶瞬间",
+    "Beat 5 · 00:17–00:23 · 零点高潮烟花与 2027 揭晓",
+    "Beat 6 · 00:23–00:28 · 余温祝福、日期与品牌落版"
+  ];
+  for (let b = 1; b <= 6; b++) {
+    const box = document.createElement('div');
+    box.className = 'score-box';
+    box.style.marginBottom = '16px';
+    box.innerHTML = `<h3>${beatLabels[b - 1]}</h3>`;
+    const grid = document.createElement('div');
+    grid.className = 'grid-3';
+    T6A_CONCEPTS.forEach(c => {
+      const s = c.shots[b - 1];
+      const globalIdx = T6A_ALL_SHOTS.findIndex(x => x.id === s.id);
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="card-head"><strong>${s.id} · ${s.title}</strong><span class="badge">方案 ${c.id}</span></div>
+        <div class="media-wrap"><img class="t6a-thumb" src="/media/${t6aShotMediaKey(s.id)}" alt="${s.id}" /></div>
+        <div class="card-body"><div class="t6a-meta-list"><strong>镜头：</strong>${s.camera}<br><strong>说明：</strong>${s.director}</div></div>`;
+      const imgEl = card.querySelector('img');
+      attachT6AImgFallback(imgEl, s.id);
+      imgEl.addEventListener('click', () => openT6ALightbox(allLightboxShots, globalIdx));
+      grid.appendChild(card);
+    });
+    box.appendChild(grid);
+    btHost.appendChild(box);
+  }
+
+  // 4. Dedicated Climax Comparison (A-05 vs B-05 vs C-05)
+  const clBox = document.createElement('div');
+  clBox.className = 'score-box';
+  clBox.innerHTML = `<h3>高潮镜头专项对照（00:17–00:23 · 00:00 零点烟花 + 2027 揭晓）</h3>`;
+  const clGrid = document.createElement('div');
+  clGrid.className = 'grid-3';
+  T6A_CONCEPTS.forEach(c => {
+    const s = c.shots[4];
+    const globalIdx = T6A_ALL_SHOTS.findIndex(x => x.id === s.id);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <div class="card-head"><strong>${s.id} · ${s.title}</strong><span class="badge">${c.title}</span></div>
+      <div class="media-wrap"><img class="t6a-thumb" src="/media/${t6aShotMediaKey(s.id)}" alt="${s.id}" /></div>
+      <div class="card-body">
+        <div class="t6a-meta-list">
+          <div><strong>镜头调度：</strong>${s.camera}</div>
+          <div><strong>高潮设计：</strong>${s.director}</div>
+          <div><strong>00:00 音乐 Drop & 烟花声效：</strong>${s.audio}</div>
+        </div>
+      </div>`;
+    const imgEl = card.querySelector('img');
+    attachT6AImgFallback(imgEl, s.id);
+    imgEl.addEventListener('click', () => openT6ALightbox(allLightboxShots, globalIdx));
+    clGrid.appendChild(card);
+  });
+  clBox.appendChild(clGrid);
+  clHost.appendChild(clBox);
+
+  updateT6AControls();
+}
+
+function updateT6AControls() {
+  document.querySelectorAll('.t6a-dec-btn').forEach(btn => {
+    btn.classList.toggle('primary', t6aState.finalDecision === btn.dataset.val);
+  });
+  const fNote = document.getElementById('t6a-final-note');
+  if (fNote && document.activeElement !== fNote && fNote.value !== (t6aState.finalNote || '')) {
+    fNote.value = t6aState.finalNote || '';
+  }
+  ['A', 'B', 'C'].forEach(cid => {
+    const ce = t6aState.concepts[cid];
+    const vEl = document.getElementById(`t6a-concept-val-${cid}`);
+    if (vEl) vEl.textContent = ce.score ? `${ce.score} / 5` : '-';
+    const sEl = document.getElementById(`t6a-concept-stars-${cid}`);
+    if (sEl) {
+      Array.from(sEl.children).forEach((btn, idx) => btn.classList.toggle('selected', ce.score === idx + 1));
+    }
+    const ta = document.getElementById(`t6a-concept-note-${cid}`);
+    if (ta && document.activeElement !== ta && ta.value !== (ce.note || '')) ta.value = ce.note || '';
+  });
+  T6A_ALL_SHOTS.forEach(s => {
+    const e = ensureT6AShot(s.id);
+    const vEl = document.getElementById(`t6a-shot-val-${s.id}`);
+    if (vEl) vEl.textContent = e.score ? `${e.score} / 5` : '-';
+    const sEl = document.getElementById(`t6a-shot-stars-${s.id}`);
+    if (sEl) {
+      Array.from(sEl.children).forEach((btn, idx) => btn.classList.toggle('selected', e.score === idx + 1));
+    }
+    const ta = document.getElementById(`t6a-shot-note-${s.id}`);
+    if (ta && document.activeElement !== ta && ta.value !== (e.note || '')) ta.value = e.note || '';
+  });
+}
+
+function buildT6APayload() {
+  const concepts = {};
+  ['A', 'B', 'C'].forEach(cid => {
+    concepts[cid] = {
+      score: t6aState.concepts[cid].score || null,
+      note: t6aState.concepts[cid].note || "",
+      overviewSha256: (state.artifactMeta && state.artifactMeta[`t6a_overview_${cid}.png`]) || null
+    };
+  });
+  const shots = T6A_ALL_SHOTS.map(s => {
+    const e = ensureT6AShot(s.id);
+    return {
+      shotId: s.id,
+      concept: s.concept,
+      beat: s.beat,
+      score: e.score || null,
+      note: e.note || "",
+      ratedAtUtc: e.ratedAtUtc,
+      sha256: (state.artifactMeta && state.artifactMeta[t6aShotMediaKey(s.id)]) || null
+    };
+  });
+  const completed = Boolean(t6aState.finalDecision) && ['A', 'B', 'C'].every(cid => Number.isInteger(concepts[cid].score));
+  return {
+    schemaVersion: "1.0",
+    batchId: t6aState.batchId,
+    reviewType: "t6a_creative_storyboard_selection",
+    finalDecision: t6aState.finalDecision,
+    finalNote: t6aState.finalNote || "",
+    concepts,
+    shots,
+    completed,
+    updatedAtUtc: new Date().toISOString()
+  };
+}
+
+async function saveT6AScores(silent) {
+  const payload = buildT6APayload();
+  try {
+    await postScoreJson('/api/t6a-scores', payload);
+    setSaveStatus(silent ? 'T6-A 分镜评审已自动保存 ' + new Date().toLocaleTimeString() : '✅ 已保存 T6-A 分镜评审', false);
+  } catch (err) {
+    setSaveStatus('❌ T6-A 分镜评审保存失败（' + err.message + '）', true);
+  }
+}
+
+function copyT6ASummary() {
+  const p = buildT6APayload();
+  const lines = [
+    `### T6-A 跨年代码雨与烟花 · 三套创意分镜评审汇总（batchId=${p.batchId}）`,
+    `- 最终方向拍板：${p.finalDecision || '未选定'}`,
+    `- 总体意见：${p.finalNote || '无'}`,
+    `- 方案 A（数字宇宙 · 星辰重启）：${p.concepts.A.score || '-'}/5 | 评语：${p.concepts.A.note || '无'}`,
+    `- 方案 B（未来城市 · 零点觉醒）：${p.concepts.B.score || '-'}/5 | 评语：${p.concepts.B.note || '无'}`,
+    `- 方案 C（时间档案馆 · 记忆绽放）：${p.concepts.C.score || '-'}/5 | 评语：${p.concepts.C.note || '无'}`
+  ];
+  const ratedShots = p.shots.filter(s => s.score || s.note);
+  if (ratedShots.length) {
+    lines.push('#### 单镜评分与备注');
+    ratedShots.forEach(s => lines.push(`- ${s.shotId}: ${s.score || '-'}/5 | ${s.note || '无'}`));
+  }
+  const text = lines.join('\n');
+  window.__lastT6ASummary = text;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+  setSaveStatus('📋 已复制 T6-A 分镜评审汇总', false);
+}
+
+function exportT6AJson() {
+  const p = buildT6APayload();
+  downloadJsonFile(`q8-t6a-storyboard-review-scores-${p.batchId}.json`, p);
+  setSaveStatus('⬇ 已导出 T6-A 分镜评分 JSON', false);
+}
+
+async function initT6A() {
+  try {
+    const r = await fetch('/api/t6a-scores');
+    if (r.ok) {
+      const data = await r.json();
+      if (data.batchId) t6aState.batchId = data.batchId;
+      if (data.finalDecision) t6aState.finalDecision = data.finalDecision;
+      if (typeof data.finalNote === 'string') t6aState.finalNote = data.finalNote;
+      if (data.concepts) {
+        ['A', 'B', 'C'].forEach(cid => {
+          if (data.concepts[cid]) {
+            t6aState.concepts[cid].score = data.concepts[cid].score || null;
+            t6aState.concepts[cid].note = data.concepts[cid].note || "";
+          }
+        });
+      }
+      (data.shots || []).forEach(s => {
+        if (s && s.shotId) t6aState.shots[s.shotId] = { score: s.score || null, note: s.note || "", ratedAtUtc: s.ratedAtUtc || null };
+      });
+    }
+  } catch (_) {}
+  renderT6AWorkbench();
+}
+
 init();
 initT4();
 initT5();
+initT6A();
+(function applyInitialTabFromUrl() {
+  const tabParam = new URLSearchParams(window.location.search).get('tab');
+  if (tabParam && document.getElementById('tab-' + tabParam)) {
+    switchTab(tabParam, document.getElementById('tab-btn-' + tabParam));
+  }
+})();
 </script>
 </body>
 </html>
 """
 
 
-def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229"):
-    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id)
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229"):
+    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id, t6a_batch_id=t6a_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
     m7_scores_file = root / "q7-m7-human-blind-scores.json"
     m7_rec_scores_file = root / "q7-m7-recovery-rereview-scores.json"
     q8_t4_scores_file = root / t4_batch_id / "q8-t4-blind-scores.json"
     t5_bday_scores_file = root / t5_bday_batch_id / "q8-t5-birthday-blind-scores.json"
+    t6a_scores_file = root / t6a_batch_id / "q8-t6a-storyboard-review-scores.json"
     write_lock = threading.Lock()
 
     def atomic_write_json(target: Path, obj: dict):
@@ -1493,8 +2098,18 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
                 return
 
             if parsed.path == "/api/meta":
-                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_"))}
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_", "t6a_"))}
                 raw = json.dumps(meta).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/t6a-scores":
+                default_t6a = json.dumps({"schemaVersion": "1.0", "batchId": t6a_batch_id, "reviewType": "t6a_creative_storyboard_selection", "finalDecision": None, "finalNote": "", "concepts": {}, "shots": [], "completed": False}).encode("utf-8")
+                raw = t6a_scores_file.read_bytes() if t6a_scores_file.exists() else default_t6a
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -1586,6 +2201,21 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/api/t6a-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(t6a_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
             if parsed.path == "/api/t5-birthday-scores":
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
@@ -1677,8 +2307,9 @@ def main():
     parser.add_argument("--m7-batch-id", default="q7-m7-live-20261221")
     parser.add_argument("--t4-batch-id", default="q8-t4-live-pending")
     parser.add_argument("--t5-birthday-batch-id", default="q8-t5-dual-remake-20261229")
+    parser.add_argument("--t6a-batch-id", default="q8-t6a-newyear-storyboards-20261229")
     args = parser.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id))
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id, t6a_batch_id=args.t6a_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
     srv.serve_forever()
 
