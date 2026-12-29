@@ -1196,7 +1196,7 @@ function markT5Unplayable(cid, reason) {
 }
 
 function renderT5Workbench() {
-  const host = document.getElementById('q8-t5-bday-sets');
+  const host = document.getElementById('t5-bday-sets');
   if (!host || host.dataset.built === '1') {
     updateT5Controls();
     return;
