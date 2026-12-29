@@ -74,6 +74,10 @@ jobs:
           fetch-depth: 0
       - name: Verify engineering handoff and boundaries
         run: python3 scripts/test_engineering_readiness.py
+      - name: Verify public repository privacy & hygiene gate
+        run: |
+          python3 scripts/test_public_repo_hygiene.py
+          python3 scripts/check_public_repo_hygiene.py
       - name: Verify unified version consistency
         run: python3 scripts/check_version_consistency.py
 

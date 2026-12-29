@@ -76,7 +76,21 @@ CI 当前执行 Go race 测试、Go 构建、前端安装与构建、Q0 交付�
 ## 安全边界
 
 - API Key、主密钥、供应商私有 URL、生产数据库、用户素材和完整模型日志不得进入 Git、公开报告或 CI 产物。
-- `.env`、`data/`、媒体、归档 ZIP 和运行日志属于本地产物。只提交脱敏的 `.env.example` 和轻量索引。
+- `.env`、`data/`、`.local/`、`docs/private/`、`data/private/`、媒体、归档 ZIP 和运行日志属于本地产物。只提交脱敏的 `.env.example` 和轻量索引。
+
+### 公开仓库隐私治理永久规范（长期强制）
+
+1. 公开仓库与私人研发环境严格分离；`.local/`、`docs/private/`、`data/private/` 不得纳入 Git 跟踪。
+2. 不得提交维护者实际供应商配置、账号限额、余额或内部付费授权过程。
+3. 不得提交真实 `providerId`、`channelId`、`modelId`（数据库 UUID）或私有 Base URL；公开示例统一使用 `example.com` 与零占位 UUID。
+4. 不得提交私人调用账本、原始模型请求/响应、含私人路径的日志或未确认公开再分发权限的 AI 生成素材。
+5. 架构文档、路线图与通用说明优先使用中性供应商表述（用户自定义供应商、OpenAI/Gemini 兼容供应商、Primary/Secondary Provider）。
+6. 正式公开 Benchmark 仅保留必要复现信息；非正式评测原则上使用模型代号。
+7. `api-zeno` 仅在维护者授权的 README 赞助区、LICENSE 版权及可选接入示例范围内展示，不得写成默认或必要依赖。
+8. 新增评测报告与 PR 正文在提交/更新前必须通过 `python scripts/check_public_repo_hygiene.py` 零告警校验。
+9. AI Agent 不得将本地 SQLite 查询结果或维护者私人沟通/商业决策原文直接复制进公开文档。
+10. GitHub Actions CI（`engineering-docs`）强制执行公开仓库隐私与卫生检查门禁。
+11. 任何历史脱敏必须先在 `.local/private-archive/` 建立只读备份与原始 SHA-256 清单，严禁借脱敏篡改历史评分、失败结论或 `motion-m8-quality-baseline`。
 - Motion HTML 必须继续使用严格 CSP 和 `sandbox="allow-scripts"`。不得增加 `allow-same-origin`，不得开放任意网络、宿主 DOM 或凭据访问。
 - 生成 HTML、导入项目、外部素材和自定义供应商输入都视为不可信数据。不要执行模型返回的 shell、任意脚本或未审核资源。
 - 安全问题不应公开写入普通 Issue。按 `SECURITY.md` 的实际可用渠道操作，渠道未验证时明确标记待维护者确认。

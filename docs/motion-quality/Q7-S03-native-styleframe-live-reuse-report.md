@@ -28,7 +28,7 @@
 | --- | --- |
 | 执行范围 | 仅 `S03`（`B03` 原始提示词：`把品牌故事画成极简几何叙事动画，用色块变形与大字标题讲清理念`） |
 | 请求模型 / 供应商返回模型 | `gemini-4-neon` / `gemini-4-neon` |
-| 实际路由（`resolved*`） | `resolvedProviderId = "prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d"`、`resolvedChannelId = "chan_17e16c63-2729-4742-bbf6-e0ffc77a6962"`、`resolvedProtocolType = "gemini.generate"`（零漂移） |
+| 实际路由（`resolved*`） | `resolvedProviderId = "<redacted-provider-id>"`、`resolvedChannelId = "<redacted-channel-id>"`、`resolvedProtocolType = "gemini.generate"`（零漂移） |
 | 文本调用次数 | **`2 / 2`**（Planning `1` 次 + Implementing `1` 次，`budget.disableRetries=true`，零自动重试） |
 | 图像调用次数 | **`0 / 0`**（`authorizeImageGeneration=false`，`imageLedger = []`，`quotaArbitrationPolicy = "zero_image_quota"`） |
 | Token 累计用量 | `input = 26,346`、`output = 31,743`、`reasoning = 209`、`billableOutput = 31,952`、`total = 58,298` |
@@ -83,7 +83,7 @@
 | --- | --- |
 | 执行范围 | 仅 `S03`（`B03` 原始提示词：`把品牌故事画成极简几何叙事动画，用色块变形与大字标题讲清理念`） |
 | 请求模型 / 供应商返回模型 | `gemini-4-neon` / `null`（上游 EOF 未返回响应体） |
-| 实际路由（`resolved*`） | `resolvedProviderId = "prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d"`、`resolvedChannelId = "chan_17e16c63-2729-4742-bbf6-e0ffc77a6962"`、`resolvedProtocolType = "gemini.generate"`（与预期 100% 一致，零路由漂移） |
+| 实际路由（`resolved*`） | `resolvedProviderId = "<redacted-provider-id>"`、`resolvedChannelId = "<redacted-channel-id>"`、`resolvedProtocolType = "gemini.generate"`（与预期 100% 一致，零路由漂移） |
 | 文本调用次数 | **`2 / 2`**（Planning Attempt 1 失败 `5,019 ms` + Planning Attempt 2 内部自动重试失败 `5,011 ms`；Implementing **`0` 次**；阶段级禁止重试约束未满足，见 P0-16 整改） |
 | 图像调用次数 | **`0 / 0`**（`authorizeImageGeneration=false`，`imageLedger = []`，零新增图像调用） |
 | 阶段输出限制 (`plannedOutputTokens`) | Planning `12,288`（含 `4,096` 思考预留，`ReasoningConfig{mode:"level", level:"MEDIUM"}`）；Implementing 未进入 |
@@ -143,7 +143,7 @@
 维护者已核查 `api-zeno` 后台调用日志：最新成功记录停留在 **`2026-12-19 17:42:14`**，未见 `2026-12-20` 两次 S03 Gemini 请求记录。经零付费本地取证，逐项核实如下：
 
 1. **Base URL 与通道配置核验（一致，未漂移）**：
-   - `data/canvloom.db` 中 `prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d`（`name="api-zeno"`，`updated_at="2026-12-14T10:35:09Z"`）下的 `chan_17e16c63-2729-4742-bbf6-e0ffc77a6962`（`gemini.generate`）配置为：`base_url_override=""`、`base_url_mode="root"`、`has_credential_override=false`、`headers_json="{}"`、`timeout_ms=360000`、`updated_at="2026-12-14T10:35:09Z"`。
+   - `data/canvloom.db` 中 `<redacted-provider-id>`（`name="api-zeno"`，`updated_at="2026-12-14T10:35:09Z"`）下的 `<redacted-channel-id>`（`gemini.generate`）配置为：`base_url_override=""`、`base_url_mode="root"`、`has_credential_override=false`、`headers_json="{}"`、`timeout_ms=360000`、`updated_at="2026-12-14T10:35:09Z"`。
    - **交叉印证（已按维护者后台日志修正模型与时间戳对应关系）**：该 `prov_0bbca7e1` 的 Base URL 与凭据，与 Q6 `B02-01`（`2026-12-18T06:54:17Z`，同一 `chan_17e16c63` 成功产出完整 MP4）以及首轮 Q7 S03（`gpt-image-2` 起始于 `2026-12-19T09:41:43Z` = 北京时间 `17:41:43`，对应后台 `17:41:40`；`gemini-4-neon` Planning 起始于 `2026-12-19T09:42:16Z` = 北京时间 `17:42:16`，对应后台最新成功记录 `17:42:14`）**完全一致**，且自 `2026-12-14` 后未修改过。本地虽存在另一条较早的 `prov_84a6b2df`（`2026-12-13`），但 Q6 与 Q7 均未使用。
 2. **两次请求是否真正抵达 `api-zeno` 网关（未证实）**：
    - 两次尝试均在 Go `http.Client.Do` 等待 HTTP 状态行/响应头阶段于 `~5.0s` 收到 `EOF`，且 `api-zeno` 应用后台无记录；**当前不能证实请求已抵达 `api-zeno` 应用层**，亦不足以归责供应商。

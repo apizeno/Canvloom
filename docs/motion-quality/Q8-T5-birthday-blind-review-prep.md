@@ -1,8 +1,9 @@
 # Canvloom T5 生日精品模板独立人工盲评准备清单
 
-- **评测批次 ID**：`q8-t5-birthday-template-live-20261228`
-- **工作台复用**：`scripts/motion_review_workbench.py`（新增 Tab 10：`10. T5 生日模板盲评`）
-- **独立评分持久化路径**：`data/motion-quality/q8-t5-birthday-template-live-20261228/q8-t5-birthday-blind-scores.json`
+- **评测批次 ID**：`q8-t5-dual-remake-20261229`
+- **工作台复用**：`scripts/motion_review_workbench.py`（Tab 10：`10. T5 双模板盲评`）
+- **统一视频路径（P0-01 已统一）**：`data/motion-quality/q8-t5-dual-remake-20261229/blind-review/T5-B01.mp4 .. T5-B04.mp4`（生日对照组）与 `T5-N01.mp4 .. T5-N04.mp4`（跨年对照组）
+- **独立评分持久化路径**：`data/motion-quality/q8-t5-dual-remake-20261229/q8-t5-birthday-blind-scores.json`
 - **历史证据保护**：严格独立，**绝不覆盖** Q0～Q7 与 Q8-M4 / Q8-T4 历史冻结评分 JSON
 - **当前状态**：`PREPARED_ZERO_PAID`（已具备盲评工作台与启动命令，尚未执行真实人工打分）
 
@@ -34,11 +35,11 @@
 
 ## 三、本地工作台启动与操作方式
 
-1. 将待评 MP4 文件放入 `data/motion-quality/q8-t5-birthday-template-live-20261228/videos/`（命名为 `t5_b01.mp4`、`t5_b02.mp4`、`t5_b03.mp4`）。
+1. 全部 8 条随机编号匿名 MP4 已持久化位于 `data/motion-quality/q8-t5-dual-remake-20261229/blind-review/`（`T5-B01.mp4..T5-B04.mp4` 与 `T5-N01.mp4..T5-N04.mp4`）。
 2. 启动独立本地审片工作台（全程零付费、仅绑定 `127.0.0.1`）：
 
 ```bash
-python scripts/motion_review_workbench.py --port 8765 --t5-birthday-batch-id q8-t5-birthday-template-live-20261228
+python scripts/motion_review_workbench.py --port 8765 --t5-birthday-batch-id q8-t5-dual-remake-20261229
 ```
 
 3. 浏览器打开 `http://127.0.0.1:8765/`，切换至 **`10. T5 生日模板盲评`** 标签页：

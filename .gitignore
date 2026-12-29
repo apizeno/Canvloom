@@ -29,6 +29,11 @@
 *.key
 *.pem
 
+# Private local R&D archives, provider configs & non-public eval materials
+.local/
+docs/private/
+data/private/
+
 # Frontend
 frontend/node_modules/
 frontend/dist/

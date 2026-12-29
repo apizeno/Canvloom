@@ -18,7 +18,7 @@
 | 配置项 | `GPT-6.2-sol` 组 | `Gemini 4 Neon` 组 | 一致性状态 |
 | --- | --- | --- | --- |
 | 固定代码提交 | `909457c866e04b41b3edf5ae36fb84ddcbdcaa79` | `909457c866e04b41b3edf5ae36fb84ddcbdcaa79` | 一致 |
-| 供应商（脱敏） | `api-zeno` (`prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d`) | `api-zeno` (`prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d`) | 一致 |
+| 供应商（脱敏） | `api-zeno` (`<redacted-provider-id>`) | `api-zeno` (`<redacted-provider-id>`) | 一致 |
 | 经确认 API Model ID | `gpt-6.2-sol` | `gemini-4-neon`（零付费 `/models` 核实并注册 `mdl_c64e34ac`） | 已核实（无猜测） |
 | 实际协议与通道 | `openai.responses` (`chan_c85d0eee`) | `gemini.generate` (`chan_17e16c63`) | **协议不同（见第 7 节混杂因素）** |
 | 通道超时设置 | `360000ms` | `360000ms`（评测前已从 `120000ms` 对齐） | 一致 |

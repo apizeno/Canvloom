@@ -41,8 +41,8 @@
 # 1. B01-01 Standard · GPT-6.2-sol · G0
 python scripts/motion_q0_benchmark.py live \
   --out data/motion-quality/q5-model-eval-01-b01-gpt \
-  --provider prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d \
-  --channel chan_c85d0eee-33c0-4032-a453-0343d4b21c55 \
+  --provider <redacted-provider-id> \
+  --channel <redacted-channel-id> \
   --model gpt-6.2-sol \
   --mode standard --quality-loop \
   --disable-task-routing --disable-creative-design \
@@ -52,7 +52,7 @@ python scripts/motion_q0_benchmark.py live \
 # 2. B01-01 Standard · Gemini 4 Neon · G0
 python scripts/motion_q0_benchmark.py live \
   --out data/motion-quality/q5-model-eval-02-b01-gemini \
-  --provider prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d \
+  --provider <redacted-provider-id> \
   --channel <CONFIRMED_GEMINI_CHANNEL_ID> \
   --model <GEMINI_4_NEON_MODEL_ID> \
   --mode standard --quality-loop \
@@ -63,7 +63,7 @@ python scripts/motion_q0_benchmark.py live \
 # 3. B02-01 Standard · Gemini 4 Neon · G0
 python scripts/motion_q0_benchmark.py live \
   --out data/motion-quality/q5-model-eval-03-b02-gemini \
-  --provider prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d \
+  --provider <redacted-provider-id> \
   --channel <CONFIRMED_GEMINI_CHANNEL_ID> \
   --model <GEMINI_4_NEON_MODEL_ID> \
   --mode standard --quality-loop \
@@ -74,8 +74,8 @@ python scripts/motion_q0_benchmark.py live \
 # 4. B02-01 Standard · GPT-6.2-sol · G0
 python scripts/motion_q0_benchmark.py live \
   --out data/motion-quality/q5-model-eval-04-b02-gpt \
-  --provider prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d \
-  --channel chan_c85d0eee-33c0-4032-a453-0343d4b21c55 \
+  --provider <redacted-provider-id> \
+  --channel <redacted-channel-id> \
   --model gpt-6.2-sol \
   --mode standard --quality-loop \
   --disable-task-routing --disable-creative-design \

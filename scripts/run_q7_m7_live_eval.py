@@ -42,8 +42,8 @@ FRONTEND_DIR = ROOT / "frontend"
 REAL_BLENDER_GLB = ROOT / "data" / "motion-quality" / "q7-m45c2-real-blender-6s-evidence" / "b01_real_blender.glb"
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-PROVIDER_ID_DEFAULT = "prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d"
-CHANNEL_ID_DEFAULT = "chan_17e16c63-2729-4742-bbf6-e0ffc77a6962"
+PROVIDER_ID_DEFAULT = os.environ.get("CANVLOOM_EVAL_PROVIDER_ID", "")
+CHANNEL_ID_DEFAULT = os.environ.get("CANVLOOM_EVAL_CHANNEL_ID", "")
 TEXT_MODEL_DEFAULT = "gemini-4-neon"
 TEXT_PROTOCOL_DEFAULT = "gemini.generate"
 B03_STYLEFRAME_ID = "ast_f5b2b56d-3698-4559-bc2b-fa368884227f"

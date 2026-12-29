@@ -34,7 +34,7 @@
 | 约束项 | 授权上限 / 要求 | 本轮实际结果 | 状态 |
 |---|---|---|---|
 | 文本模型 | `gemini-4-neon` | `gemini-4-neon`（全部 7 样本） | `PASS` |
-| 实际协议 | `gemini.generate`（显式绑定 `chan_17e16c63-2729-4742-bbf6-e0ffc77a6962`） | 7/7 全部 `gemini.generate`（0 协议漂移） | `PASS` |
+| 实际协议 | `gemini.generate`（显式绑定 `<redacted-channel-id>`） | 7/7 全部 `gemini.generate`（0 协议漂移） | `PASS` |
 | 累计文本模型调用 | `<= 14` 次（单样本最多 2 次） | **`14 / 14` 次**（每样本 Planning 1 + Implementing 1） | `PASS` |
 | 新增图像模型调用 | **`0` 次** | **`0 / 0` 次**（严格复用冻结样稿、S02 耳机图与真实 Blender GLB） | `PASS` |
 | 自动重试 / QualityLoop | 严格禁用 (`disableRetries=true`, `disableQualityLoop=true`) | 0 次重试、0 次 QualityLoop | `PASS` |

@@ -151,7 +151,7 @@
 
 ### 6.3 正式九样本（3+6）评测锁定方案（本轮不启动付费调用）
 
-- **锁定配置**：本轮收尾最新 Commit、`apiway.top` 通道（`prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d` / `chan_c85d0eee-33c0-4032-a453-0343d4b21c55`，`timeout_ms = 360000`）、`gpt-6.2-sol`、`openai.responses`、`Standard` 模式、最多 1 轮视觉修复、每轮最多 8 帧、原始 B01～B03、16:9 / 8 秒 / 中文 / 无外部素材。
+- **锁定配置**：本轮收尾最新 Commit、`apiway.top` 通道（`<redacted-provider-id>` / `<redacted-channel-id>`，`timeout_ms = 360000`）、`gpt-6.2-sol`、`openai.responses`、`Standard` 模式、最多 1 轮视觉修复、每轮最多 8 帧、原始 B01～B03、16:9 / 8 秒 / 中文 / 无外部素材。
 - **预算核对**：`Standard` 模式启用 `QualityLoop` 时，`BudgetPlanner` 授予 `maxCalls = 6`（规划 1～2 + 实现 1 + 首轮审片 1 + 定向修复 1 + 复验 1 = 5～6 次，不会因初稿耗尽复验额度），单阶段输出上限规划 `4096/6144`、实现 `14336/20480`、审片 `3072`、修复 `14336/16384`，独立输出目录 `data/motion-quality/q2-formal-live-20261214/`。
 - **分批执行（先 3 后 6，第一批优先包含 `B02-01` 验证完整生产闭环，不再额外增加探针）**：
   - 启动前先跑零付费 `preflight`；通过后经维护者单独预算授权再执行：
