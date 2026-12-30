@@ -182,6 +182,15 @@ func RenderChristmasCodeLetter(p RenderParams) *RenderResult {
   <div class="cv-probe-layer">
     <div id="christmas_stage" class="cv-probe-obj" data-cv-obj="christmas_stage" style="left:0;top:0;width:%dpx;height:%dpx;"></div>
     <div id="obj-opening-title" class="cv-probe-obj" data-cv-obj="obj-opening-title" style="left:48px;top:24px;width:480px;height:48px;opacity:0.01;">%s · Merry Christmas</div>
+    <div id="obj-envelope" class="cv-probe-obj" data-cv-obj="obj-envelope" style="left:30%%;top:20%%;width:40%%;height:40%%;"></div>
+    <div id="obj-code-lines" class="cv-probe-obj" data-cv-obj="obj-code-lines" style="left:4%%;top:20%%;width:36%%;height:60%%;"></div>
+    <div id="obj-star-drop" class="cv-probe-obj" data-cv-obj="obj-star-drop" style="left:40%%;top:0;width:20%%;height:75%%;"></div>
+    <div id="obj-water-ripple" class="cv-probe-obj" data-cv-obj="obj-water-ripple" style="left:25%%;top:65%%;width:50%%;height:20%%;"></div>
+    <div id="obj-tree-particles" class="cv-probe-obj" data-cv-obj="obj-tree-particles" style="left:30%%;top:15%%;width:40%%;height:65%%;"></div>
+    <div id="obj-heart" class="cv-probe-obj" data-cv-obj="obj-heart" style="left:44%%;top:10%%;width:12%%;height:14%%;"></div>
+    <div id="obj-letter" class="cv-probe-obj" data-cv-obj="obj-letter" style="left:64%%;top:22%%;width:32%%;height:56%%;"></div>
+    <div id="obj-gift" class="cv-probe-obj" data-cv-obj="obj-gift" style="left:44%%;top:62%%;width:12%%;height:18%%;"></div>
+    <div id="obj-merry-christmas" class="cv-probe-obj" data-cv-obj="obj-merry-christmas" style="left:20%%;top:78%%;width:60%%;height:18%%;"></div>
   </div>
 </div>
 <script src="/motion/gsap.min.js"></script>
@@ -246,11 +255,32 @@ func RenderChristmasCodeLetter(p RenderParams) *RenderResult {
 				Objects: []spec.SceneObject{
 					{ID: "christmas_stage", Label: "Christmas Stage", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{0.0, 22.0}, PersistsAcrossScenes: true, EditableProps: []string{"text", "color"}},
 					{ID: "obj-opening-title", Label: "Opening Title", Role: "headline", RenderKind: "html", Lifecycle: [2]float64{0.0, 0.5}, CopyText: recipient + " · Merry Christmas", EditableProps: []string{"text"}},
+					{ID: "obj-envelope", Label: "Interactive Envelope", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{0.0, 0.5}, CopyText: recipient, EditableProps: []string{"text", "color"}},
 				},
 			},
-			{ID: "xmas_star_ripple", Start: 0.5, End: 3.55, Purpose: "Starlight drop and water ripples", Visual: "星光落水与五层透视涟漪", Camera: "static_stage", Engine: "gsap-canvas"},
-			{ID: "xmas_tree_letter", Start: 3.55, End: 15.3, Purpose: "Spiral particle Christmas tree, heart, code & letter", Visual: "7200粒子圣诞树、树顶爱心、逐行代码与中文信笺", Camera: "static_stage", Engine: "gsap-canvas"},
-			{ID: "xmas_gift_finale", Start: 15.3, End: 22.0, Purpose: "Gift open and Merry Christmas particle morph", Visual: "礼物出现打开并飞散为 Merry Christmas 粒子文字", Camera: "static_stage", Engine: "gsap-canvas"},
+			{
+				ID: "xmas_star_ripple", Start: 0.5, End: 3.55, Purpose: "Starlight drop and water ripples", Visual: "星光落水与五层透视涟漪", Camera: "static_stage", Engine: "gsap-canvas",
+				Objects: []spec.SceneObject{
+					{ID: "obj-code-lines", Label: "Syntax Highlighted Code", Role: "subtitle", RenderKind: "hybrid", Lifecycle: [2]float64{0.5, 3.55}, PersistsAcrossScenes: true, CopyText: strings.Join(codeLines, "\n"), EditableProps: []string{"text"}},
+					{ID: "obj-star-drop", Label: "Falling Starlight", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{0.5, 2.6}, EditableProps: []string{"color"}},
+					{ID: "obj-water-ripple", Label: "Water Ripples", Role: "decoration", RenderKind: "hybrid", Lifecycle: [2]float64{2.0, 3.55}, PersistsAcrossScenes: true, EditableProps: []string{"color"}},
+				},
+			},
+			{
+				ID: "xmas_tree_letter", Start: 3.55, End: 15.3, Purpose: "Spiral particle Christmas tree, heart, code & letter", Visual: "7200粒子圣诞树、树顶爱心、逐行代码与中文信笺", Camera: "static_stage", Engine: "gsap-canvas",
+				Objects: []spec.SceneObject{
+					{ID: "obj-tree-particles", Label: "Spiral Particle Tree", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{3.55, 15.3}, PersistsAcrossScenes: true, EditableProps: []string{"color"}},
+					{ID: "obj-heart", Label: "Treetop Glowing Heart", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{9.25, 15.3}, PersistsAcrossScenes: true, CopyText: "♥", EditableProps: []string{"color"}},
+					{ID: "obj-letter", Label: "Recipient & Chinese Letter", Role: "subtitle", RenderKind: "hybrid", Lifecycle: [2]float64{3.55, 15.3}, PersistsAcrossScenes: true, CopyText: strings.Join(greetingLines, "\n"), EditableProps: []string{"text"}},
+				},
+			},
+			{
+				ID: "xmas_gift_finale", Start: 15.3, End: 22.0, Purpose: "Gift open and Merry Christmas particle morph", Visual: "礼物出现打开并飞散为 Merry Christmas 粒子文字", Camera: "static_stage", Engine: "gsap-canvas",
+				Objects: []spec.SceneObject{
+					{ID: "obj-gift", Label: "Opening Gift Box", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{15.3, 20.6}, EditableProps: []string{"color"}},
+					{ID: "obj-merry-christmas", Label: "Merry Christmas Particles", Role: "headline", RenderKind: "hybrid", Lifecycle: [2]float64{17.0, 22.0}, CopyText: "Merry Christmas", EditableProps: []string{"color"}},
+				},
+			},
 		},
 	}
 

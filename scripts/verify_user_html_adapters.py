@@ -274,6 +274,16 @@ def main() -> None:
                 ready = page.evaluate("() => window.callSandbox({ type: 'canvloom-ping' })")
                 assert ready.get("hasBridge") is True, ready
 
+                probe = page.evaluate("(t) => window.callSandbox({ type: 'canvloom-inspect-objects', timeSec: t, maxObjects: 40 })", det_check_t)
+                probed_ids = sorted({o["objectId"] for o in probe.get("objects", [])})
+                req_objs = (
+                    ["obj-code-rain", "obj-countdown", "obj-year-particles", "obj-greeting-1", "obj-greeting-2", "obj-greeting-3", "obj-starlight-horizon"]
+                    if tpl_key.startswith("star_rain")
+                    else ["obj-envelope", "obj-code-lines", "obj-star-drop", "obj-water-ripple", "obj-tree-particles", "obj-heart", "obj-letter", "obj-gift", "obj-merry-christmas"]
+                )
+                for ro in req_objs:
+                    assert ro in probed_ids, f"{tpl_key} missing required object probe {ro}; found={probed_ids}"
+
                 kf_dir = OUT_ROOT / tpl_key / "keyframes"
                 kf_dir.mkdir(parents=True, exist_ok=True)
                 kf_meta = {}
@@ -313,6 +323,7 @@ def main() -> None:
                     "consoleErrors": 0,
                     "pageErrors": 0,
                     "externalRequests": 0,
+                    "probedObjectIds": probed_ids,
                     "deterministicSeekExactMatch": det_ok,
                     "keyframes": kf_meta,
                     "mp4": mp4_res,

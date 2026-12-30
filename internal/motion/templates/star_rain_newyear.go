@@ -151,6 +151,13 @@ func RenderStarRainNewYear(p RenderParams) *RenderResult {
   <div class="cv-probe-layer">
     <div id="star_rain_stage" class="cv-probe-obj" data-cv-obj="star_rain_stage" style="left:0;top:0;width:%dpx;height:%dpx;"></div>
     <div id="obj-opening-title" class="cv-probe-obj" data-cv-obj="obj-opening-title" style="left:48px;top:24px;width:480px;height:48px;opacity:0.01;">星雨迎新 %s</div>
+    <div id="obj-code-rain" class="cv-probe-obj" data-cv-obj="obj-code-rain" style="left:0;top:0;width:%dpx;height:%dpx;"></div>
+    <div id="obj-countdown" class="cv-probe-obj" data-cv-obj="obj-countdown" style="left:20%%;top:40%%;width:60%%;height:20%%;"></div>
+    <div id="obj-year-particles" class="cv-probe-obj" data-cv-obj="obj-year-particles" style="left:20%%;top:35%%;width:60%%;height:30%%;"></div>
+    <div id="obj-greeting-1" class="cv-probe-obj" data-cv-obj="obj-greeting-1" style="left:15%%;top:35%%;width:70%%;height:30%%;"></div>
+    <div id="obj-greeting-2" class="cv-probe-obj" data-cv-obj="obj-greeting-2" style="left:15%%;top:35%%;width:70%%;height:30%%;"></div>
+    <div id="obj-greeting-3" class="cv-probe-obj" data-cv-obj="obj-greeting-3" style="left:15%%;top:35%%;width:70%%;height:30%%;"></div>
+    <div id="obj-starlight-horizon" class="cv-probe-obj" data-cv-obj="obj-starlight-horizon" style="left:0;top:75%%;width:100%%;height:25%%;"></div>
   </div>
 </div>
 <script src="/motion/gsap.min.js"></script>
@@ -187,6 +194,7 @@ func RenderStarRainNewYear(p RenderParams) *RenderResult {
 		w, h, w, h, w, h,
 		w, h,
 		escHTML(year),
+		w, h,
 		string(cfgJSON),
 	)
 
@@ -214,28 +222,51 @@ func RenderStarRainNewYear(p RenderParams) *RenderResult {
 				Objects: []spec.SceneObject{
 					{ID: "star_rain_stage", Label: "Star Rain Stage", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{0.0, duration}, PersistsAcrossScenes: true, EditableProps: []string{"text", "color"}},
 					{ID: "obj-opening-title", Label: "Opening Title", Role: "headline", RenderKind: "html", Lifecycle: [2]float64{0.0, EndSecOrFallback(3.0, duration)}, CopyText: "星雨迎新 " + year, EditableProps: []string{"text"}},
+					{ID: "obj-code-rain", Label: "Pink Code Rain", Role: "background", RenderKind: "hybrid", Lifecycle: [2]float64{0.0, duration}, PersistsAcrossScenes: true, EditableProps: []string{"color"}},
+					{ID: "obj-countdown", Label: "Midnight Countdown", Role: "headline", RenderKind: "hybrid", Lifecycle: [2]float64{0.0, EndSecOrFallback(3.0, duration)}, CopyText: "23:59:57", EditableProps: []string{"color"}},
+					{ID: "obj-starlight-horizon", Label: "Starlight Horizon", Role: "decoration", RenderKind: "hybrid", Lifecycle: [2]float64{0.0, duration}, PersistsAcrossScenes: true, EditableProps: []string{"color"}},
 				},
 			},
 		},
 	}
 	if duration > 3.0 {
 		ms.Scenes = append(ms.Scenes,
-			spec.Scene{ID: "sr_year", Start: 3.0, End: EndSecOrFallback(5.2, duration), Purpose: "Particle year", Visual: "粒子汇聚年份", Camera: "static_stage", Engine: "gsap-canvas"},
+			spec.Scene{
+				ID: "sr_year", Start: 3.0, End: EndSecOrFallback(5.2, duration), Purpose: "Particle year", Visual: "粒子汇聚年份", Camera: "static_stage", Engine: "gsap-canvas",
+				Objects: []spec.SceneObject{
+					{ID: "obj-year-particles", Label: "Year Particles", Role: "headline", RenderKind: "hybrid", Lifecycle: [2]float64{3.0, EndSecOrFallback(5.2, duration)}, CopyText: year, EditableProps: []string{"text", "color"}},
+				},
+			},
 		)
 	}
 	if duration > 5.2 {
 		ms.Scenes = append(ms.Scenes,
-			spec.Scene{ID: "sr_greeting1", Start: 5.2, End: EndSecOrFallback(8.0, duration), Purpose: "Particle greeting 1", Visual: "粒子祝福语 1", Camera: "static_stage", Engine: "gsap-canvas"},
+			spec.Scene{
+				ID: "sr_greeting1", Start: 5.2, End: EndSecOrFallback(8.0, duration), Purpose: "Particle greeting 1", Visual: "粒子祝福语 1", Camera: "static_stage", Engine: "gsap-canvas",
+				Objects: []spec.SceneObject{
+					{ID: "obj-greeting-1", Label: "Greeting 1", Role: "headline", RenderKind: "hybrid", Lifecycle: [2]float64{5.2, EndSecOrFallback(8.0, duration)}, CopyText: g1, EditableProps: []string{"text", "color"}},
+				},
+			},
 		)
 	}
 	if duration > 8.0 {
 		ms.Scenes = append(ms.Scenes,
-			spec.Scene{ID: "sr_greeting2", Start: 8.0, End: EndSecOrFallback(10.7, duration), Purpose: "Particle greeting 2", Visual: "粒子祝福语 2", Camera: "static_stage", Engine: "gsap-canvas"},
+			spec.Scene{
+				ID: "sr_greeting2", Start: 8.0, End: EndSecOrFallback(10.7, duration), Purpose: "Particle greeting 2", Visual: "粒子祝福语 2", Camera: "static_stage", Engine: "gsap-canvas",
+				Objects: []spec.SceneObject{
+					{ID: "obj-greeting-2", Label: "Greeting 2", Role: "headline", RenderKind: "hybrid", Lifecycle: [2]float64{8.0, EndSecOrFallback(10.7, duration)}, CopyText: g2, EditableProps: []string{"text", "color"}},
+				},
+			},
 		)
 	}
 	if duration > 10.7 {
 		ms.Scenes = append(ms.Scenes,
-			spec.Scene{ID: "sr_greeting3", Start: 10.7, End: duration, Purpose: "Particle greeting 3", Visual: "粒子祝福语 3", Camera: "static_stage", Engine: "gsap-canvas"},
+			spec.Scene{
+				ID: "sr_greeting3", Start: 10.7, End: duration, Purpose: "Particle greeting 3", Visual: "粒子祝福语 3", Camera: "static_stage", Engine: "gsap-canvas",
+				Objects: []spec.SceneObject{
+					{ID: "obj-greeting-3", Label: "Greeting 3", Role: "headline", RenderKind: "hybrid", Lifecycle: [2]float64{10.7, duration}, CopyText: g3, EditableProps: []string{"text", "color"}},
+				},
+			},
 		)
 	}
 

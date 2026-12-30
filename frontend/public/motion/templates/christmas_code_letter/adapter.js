@@ -469,16 +469,32 @@
         }
 
         const phase = resolvePhase(t, isOpen);
+        const sampledT = Number(t.toFixed(3));
+        const gLinesStr = (Array.isArray(cfg.greetingLines) ? cfg.greetingLines : DEFAULT_GREETING_LINES).join('|');
+        const cLinesStr = timedCodeLines.map((x) => x[1]).join('|');
+        const objects = [
+          { objectId: 'obj-envelope', visible: !isOpen, opacity: !isOpen ? 1.0 : 0.0, color: P, text: cfg.recipient || 'my dear', lifecycle: [0, 0.5], sampledTimeSec: sampledT },
+          { objectId: 'obj-code-lines', visible: isOpen, opacity: isOpen ? 0.96 : 0.0, color: WCOL, text: cLinesStr, lifecycle: [0, 22.0], sampledTimeSec: sampledT },
+          { objectId: 'obj-star-drop', visible: isOpen && t <= 2.6, opacity: isOpen && t <= 2.6 ? 1.0 : 0.0, color: P, text: '', lifecycle: [0, 2.6], sampledTimeSec: sampledT },
+          { objectId: 'obj-water-ripple', visible: isOpen && t >= 2.0 && t <= 6.3, opacity: isOpen && t >= 2.0 && t <= 6.3 ? 0.85 : 0.0, color: P, text: '', lifecycle: [2.0, 6.3], sampledTimeSec: sampledT },
+          { objectId: 'obj-tree-particles', visible: isOpen && t >= 3.55, opacity: isOpen && t >= 3.55 ? 1.0 : 0.0, color: P, text: '', lifecycle: [3.55, 22.0], sampledTimeSec: sampledT },
+          { objectId: 'obj-heart', visible: isOpen && t >= 9.25, opacity: isOpen && t >= 9.25 ? Number(ease((t - 9.25) * 2).toFixed(3)) : 0.0, color: D, text: '♥', lifecycle: [9.25, 22.0], sampledTimeSec: sampledT },
+          { objectId: 'obj-letter', visible: isOpen && t >= 2.9, opacity: isOpen && t >= 2.9 ? Number(ease((t - 2.9) * 1.7).toFixed(3)) : 0.0, color: WCOL, text: `${cfg.recipient || 'my dear'}|${gLinesStr}`, lifecycle: [2.9, 22.0], sampledTimeSec: sampledT },
+          { objectId: 'obj-gift', visible: isOpen && t >= 15.3 && t <= 20.6, opacity: isOpen && t >= 15.3 && t <= 20.6 ? Number((1 - ease((t - 19.1) / 1.5)).toFixed(3)) : 0.0, color: P, text: '', lifecycle: [15.3, 20.6], sampledTimeSec: sampledT },
+          { objectId: 'obj-merry-christmas', visible: isOpen && t >= 17.0, opacity: isOpen && t >= 17.0 ? Number(ease((t - 19.3) / 1.4).toFixed(3)) : 0.0, color: WCOL, text: 'Merry Christmas', lifecycle: [17.0, 22.0], sampledTimeSec: sampledT },
+        ];
+
         lastProbe = {
           templateId: 'tpl-christmas-code-letter',
           templateVersion: '1.0.0-adapter',
-          timeSec: Number(t.toFixed(3)),
+          timeSec: sampledT,
           durationSec: DURATION,
           opened: isOpen,
           phase,
           treeParticleCount: tree.length,
           wordParticleCount: words.length,
           audioMuted,
+          objects,
           configSnapshot: {
             recipient: cfg.recipient,
             codeLines: cfg.codeLines,
@@ -494,6 +510,16 @@
 
         const pEl = document.querySelector('[data-cv-obj="christmas_stage"]');
         if (pEl) pEl.setAttribute('data-cv-state', `${phase}:${cfg.recipient}`);
+        for (let oi = 0; oi < objects.length; oi++) {
+          const ob = objects[oi];
+          const el = document.querySelector(`[data-cv-obj="${ob.objectId}"]`);
+          if (el) {
+            el.setAttribute('data-cv-visible', String(ob.visible));
+            el.setAttribute('data-cv-opacity', String(ob.opacity));
+            el.setAttribute('data-cv-color', ob.color);
+            el.setAttribute('data-cv-state', JSON.stringify(ob));
+          }
+        }
       }
 
       function tick(ts) {

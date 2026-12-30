@@ -29,6 +29,50 @@ func TestUserTemplatesRegisteredIndependently(t *testing.T) {
 	if !strings.Contains(xm.AudioPlan.BGMSlot.License, "license_unknown") && !strings.Contains(xm.AudioPlan.DegradedReason, "license_unknown") {
 		t.Fatalf("expected Christmas template audio plan to honestly mark license_unknown exclusion")
 	}
+	// Silence placeholders must NEVER be misreported as commercial audio
+	for _, ts := range []TemplateSpec{sr, xm} {
+		if !ts.AudioPlan.IsTestFixture || ts.AudioPlan.BGMSlot.PlaceholderKind != "silence" {
+			t.Fatalf("expected %s audioPlan to be marked IsTestFixture=true and PlaceholderKind=silence", ts.TemplateID)
+		}
+		hasNotComm := false
+		for _, tag := range ts.AudioPlan.FixtureTags {
+			if tag == "not_commercial_audio" {
+				hasNotComm = true
+			}
+		}
+		if !hasNotComm {
+			t.Fatalf("expected %s audioPlan.FixtureTags to include not_commercial_audio, got %v", ts.TemplateID, ts.AudioPlan.FixtureTags)
+		}
+	}
+}
+
+func TestUserTemplatesStableObjectProbesDeclared(t *testing.T) {
+	reg := DefaultRegistry()
+	srRes, err := reg.ResolveTemplateInstance(TemplateIDStarRainNewYear, RenderParams{AspectRatio: "16:9", Seed: 20270101}, nil)
+	if err != nil {
+		t.Fatalf("resolve star-rain failed: %v", err)
+	}
+	for _, oid := range []string{
+		"obj-code-rain", "obj-countdown", "obj-year-particles",
+		"obj-greeting-1", "obj-greeting-2", "obj-greeting-3", "obj-starlight-horizon",
+	} {
+		if !strings.Contains(srRes.HTML, `data-cv-obj="`+oid+`"`) {
+			t.Fatalf("star-rain HTML missing stable object probe %s", oid)
+		}
+	}
+
+	xmRes, err := reg.ResolveTemplateInstance(TemplateIDChristmasCodeLetter, RenderParams{AspectRatio: "16:9", Seed: 777}, nil)
+	if err != nil {
+		t.Fatalf("resolve christmas failed: %v", err)
+	}
+	for _, oid := range []string{
+		"obj-envelope", "obj-code-lines", "obj-star-drop", "obj-water-ripple",
+		"obj-tree-particles", "obj-heart", "obj-letter", "obj-gift", "obj-merry-christmas",
+	} {
+		if !strings.Contains(xmRes.HTML, `data-cv-obj="`+oid+`"`) {
+			t.Fatalf("christmas HTML missing stable object probe %s", oid)
+		}
+	}
 }
 
 func TestStarRainNewYearFieldsPatchUndoAndDeterminism(t *testing.T) {

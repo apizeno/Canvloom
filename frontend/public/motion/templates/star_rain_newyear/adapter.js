@@ -229,6 +229,16 @@
         ctx.globalAlpha = 1;
 
         const phase = resolvePhase(sec);
+        const objects = [
+          { objectId: 'obj-code-rain', visible: true, opacity: 0.8, color: cfg.rainColor || '#d83d91', text: CHARS, lifecycle: [0, dur], sampledTimeSec: Number(t.toFixed(3)) },
+          { objectId: 'obj-countdown', visible: sec < 3.0, opacity: sec < 3.0 ? 1.0 : 0.0, color: cfg.textColor || '#f8d8a5', text: sec < 3.0 ? activeText : '23:59:57', lifecycle: [0, Math.min(3.0, dur)], sampledTimeSec: Number(t.toFixed(3)) },
+          { objectId: 'obj-year-particles', visible: sec >= 3.0 && sec < 5.2, opacity: sec >= 3.0 && sec < 5.2 ? 1.0 : 0.0, color: cfg.textColor || '#f8d8a5', text: String(cfg.year || '2027'), lifecycle: [3.0, Math.min(5.2, dur)], sampledTimeSec: Number(t.toFixed(3)) },
+          { objectId: 'obj-greeting-1', visible: sec >= 5.2 && sec < 8.0, opacity: sec >= 5.2 && sec < 8.0 ? 1.0 : 0.0, color: cfg.textColor || '#f8d8a5', text: String(cfg.greeting1 || '新年快乐'), lifecycle: [5.2, Math.min(8.0, dur)], sampledTimeSec: Number(t.toFixed(3)) },
+          { objectId: 'obj-greeting-2', visible: sec >= 8.0 && sec < 10.7, opacity: sec >= 8.0 && sec < 10.7 ? 1.0 : 0.0, color: cfg.textColor || '#f8d8a5', text: String(cfg.greeting2 || '岁岁安康'), lifecycle: [8.0, Math.min(10.7, dur)], sampledTimeSec: Number(t.toFixed(3)) },
+          { objectId: 'obj-greeting-3', visible: sec >= 10.7, opacity: sec >= 10.7 ? 1.0 : 0.0, color: cfg.textColor || '#f8d8a5', text: String(cfg.greeting3 || '事事顺意'), lifecycle: [10.7, dur], sampledTimeSec: Number(t.toFixed(3)) },
+          { objectId: 'obj-starlight-horizon', visible: true, opacity: 0.45, color: cfg.textColor || '#f8d8a5', text: '', lifecycle: [0, dur], sampledTimeSec: Number(t.toFixed(3)) },
+        ];
+
         lastProbe = {
           templateId: 'tpl-star-rain-newyear',
           templateVersion: '1.0.0-adapter',
@@ -238,6 +248,7 @@
           activeText,
           rainParticleCount: parts.length,
           audioMuted,
+          objects,
           configSnapshot: {
             year: cfg.year,
             greeting1: cfg.greeting1,
@@ -254,6 +265,16 @@
 
         const pEl = document.querySelector('[data-cv-obj="star_rain_stage"]');
         if (pEl) pEl.setAttribute('data-cv-state', `${phase}:${activeText}`);
+        for (let oi = 0; oi < objects.length; oi++) {
+          const ob = objects[oi];
+          const el = document.querySelector(`[data-cv-obj="${ob.objectId}"]`);
+          if (el) {
+            el.setAttribute('data-cv-visible', String(ob.visible));
+            el.setAttribute('data-cv-opacity', String(ob.opacity));
+            el.setAttribute('data-cv-color', ob.color);
+            el.setAttribute('data-cv-state', JSON.stringify(ob));
+          }
+        }
       }
 
       function tick(ts) {
