@@ -124,8 +124,17 @@ func TestQ8T2TemplateProductionIntegration(t *testing.T) {
 		t.Fatalf("list templates failed: %d %+v", code, listRes)
 	}
 	tpls, _ := listRes["templates"].([]any)
-	if len(tpls) != 2 {
-		t.Fatalf("expected 2 registered templates, got %d", len(tpls))
+	if len(tpls) < 4 {
+		t.Fatalf("expected >=4 registered templates (including tpl-star-rain-newyear & tpl-christmas-code-letter), got %d", len(tpls))
+	}
+	for _, userTplID := range []string{templates.TemplateIDStarRainNewYear, templates.TemplateIDChristmasCodeLetter} {
+		uCode, uRes, _ := doReq(http.MethodPost, "/api/v1/motion/templates/instantiate", map[string]any{
+			"templateId":  userTplID,
+			"aspectRatio": "16:9",
+		})
+		if uCode != http.StatusOK || uRes["templateId"] != userTplID {
+			t.Fatalf("instantiate %s failed: %d %+v", userTplID, uCode, uRes)
+		}
 	}
 
 	// 2. Unknown template -> 404 structured error

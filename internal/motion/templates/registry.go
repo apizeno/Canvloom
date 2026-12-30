@@ -54,6 +54,8 @@ func DefaultRegistry() *TemplateRegistry {
 		reg := NewTemplateRegistry()
 		_ = reg.Register(NewYearCodeRainFireworksSpec(), RenderNewYearCodeRainFireworks)
 		_ = reg.Register(SeasideBirthdayPostcardSpec(), RenderSeasideBirthdayPostcard)
+		_ = reg.Register(StarRainNewYearSpec(), RenderStarRainNewYear)
+		_ = reg.Register(ChristmasCodeLetterSpec(), RenderChristmasCodeLetter)
 		defaultRegistry = reg
 	})
 	return defaultRegistry
@@ -578,6 +580,95 @@ func ApplyTemplatePatch(ts TemplateSpec, base RenderParams, patch TemplatePatch)
 	}
 	if patch.VisualIntensity != nil {
 		patched.TextSlots["visualIntensity"] = strings.TrimSpace(*patch.VisualIntensity)
+	}
+	// Star Rain New Year slots (strictly isolated to templates declaring those slots)
+	hasSlot := func(id string) bool {
+		for _, sl := range ts.Slots {
+			if sl.SlotID == id {
+				return true
+			}
+		}
+		return false
+	}
+	setIsolatedSlot := func(slotID, val string) error {
+		if !hasSlot(slotID) {
+			return &TemplateError{
+				Code:    "cross_template_slot_forbidden",
+				Field:   slotID,
+				Message: fmt.Sprintf("slot %q is not declared by template %s", slotID, ts.TemplateID),
+			}
+		}
+		patched.TextSlots[slotID] = strings.TrimSpace(val)
+		return nil
+	}
+	if patch.Greeting1 != nil {
+		if err := setIsolatedSlot("greeting1", *patch.Greeting1); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.Greeting2 != nil {
+		if err := setIsolatedSlot("greeting2", *patch.Greeting2); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.Greeting3 != nil {
+		if err := setIsolatedSlot("greeting3", *patch.Greeting3); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.Duration != nil {
+		if err := setIsolatedSlot("duration", *patch.Duration); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.FPS != nil {
+		if err := setIsolatedSlot("fps", *patch.FPS); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.AudioAsset != nil {
+		if err := setIsolatedSlot("audioAsset", *patch.AudioAsset); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.Recipient != nil {
+		if err := setIsolatedSlot("recipient", *patch.Recipient); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if len(patch.CodeLines) > 0 {
+		if err := setIsolatedSlot("codeLines", strings.Join(patch.CodeLines, "|")); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if len(patch.GreetingLines) > 0 {
+		if err := setIsolatedSlot("greetingLines", strings.Join(patch.GreetingLines, "|")); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.ParticleColor != nil {
+		if err := setIsolatedSlot("particleColor", *patch.ParticleColor); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.BackgroundColor != nil {
+		if err := setIsolatedSlot("backgroundColor", *patch.BackgroundColor); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.HeartColor != nil {
+		if err := setIsolatedSlot("heartColor", *patch.HeartColor); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.ReplayEnabled != nil {
+		v := "true"
+		if !*patch.ReplayEnabled {
+			v = "false"
+		}
+		if err := setIsolatedSlot("replayEnabled", v); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
 	}
 	if patch.LogoURL != nil {
 		val := strings.TrimSpace(*patch.LogoURL)

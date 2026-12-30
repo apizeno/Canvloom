@@ -16,6 +16,8 @@ const (
 
 	TemplateIDNewYearCodeRainFireworks = "tpl-newyear-code-rain-fireworks"
 	TemplateIDSeasideBirthdayPostcard  = "tpl-seaside-birthday-postcard"
+	TemplateIDStarRainNewYear          = "tpl-star-rain-newyear"
+	TemplateIDChristmasCodeLetter      = "tpl-christmas-code-letter"
 )
 
 // BilingualText holds Simplified Chinese and English display text.
@@ -165,6 +167,19 @@ type TemplatePatch struct {
 	ParticleDensity     *string            `json:"particleDensity,omitempty"`
 	ParticleSpeed       *string            `json:"particleSpeed,omitempty"`
 	VisualIntensity     *string            `json:"visualIntensity,omitempty"`
+	Greeting1           *string            `json:"greeting1,omitempty"`
+	Greeting2           *string            `json:"greeting2,omitempty"`
+	Greeting3           *string            `json:"greeting3,omitempty"`
+	Duration            *string            `json:"duration,omitempty"`
+	FPS                 *string            `json:"fps,omitempty"`
+	AudioAsset          *string            `json:"audioAsset,omitempty"`
+	Recipient           *string            `json:"recipient,omitempty"`
+	CodeLines           []string           `json:"codeLines,omitempty"`
+	GreetingLines       []string           `json:"greetingLines,omitempty"`
+	ParticleColor       *string            `json:"particleColor,omitempty"`
+	BackgroundColor     *string            `json:"backgroundColor,omitempty"`
+	HeartColor          *string            `json:"heartColor,omitempty"`
+	ReplayEnabled       *bool              `json:"replayEnabled,omitempty"`
 	LogoURL             *string            `json:"logoUrl,omitempty"`
 	AudioPlan           *TemplateAudioPlan `json:"audioPlan,omitempty"`
 }

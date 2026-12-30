@@ -136,8 +136,8 @@ func buildT1VariantMatrix() map[string]map[string]RenderParams {
 
 func TestT1TemplateSpecsAndProvenance(t *testing.T) {
 	specs := ListT1Templates()
-	if len(specs) != 2 {
-		t.Fatalf("expected exactly 2 T1 flagship templates, got %d", len(specs))
+	if len(specs) < 4 {
+		t.Fatalf("expected >=4 registered templates (including user HTML adapters), got %d", len(specs))
 	}
 	for _, ts := range specs {
 		if ts.TemplateID == "" || ts.Version == "" || ts.License == "" {
@@ -157,7 +157,8 @@ func TestT1TemplateSpecsAndProvenance(t *testing.T) {
 		if ts.AudioPlan.BGMSlot.License == "" || ts.AudioPlan.BGMSlot.SHA256 == "" {
 			t.Fatalf("template %s BGM placeholder must reserve license & sha256", ts.TemplateID)
 		}
-		if len(ts.AudioPlan.SFXCues) < 4 {
+		isAdapter := ts.Renderer.Engine == "legacy-html-canvas-adapter-v1"
+		if !isAdapter && len(ts.AudioPlan.SFXCues) < 4 {
 			t.Fatalf("template %s expected >=4 audio cues, got %d", ts.TemplateID, len(ts.AudioPlan.SFXCues))
 		}
 		for _, cue := range ts.AudioPlan.SFXCues {

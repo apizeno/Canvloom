@@ -507,8 +507,31 @@ func matchTemplateByPrompt(prompt string) (templateID string, confidence float64
 	if p == "" {
 		return TemplateIDNewYearCodeRainFireworks, 0.35, "empty prompt defaulted to flagship New Year template"
 	}
+	christmasSignals := []string{"圣诞", "圣诞树", "圣诞贺卡", "christmas", "merry christmas", "my dear", "拆开贺卡"}
+	starRainSignals := []string{"星雨迎新", "star rain", "star-rain", "23:59:57", "岁岁安康", "事事顺意"}
 	birthdaySignals := []string{"生日", "海边", "明信片", "海浪", "祝福卡", "birthday", "seaside", "postcard", "ocean", "beach"}
 	newYearSignals := []string{"跨年", "新年", "烟花", "代码雨", "倒计时", "2026", "2027", "new year", "firework", "code rain", "countdown"}
+
+	cHits := 0
+	for _, kw := range christmasSignals {
+		if strings.Contains(p, kw) {
+			cHits++
+		}
+	}
+	srHits := 0
+	for _, kw := range starRainSignals {
+		if strings.Contains(p, kw) {
+			srHits++
+		}
+	}
+	if cHits > 0 {
+		conf := 0.78 + float64(minInt(cHits, 3))*0.07
+		return TemplateIDChristmasCodeLetter, conf, "matched Christmas code-letter template intent keywords"
+	}
+	if srHits > 0 {
+		conf := 0.78 + float64(minInt(srHits, 3))*0.07
+		return TemplateIDStarRainNewYear, conf, "matched Star Rain New Year template intent keywords"
+	}
 
 	bHits := 0
 	for _, kw := range birthdaySignals {
