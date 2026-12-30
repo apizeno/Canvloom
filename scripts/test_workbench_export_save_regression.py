@@ -75,6 +75,7 @@ def main() -> None:
     t5_batch = "q8-t5-test-batch"
     t4_batch = "q8-t4-test-batch"
     t6a_batch = "q8-t6a-test-batch"
+    t6b0_batch = "q8-t6b0-test-batch"
     srv = None
     try:
         # Seed historical frozen files to verify they are NEVER modified
@@ -91,6 +92,9 @@ def main() -> None:
         for p_rel in (
             Path(t5_batch) / "blind-review" / "T5-B01.mp4",
             Path(t4_batch) / "blind-review" / "T4-C01.mp4",
+            Path(t6b0_batch) / "blind-review" / "T6B0-P01.mp4",
+            Path(t6b0_batch) / "blind-review" / "T6B0-P02.mp4",
+            Path(t6b0_batch) / "blind-review" / "T6B0-P03.mp4",
         ):
             dest = tmp_dir / p_rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -109,6 +113,7 @@ def main() -> None:
             t4_batch_id=t4_batch,
             t5_bday_batch_id=t5_batch,
             t6a_batch_id=t6a_batch,
+            t6b0_batch_id=t6b0_batch,
         )
         srv = wb.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
         port = srv.server_address[1]
@@ -247,7 +252,28 @@ def main() -> None:
             assert "✅" not in status_net and "❌" in status_net, status_net
             page.unroute("**/api/t6a-scores")
 
-            # 6. Verify frozen historical files are completely untouched
+            # 6. Switch to Tab 12 (T6-B0 5s climax prototypes), verify blindness, scoring, export & reload
+            page.locator("#tab-btn-t6b0").click()
+            page.locator("#tab-t6b0.active").wait_for(state="visible", timeout=5000)
+            t6b0_text = page.locator("#tab-t6b0").inner_text().lower()
+            for forbidden in ("gpt-image", "gemini", "openai", "数字宇宙", "未来城市", "时间档案馆", "推荐"):
+                assert forbidden not in t6b0_text, f"Forbidden token in Tab 12 blind UI: {forbidden}"
+            page.locator("#t6b0-stars-T6B0-P01-visual_impact button").nth(4).click()
+            page.locator("#t6b0-note-T6B0-P01").fill("P01 动效连续且高潮明确")
+            page.locator(".t6b0-dec-btn[data-val='T6B0-P01']").click()
+
+            t6b0_file = tmp_dir / t6b0_batch / "q8-t6b0-prototype-blind-scores.json"
+            wait_for_json(
+                t6b0_file,
+                lambda d: d.get("finalDecision") == "T6B0-P01"
+                and any(s.get("anonymousId") == "T6B0-P01" and s.get("scores", {}).get("visual_impact") == 5 for s in d.get("samples", [])),
+            )
+            with page.expect_download() as dl_info_b0:
+                page.locator("#topExportBtn").click()
+            dl_b0 = dl_info_b0.value
+            assert dl_b0.suggested_filename == f"q8-t6b0-prototype-blind-scores-{t6b0_batch}.json", dl_b0.suggested_filename
+
+            # 7. Verify frozen historical files are completely untouched
             assert sha256_bytes(frozen_q7) == sha_q7_before
             assert sha256_bytes(frozen_m7) == sha_m7_before
 

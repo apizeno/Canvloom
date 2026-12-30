@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-cv-design-width="960" data-cv-design-height="540">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none';" />
+<title>T6-B0 Prototype A · Cosmic Reboot (5s Climax)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 960px; height: 540px; overflow: hidden; background: #030612; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  #stage { position: relative; width: 960px; height: 540px; overflow: hidden; background: #030612; }
+  #cv-canvas { position: absolute; inset: 0; width: 960px; height: 540px; display: block; }
+  .probe-layer { position: absolute; inset: 0; pointer-events: none; }
+  .probe-obj { position: absolute; }
+</style>
+</head>
+<body>
+<div id="stage" data-cv-stage="true" data-cv-scene="scene_cosmic_climax">
+  <canvas id="cv-canvas" width="960" height="540"></canvas>
+  <!-- Semantic bound objects synchronized every frame for Canvloom runtime probe & object editability -->
+  <div class="probe-layer">
+    <div class="probe-obj" data-cv-obj="background" data-cv-role="background" style="left:0;top:0;width:960px;height:540px;"></div>
+    <div class="probe-obj" data-cv-obj="cameraOrViewport" style="left:24px;top:24px;width:912px;height:492px;"></div>
+    <div class="probe-obj" data-cv-obj="particleSystem" style="left:120px;top:60px;width:720px;height:420px;"></div>
+    <div class="probe-obj" data-cv-obj="countdown" style="left:400px;top:190px;width:160px;height:160px;"></div>
+    <div class="probe-obj" data-cv-obj="lightBurst" style="left:320px;top:110px;width:320px;height:320px;"></div>
+    <div class="probe-obj" data-cv-obj="fireworkEmitter" style="left:140px;top:70px;width:680px;height:380px;"></div>
+    <div class="probe-obj" data-cv-obj="yearText" style="left:220px;top:180px;width:520px;height:170px;"></div>
+    <div class="probe-obj" data-cv-obj="audioCue" style="left:24px;top:508px;width:240px;height:16px;"></div>
+  </div>
+</div>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const W = 960, H = 540, CX = W / 2, CY = H / 2, DURATION = 5.0;
+  const SEED = 202701;
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOutCubic = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  const easeInCubic = t => Math.pow(clamp(t, 0, 1), 3);
+  const easeInOutQuint = t => {
+    t = clamp(t, 0, 1);
+    return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+  };
+
+  const canvas = document.getElementById('cv-canvas');
+  const ctx = canvas.getContext('2d');
+
+  // Sample exact target glyph coordinates for "2027" so the SAME supernova particles reassemble into 2027
+  function sampleYearTargets(text) {
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#000';
+    octx.fillRect(0, 0, W, H);
+    octx.fillStyle = '#fff';
+    octx.font = '900 176px "Segoe UI", "Arial Black", sans-serif';
+    octx.textAlign = 'center';
+    octx.textBaseline = 'middle';
+    octx.fillText(text, CX, CY - 8);
+    const img = octx.getImageData(0, 0, W, H).data;
+    const pts = [];
+    for (let y = 130; y < 400; y += 5) {
+      for (let x = 160; x < 800; x += 5) {
+        if (img[(y * W + x) * 4] > 140) {
+          pts.push({ x, y });
+        }
+      }
+    }
+    // Fisher-Yates shuffle so particles uniformly fill all 4 digits of "2027"
+    for (let i = pts.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = pts[i]; pts[i] = pts[j]; pts[j] = tmp;
+    }
+    return pts;
+  }
+
+  const rand = mulberry32(SEED);
+  const yearTargets = sampleYearTargets('2027');
+
+  // Layer 1: Deep-space background stars (3 depth bands)
+  const stars = Array.from({ length: 240 }, () => ({
+    x: (rand() - 0.5) * 1800,
+    y: (rand() - 0.5) * 1100,
+    z: 0.4 + rand() * 3.2,
+    size: 0.6 + rand() * 1.9,
+    hue: rand() > 0.75 ? 45 : (rand() > 0.4 ? 198 : 225),
+    twinkle: rand() * Math.PI * 2
+  }));
+
+  // Layer 2: 960 causal code/stardust particles that travel from deep space -> vortex -> launch -> supernova -> reassemble into 2027
+  const GLYPHS = ['0', '1', 'λ', '∑', '✦', '7', '2', '>', '{', '}'];
+  const PALETTE = ['#38bdf8', '#67e8f9', '#818cf8', '#f472b6', '#fbbf24', '#fde68a', '#ffffff'];
+  const PARTICLE_COUNT = 1280;
+  const particles = Array.from({ length: PARTICLE_COUNT }, (_, i) => {
+    const tgt = yearTargets[i % yearTargets.length];
+    const angle0 = rand() * Math.PI * 2;
+    const dist0 = 260 + rand() * 520;
+    const burstAngle = rand() * Math.PI * 2;
+    const burstRing = i % 3; // 0 inner gold, 1 mid magenta-cyan, 2 outer shockwave
+    const burstSpeed = (burstRing === 0 ? 150 : burstRing === 1 ? 290 : 420) * (0.75 + rand() * 0.5);
+    return {
+      angle0,
+      dist0,
+      z0: 1.0 + rand() * 2.6,
+      spinRate: (1.6 + rand() * 2.2) * (i % 2 === 0 ? 1 : -1),
+      burstAngle,
+      burstRing,
+      burstSpeed,
+      burstElong: 0.7 + rand() * 0.55,
+      tx: tgt.x + (rand() - 0.5) * 2.0,
+      ty: tgt.y + (rand() - 0.5) * 2.0,
+      isYearCarrier: i < 1020,
+      glyph: GLYPHS[i % GLYPHS.length],
+      color: burstRing === 0 ? '#fde047' : (burstRing === 1 ? (i % 2 ? '#38bdf8' : '#e879f9') : '#fbbf24'),
+      emberColor: PALETTE[i % PALETTE.length],
+      size: 1.2 + rand() * 2.4,
+      phase: rand() * Math.PI * 2
+    };
+  });
+
+  // Secondary multi-center firework bursts triggered right after 3.0s
+  const subBursts = [
+    { cx: 210, cy: 150, t0: 3.18, hue: '#38bdf8', count: 52 },
+    { cx: 755, cy: 145, t0: 3.28, hue: '#f472b6', count: 52 },
+    { cx: 175, cy: 365, t0: 3.45, hue: '#fbbf24', count: 44 },
+    { cx: 785, cy: 355, t0: 3.55, hue: '#a78bfa', count: 44 }
+  ].map(b => ({
+    ...b,
+    sparks: Array.from({ length: b.count }, () => {
+      const a = rand() * Math.PI * 2;
+      const sp = 55 + rand() * 140;
+      return { a, sp, sz: 1.2 + rand() * 2.0 };
+    })
+  }));
+
+  const probeEls = {
+    camera: document.querySelector('[data-cv-obj="cameraOrViewport"]'),
+    particles: document.querySelector('[data-cv-obj="particleSystem"]'),
+    countdown: document.querySelector('[data-cv-obj="countdown"]'),
+    burst: document.querySelector('[data-cv-obj="lightBurst"]'),
+    firework: document.querySelector('[data-cv-obj="fireworkEmitter"]'),
+    yearText: document.querySelector('[data-cv-obj="yearText"]'),
+    audioCue: document.querySelector('[data-cv-obj="audioCue"]')
+  };
+
+  function updateProbes(t, camZoom) {
+    const inCountdown = t >= 2.2 && t < 3.0;
+    const inBurst = t >= 3.0 && t < 4.3;
+    const inYear = t >= 3.55;
+    if (probeEls.camera) probeEls.camera.setAttribute('data-cv-state', `zoom=${camZoom.toFixed(3)}`);
+    if (probeEls.particles) probeEls.particles.setAttribute('data-cv-state', `active=${PARTICLE_COUNT};t=${t.toFixed(2)}`);
+    if (probeEls.countdown) {
+      probeEls.countdown.style.opacity = inCountdown ? '1' : '0.02';
+      probeEls.countdown.setAttribute('data-cv-state', inCountdown ? (t < 2.46 ? '3' : t < 2.72 ? '2' : '1') : 'idle');
+    }
+    if (probeEls.burst) {
+      probeEls.burst.style.opacity = inBurst ? '1' : '0.02';
+      probeEls.burst.setAttribute('data-cv-state', inBurst ? 'supernova_active' : 'standby');
+    }
+    if (probeEls.firework) {
+      probeEls.firework.style.opacity = t >= 3.0 ? '1' : '0.02';
+      probeEls.firework.setAttribute('data-cv-state', t >= 3.0 ? 'emitting' : 'armed');
+    }
+    if (probeEls.yearText) {
+      probeEls.yearText.style.opacity = inYear ? '1' : '0.02';
+      probeEls.yearText.setAttribute('data-cv-state', inYear ? 'reassembling_2027' : 'hidden');
+    }
+    if (probeEls.audioCue) {
+      const cue = t < 0.8 ? 'cosmic_sub_pulse' : t < 2.4 ? 'vortex_riser' : t < 3.0 ? 'countdown_hit_breath' : t < 4.2 ? 'supernova_drop_burst' : 'dawn_coda';
+      probeEls.audioCue.setAttribute('data-cv-state', cue);
+    }
+  }
+
+  function renderFrame(rawT) {
+    const t = clamp(Number(rawT) || 0, 0, DURATION);
+
+    // Camera zoom & shockwave shake (real viewport transformation)
+    let camZoom = 1.0;
+    let shakeX = 0, shakeY = 0;
+    if (t < 2.4) {
+      camZoom = lerp(0.92, 1.24, easeInCubic(t / 2.4));
+    } else if (t < 3.0) {
+      // Compress inward during countdown & breathless hold (2.75–3.0)
+      camZoom = lerp(1.24, 1.38, easeOutCubic((t - 2.4) / 0.45));
+    } else if (t < 4.2) {
+      // Rapid pullback on supernova explosion + decaying shockwave shake
+      const bt = (t - 3.0) / 1.2;
+      camZoom = lerp(1.38, 0.98, easeOutCubic(bt));
+      const amp = Math.max(0, 1 - (t - 3.0) / 0.55) * 10;
+      shakeX = Math.sin(t * 73.1) * amp;
+      shakeY = Math.cos(t * 61.7) * amp;
+    } else {
+      camZoom = lerp(0.98, 1.03, (t - 4.2) / 0.8);
+    }
+
+    updateProbes(t, camZoom);
+
+    // 1. Background: Deep space nebula shifting to supernova warmth and planetary dawn horizon
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    const bgGrad = ctx.createRadialGradient(CX, CY, 20, CX, CY, 620);
+    if (t < 3.0) {
+      bgGrad.addColorStop(0, t > 2.4 ? '#151836' : '#0a1428');
+      bgGrad.addColorStop(0.55, '#050916');
+      bgGrad.addColorStop(1, '#02040a');
+    } else {
+      const glow = clamp((t - 3.0) / 0.5, 0, 1) * (1 - clamp((t - 4.1) / 1.2, 0, 0.55));
+      bgGrad.addColorStop(0, `rgba(${Math.round(45 + 75 * glow)}, ${Math.round(28 + 38 * glow)}, ${Math.round(70 + 40 * glow)}, 1)`);
+      bgGrad.addColorStop(0.5, '#0b0c22');
+      bgGrad.addColorStop(1, '#03050e');
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Apply camera transform
+    ctx.translate(CX + shakeX, CY + shakeY);
+    ctx.scale(camZoom, camZoom);
+    ctx.translate(-CX, -CY);
+
+    // Planetary dawn arc rising subtly in coda (4.0–5.0s)
+    if (t > 3.8) {
+      const dp = easeOutCubic((t - 3.8) / 1.2);
+      const arcGrad = ctx.createRadialGradient(CX, H + 320, 320, CX, H + 320, 520);
+      arcGrad.addColorStop(0, `rgba(253, 224, 71, ${0.42 * dp})`);
+      arcGrad.addColorStop(0.28, `rgba(56, 189, 248, ${0.22 * dp})`);
+      arcGrad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = arcGrad;
+      ctx.fillRect(0, 220, W, 320);
+    }
+
+    // 2. Deep-space starfield with Z-depth parallax
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      const zShift = Math.max(0.25, s.z - t * 0.22);
+      const sx = CX + s.x / zShift;
+      const sy = CY + s.y / zShift;
+      if (sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+      const alpha = (0.3 + 0.55 * (0.5 + 0.5 * Math.sin(t * 4.5 + s.twinkle))) / zShift;
+      ctx.fillStyle = `hsla(${s.hue}, 85%, 78%, ${clamp(alpha, 0.08, 0.95)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, s.size / Math.sqrt(zShift), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. Singularity gravitational rings during 0.8–3.0s
+    if (t > 0.6 && t < 3.15) {
+      const p = clamp((t - 0.6) / 2.2, 0, 1);
+      const compress = t > 2.4 ? (1 - easeOutCubic((t - 2.4) / 0.55) * 0.62) : 1.0;
+      const ringAlpha = t > 2.95 ? (1 - (t - 2.95) / 0.2) : clamp(p * 1.1, 0, 0.85);
+      for (let r = 0; r < 4; r++) {
+        const rad = (55 + r * 42) * (1.25 - 0.45 * p) * compress;
+        ctx.strokeStyle = r % 2 === 0
+          ? `rgba(56, 189, 248, ${ringAlpha * (0.45 - r * 0.08)})`
+          : `rgba(244, 114, 182, ${ringAlpha * (0.38 - r * 0.07)})`;
+        ctx.lineWidth = 1.6 + (3 - r) * 0.7;
+        ctx.beginPath();
+        ctx.ellipse(CX, CY, rad * 1.28, rad * 0.72, t * (0.8 + r * 0.35), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Singularity core glow
+      const coreR = lerp(12, 84, easeInCubic(p)) * (t > 2.75 && t < 3.0 ? 0.55 : 1.0);
+      const cg = ctx.createRadialGradient(CX, CY, 2, CX, CY, coreR);
+      cg.addColorStop(0, `rgba(255, 255, 255, ${0.95 * ringAlpha})`);
+      cg.addColorStop(0.35, `rgba(103, 232, 249, ${0.65 * ringAlpha})`);
+      cg.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(CX, CY, coreR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4. Countdown 3 -> 2 -> 1 energy projection (2.25–2.92s) + breathless silence hold (2.92–3.00s)
+    if (t >= 2.25 && t < 2.94) {
+      const idx = t < 2.48 ? 3 : (t < 2.71 ? 2 : 1);
+      const localT = (t - (idx === 3 ? 2.25 : idx === 2 ? 2.48 : 2.71)) / 0.23;
+      const sc = lerp(1.65, 0.92, easeOutCubic(localT));
+      const al = localT < 0.8 ? 1 : (1 - (localT - 0.8) / 0.2);
+      ctx.save();
+      ctx.translate(CX, CY);
+      ctx.scale(sc, sc);
+      ctx.font = '900 132px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 28;
+      ctx.fillStyle = `rgba(255, 255, 255, ${al * 0.95})`;
+      ctx.fillText(String(idx), 0, 0);
+      ctx.strokeStyle = `rgba(253, 224, 71, ${al * 0.7})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 74 * lerp(1.3, 0.85, localT), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. Causal Particle System: Deep-space code -> Accelerated Vortex -> Supernova Burst -> 2027 Reassembly
+    for (let i = 0; i < PARTICLE_COUNT; i++) {
+      const p = particles[i];
+      let x, y, alpha = 1, sz = p.size, col = p.color, drawGlyph = false;
+      let vx = 0, vy = 0;
+
+      if (t < 0.8) {
+        // Phase 1 (0.0–0.8s): Emerge from deep space with perspective drift
+        const u = t / 0.8;
+        const z = lerp(p.z0, p.z0 * 0.72, u);
+        const ang = p.angle0 + u * 0.25 * p.spinRate;
+        const rad = p.dist0 / z;
+        x = CX + Math.cos(ang) * rad;
+        y = CY + Math.sin(ang) * rad * 0.65;
+        alpha = clamp(u * 1.4, 0.15, 0.95);
+        col = i % 3 === 0 ? '#67e8f9' : '#38bdf8';
+        drawGlyph = (i % 7 === 0);
+      } else if (t < 2.4) {
+        // Phase 2 (0.8–2.4s): Gravitational acceleration into swirling vortex
+        const u = (t - 0.8) / 1.6;
+        const accel = easeInCubic(u);
+        const rad = lerp(p.dist0 / (p.z0 * 0.72), 18 + (i % 35), accel);
+        const ang = p.angle0 + 0.25 * p.spinRate + (u * 2.4 + accel * 4.2) * p.spinRate;
+        x = CX + Math.cos(ang) * rad;
+        y = CY + Math.sin(ang) * rad * lerp(0.65, 0.88, accel);
+        vx = -Math.sin(ang) * (8 + 26 * accel);
+        vy = Math.cos(ang) * (8 + 26 * accel);
+        drawGlyph = (i % 10 === 0 && u < 0.65);
+        col = u > 0.6 ? (i % 2 === 0 ? '#67e8f9' : '#e879f9') : '#38bdf8';
+      } else if (t < 3.0) {
+        // Phase 3 (2.4–3.0s): Collapse into white-hot singularity + vertical launch charge
+        const u = (t - 2.4) / 0.6;
+        const holdCompress = u < 0.75 ? easeOutCubic(u / 0.75) : 1.0;
+        const rad = lerp(18 + (i % 35), 4 + (i % 8), holdCompress);
+        const ang = p.angle0 + 6.6 * p.spinRate + u * 5.0 * p.spinRate;
+        // Slight upward launch surge right before 3.0s
+        const lift = u > 0.78 ? easeInCubic((u - 0.78) / 0.22) * -14 : 0;
+        x = CX + Math.cos(ang) * rad;
+        y = CY + Math.sin(ang) * rad + lift;
+        col = u > 0.6 ? '#ffffff' : '#fde047';
+        sz = p.size * lerp(1.0, 1.45, holdCompress);
+      } else if (t < 3.65) {
+        // Phase 4a (3.0–3.65s): Multi-ring supernova firework explosion
+        const u = (t - 3.0) / 0.65;
+        const exp = easeOutCubic(u);
+        const rad = p.burstSpeed * exp;
+        const grav = u * u * 34;
+        x = CX + Math.cos(p.burstAngle) * rad;
+        y = CY + Math.sin(p.burstAngle) * rad * p.burstElong + grav;
+        vx = Math.cos(p.burstAngle) * (1 - u) * 32;
+        vy = Math.sin(p.burstAngle) * (1 - u) * 32 * p.burstElong;
+        sz = p.size * lerp(1.9, 1.15, u);
+        col = p.color;
+      } else {
+        // Phase 4b & 5 (3.65–5.0s): The SAME firework embers physically converge & lock into "2027"
+        const u = clamp((t - 3.65) / 0.85, 0, 1);
+        const lock = easeInOutQuint(u);
+        const bx = CX + Math.cos(p.burstAngle) * p.burstSpeed;
+        const by = CY + Math.sin(p.burstAngle) * p.burstSpeed * p.burstElong + 34;
+        if (p.isYearCarrier) {
+          const arcSwirl = Math.sin(u * Math.PI) * 36 * (i % 2 === 0 ? 1 : -1);
+          x = lerp(bx, p.tx, lock) + Math.cos(p.phase + t * 3) * (1 - lock) * 14;
+          y = lerp(by, p.ty, lock) + arcSwirl * (1 - lock) * 0.45 + Math.sin(t * 5 + p.phase) * (lock * 0.8);
+          col = lock > 0.65 ? (i % 3 === 0 ? '#ffffff' : '#fde047') : p.color;
+          sz = lerp(p.size * 1.15, 2.35, lock);
+          vx = (p.tx - bx) * (1 - lock) * 0.08;
+          vy = (p.ty - by) * (1 - lock) * 0.08;
+        } else {
+          // Outer ambient embers drift downward as living cosmic aftermath
+          const post = t - 3.65;
+          x = bx + Math.cos(p.burstAngle) * post * 38;
+          y = by + post * 55 + Math.sin(t * 4 + p.phase) * 6;
+          alpha = clamp(1 - post / 1.5, 0.15, 0.85);
+          col = p.emberColor;
+          sz = p.size * 1.05;
+        }
+      }
+
+      if (drawGlyph) {
+        ctx.fillStyle = col;
+        ctx.globalAlpha = alpha * 0.88;
+        ctx.font = '700 11px monospace';
+        ctx.fillText(p.glyph, x, y);
+      } else {
+        if (Math.abs(vx) + Math.abs(vy) > 3) {
+          ctx.strokeStyle = col;
+          ctx.globalAlpha = alpha * 0.52;
+          ctx.lineWidth = Math.max(1, sz * 0.75);
+          ctx.beginPath();
+          ctx.moveTo(x - vx, y - vy);
+          ctx.lineTo(x, y);
+          ctx.stroke();
+        }
+        ctx.fillStyle = col;
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(x, y, sz, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 6. Supernova shockwave rings & volumetric lightBurst at t=3.0s
+    if (t >= 3.0 && t < 4.1) {
+      const bt = (t - 3.0) / 1.1;
+      const flashA = Math.max(0, 1 - (t - 3.0) / 0.35);
+      if (flashA > 0) {
+        const fg = ctx.createRadialGradient(CX, CY, 4, CX, CY, 460 * easeOutCubic((t - 3.0) / 0.35 + 0.1));
+        fg.addColorStop(0, `rgba(255, 255, 255, ${0.92 * flashA})`);
+        fg.addColorStop(0.3, `rgba(253, 224, 71, ${0.58 * flashA})`);
+        fg.addColorStop(0.65, `rgba(232, 121, 249, ${0.28 * flashA})`);
+        fg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = fg;
+        ctx.fillRect(0, 0, W, H);
+      }
+      const sr = easeOutCubic(bt) * 490;
+      ctx.strokeStyle = `rgba(253, 224, 71, ${(1 - bt) * 0.72})`;
+      ctx.lineWidth = 4 * (1 - bt) + 0.6;
+      ctx.beginPath();
+      ctx.ellipse(CX, CY, sr, sr * 0.62, 0.12, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 7. Secondary peripheral firework bursts (3.18–4.8s)
+    for (const b of subBursts) {
+      if (t < b.t0 || t > b.t0 + 1.4) continue;
+      const u = (t - b.t0) / 1.4;
+      const rad = easeOutCubic(u);
+      const a = clamp(1 - u * 1.05, 0, 1);
+      for (const sp of b.sparks) {
+        const px = b.cx + Math.cos(sp.a) * sp.sp * rad;
+        const py = b.cy + Math.sin(sp.a) * sp.sp * rad + u * u * 44;
+        const tx = b.cx + Math.cos(sp.a) * sp.sp * Math.max(0, rad - 0.16);
+        const ty = b.cy + Math.sin(sp.a) * sp.sp * Math.max(0, rad - 0.16) + Math.max(0, u - 0.12) * Math.max(0, u - 0.12) * 44;
+        ctx.strokeStyle = b.hue;
+        ctx.globalAlpha = a * 0.65;
+        ctx.lineWidth = sp.sz;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = a;
+        ctx.beginPath();
+        ctx.arc(px, py, sp.sz * 0.75, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 8. Subtle glowing subtitle beneath particle-formed "2027" in coda (4.35–5.0s)
+    if (t >= 4.35) {
+      const cu = easeOutCubic((t - 4.35) / 0.5);
+      ctx.font = '600 18px "Segoe UI", "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(226, 232, 240, ${0.88 * cu})`;
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 12;
+      ctx.fillText('COSMIC REBOOT · 新岁启程', CX, CY + 108 + (1 - cu) * 14);
+      ctx.shadowBlur = 0;
+    }
+
+    ctx.restore();
+  }
+
+  let curT = 0, playing = false, rafId = 0, lastTs = 0;
+  function tick(ts) {
+    if (!playing) return;
+    if (!lastTs) lastTs = ts;
+    curT = (curT + (ts - lastTs) / 1000) % DURATION;
+    lastTs = ts;
+    renderFrame(curT);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  window.__canvloomMotion = {
+    durationSec: DURATION,
+    seed: SEED,
+    seek(t) {
+      curT = clamp(Number(t) || 0, 0, DURATION);
+      renderFrame(curT);
+    },
+    play() {
+      if (playing) return;
+      playing = true; lastTs = 0;
+      rafId = requestAnimationFrame(tick);
+    },
+    pause() {
+      playing = false;
+      if (rafId) cancelAnimationFrame(rafId);
+    },
+    getState() { return { timeSec: curT, playing, durationSec: DURATION }; },
+    dispose() { this.pause(); }
+  };
+
+  renderFrame(0);
+})();
+</script>
+</body>
+</html>

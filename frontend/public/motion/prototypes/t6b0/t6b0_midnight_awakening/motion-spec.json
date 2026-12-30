@@ -1,0 +1,41 @@
+{
+  "prototypeId": "t6b0_midnight_awakening",
+  "title": "原型 B：未来城市 · 零点觉醒（5秒高潮原型）",
+  "schemaVersion": "1.0",
+  "aspectRatio": "16:9",
+  "resolution": { "width": 960, "height": 540 },
+  "fps": 24,
+  "durationSec": 5.0,
+  "seed": 202702,
+  "strictCSP": true,
+  "sandbox": "allow-scripts",
+  "staticImageStitchingUsed": false,
+  "runtimeTech": ["Canvas 2D", "Multi-Layer Procedural Skyline", "Progressive Wave Illumination", "Synchronized Wet-Ground Reflection", "360-Drone Formation Physics", "canvloom-runtime.js"],
+  "objects": [
+    { "id": "background", "type": "procedural_city_sky_and_waterfront", "editable": true },
+    { "id": "particleSystem", "type": "street_streams_and_360_drones", "editable": true },
+    { "id": "countdown", "type": "spire_countdown_3_2_1", "editable": true },
+    { "id": "fireworkEmitter", "type": "7_cluster_reflected_fireworks", "editable": true },
+    { "id": "yearText", "type": "drone_formed_2027", "editable": true, "defaultText": "2027" },
+    { "id": "lightBurst", "type": "spire_midnight_beam", "editable": true },
+    { "id": "cameraOrViewport", "type": "dolly_in_then_wide_pullback", "editable": true },
+    { "id": "audioCue", "type": "sync_cue_track", "editable": true }
+  ],
+  "timeline": [
+    { "range": "0.0-0.8s", "stage": "建立空间", "summary": "雨夜暗城仅零星窗口与水面反光，细雨轻落" },
+    { "range": "0.8-2.4s", "stage": "累积运动", "summary": "城市窗口与街道光流由外向内逐级点亮并向中央地标塔汇聚，探照灯聚拢" },
+    { "range": "2.4-3.0s", "stage": "倒计时临界点", "summary": "镜头推向地标塔尖，3-2-1 倒计时叠加垂直光柱充能并在 2.90-3.00s 屏息" },
+    { "range": "3.0-4.2s", "stage": "高潮爆发", "summary": "7 组多层烟花在全城上空连续绽放并实时同步倒映于湿润水面，360 架无人机升空编队拼出 2027，镜头大幅向后拉开" },
+    { "range": "4.2-5.0s", "stage": "余韵与落点", "summary": "水波倒影与烟花余烬温柔收束，全景呈现辉煌城市天际线与新年落版" }
+  ],
+  "audioCues": [
+    { "timeSec": 0.0, "cue": "bgm_bed", "asset": "t5_newyear_electronic_bgm.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 0.8, "cue": "city_ignition", "asset": "t5_ny_sfx_code_flow.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.25, "cue": "countdown_3", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.46, "cue": "countdown_2", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.68, "cue": "countdown_1", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.85, "cue": "beam_launch", "asset": "t5_ny_sfx_launch_rise.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 3.0, "cue": "city_fireworks_drop", "asset": "t5_ny_sfx_firework_burst.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 4.25, "cue": "harbor_bloom", "asset": "t5_ny_sfx_greeting_bloom.mp3", "license": "MIT (Canvloom original prototype audio)" }
+  ]
+}

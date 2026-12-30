@@ -34,7 +34,7 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229") -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
@@ -45,6 +45,7 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
     t4_blind = root / t4_batch_id / "blind-review"
     t5_blind = root / t5_bday_batch_id / "blind-review"
     t6a_dir = root / t6a_batch_id
+    t6b0_blind = root / t6b0_batch_id / "blind-review"
     m = {
         "m7_a_1.mp4": m7_blind / "M7_A_1.mp4",
         "m7_a_2.mp4": m7_blind / "M7_A_2.mp4",
@@ -100,6 +101,8 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
         m[f"t6a_overview_{concept}.png"] = t6a_dir / f"overview_{concept}.png"
         for i in range(1, 7):
             m[f"t6a_{concept}_0{i}.png"] = t6a_dir / "storyboards" / f"{concept}-0{i}.png"
+    for i in range(1, 4):
+        m[f"t6b0_p0{i}.mp4"] = t6b0_blind / f"T6B0-P0{i}.mp4"
     return m
 
 
@@ -184,6 +187,7 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" id="tab-btn-q8t4" onclick="switchTab('q8t4', this)">9. Q8-T4 匿名盲评</button>
     <button class="tab" id="tab-btn-t5bday" onclick="switchTab('t5bday', this)">10. T5 生日模板盲评</button>
     <button class="tab" id="tab-btn-t6a" onclick="switchTab('t6a', this)">11. T6-A 跨年分镜评审</button>
+    <button class="tab" id="tab-btn-t6b0" onclick="switchTab('t6b0', this)">12. T6-B0 五秒高潮原型匿名对比</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -492,6 +496,32 @@ HTML = r"""<!DOCTYPE html>
     <div id="t6a-view-strips" class="t6a-subview"></div>
     <div id="t6a-view-beats" class="t6a-subview"></div>
     <div id="t6a-view-climax" class="t6a-subview"></div>
+  </section>
+
+  <section id="tab-t6b0" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">T6-B0 三套真实五秒高潮原型匿名对比（评分完成前严格隐藏方案身份）</strong>
+        <span style="font-size:12px;color:var(--muted)">960×540 · 24fps · 5.0s · 独立保存至 q8-t6b0-prototype-blind-scores.json（绝不覆盖历史冻结评分）</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" id="t6b0CopySummaryBtn" onclick="copyT6B0Summary()">复制评分汇总</button>
+        <button class="btn" id="t6b0ExportJsonBtn" onclick="exportT6B0Json()">导出评分 JSON</button>
+        <button class="btn primary" id="t6b0SaveBtn" onclick="saveT6B0Scores(false)">保存 T6-B0 盲评</button>
+      </div>
+    </div>
+    <div class="score-box" style="margin-top:0;margin-bottom:16px">
+      <h3>最终原型拍板（观看三条真实 5 秒动效原型后决定）</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px" id="t6b0-decision-btns">
+        <button type="button" class="btn t6b0-dec-btn" data-val="T6B0-P01" onclick="setT6B0Decision('T6B0-P01')">选定匿名原型 T6B0-P01</button>
+        <button type="button" class="btn t6b0-dec-btn" data-val="T6B0-P02" onclick="setT6B0Decision('T6B0-P02')">选定匿名原型 T6B0-P02</button>
+        <button type="button" class="btn t6b0-dec-btn" data-val="T6B0-P03" onclick="setT6B0Decision('T6B0-P03')">选定匿名原型 T6B0-P03</button>
+        <button type="button" class="btn t6b0-dec-btn" data-val="hybrid" onclick="setT6B0Decision('hybrid')">混合方案（请在下方注明融合点）</button>
+        <button type="button" class="btn t6b0-dec-btn" data-val="reject_all" onclick="setT6B0Decision('reject_all')">全部否决</button>
+      </div>
+      <textarea id="t6b0-final-note" placeholder="填写三条真实五秒高潮原型的整体对比结论、动效质感评价与下一步修改建议..." oninput="setT6B0FinalNote(this.value)"></textarea>
+    </div>
+    <div id="t6b0-stage"></div>
   </section>
 </main>
 
@@ -1007,6 +1037,7 @@ function copyM45AMarkdown() {
 }
 
 async function saveScores(silent) {
+  if (activeTab === 't6b0') return saveT6B0Scores(silent);
   if (activeTab === 't6a') return saveT6AScores(silent);
   if (activeTab === 't5bday') return saveT5Scores(silent);
   if (activeTab === 'q8t4') return saveT4Scores(silent);
@@ -1016,6 +1047,7 @@ async function saveScores(silent) {
 }
 
 function exportScoresJson() {
+  if (activeTab === 't6b0') return exportT6B0Json();
   if (activeTab === 't6a') return exportT6AJson();
   if (activeTab === 't5bday') return exportT5Json();
   if (activeTab === 'q8t4') return exportT4Json();
@@ -1025,6 +1057,7 @@ function exportScoresJson() {
 }
 
 function copyMarkdown() {
+  if (activeTab === 't6b0') return copyT6B0Summary();
   if (activeTab === 't6a') return copyT6ASummary();
   if (activeTab === 't5bday') return copyT5Summary();
   if (activeTab === 'q8t4') return copyT4Summary();
@@ -2040,10 +2073,288 @@ async function initT6A() {
   renderT6AWorkbench();
 }
 
+const T6B0_CLIPS = ["T6B0-P01", "T6B0-P02", "T6B0-P03"];
+const T6B0_DIMS = [
+  ["visual_impact", "视觉冲击"],
+  ["motion_continuity", "动效连续性"],
+  ["spatial_depth", "空间感"],
+  ["climax_intensity", "高潮强度"],
+  ["narrative_causality", "叙事因果"],
+  ["tech_credibility", "技术可信度"]
+];
+const T6B0_JUMP_TIMES = [
+  [0.0, "0.0s 建立空间"],
+  [1.0, "1.0s 累积运动"],
+  [2.5, "2.5s 倒计时临界"],
+  [3.2, "3.2s 高潮爆发"],
+  [4.5, "4.5s 余韵落点"],
+  [5.0, "5.0s 尾帧"]
+];
+const t6b0State = {
+  batchId: "q8-t6b0-climax-prototypes-20261229",
+  finalDecision: null,
+  finalNote: "",
+  samples: {},
+  soloClip: null
+};
+
+function ensureT6B0Entry(cid) {
+  if (!t6b0State.samples[cid]) {
+    t6b0State.samples[cid] = { anonymousId: cid, scores: {}, note: "", ratedAtUtc: null };
+  }
+  return t6b0State.samples[cid];
+}
+
+function toggleT6B0Solo(cid) {
+  const next = t6b0State.soloClip === cid ? null : cid;
+  t6b0State.soloClip = next;
+  T6B0_CLIPS.forEach(id => {
+    const v = document.getElementById('v-' + id);
+    if (v) v.muted = (id !== next);
+    const btn = document.getElementById('t6b0-solo-' + id);
+    if (btn) {
+      btn.classList.toggle('primary', id === next);
+      btn.textContent = id === next ? '🔊 正在单独试听' : '🔇 单独试听音轨';
+    }
+  });
+}
+
+function renderT6B0Workbench() {
+  const host = document.getElementById('t6b0-stage');
+  if (!host || host.dataset.built === '1') {
+    updateT6B0Controls();
+    return;
+  }
+  host.dataset.built = '1';
+  host.innerHTML = '';
+
+  const vids = T6B0_CLIPS.map(c => 'v-' + c);
+  const bar = document.createElement('div');
+  bar.className = 'toolbar';
+  const left = document.createElement('div');
+  left.className = 'toolbar-left';
+
+  const playBtn = document.createElement('button');
+  playBtn.type = 'button'; playBtn.className = 'btn'; playBtn.textContent = '▶ 三路同步播放';
+  playBtn.addEventListener('click', () => syncPlay(vids));
+  left.appendChild(playBtn);
+
+  const pauseBtn = document.createElement('button');
+  pauseBtn.type = 'button'; pauseBtn.className = 'btn'; pauseBtn.textContent = '⏸ 同步暂停';
+  pauseBtn.addEventListener('click', () => syncPause(vids));
+  left.appendChild(pauseBtn);
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button'; resetBtn.className = 'btn'; resetBtn.textContent = '⏮ 回到 0.0s';
+  resetBtn.addEventListener('click', () => { syncReset(vids); scrubber.value = '0'; timeLbl.textContent = '0.0s / 5.0s'; });
+  left.appendChild(resetBtn);
+
+  const scrubber = document.createElement('input');
+  scrubber.type = 'range'; scrubber.min = '0'; scrubber.max = '5'; scrubber.step = '0.05'; scrubber.value = '0';
+  scrubber.setAttribute('aria-label', 't6b0 seek');
+  const timeLbl = document.createElement('span');
+  timeLbl.style.cssText = 'font-size:12px;color:var(--muted);font-family:monospace';
+  timeLbl.textContent = '0.0s / 5.0s';
+  scrubber.addEventListener('input', () => {
+    const sec = parseFloat(scrubber.value);
+    syncSeek(vids, sec);
+    timeLbl.textContent = `${sec.toFixed(1)}s / 5.0s`;
+  });
+  left.appendChild(scrubber);
+  left.appendChild(timeLbl);
+
+  bar.appendChild(left);
+  host.appendChild(bar);
+
+  // Quick key-timestamp jump bar
+  const jumpBar = document.createElement('div');
+  jumpBar.className = 'toolbar';
+  const jumpLeft = document.createElement('div');
+  jumpLeft.className = 'toolbar-left';
+  const jLabel = document.createElement('span');
+  jLabel.style.cssText = 'font-size:12px;color:var(--muted)';
+  jLabel.textContent = '关键时间点快速跳转：';
+  jumpLeft.appendChild(jLabel);
+  T6B0_JUMP_TIMES.forEach(([sec, label]) => {
+    const jb = document.createElement('button');
+    jb.type = 'button'; jb.className = 'btn'; jb.style.cssText = 'padding:4px 9px;font-size:12px';
+    jb.textContent = label;
+    jb.addEventListener('click', () => {
+      syncPause(vids);
+      syncSeek(vids, sec);
+      scrubber.value = String(sec);
+      timeLbl.textContent = `${sec.toFixed(1)}s / 5.0s`;
+    });
+    jumpLeft.appendChild(jb);
+  });
+  jumpBar.appendChild(jumpLeft);
+  host.appendChild(jumpBar);
+
+  const grid = document.createElement('div');
+  grid.className = 'grid-3';
+  T6B0_CLIPS.forEach(cid => {
+    const mediaKey = cid.toLowerCase().replace('-', '_') + '.mp4';
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.dataset.clipId = cid;
+    card.innerHTML = `
+      <div class="card-head">
+        <strong>${cid}</strong>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="btn" style="padding:3px 8px;font-size:11px" id="t6b0-solo-${cid}">🔇 单独试听音轨</button>
+          <span class="badge">匿名 5s 原型</span>
+        </div>
+      </div>
+      <div class="media-wrap"><video id="v-${cid}" src="/media/${mediaKey}" controls muted loop playsinline preload="metadata"></video></div>
+      <div class="card-body">
+        ${T6B0_DIMS.map(([dk, lbl]) => `
+          <div class="metric" style="margin-bottom:6px">
+            <label><span>${lbl}</span><strong id="t6b0-val-${cid}-${dk}">-</strong></label>
+            <div class="stars" id="t6b0-stars-${cid}-${dk}">
+              ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT6B0Score('${cid}','${dk}',${n})">${n}</button>`).join('')}
+            </div>
+          </div>
+        `).join('')}
+        <textarea id="t6b0-note-${cid}" placeholder="${cid} 匿名评价（是否像真实连续动效、镜头/粒子因果、高潮震撼度、瑕玷）" oninput="setT6B0Note('${cid}', this.value)"></textarea>
+      </div>`;
+    grid.appendChild(card);
+    const soloBtn = card.querySelector('#t6b0-solo-' + cid);
+    if (soloBtn) soloBtn.addEventListener('click', () => toggleT6B0Solo(cid));
+  });
+  host.appendChild(grid);
+  updateT6B0Controls();
+}
+
+function setT6B0Decision(val) {
+  t6b0State.finalDecision = val;
+  updateT6B0Controls();
+  saveT6B0Scores(true);
+}
+
+function setT6B0FinalNote(val) {
+  t6b0State.finalNote = val;
+  saveT6B0Scores(true);
+}
+
+function setT6B0Score(cid, dim, val) {
+  const e = ensureT6B0Entry(cid);
+  e.scores[dim] = val;
+  e.ratedAtUtc = new Date().toISOString();
+  updateT6B0Controls();
+  saveT6B0Scores(true);
+}
+
+function setT6B0Note(cid, val) {
+  const e = ensureT6B0Entry(cid);
+  e.note = val;
+  e.ratedAtUtc = new Date().toISOString();
+  saveT6B0Scores(true);
+}
+
+function updateT6B0Controls() {
+  document.querySelectorAll('.t6b0-dec-btn').forEach(btn => {
+    btn.classList.toggle('primary', t6b0State.finalDecision === btn.dataset.val);
+  });
+  const fNote = document.getElementById('t6b0-final-note');
+  if (fNote && document.activeElement !== fNote && fNote.value !== (t6b0State.finalNote || '')) {
+    fNote.value = t6b0State.finalNote || '';
+  }
+  T6B0_CLIPS.forEach(cid => {
+    const e = ensureT6B0Entry(cid);
+    T6B0_DIMS.forEach(([dk]) => {
+      const vEl = document.getElementById(`t6b0-val-${cid}-${dk}`);
+      if (vEl) vEl.textContent = e.scores[dk] ? `${e.scores[dk]} / 5` : '-';
+      const sEl = document.getElementById(`t6b0-stars-${cid}-${dk}`);
+      if (sEl) {
+        Array.from(sEl.children).forEach((btn, idx) => btn.classList.toggle('selected', e.scores[dk] === idx + 1));
+      }
+    });
+    const ta = document.getElementById(`t6b0-note-${cid}`);
+    if (ta && document.activeElement !== ta && ta.value !== (e.note || '')) ta.value = e.note || '';
+  });
+}
+
+function buildT6B0Payload() {
+  const samples = T6B0_CLIPS.map(cid => {
+    const e = ensureT6B0Entry(cid);
+    const mediaKey = cid.toLowerCase().replace('-', '_') + '.mp4';
+    return {
+      anonymousId: cid,
+      scores: e.scores,
+      note: e.note || "",
+      ratedAtUtc: e.ratedAtUtc,
+      videoSha256: (state.artifactMeta && state.artifactMeta[mediaKey]) || null
+    };
+  });
+  const allRated = samples.every(s => T6B0_DIMS.every(([dk]) => Number.isInteger(s.scores[dk])));
+  return {
+    schemaVersion: "1.0",
+    batchId: t6b0State.batchId,
+    reviewType: "t6b0_5s_climax_prototype_blind_review",
+    blindAnonymous: true,
+    finalDecision: t6b0State.finalDecision,
+    finalNote: t6b0State.finalNote || "",
+    samples,
+    completed: Boolean(t6b0State.finalDecision) && allRated,
+    updatedAtUtc: new Date().toISOString()
+  };
+}
+
+async function saveT6B0Scores(silent) {
+  try {
+    await postScoreJson('/api/t6b0-scores', buildT6B0Payload());
+    setSaveStatus(silent ? 'T6-B0 盲评已自动保存 ' + new Date().toLocaleTimeString() : '✅ 已保存 T6-B0 五秒原型匿名盲评', false);
+  } catch (err) {
+    setSaveStatus('❌ T6-B0 盲评保存失败（' + err.message + '）', true);
+  }
+}
+
+function copyT6B0Summary() {
+  const p = buildT6B0Payload();
+  const lines = [
+    `### T6-B0 三套五秒高潮原型匿名盲评汇总（batchId=${p.batchId}，completed=${p.completed}）`,
+    `- 最终拍板：${p.finalDecision || '未选定'}`,
+    `- 总体意见：${p.finalNote || '无'}`
+  ];
+  p.samples.forEach(s => {
+    const sc = T6B0_DIMS.map(([dk, lbl]) => `${lbl}:${s.scores[dk] || '-'}`).join(' / ');
+    lines.push(`- ${s.anonymousId} | ${sc} | 评语:${s.note || '无'}`);
+  });
+  const text = lines.join('\n');
+  window.__lastT6B0Summary = text;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+  setSaveStatus('📋 已复制 T6-B0 匿名盲评汇总', false);
+}
+
+function exportT6B0Json() {
+  const p = buildT6B0Payload();
+  downloadJsonFile(`q8-t6b0-prototype-blind-scores-${p.batchId}.json`, p);
+  setSaveStatus('⬇ 已导出 T6-B0 盲评评分 JSON', false);
+}
+
+async function initT6B0() {
+  try {
+    const r = await fetch('/api/t6b0-scores');
+    if (r.ok) {
+      const data = await r.json();
+      if (data.batchId) t6b0State.batchId = data.batchId;
+      if (data.finalDecision) t6b0State.finalDecision = data.finalDecision;
+      if (typeof data.finalNote === 'string') t6b0State.finalNote = data.finalNote;
+      (data.samples || []).forEach(s => {
+        if (s && s.anonymousId) t6b0State.samples[s.anonymousId] = s;
+      });
+    }
+  } catch (_) {}
+  renderT6B0Workbench();
+}
+
 init();
 initT4();
 initT5();
 initT6A();
+initT6B0();
 (function applyInitialTabFromUrl() {
   const tabParam = new URLSearchParams(window.location.search).get('tab');
   if (tabParam && document.getElementById('tab-' + tabParam)) {
@@ -2056,14 +2367,15 @@ initT6A();
 """
 
 
-def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229"):
-    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id, t6a_batch_id=t6a_batch_id)
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229"):
+    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id, t6a_batch_id=t6a_batch_id, t6b0_batch_id=t6b0_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
     m7_scores_file = root / "q7-m7-human-blind-scores.json"
     m7_rec_scores_file = root / "q7-m7-recovery-rereview-scores.json"
     q8_t4_scores_file = root / t4_batch_id / "q8-t4-blind-scores.json"
     t5_bday_scores_file = root / t5_bday_batch_id / "q8-t5-birthday-blind-scores.json"
     t6a_scores_file = root / t6a_batch_id / "q8-t6a-storyboard-review-scores.json"
+    t6b0_scores_file = root / t6b0_batch_id / "q8-t6b0-prototype-blind-scores.json"
     write_lock = threading.Lock()
 
     def atomic_write_json(target: Path, obj: dict):
@@ -2098,8 +2410,18 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
                 return
 
             if parsed.path == "/api/meta":
-                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_", "t6a_"))}
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_", "t6a_", "t6b0_"))}
                 raw = json.dumps(meta).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/t6b0-scores":
+                default_t6b0 = json.dumps({"schemaVersion": "1.0", "batchId": t6b0_batch_id, "reviewType": "t6b0_5s_climax_prototype_blind_review", "blindAnonymous": True, "finalDecision": None, "finalNote": "", "samples": [], "completed": False}).encode("utf-8")
+                raw = t6b0_scores_file.read_bytes() if t6b0_scores_file.exists() else default_t6b0
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -2201,6 +2523,21 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/api/t6b0-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(t6b0_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
             if parsed.path == "/api/t6a-scores":
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
@@ -2308,8 +2645,9 @@ def main():
     parser.add_argument("--t4-batch-id", default="q8-t4-live-pending")
     parser.add_argument("--t5-birthday-batch-id", default="q8-t5-dual-remake-20261229")
     parser.add_argument("--t6a-batch-id", default="q8-t6a-newyear-storyboards-20261229")
+    parser.add_argument("--t6b0-batch-id", default="q8-t6b0-climax-prototypes-20261229")
     args = parser.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id, t6a_batch_id=args.t6a_batch_id))
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id, t6a_batch_id=args.t6a_batch_id, t6b0_batch_id=args.t6b0_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
     srv.serve_forever()
 

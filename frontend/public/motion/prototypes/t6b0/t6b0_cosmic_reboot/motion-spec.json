@@ -1,0 +1,40 @@
+{
+  "prototypeId": "t6b0_cosmic_reboot",
+  "title": "原型 A：数字宇宙 · 星辰重启（5秒高潮原型）",
+  "schemaVersion": "1.0",
+  "aspectRatio": "16:9",
+  "resolution": { "width": 960, "height": 540 },
+  "fps": 24,
+  "durationSec": 5.0,
+  "seed": 202701,
+  "strictCSP": true,
+  "sandbox": "allow-scripts",
+  "staticImageStitchingUsed": false,
+  "runtimeTech": ["Canvas 2D", "Deterministic 3D Perspective Projection", "Additive Volumetric Bloom", "Glyph Target Particle Physics", "canvloom-runtime.js"],
+  "objects": [
+    { "id": "background", "type": "procedural_nebula", "editable": true },
+    { "id": "particleSystem", "type": "causal_code_stardust_960", "editable": true },
+    { "id": "countdown", "type": "energy_projection_3_2_1", "editable": true },
+    { "id": "fireworkEmitter", "type": "supernova_and_peripheral_bursts", "editable": true },
+    { "id": "yearText", "type": "particle_reassembled_2027", "editable": true, "defaultText": "2027" },
+    { "id": "lightBurst", "type": "shockwave_flash", "editable": true },
+    { "id": "cameraOrViewport", "type": "zoom_and_shockwave_shake", "editable": true },
+    { "id": "audioCue", "type": "sync_cue_track", "editable": true }
+  ],
+  "timeline": [
+    { "range": "0.0-0.8s", "stage": "建立空间", "summary": "960 枚代码星尘与三层深空星野从空间深处浮现并缓慢推镜" },
+    { "range": "0.8-2.4s", "stage": "累积运动", "summary": "代码星尘受中心引力加速旋转汇聚为双色旋涡轨道" },
+    { "range": "2.4-3.0s", "stage": "倒计时临界点", "summary": "3-2-1 能量投影压缩至白热奇点并在 2.92-3.00s 形成屏息停顿" },
+    { "range": "3.0-4.2s", "stage": "高潮爆发", "summary": "广角急速拉远 + 冲击波震屏 + 三层超新星烟花爆发并由同一批余烬粒子重组为 2027" },
+    { "range": "4.2-5.0s", "stage": "余韵与落点", "summary": "粒子锁定发光 2027，行星黎明金边缓缓升起，外围余烬持续飘落" }
+  ],
+  "audioCues": [
+    { "timeSec": 0.0, "cue": "bgm_bed", "asset": "t5_newyear_electronic_bgm.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 0.2, "cue": "code_flow", "asset": "t5_ny_sfx_code_flow.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.25, "cue": "countdown_3", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.48, "cue": "countdown_2", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.71, "cue": "countdown_1", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 3.0, "cue": "supernova_drop", "asset": "t5_ny_sfx_firework_burst.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 4.2, "cue": "dawn_bloom", "asset": "t5_ny_sfx_greeting_bloom.mp3", "license": "MIT (Canvloom original prototype audio)" }
+  ]
+}
