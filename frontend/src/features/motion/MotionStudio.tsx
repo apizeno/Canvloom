@@ -91,6 +91,7 @@ import { runMotionQualityLoop, runZeroPaidIntegrityCheck } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
 import { Q6DirectorPanel } from './Q6DirectorPanel'
 import { BlenderExtensionPanel } from './BlenderExtensionPanel'
+import { UserHtmlTemplatesPanel } from './UserHtmlTemplatesPanel'
 import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
@@ -4618,6 +4619,103 @@ export function MotionStudio({
               </div>
             )
           })()}
+
+          {/* 4.7 Experimental User HTML Templates Entry: tpl-star-rain-newyear & tpl-christmas-code-letter */}
+          {entryMode === 'template' && (
+            <UserHtmlTemplatesPanel
+              locale={locale === 'en' ? 'en' : 'zh'}
+              activeTemplateId={activeT2TemplateId}
+              onSelectTemplate={(tplId) => {
+                // Strictly clear foreign template fields, old audio bindings & asset authorizations on switch
+                setBirthdayPhotoAsset(null)
+                setBirthdayForm(resetBirthdayTemplateOnSwitch())
+                setBirthdayDegradedReasons([])
+                setNewYearForm(createDefaultNewYearTemplateForm())
+                setActiveAudioPlan(null)
+                setT2TemplateNotice(null)
+                setT2FallbackActive(false)
+                setActiveT2TemplateId(tplId)
+              }}
+              onInstantiated={({ templateId, inst, label, durationSec, aspectRatio, fps, title }) => {
+                setActiveT2TemplateId(templateId)
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec,
+                  aspectRatio: aspectRatio as MotionAspectRatio,
+                  title,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(fps)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              }}
+              onRestoreUndo={(snap) => {
+                setActiveT2TemplateId(snap.templateId)
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: snap.durationSec,
+                  aspectRatio: snap.aspectRatio as MotionAspectRatio,
+                  title: snap.title,
+                }))
+                setActiveAudioPlan(snap.audioPlan)
+                setActiveFps(snap.fps)
+                setAiHtml(snap.html)
+                setAiSpec(snap.spec as unknown as MotionSpec)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiVersion(nextVer)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: snap.revisionId,
+                    label: `Undo (${snap.templateId})`,
+                    html: snap.html,
+                    spec: snap.spec as unknown as MotionSpec,
+                    model: null,
+                    assetManifest: [],
+                  },
+                ])
+                if (snap.runId) {
+                  setQ6ActiveRun({
+                    runId: snap.runId,
+                    revisionId: snap.revisionId ?? '',
+                    htmlSha256: snap.htmlSha256 ?? '',
+                    specSha256: snap.specSha256 ?? '',
+                  })
+                }
+              }}
+              onError={(msg) => setMotionErr(msg)}
+              currentHtml={aiHtml}
+              currentSpec={(aiSpec as unknown as Record<string, unknown>) ?? null}
+              currentDurationSec={scene.durationSec}
+              currentAspectRatio={scene.aspectRatio === '9:16' ? '9:16' : '16:9'}
+              currentFps={activeFps}
+              currentTitle={scene.title}
+              currentAudioPlan={activeAudioPlan}
+              currentRunMeta={q6ActiveRun}
+            />
+          )}
 
           {/* 5. Live Stage Properties (Instant Edit when using Preset) */}
           {!aiHtml && (

@@ -52,3 +52,14 @@
 - `python scripts/verify_user_html_adapters.py`：双模板 16:9 / 9:16 / 参数编辑 / 对象探针 / 原始对比 / MP4 导出全绿。
 - `python scripts/check_public_repo_hygiene.py`：`P0=0 P1=0`；`python scripts/test_motion_q0.py`：`OK`。
 - 前序提交 `d8b3042af48643297629aada544ce6a5822d77d4` 对应 CI Run `52710895782` 核验结果见 PR 正文与最终提交报告。
+
+## 7. MotionStudio 实验性模板入口产品化整合与真实浏览器回归
+
+- **新增模块**：
+  - `frontend/src/features/motion/userHtmlTemplatesState.ts`：定义 `tpl-star-rain-newyear`（9 字段）与 `tpl-christmas-code-letter`（8 字段）卡片元数据、独立参数表单状态、严格跨模板清理（`resetForeignUserTemplateState`）及诚实六维状态计算（`computeUserTemplateStatus`）。
+  - `frontend/src/features/motion/UserHtmlTemplatesPanel.tsx`：挂载于 `MotionStudio.tsx` 的实验性模板入口（`entryMode === 'template'`，保持默认 `Static Compatibility` 自由入口不变），提供两张独立卡片、参数表单、Local Patch + Undo 栈、`license_unknown`/回退字体/静音占位提示栏。
+  - `frontend/src/features/motion/templateSlotMapping.ts`：将 `tpl-star-rain-newyear` 与 `tpl-christmas-code-letter` 纳入客户端权威模板白名单 `KNOWN_TEMPLATE_IDS`。
+- **真实 MotionStudio Chromium E2E 回归**（`scripts/test_motion_studio_user_html_templates_e2e.py`，`0` 付费模型调用）：
+  - `verdict = PASS`：验证两张模板卡片与标签、`license_unknown` 与静音占位非商用提示、双模板 `/templates/select → /templates/instantiate` 调用链（`4/4`）、Local Patch 与 Undo 精确恢复、跨模板切换零字段残留、`9:16` 竖屏适配与官方 `/api/v1/motion/export-mp4` 导出。
+- **前端类型与构建验证**：`pnpm typecheck` 与 `pnpm build`（Vite 7.3.8）均零错误通过。
+

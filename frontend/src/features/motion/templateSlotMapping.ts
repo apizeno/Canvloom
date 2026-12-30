@@ -159,6 +159,8 @@ export interface TemplateParamValidationResult {
 const KNOWN_TEMPLATE_IDS = new Set([
   'tpl-newyear-code-rain-fireworks',
   'tpl-seaside-birthday-postcard',
+  'tpl-star-rain-newyear',
+  'tpl-christmas-code-letter',
 ])
 
 const SUPPORTED_ASPECT_RATIOS = new Set(['16:9', '9:16'])
