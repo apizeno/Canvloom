@@ -111,21 +111,74 @@ type TemplateAssetEntry struct {
 	Note    string `json:"note,omitempty"`
 }
 
-// TemplateSpec is the authoritative schema for Template-First AI Motion Studio prototypes (T1).
+// ShotSpec declares a single modular shot with deterministic seed, camera, objects, transitions, and audio anchors.
+type ShotSpec struct {
+	ShotID            string   `json:"shotId"`
+	StartSec          float64  `json:"startSec"`
+	EndSec            float64  `json:"endSec"`
+	CameraState       string   `json:"cameraState"`
+	ObjectIDs         []string `json:"objectIds"`
+	EnterState        string   `json:"enterState"`
+	ExitState         string   `json:"exitState"`
+	TransitionType    string   `json:"transitionType"`
+	EditableFields    []string `json:"editableFields"`
+	AudioCues         []string `json:"audioCues"`
+	SeekSafe          bool     `json:"seekSafe"`
+	DeterministicSeed int      `json:"deterministicSeed"`
+}
+
+// ObjectGraphNode declares a causal visual object and its cross-shot continuity.
+type ObjectGraphNode struct {
+	ObjectID       string   `json:"objectId"`
+	Kind           string   `json:"kind"`
+	SourceShotID   string   `json:"sourceShotId"`
+	TargetShotIDs  []string `json:"targetShotIds,omitempty"`
+	EditableFields []string `json:"editableFields,omitempty"`
+}
+
+// TransitionEdge declares causal object-state handoff between two shots.
+type TransitionEdge struct {
+	FromShotID        string   `json:"fromShotId"`
+	ToShotID          string   `json:"toShotId"`
+	CarryOverObjectIDs []string `json:"carryOverObjectIds"`
+	TransitionType    string   `json:"transitionType"`
+	OverlapSec        float64  `json:"overlapSec"`
+}
+
+// TemplatePatch declares a structured Local Patch against a template's editable slots with Undo support.
+type TemplatePatch struct {
+	PatchID          string             `json:"patchId"`
+	Year             *string            `json:"year,omitempty"`
+	Keywords         []string           `json:"keywords,omitempty"`
+	Greeting         *string            `json:"greeting,omitempty"`
+	DateText         *string            `json:"dateText,omitempty"`
+	Subtitle         *string            `json:"subtitle,omitempty"`
+	Palette          *string            `json:"palette,omitempty"`
+	CodeCharset      *string            `json:"codeCharset,omitempty"`
+	FireworkColors   *string            `json:"fireworkColors,omitempty"`
+	CountdownBeatSec *string            `json:"countdownBeat,omitempty"`
+	LogoURL          *string            `json:"logoUrl,omitempty"`
+	AudioPlan        *TemplateAudioPlan `json:"audioPlan,omitempty"`
+}
+
+// TemplateSpec is the authoritative schema for Template-First AI Motion Studio prototypes (T1–T7).
 type TemplateSpec struct {
-	SchemaVersion string               `json:"schemaVersion"`
-	TemplateID    string               `json:"templateId"`
-	Version       string               `json:"version"`
-	Title         BilingualText        `json:"title"`
-	Category      string               `json:"category"`
-	License       string               `json:"license"`
-	Renderer      TemplateRendererSpec `json:"renderer"`
-	Slots         []TemplateSlot       `json:"slots"`
-	StyleTokens   TemplateStyleTokens  `json:"styleTokens"`
-	Scenes        []TemplateSceneDecl  `json:"scenes"`
-	AudioPlan     TemplateAudioPlan    `json:"audioPlan"`
-	AssetManifest []TemplateAssetEntry `json:"assetManifest"`
-	Security      TemplateSecuritySpec `json:"security"`
+	SchemaVersion   string               `json:"schemaVersion"`
+	TemplateID      string               `json:"templateId"`
+	Version         string               `json:"version"`
+	Title           BilingualText        `json:"title"`
+	Category        string               `json:"category"`
+	License         string               `json:"license"`
+	Renderer        TemplateRendererSpec `json:"renderer"`
+	Slots           []TemplateSlot       `json:"slots"`
+	StyleTokens     TemplateStyleTokens  `json:"styleTokens"`
+	Scenes          []TemplateSceneDecl  `json:"scenes"`
+	Shots           []ShotSpec           `json:"shots,omitempty"`
+	ObjectGraph     []ObjectGraphNode    `json:"objectGraph,omitempty"`
+	TransitionGraph []TransitionEdge     `json:"transitionGraph,omitempty"`
+	AudioPlan       TemplateAudioPlan    `json:"audioPlan"`
+	AssetManifest   []TemplateAssetEntry `json:"assetManifest"`
+	Security        TemplateSecuritySpec `json:"security"`
 }
 
 // RenderParams carries user/form parameters for deterministic template instantiation (0 LLM calls).

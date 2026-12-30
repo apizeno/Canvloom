@@ -76,6 +76,7 @@ def main() -> None:
     t4_batch = "q8-t4-test-batch"
     t6a_batch = "q8-t6a-test-batch"
     t6b0_batch = "q8-t6b0-test-batch"
+    t7_batch = "q8-t7-test-batch"
     srv = None
     try:
         # Seed historical frozen files to verify they are NEVER modified
@@ -95,6 +96,8 @@ def main() -> None:
             Path(t6b0_batch) / "blind-review" / "T6B0-P01.mp4",
             Path(t6b0_batch) / "blind-review" / "T6B0-P02.mp4",
             Path(t6b0_batch) / "blind-review" / "T6B0-P03.mp4",
+            Path(t7_batch) / "t7_newyear_16_9_default_1080p.mp4",
+            Path(t7_batch) / "t7_newyear_9_16_portrait.mp4",
         ):
             dest = tmp_dir / p_rel
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -114,6 +117,7 @@ def main() -> None:
             t5_bday_batch_id=t5_batch,
             t6a_batch_id=t6a_batch,
             t6b0_batch_id=t6b0_batch,
+            t7_batch_id=t7_batch,
         )
         srv = wb.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
         port = srv.server_address[1]
@@ -273,7 +277,21 @@ def main() -> None:
             dl_b0 = dl_info_b0.value
             assert dl_b0.suggested_filename == f"q8-t6b0-prototype-blind-scores-{t6b0_batch}.json", dl_b0.suggested_filename
 
-            # 7. Verify frozen historical files are completely untouched
+            # 7. Switch to Tab 13 (T7 template review), verify 6-dim scoring, threshold gate & global export
+            page.locator("#tab-btn-t7").click()
+            page.locator("#tab-t7.active").wait_for(state="visible", timeout=5000)
+            for dk in ("visual_design", "motion_craft", "composition_layers", "narrative_emotion", "av_sync", "wow_factor"):
+                page.locator(f"#t7-stars-{dk} button").nth(3).click()
+            page.locator("#t7-comm-yes").click()
+            page.locator("#t7-note").fill("T7 模板 7 镜头因果连贯验证")
+            t7_file = tmp_dir / t7_batch / "q8-t7-template-review-scores.json"
+            wait_for_json(t7_file, lambda d: d.get("completed") is True and d.get("thresholdPassed") is True)
+            with page.expect_download() as dl_info_t7:
+                page.locator("#topExportBtn").click()
+            dl_t7 = dl_info_t7.value
+            assert dl_t7.suggested_filename == f"q8-t7-template-review-scores-{t7_batch}.json", dl_t7.suggested_filename
+
+            # 8. Verify frozen historical files are completely untouched
             assert sha256_bytes(frozen_q7) == sha_q7_before
             assert sha256_bytes(frozen_m7) == sha_m7_before
 

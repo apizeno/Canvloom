@@ -123,6 +123,27 @@ func ValidateTemplateSpec(ts TemplateSpec) error {
 	if len(ts.Scenes) == 0 {
 		return &TemplateError{Code: "invalid_template_spec", Field: "scenes", Message: "at least one scene declaration is required"}
 	}
+	seenShots := map[string]bool{}
+	for _, sh := range ts.Shots {
+		if strings.TrimSpace(sh.ShotID) == "" || seenShots[sh.ShotID] {
+			return &TemplateError{Code: "invalid_shot_spec", Field: "shots", Message: fmt.Sprintf("invalid or duplicate shotId %q", sh.ShotID)}
+		}
+		if sh.EndSec <= sh.StartSec {
+			return &TemplateError{Code: "invalid_shot_spec", Field: sh.ShotID, Message: "shot endSec must be greater than startSec"}
+		}
+		if !sh.SeekSafe || sh.DeterministicSeed <= 0 || len(sh.ObjectIDs) == 0 || strings.TrimSpace(sh.CameraState) == "" || strings.TrimSpace(sh.TransitionType) == "" {
+			return &TemplateError{Code: "invalid_shot_spec", Field: sh.ShotID, Message: "shot must declare seekSafe=true, deterministicSeed>0, objectIds, cameraState, and transitionType"}
+		}
+		seenShots[sh.ShotID] = true
+	}
+	if len(ts.Shots) > 0 && len(ts.TransitionGraph) == 0 {
+		return &TemplateError{Code: "invalid_transition_graph", Field: "transitionGraph", Message: "modular templates with shots must declare causal transitionGraph"}
+	}
+	for _, edge := range ts.TransitionGraph {
+		if !seenShots[edge.FromShotID] || !seenShots[edge.ToShotID] || len(edge.CarryOverObjectIDs) == 0 {
+			return &TemplateError{Code: "invalid_transition_graph", Field: "transitionGraph", Message: fmt.Sprintf("invalid causal transition edge %s -> %s", edge.FromShotID, edge.ToShotID)}
+		}
+	}
 	seenScenes := map[string]bool{}
 	for _, sc := range ts.Scenes {
 		if strings.TrimSpace(sc.SceneID) == "" || seenScenes[sc.SceneID] {
@@ -154,15 +175,23 @@ func ValidateAudioPlan(plan TemplateAudioPlan, videoDurationSec float64) error {
 		videoDurationSec = 10
 	}
 	seenIDs := map[string]bool{}
+	bgmID := strings.TrimSpace(plan.BGMSlot.AssetID)
 	checkTrack := func(field string, tr TemplateAudioAssetRef) error {
 		id := strings.TrimSpace(tr.AssetID)
 		if id == "" {
 			return &TemplateError{Code: "invalid_audio_plan", Field: field + ".assetId", Message: "audio assetId is required"}
 		}
-		if seenIDs[id] {
+		if tr.Kind == "sfx" && id == bgmID {
 			return &TemplateError{Code: "duplicate_audio_asset_id", Field: field + ".assetId", Message: fmt.Sprintf("duplicate audio assetId %q in audioPlan", id)}
 		}
-		seenIDs[id] = true
+		dedupKey := id
+		if tr.Kind == "sfx" && strings.TrimSpace(tr.CueID) != "" && strings.HasPrefix(id, "builtin:") {
+			dedupKey = id + "#" + strings.TrimSpace(tr.CueID)
+		}
+		if seenIDs[dedupKey] {
+			return &TemplateError{Code: "duplicate_audio_asset_id", Field: field + ".assetId", Message: fmt.Sprintf("duplicate audio assetId %q in audioPlan", id)}
+		}
+		seenIDs[dedupKey] = true
 
 		if tr.TimeSec < 0 || tr.TimeSec > videoDurationSec {
 			return &TemplateError{Code: "invalid_audio_timing", Field: field + ".timeSec", Message: fmt.Sprintf("timeSec %.2f out of [0, %.2f]", tr.TimeSec, videoDurationSec)}
@@ -446,4 +475,82 @@ func normalizeAudioPlanFixtureTags(plan TemplateAudioPlan) TemplateAudioPlan {
 		plan.FixtureTags = append([]string(nil), SyntheticFixtureTags...)
 	}
 	return plan
+}
+
+// CloneRenderParams creates a deep copy of RenderParams so Local Patch & Undo never mutate prior snapshots.
+func CloneRenderParams(src RenderParams) RenderParams {
+	out := RenderParams{
+		AspectRatio: src.AspectRatio,
+		Seed:        src.Seed,
+		Palette:     src.Palette,
+		TextSlots:   make(map[string]string, len(src.TextSlots)),
+		Keywords:    append([]string(nil), src.Keywords...),
+		AssetSlots:  make(map[string]string, len(src.AssetSlots)),
+	}
+	for k, v := range src.TextSlots {
+		out.TextSlots[k] = v
+	}
+	for k, v := range src.AssetSlots {
+		out.AssetSlots[k] = v
+	}
+	return out
+}
+
+// ApplyTemplatePatch applies an object/slot-level Local Patch to RenderParams, validates against TemplateSpec,
+// prevents cross-slot contamination, and returns both the patched params and an immutable undo snapshot.
+func ApplyTemplatePatch(ts TemplateSpec, base RenderParams, patch TemplatePatch) (patched RenderParams, undoSnapshot RenderParams, err error) {
+	undoSnapshot = CloneRenderParams(base)
+	patched = CloneRenderParams(base)
+
+	if patch.Year != nil {
+		patched.TextSlots["year"] = strings.TrimSpace(*patch.Year)
+	}
+	if len(patch.Keywords) > 0 {
+		clean := make([]string, 0, len(patch.Keywords))
+		for _, kw := range patch.Keywords {
+			if s := strings.TrimSpace(kw); s != "" {
+				clean = append(clean, s)
+			}
+		}
+		patched.Keywords = clean
+		patched.TextSlots["keywords"] = strings.Join(clean, "|")
+	}
+	if patch.Greeting != nil {
+		patched.TextSlots["greeting"] = strings.TrimSpace(*patch.Greeting)
+	}
+	if patch.DateText != nil {
+		patched.TextSlots["dateText"] = strings.TrimSpace(*patch.DateText)
+	}
+	if patch.Subtitle != nil {
+		patched.TextSlots["subtitle"] = strings.TrimSpace(*patch.Subtitle)
+	}
+	if patch.Palette != nil {
+		patched.Palette = strings.TrimSpace(*patch.Palette)
+	}
+	if patch.CodeCharset != nil {
+		patched.TextSlots["codeCharset"] = strings.TrimSpace(*patch.CodeCharset)
+	}
+	if patch.FireworkColors != nil {
+		patched.TextSlots["fireworkColors"] = strings.TrimSpace(*patch.FireworkColors)
+	}
+	if patch.CountdownBeatSec != nil {
+		patched.TextSlots["countdownBeat"] = strings.TrimSpace(*patch.CountdownBeatSec)
+	}
+	if patch.LogoURL != nil {
+		val := strings.TrimSpace(*patch.LogoURL)
+		if val == "" {
+			delete(patched.AssetSlots, "logoUrl")
+		} else {
+			patched.AssetSlots["logoUrl"] = val
+		}
+	}
+	if patch.AudioPlan != nil {
+		if err := ValidateAudioPlan(*patch.AudioPlan, float64(ts.Renderer.DefaultDurationSec)); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if _, err := ValidateRenderParams(ts, patched); err != nil {
+		return RenderParams{}, undoSnapshot, err
+	}
+	return patched, undoSnapshot, nil
 }

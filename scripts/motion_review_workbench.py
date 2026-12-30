@@ -34,7 +34,7 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229") -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-newyear-template-20261229") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
@@ -46,6 +46,7 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
     t5_blind = root / t5_bday_batch_id / "blind-review"
     t6a_dir = root / t6a_batch_id
     t6b0_blind = root / t6b0_batch_id / "blind-review"
+    t7_dir = root / t7_batch_id
     m = {
         "m7_a_1.mp4": m7_blind / "M7_A_1.mp4",
         "m7_a_2.mp4": m7_blind / "M7_A_2.mp4",
@@ -103,6 +104,8 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
             m[f"t6a_{concept}_0{i}.png"] = t6a_dir / "storyboards" / f"{concept}-0{i}.png"
     for i in range(1, 4):
         m[f"t6b0_p0{i}.mp4"] = t6b0_blind / f"T6B0-P0{i}.mp4"
+    m["t7_16_9.mp4"] = t7_dir / "t7_newyear_16_9_default_1080p.mp4"
+    m["t7_9_16.mp4"] = t7_dir / "t7_newyear_9_16_portrait.mp4"
     return m
 
 
@@ -188,6 +191,7 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" id="tab-btn-t5bday" onclick="switchTab('t5bday', this)">10. T5 生日模板盲评</button>
     <button class="tab" id="tab-btn-t6a" onclick="switchTab('t6a', this)">11. T6-A 跨年分镜评审</button>
     <button class="tab" id="tab-btn-t6b0" onclick="switchTab('t6b0', this)">12. T6-B0 五秒高潮原型匿名对比</button>
+    <button class="tab" id="tab-btn-t7" onclick="switchTab('t7', this)">13. T7 跨年专业模板人工审片</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -522,6 +526,21 @@ HTML = r"""<!DOCTYPE html>
       <textarea id="t6b0-final-note" placeholder="填写三条真实五秒高潮原型的整体对比结论、动效质感评价与下一步修改建议..." oninput="setT6B0FinalNote(this.value)"></textarea>
     </div>
     <div id="t6b0-stage"></div>
+  </section>
+
+  <section id="tab-t7" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">T7 跨年代码雨与烟花专业预制动效模板（tpl-newyear-code-rain-fireworks v3.0.0-t7 · 20s · 24fps）</strong>
+        <span style="font-size:12px;color:var(--muted)">16:9 (1920×1080) &amp; 9:16 原生竖屏同步审片 · 独立保存至 q8-t7-template-review-scores.json</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" id="t7CopySummaryBtn" onclick="copyT7Summary()">复制评分汇总</button>
+        <button class="btn" id="t7ExportJsonBtn" onclick="exportT7Json()">导出评分 JSON</button>
+        <button class="btn primary" id="t7SaveBtn" onclick="saveT7Scores(false)">保存 T7 审片评分</button>
+      </div>
+    </div>
+    <div id="t7-stage"></div>
   </section>
 </main>
 
@@ -1037,6 +1056,7 @@ function copyM45AMarkdown() {
 }
 
 async function saveScores(silent) {
+  if (activeTab === 't7') return saveT7Scores(silent);
   if (activeTab === 't6b0') return saveT6B0Scores(silent);
   if (activeTab === 't6a') return saveT6AScores(silent);
   if (activeTab === 't5bday') return saveT5Scores(silent);
@@ -1047,6 +1067,7 @@ async function saveScores(silent) {
 }
 
 function exportScoresJson() {
+  if (activeTab === 't7') return exportT7Json();
   if (activeTab === 't6b0') return exportT6B0Json();
   if (activeTab === 't6a') return exportT6AJson();
   if (activeTab === 't5bday') return exportT5Json();
@@ -1057,6 +1078,7 @@ function exportScoresJson() {
 }
 
 function copyMarkdown() {
+  if (activeTab === 't7') return copyT7Summary();
   if (activeTab === 't6b0') return copyT6B0Summary();
   if (activeTab === 't6a') return copyT6ASummary();
   if (activeTab === 't5bday') return copyT5Summary();
@@ -2350,11 +2372,255 @@ async function initT6B0() {
   renderT6B0Workbench();
 }
 
+const T7_DIMS = [
+  ["visual_design", "视觉设计（门槛 ≥ 4/5）"],
+  ["motion_craft", "动效表现（门槛 ≥ 4/5）"],
+  ["composition_layers", "构图层次（门槛 ≥ 4/5）"],
+  ["narrative_emotion", "叙事情绪（门槛 ≥ 4/5）"],
+  ["av_sync", "音画同步（门槛 ≥ 4/5）"],
+  ["wow_factor", "综合惊艳度（门槛 ≥ 4/5）"]
+];
+const T7_SHOT_JUMPS = [
+  [0.0, "0.0s S01 代码雨"],
+  [2.5, "2.5s S02 年度关键词"],
+  [6.5, "6.5s S03 旧年压缩"],
+  [8.8, "8.8s S03 倒计时 1"],
+  [10.5, "10.5s S04 代码升空"],
+  [12.5, "12.5s S05 烟花波次 1"],
+  [14.9, "14.9s S05 烟花主高潮"],
+  [17.2, "17.2s S06 粒子 2027"],
+  [19.2, "19.2s S07 新年祝福"]
+];
+const t7State = {
+  batchId: "q8-t7-newyear-template-20261229",
+  scores: {},
+  commercialUsable: null,
+  note: "",
+  soloClip: null
+};
+
+function toggleT7Solo(id) {
+  const next = t7State.soloClip === id ? null : id;
+  t7State.soloClip = next;
+  ['v-t7-16-9', 'v-t7-9-16'].forEach(vid => {
+    const el = document.getElementById(vid);
+    if (el) el.muted = (vid !== next);
+    const btn = document.getElementById('solo-' + vid);
+    if (btn) {
+      btn.classList.toggle('primary', vid === next);
+      btn.textContent = vid === next ? '🔊 正在试听音轨' : '🔇 单独试听音轨';
+    }
+  });
+}
+
+function renderT7Workbench() {
+  const host = document.getElementById('t7-stage');
+  if (!host || host.dataset.built === '1') {
+    updateT7Controls();
+    return;
+  }
+  host.dataset.built = '1';
+  host.innerHTML = '';
+
+  const vids = ['v-t7-16-9', 'v-t7-9-16'];
+  const bar = document.createElement('div');
+  bar.className = 'toolbar';
+  const left = document.createElement('div');
+  left.className = 'toolbar-left';
+
+  const pBtn = document.createElement('button');
+  pBtn.type = 'button'; pBtn.className = 'btn'; pBtn.textContent = '▶ 横竖屏同步播放';
+  pBtn.addEventListener('click', () => syncPlay(vids));
+  left.appendChild(pBtn);
+
+  const paBtn = document.createElement('button');
+  paBtn.type = 'button'; paBtn.className = 'btn'; paBtn.textContent = '⏸ 同步暂停';
+  paBtn.addEventListener('click', () => syncPause(vids));
+  left.appendChild(paBtn);
+
+  const rBtn = document.createElement('button');
+  rBtn.type = 'button'; rBtn.className = 'btn'; rBtn.textContent = '⏮ 0.0s';
+  rBtn.addEventListener('click', () => { syncReset(vids); scrubber.value = '0'; tLbl.textContent = '0.0s / 20.0s'; });
+  left.appendChild(rBtn);
+
+  const scrubber = document.createElement('input');
+  scrubber.type = 'range'; scrubber.min = '0'; scrubber.max = '20'; scrubber.step = '0.1'; scrubber.value = '0';
+  const tLbl = document.createElement('span');
+  tLbl.style.cssText = 'font-size:12px;color:var(--muted);font-family:monospace';
+  tLbl.textContent = '0.0s / 20.0s';
+  scrubber.addEventListener('input', () => {
+    const s = parseFloat(scrubber.value);
+    syncSeek(vids, s);
+    tLbl.textContent = `${s.toFixed(1)}s / 20.0s`;
+  });
+  left.appendChild(scrubber);
+  left.appendChild(tLbl);
+  bar.appendChild(left);
+  host.appendChild(bar);
+
+  const jBar = document.createElement('div');
+  jBar.className = 'toolbar';
+  const jLeft = document.createElement('div');
+  jLeft.className = 'toolbar-left';
+  T7_SHOT_JUMPS.forEach(([sec, lbl]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn'; b.style.cssText = 'padding:4px 8px;font-size:12px';
+    b.textContent = lbl;
+    b.addEventListener('click', () => {
+      syncPause(vids);
+      syncSeek(vids, sec);
+      scrubber.value = String(sec);
+      tLbl.textContent = `${sec.toFixed(1)}s / 20.0s`;
+    });
+    jLeft.appendChild(b);
+  });
+  jBar.appendChild(jLeft);
+  host.appendChild(jBar);
+
+  const grid = document.createElement('div');
+  grid.className = 'grid-2';
+  grid.innerHTML = `
+    <div class="card">
+      <div class="card-head">
+        <strong>16:9 主成片（1920×1080 · 24fps · 20.0s）</strong>
+        <button type="button" class="btn" style="padding:3px 8px;font-size:11px" id="solo-v-t7-16-9" onclick="toggleT7Solo('v-t7-16-9')">🔇 单独试听音轨</button>
+      </div>
+      <div class="media-wrap"><video id="v-t7-16-9" src="/media/t7_16_9.mp4" controls muted loop playsinline preload="metadata"></video></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <strong>9:16 原生竖屏适配（540×960 · 24fps · 20.0s · 非中心裁切）</strong>
+        <button type="button" class="btn" style="padding:3px 8px;font-size:11px" id="solo-v-t7-9-16" onclick="toggleT7Solo('v-t7-9-16')">🔇 单独试听音轨</button>
+      </div>
+      <div class="media-wrap"><video id="v-t7-9-16" src="/media/t7_9_16.mp4" controls muted loop playsinline preload="metadata"></video></div>
+    </div>`;
+  host.appendChild(grid);
+
+  const scoreBox = document.createElement('div');
+  scoreBox.className = 'score-box';
+  scoreBox.innerHTML = `
+    <h3>T7 跨年专业模板人工验收评分（全部 6 项 ≥ 4/5 且商业可用 ≥ 1/1 方可进入产品化） <span id="t7-gate-badge" class="badge">待打分</span></h3>
+    <div class="score-grid">
+      ${T7_DIMS.map(([dk, lbl]) => `
+        <div class="metric">
+          <label><span>${lbl}</span><strong id="t7-val-${dk}">-</strong></label>
+          <div class="stars" id="t7-stars-${dk}">
+            ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT7Score('${dk}',${n})">${n}</button>`).join('')}
+          </div>
+        </div>
+      `).join('')}
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;margin:12px 0">
+      <span style="font-size:13px;color:var(--muted)">商业可用：</span>
+      <button type="button" class="btn" id="t7-comm-yes" onclick="setT7Commercial(true)">可用 (1/1)</button>
+      <button type="button" class="btn" id="t7-comm-no" onclick="setT7Commercial(false)">不可用 (0/1)</button>
+    </div>
+    <textarea id="t7-note" placeholder="填写 T7 跨年模板人工审片评语（镜头运动、代码→粒子→烟花→2027 因果、高潮震撼度、音乐同步、横竖屏适配与可复用价值）..." oninput="setT7Note(this.value)"></textarea>`;
+  host.appendChild(scoreBox);
+  updateT7Controls();
+}
+
+function setT7Score(dk, val) {
+  t7State.scores[dk] = val;
+  updateT7Controls();
+  saveT7Scores(true);
+}
+function setT7Commercial(v) {
+  t7State.commercialUsable = v;
+  updateT7Controls();
+  saveT7Scores(true);
+}
+function setT7Note(v) {
+  t7State.note = v;
+  saveT7Scores(true);
+}
+
+function updateT7Controls() {
+  T7_DIMS.forEach(([dk]) => {
+    const vEl = document.getElementById(`t7-val-${dk}`);
+    if (vEl) vEl.textContent = t7State.scores[dk] ? `${t7State.scores[dk]} / 5` : '-';
+    const sEl = document.getElementById(`t7-stars-${dk}`);
+    if (sEl) Array.from(sEl.children).forEach((b, i) => b.classList.toggle('selected', t7State.scores[dk] === i + 1));
+  });
+  const y = document.getElementById('t7-comm-yes');
+  const n = document.getElementById('t7-comm-no');
+  if (y) y.classList.toggle('primary', t7State.commercialUsable === true);
+  if (n) n.classList.toggle('primary', t7State.commercialUsable === false);
+  const ta = document.getElementById('t7-note');
+  if (ta && document.activeElement !== ta && ta.value !== (t7State.note || '')) ta.value = t7State.note || '';
+  const badge = document.getElementById('t7-gate-badge');
+  if (badge) {
+    const allRated = T7_DIMS.every(([dk]) => Number.isInteger(t7State.scores[dk])) && t7State.commercialUsable !== null;
+    const passed = allRated && T7_DIMS.every(([dk]) => t7State.scores[dk] >= 4) && t7State.commercialUsable === true;
+    badge.textContent = !allRated ? '待打分' : (passed ? 'PASS（达到 T7 门槛）' : 'FAIL（未达 T7 门槛）');
+  }
+}
+
+function buildT7Payload() {
+  const allRated = T7_DIMS.every(([dk]) => Number.isInteger(t7State.scores[dk])) && t7State.commercialUsable !== null;
+  const thresholdPassed = allRated && T7_DIMS.every(([dk]) => t7State.scores[dk] >= 4) && t7State.commercialUsable === true;
+  return {
+    schemaVersion: "1.0",
+    batchId: t7State.batchId,
+    templateId: "tpl-newyear-code-rain-fireworks",
+    templateVersion: "3.0.0-t7",
+    scores: { ...t7State.scores },
+    commercialUsable: t7State.commercialUsable,
+    thresholdPassed,
+    note: t7State.note || "",
+    artifacts: {
+      landscape16_9: { file: "t7_newyear_16_9_default_1080p.mp4", sha256: (state.artifactMeta && state.artifactMeta["t7_16_9.mp4"]) || null },
+      portrait9_16: { file: "t7_newyear_9_16_portrait.mp4", sha256: (state.artifactMeta && state.artifactMeta["t7_9_16.mp4"]) || null }
+    },
+    completed: allRated,
+    updatedAtUtc: new Date().toISOString()
+  };
+}
+
+async function saveT7Scores(silent) {
+  try {
+    await postScoreJson('/api/t7-scores', buildT7Payload());
+    setSaveStatus(silent ? 'T7 审片评分已自动保存 ' + new Date().toLocaleTimeString() : '✅ 已保存 T7 模板审片评分', false);
+  } catch (err) {
+    setSaveStatus('❌ T7 评分保存失败（' + err.message + '）', true);
+  }
+}
+
+function copyT7Summary() {
+  const p = buildT7Payload();
+  const sc = T7_DIMS.map(([dk, lbl]) => `${lbl}:${p.scores[dk] || '-'}`).join(' / ');
+  const text = `### T7 跨年专业模板人工审片汇总 (${p.templateId} ${p.templateVersion})\n- ${sc}\n- 商业可用: ${p.commercialUsable === null ? '未选' : (p.commercialUsable ? '可用' : '不可用')} | 门槛通过: ${p.thresholdPassed}\n- 评语: ${p.note || '无'}`;
+  window.__lastT7Summary = text;
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+  setSaveStatus('📋 已复制 T7 审片汇总', false);
+}
+
+function exportT7Json() {
+  const p = buildT7Payload();
+  downloadJsonFile(`q8-t7-template-review-scores-${p.batchId}.json`, p);
+  setSaveStatus('⬇ 已导出 T7 评分 JSON', false);
+}
+
+async function initT7() {
+  try {
+    const r = await fetch('/api/t7-scores');
+    if (r.ok) {
+      const d = await r.json();
+      if (d.batchId) t7State.batchId = d.batchId;
+      if (d.scores) Object.assign(t7State.scores, d.scores);
+      if (typeof d.commercialUsable === 'boolean') t7State.commercialUsable = d.commercialUsable;
+      if (typeof d.note === 'string') t7State.note = d.note;
+    }
+  } catch (_) {}
+  renderT7Workbench();
+}
+
 init();
 initT4();
 initT5();
 initT6A();
 initT6B0();
+initT7();
 (function applyInitialTabFromUrl() {
   const tabParam = new URLSearchParams(window.location.search).get('tab');
   if (tabParam && document.getElementById('tab-' + tabParam)) {
@@ -2367,8 +2633,8 @@ initT6B0();
 """
 
 
-def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229"):
-    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id, t6a_batch_id=t6a_batch_id, t6b0_batch_id=t6b0_batch_id)
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-newyear-template-20261229"):
+    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id, t6a_batch_id=t6a_batch_id, t6b0_batch_id=t6b0_batch_id, t7_batch_id=t7_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
     m7_scores_file = root / "q7-m7-human-blind-scores.json"
     m7_rec_scores_file = root / "q7-m7-recovery-rereview-scores.json"
@@ -2376,6 +2642,7 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
     t5_bday_scores_file = root / t5_bday_batch_id / "q8-t5-birthday-blind-scores.json"
     t6a_scores_file = root / t6a_batch_id / "q8-t6a-storyboard-review-scores.json"
     t6b0_scores_file = root / t6b0_batch_id / "q8-t6b0-prototype-blind-scores.json"
+    t7_scores_file = root / t7_batch_id / "q8-t7-template-review-scores.json"
     write_lock = threading.Lock()
 
     def atomic_write_json(target: Path, obj: dict):
@@ -2410,8 +2677,18 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
                 return
 
             if parsed.path == "/api/meta":
-                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_", "t6a_", "t6b0_"))}
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_", "t6a_", "t6b0_", "t7_"))}
                 raw = json.dumps(meta).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/t7-scores":
+                default_t7 = json.dumps({"schemaVersion": "1.0", "batchId": t7_batch_id, "templateId": "tpl-newyear-code-rain-fireworks", "templateVersion": "3.0.0-t7", "scores": {}, "commercialUsable": None, "thresholdPassed": False, "note": "", "completed": False}).encode("utf-8")
+                raw = t7_scores_file.read_bytes() if t7_scores_file.exists() else default_t7
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -2523,6 +2800,21 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/api/t7-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(t7_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
             if parsed.path == "/api/t6b0-scores":
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
@@ -2646,8 +2938,9 @@ def main():
     parser.add_argument("--t5-birthday-batch-id", default="q8-t5-dual-remake-20261229")
     parser.add_argument("--t6a-batch-id", default="q8-t6a-newyear-storyboards-20261229")
     parser.add_argument("--t6b0-batch-id", default="q8-t6b0-climax-prototypes-20261229")
+    parser.add_argument("--t7-batch-id", default="q8-t7-newyear-template-20261229")
     args = parser.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id, t6a_batch_id=args.t6a_batch_id, t6b0_batch_id=args.t6b0_batch_id))
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id, t6a_batch_id=args.t6a_batch_id, t6b0_batch_id=args.t6b0_batch_id, t7_batch_id=args.t7_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
     srv.serve_forever()
 
