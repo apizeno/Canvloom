@@ -518,6 +518,20 @@ func ApplyTemplatePatch(ts TemplateSpec, base RenderParams, patch TemplatePatch)
 	if patch.Greeting != nil {
 		patched.TextSlots["greeting"] = strings.TrimSpace(*patch.Greeting)
 	}
+	if len(patch.Greetings) > 0 {
+		clean := make([]string, 0, len(patch.Greetings))
+		for _, g := range patch.Greetings {
+			if s := strings.TrimSpace(g); s != "" {
+				clean = append(clean, s)
+			}
+		}
+		if len(clean) > 0 {
+			patched.TextSlots["greetings"] = strings.Join(clean, "|")
+			if patch.Greeting == nil {
+				patched.TextSlots["greeting"] = clean[0]
+			}
+		}
+	}
 	if patch.DateText != nil {
 		patched.TextSlots["dateText"] = strings.TrimSpace(*patch.DateText)
 	}
@@ -527,6 +541,12 @@ func ApplyTemplatePatch(ts TemplateSpec, base RenderParams, patch TemplatePatch)
 	if patch.Palette != nil {
 		patched.Palette = strings.TrimSpace(*patch.Palette)
 	}
+	if patch.RainColor != nil {
+		patched.TextSlots["rainColor"] = strings.TrimSpace(*patch.RainColor)
+	}
+	if patch.TextColor != nil {
+		patched.TextSlots["textColor"] = strings.TrimSpace(*patch.TextColor)
+	}
 	if patch.CodeCharset != nil {
 		patched.TextSlots["codeCharset"] = strings.TrimSpace(*patch.CodeCharset)
 	}
@@ -535,6 +555,29 @@ func ApplyTemplatePatch(ts TemplateSpec, base RenderParams, patch TemplatePatch)
 	}
 	if patch.CountdownBeatSec != nil {
 		patched.TextSlots["countdownBeat"] = strings.TrimSpace(*patch.CountdownBeatSec)
+	}
+	if patch.CountdownEnabled != nil {
+		if *patch.CountdownEnabled {
+			patched.TextSlots["countdownEnabled"] = "true"
+		} else {
+			patched.TextSlots["countdownEnabled"] = "false"
+		}
+	}
+	if patch.ParticleTextEnabled != nil {
+		if *patch.ParticleTextEnabled {
+			patched.TextSlots["particleTextEnabled"] = "true"
+		} else {
+			patched.TextSlots["particleTextEnabled"] = "false"
+		}
+	}
+	if patch.ParticleDensity != nil {
+		patched.TextSlots["particleDensity"] = strings.TrimSpace(*patch.ParticleDensity)
+	}
+	if patch.ParticleSpeed != nil {
+		patched.TextSlots["particleSpeed"] = strings.TrimSpace(*patch.ParticleSpeed)
+	}
+	if patch.VisualIntensity != nil {
+		patched.TextSlots["visualIntensity"] = strings.TrimSpace(*patch.VisualIntensity)
 	}
 	if patch.LogoURL != nil {
 		val := strings.TrimSpace(*patch.LogoURL)

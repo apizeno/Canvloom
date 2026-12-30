@@ -147,18 +147,26 @@ type TransitionEdge struct {
 
 // TemplatePatch declares a structured Local Patch against a template's editable slots with Undo support.
 type TemplatePatch struct {
-	PatchID          string             `json:"patchId"`
-	Year             *string            `json:"year,omitempty"`
-	Keywords         []string           `json:"keywords,omitempty"`
-	Greeting         *string            `json:"greeting,omitempty"`
-	DateText         *string            `json:"dateText,omitempty"`
-	Subtitle         *string            `json:"subtitle,omitempty"`
-	Palette          *string            `json:"palette,omitempty"`
-	CodeCharset      *string            `json:"codeCharset,omitempty"`
-	FireworkColors   *string            `json:"fireworkColors,omitempty"`
-	CountdownBeatSec *string            `json:"countdownBeat,omitempty"`
-	LogoURL          *string            `json:"logoUrl,omitempty"`
-	AudioPlan        *TemplateAudioPlan `json:"audioPlan,omitempty"`
+	PatchID             string             `json:"patchId"`
+	Year                *string            `json:"year,omitempty"`
+	Keywords            []string           `json:"keywords,omitempty"`
+	Greeting            *string            `json:"greeting,omitempty"`
+	Greetings           []string           `json:"greetings,omitempty"`
+	DateText            *string            `json:"dateText,omitempty"`
+	Subtitle            *string            `json:"subtitle,omitempty"`
+	Palette             *string            `json:"palette,omitempty"`
+	RainColor           *string            `json:"rainColor,omitempty"`
+	TextColor           *string            `json:"textColor,omitempty"`
+	CodeCharset         *string            `json:"codeCharset,omitempty"`
+	FireworkColors      *string            `json:"fireworkColors,omitempty"`
+	CountdownBeatSec    *string            `json:"countdownBeat,omitempty"`
+	CountdownEnabled    *bool              `json:"countdownEnabled,omitempty"`
+	ParticleTextEnabled *bool              `json:"particleTextEnabled,omitempty"`
+	ParticleDensity     *string            `json:"particleDensity,omitempty"`
+	ParticleSpeed       *string            `json:"particleSpeed,omitempty"`
+	VisualIntensity     *string            `json:"visualIntensity,omitempty"`
+	LogoURL             *string            `json:"logoUrl,omitempty"`
+	AudioPlan           *TemplateAudioPlan `json:"audioPlan,omitempty"`
 }
 
 // TemplateSpec is the authoritative schema for Template-First AI Motion Studio prototypes (T1–T7).

@@ -104,8 +104,8 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
             m[f"t6a_{concept}_0{i}.png"] = t6a_dir / "storyboards" / f"{concept}-0{i}.png"
     for i in range(1, 4):
         m[f"t6b0_p0{i}.mp4"] = t6b0_blind / f"T6B0-P0{i}.mp4"
-    m["t7_16_9.mp4"] = t7_dir / "t7_newyear_16_9_default_1080p.mp4"
-    m["t7_9_16.mp4"] = t7_dir / "t7_newyear_9_16_portrait.mp4"
+    m["t7_16_9.mp4"] = (t7_dir / "t7_v31_newyear_16_9_default_1080p.mp4") if (t7_dir / "t7_v31_newyear_16_9_default_1080p.mp4").exists() else (t7_dir / "t7_newyear_16_9_default_1080p.mp4")
+    m["t7_9_16.mp4"] = (t7_dir / "t7_v31_newyear_9_16_portrait.mp4") if (t7_dir / "t7_v31_newyear_9_16_portrait.mp4").exists() else (t7_dir / "t7_newyear_9_16_portrait.mp4")
     return m
 
 
@@ -2381,18 +2381,18 @@ const T7_DIMS = [
   ["wow_factor", "综合惊艳度（门槛 ≥ 4/5）"]
 ];
 const T7_SHOT_JUMPS = [
-  [0.0, "0.0s S01 代码雨"],
-  [2.5, "2.5s S02 年度关键词"],
-  [6.5, "6.5s S03 旧年压缩"],
-  [8.8, "8.8s S03 倒计时 1"],
-  [10.5, "10.5s S04 代码升空"],
-  [12.5, "12.5s S05 烟花波次 1"],
-  [14.9, "14.9s S05 烟花主高潮"],
-  [17.2, "17.2s S06 粒子 2027"],
-  [19.2, "19.2s S07 新年祝福"]
+  [0.0, "0.0s S01 代码雨与打字"],
+  [2.5, "2.5s S02 星光坠落"],
+  [3.2, "3.2s S02 涟漪撞击"],
+  [5.0, "5.0s S03 年度关键词"],
+  [8.6, "8.6s S04 倒计时 1"],
+  [10.0, "10.0s S05 粒子升空"],
+  [14.4, "14.4s S06 烟花主高潮"],
+  [16.8, "16.8s S07 粒子 2027"],
+  [19.5, "19.5s S08 多祝福落版"]
 ];
 const t7State = {
-  batchId: "q8-t7-newyear-template-20261229",
+  batchId: "q8-t7-v31-reference-rebuild-20261229",
   scores: {},
   commercialUsable: null,
   note: "",
@@ -2563,14 +2563,14 @@ function buildT7Payload() {
     schemaVersion: "1.0",
     batchId: t7State.batchId,
     templateId: "tpl-newyear-code-rain-fireworks",
-    templateVersion: "3.0.0-t7",
+    templateVersion: "3.1.0-reference-rebuild",
     scores: { ...t7State.scores },
     commercialUsable: t7State.commercialUsable,
     thresholdPassed,
     note: t7State.note || "",
     artifacts: {
-      landscape16_9: { file: "t7_newyear_16_9_default_1080p.mp4", sha256: (state.artifactMeta && state.artifactMeta["t7_16_9.mp4"]) || null },
-      portrait9_16: { file: "t7_newyear_9_16_portrait.mp4", sha256: (state.artifactMeta && state.artifactMeta["t7_9_16.mp4"]) || null }
+      landscape16_9: { file: "t7_v31_newyear_16_9_default_1080p.mp4", sha256: (state.artifactMeta && state.artifactMeta["t7_16_9.mp4"]) || null },
+      portrait9_16: { file: "t7_v31_newyear_9_16_portrait.mp4", sha256: (state.artifactMeta && state.artifactMeta["t7_9_16.mp4"]) || null }
     },
     completed: allRated,
     updatedAtUtc: new Date().toISOString()
@@ -2633,7 +2633,7 @@ initT7();
 """
 
 
-def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-newyear-template-20261229"):
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-v31-reference-rebuild-20261229"):
     media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id, t6a_batch_id=t6a_batch_id, t6b0_batch_id=t6b0_batch_id, t7_batch_id=t7_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
     m7_scores_file = root / "q7-m7-human-blind-scores.json"
@@ -2687,7 +2687,7 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
                 return
 
             if parsed.path == "/api/t7-scores":
-                default_t7 = json.dumps({"schemaVersion": "1.0", "batchId": t7_batch_id, "templateId": "tpl-newyear-code-rain-fireworks", "templateVersion": "3.0.0-t7", "scores": {}, "commercialUsable": None, "thresholdPassed": False, "note": "", "completed": False}).encode("utf-8")
+                default_t7 = json.dumps({"schemaVersion": "1.0", "batchId": t7_batch_id, "templateId": "tpl-newyear-code-rain-fireworks", "templateVersion": "3.1.0-reference-rebuild", "scores": {}, "commercialUsable": None, "thresholdPassed": False, "note": "", "completed": False}).encode("utf-8")
                 raw = t7_scores_file.read_bytes() if t7_scores_file.exists() else default_t7
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -2938,7 +2938,7 @@ def main():
     parser.add_argument("--t5-birthday-batch-id", default="q8-t5-dual-remake-20261229")
     parser.add_argument("--t6a-batch-id", default="q8-t6a-newyear-storyboards-20261229")
     parser.add_argument("--t6b0-batch-id", default="q8-t6b0-climax-prototypes-20261229")
-    parser.add_argument("--t7-batch-id", default="q8-t7-newyear-template-20261229")
+    parser.add_argument("--t7-batch-id", default="q8-t7-v31-reference-rebuild-20261229")
     args = parser.parse_args()
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id, t6a_batch_id=args.t6a_batch_id, t6b0_batch_id=args.t6b0_batch_id, t7_batch_id=args.t7_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
