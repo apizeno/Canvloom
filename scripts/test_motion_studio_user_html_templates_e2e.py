@@ -125,6 +125,25 @@ def main() -> None:
             iframe_srcdoc_before = page.locator("iframe[sandbox='allow-scripts']").first.get_attribute("srcdoc") or ""
             assert "tpl-star-rain-newyear" in iframe_srcdoc_before and '"year":"2027"' in iframe_srcdoc_before
 
+            # 3b. Verify bottom Play/Pause & Restart buttons actually control runtime playback (canvloom-play / canvloom-seek)
+            page.wait_for_timeout(500)
+            pause_btn = page.locator("button[title='暂停'], button[title='Pause']").first
+            pause_btn.wait_for(state="visible", timeout=5000)
+            pause_btn.click()
+            page.wait_for_timeout(200)
+            paused_label_1 = page.locator("div.tabular-nums").first.inner_text()
+            page.wait_for_timeout(500)
+            paused_label_2 = page.locator("div.tabular-nums").first.inner_text()
+            assert paused_label_1 == paused_label_2, f"Pause button did not freeze playback: {paused_label_1} vs {paused_label_2}"
+
+            replay_btn = page.locator("button[title='重播'], button[title='重新播放'], button[title='Replay']").first
+            replay_btn.wait_for(state="visible", timeout=5000)
+            replay_btn.click()
+            page.wait_for_timeout(250)
+            replayed_label = page.locator("div.tabular-nums").first.inner_text()
+            replayed_sec = float(replayed_label.split("s")[0].strip())
+            assert replayed_sec < 1.2, f"Replay button did not reset timeline near 0s: {replayed_label}"
+
             # 4. Local Patch Star Rain (year=2028) -> verify updated preview -> Undo restores 2027
             page.fill("[data-testid='sr-input-year']", "2028")
             page.click("[data-testid='motion-user-tpl-apply-patch']")

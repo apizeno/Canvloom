@@ -64,28 +64,65 @@
           });
         }
 
-        // Pre-seed deterministic per-character particle offsets so seek(t) is 100% reproducible
-        // while preserving the exact visual scatter & convergence of original textParticles()
+        // Deterministically sample actual glyph stroke pixels on an offscreen canvas
+        // so particles converge into crisp, readable characters ("2027", "新年快乐", "岁岁安康", "事事顺意")
+        // instead of rectangular bounding-box dot clouds!
         const labels = [cfg.year, cfg.greeting1, cfg.greeting2, cfg.greeting3];
         textSeeds = {};
+        const isPortrait = H > W;
+        const off = document.createElement('canvas');
+        off.width = W;
+        off.height = H;
+        const octx = off.getContext('2d');
+
         labels.forEach((str, li) => {
-          const s = String(str || '');
+          const s = String(str || '').trim();
           const pr = mulberry32((Number(cfg.seed) || 20270101) + (li + 1) * 7919);
-          const charsData = [];
-          for (let i = 0; i < s.length; i++) {
-            const dots = [];
-            for (let k = 0; k < 150; k++) {
-              dots.push({
-                rx: pr() - 0.5,
-                ry: pr() - 0.5,
-                ox: pr() - 0.5,
-                oy: pr() - 0.5,
-                a: 0.25 + pr() * 0.75,
-              });
-            }
-            charsData.push(dots);
+          if (!s || !octx) {
+            textSeeds[li] = [];
+            return;
           }
-          textSeeds[li] = charsData;
+          const baseFz = s.length > 4 ? 190 : 250;
+          const fz = Math.round(isPortrait ? Math.min(W * 0.21, baseFz * 0.55) : baseFz * (H / 1080));
+          const sy = H * (510 / 1080);
+
+          octx.clearRect(0, 0, W, H);
+          octx.fillStyle = '#ffffff';
+          octx.font = `700 ${fz}px "Noto Serif CJK SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif`;
+          octx.textAlign = 'center';
+          octx.textBaseline = 'middle';
+          octx.fillText(s, W / 2, sy);
+
+          const data = octx.getImageData(0, 0, W, H).data;
+          const step = Math.max(2, Math.round(Math.min(W, H) / 210));
+          const yMin = Math.max(0, Math.round(sy - fz * 0.72));
+          const yMax = Math.min(H, Math.round(sy + fz * 0.72));
+          const xMin = Math.round(W * 0.04);
+          const xMax = Math.round(W * 0.96);
+
+          const pts = [];
+          for (let y = yMin; y < yMax; y += step) {
+            for (let x = xMin; x < xMax; x += step) {
+              if (data[(y * W + x) * 4 + 3] > 110) {
+                pts.push({
+                  tx: x,
+                  ty: y,
+                  ox: (pr() - 0.5) * 600 * (W / 1920),
+                  oy: (pr() - 0.5) * 500 * (H / 1080),
+                  a: 0.45 + pr() * 0.55,
+                  phase: pr() * Math.PI * 2,
+                });
+              }
+            }
+          }
+          // Deterministic Fisher-Yates shuffle and cap for crisp 60fps rendering
+          for (let i = pts.length - 1; i > 0; i--) {
+            const j = Math.floor(pr() * (i + 1));
+            const tmp = pts[i];
+            pts[i] = pts[j];
+            pts[j] = tmp;
+          }
+          textSeeds[li] = pts.slice(0, 2600);
         });
       }
 
@@ -187,30 +224,33 @@
 
           const baseFz = activeText.length > 4 ? 190 : 250;
           const fz = Math.round(isPortrait ? Math.min(W * 0.21, baseFz * 0.55) : baseFz * (H / 1080));
-          ctx.font = `${fz}px "Noto Serif CJK SC", "Songti SC", "PingFang SC", serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          const m = ctx.measureText(activeText);
-          const sx = (W - m.width) / 2;
           const sy = H * (510 / 1080);
           const q = clamp((t - phaseStart) / 0.9, 0, 1);
-          const dotsByChar = textSeeds[labelIdx] || [];
-          const dotSz = Math.max(1.8, 3 * (H / 1080));
+          const easeQ = q * q * (3 - 2 * q);
+          const pts = textSeeds[labelIdx] || [];
+          const dotSz = Math.max(2.0, 3.2 * (H / 1080));
 
-          for (let i = 0; i < activeText.length; i++) {
-            const ch = activeText[i];
-            const cw = ctx.measureText(ch).width;
-            const dots = dotsByChar[i] || [];
-            for (let k = 0; k < dots.length; k++) {
-              const d = dots[k];
-              const px = sx + cw * (i + 0.5) + d.rx * cw * 0.8;
-              const py = sy + d.ry * (220 * (H / 1080));
-              const ox = d.ox * (600 * (W / 1920)) * (1 - q);
-              const oy = d.oy * (500 * (H / 1080)) * (1 - q);
-              ctx.globalAlpha = d.a;
-              ctx.fillStyle = cfg.textColor || '#f8d8a5';
-              ctx.fillRect(px + ox, py + oy, dotSz, dotSz);
-            }
+          // Soft golden glow behind converged glyph particles for effortless readability
+          if (easeQ > 0.35) {
+            ctx.save();
+            ctx.font = `700 ${fz}px "Noto Serif CJK SC", "Songti SC", "PingFang SC", "Microsoft YaHei", serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = cfg.textColor || '#f8d8a5';
+            ctx.shadowColor = cfg.textColor || '#f8d8a5';
+            ctx.shadowBlur = 22 * scale;
+            ctx.globalAlpha = (easeQ - 0.35) * 0.42;
+            ctx.fillText(activeText, W / 2, sy);
+            ctx.restore();
+          }
+
+          ctx.fillStyle = cfg.textColor || '#f8d8a5';
+          for (let k = 0; k < pts.length; k++) {
+            const d = pts[k];
+            const px = d.tx + d.ox * (1 - easeQ);
+            const py = d.ty + d.oy * (1 - easeQ);
+            ctx.globalAlpha = clamp(d.a * (0.72 + 0.28 * Math.sin(t * 4.5 + d.phase)), 0.2, 1.0);
+            ctx.fillRect(px, py, dotSz, dotSz);
           }
           ctx.globalAlpha = 1;
         }

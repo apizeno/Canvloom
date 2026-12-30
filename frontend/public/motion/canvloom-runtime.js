@@ -1071,6 +1071,41 @@
   window.addEventListener('message', function (e) {
     const d = e.data;
     if (!d || typeof d !== 'object') return;
+    if (d.type === 'canvloom-play') {
+      if (window.__canvloomMotion) {
+        if (d.playing) {
+          if (typeof window.__canvloomMotion.play === 'function') window.__canvloomMotion.play();
+        } else {
+          if (typeof window.__canvloomMotion.pause === 'function') window.__canvloomMotion.pause();
+        }
+        const st = typeof window.__canvloomMotion.getState === 'function'
+          ? window.__canvloomMotion.getState()
+          : { timeSec: 0, durationSec: window.__canvloomMotion.durationSec || 8, playing: Boolean(d.playing) };
+        try {
+          window.parent.postMessage(
+            { type: 'canvloom-time', timeSec: st.timeSec || 0, durationSec: st.durationSec || 8, playing: Boolean(d.playing) },
+            '*',
+          );
+        } catch (_e) {}
+      }
+      return;
+    }
+    if (d.type === 'canvloom-seek') {
+      const targetT = Math.max(0, Number(d.timeSec) || 0);
+      if (window.__canvloomMotion && typeof window.__canvloomMotion.seek === 'function') {
+        window.__canvloomMotion.seek(targetT);
+        const st = typeof window.__canvloomMotion.getState === 'function'
+          ? window.__canvloomMotion.getState()
+          : { timeSec: targetT, durationSec: window.__canvloomMotion.durationSec || 8, playing: false };
+        try {
+          window.parent.postMessage(
+            { type: 'canvloom-time', timeSec: st.timeSec || targetT, durationSec: st.durationSec || 8, playing: Boolean(st.playing) },
+            '*',
+          );
+        } catch (_e) {}
+      }
+      return;
+    }
     if (d.type === 'canvloom-highlight-object') {
       const ok = applyEditorHighlight(d.objectId || null);
       if (d.requestId) {

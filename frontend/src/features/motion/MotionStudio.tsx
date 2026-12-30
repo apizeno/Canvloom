@@ -1975,6 +1975,14 @@ export function MotionStudio({
                                 setT2TemplateNotice(fbStatus.validationIssues.map((i) => `${i.code}: ${i.message}`).join('; '))
                               }
                               const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                              setScene((prev) => ({
+                                ...prev,
+                                durationSec: Number(inst.spec?.canvas?.duration) || prev.durationSec,
+                                aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                                title: inst.spec?.title || prev.title,
+                              }))
+                              setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                              setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
                               setAiHtml(inst.html)
                               setAiSpec(inst.spec)
                               setAiVersion(nextVer)
