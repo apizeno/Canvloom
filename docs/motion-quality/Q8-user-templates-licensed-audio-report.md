@@ -4,10 +4,12 @@
 
 ## 1. 最终验收结论总览
 
-| 模板 ID | 音频状态 | 导出证据状态 | 商业音频结论 | 字体许可证状态 | 艺术质量 |
-| --- | --- | --- | --- | --- | --- |
-| `tpl-star-rain-newyear` | `mixed_licensed_bgm_with_licensed_sfx` (`CONFIGURED_WITH_LICENSED_AUDIO`) | `verified_passed` | **`PASS`** | `PASS`（系统字体） | `NOT_PROVEN` |
-| `tpl-christmas-code-letter` | `mixed_licensed_bgm_with_licensed_sfx` (`CONFIGURED_WITH_LICENSED_AUDIO`) | `verified_passed` | **`PASS`** | `PASS_WITH_LICENSE_LIMITATION`（原 OTF 为 `license_unknown` 已排除，使用回退字体） | `NOT_PROVEN` |
+| 模板 ID | 工程混音与治理状态 | 导出证据状态 | 人工听感审核结论 | 商业音频最终结论 | 字体许可证状态 | 艺术质量 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tpl-star-rain-newyear` | `mixed_licensed_bgm_with_licensed_sfx`（工程 `PASS`） | `verified_passed` | **`FAIL (2/5)`**（维护者听感驳回：电子/AI 感重、16s 音轨有明显噪音） | **`AUDIO_QUALITY_FAIL / ENGINEERING_ONLY`** | `PASS`（系统字体） | `NOT_PROVEN` |
+| `tpl-christmas-code-letter` | `mixed_licensed_bgm_with_licensed_sfx`（工程 `PASS`） | `verified_passed` | **`FAIL (2/5)`**（维护者听感驳回：电子/AI 感重、违和感强） | **`AUDIO_QUALITY_FAIL / ENGINEERING_ONLY`** | `PASS_WITH_LICENSE_LIMITATION`（原 OTF 为 `license_unknown` 已排除，使用回退字体） | `NOT_PROVEN` |
+
+> **诚实听感结论冻结**：依据本阶段规范「程序化音频只有在听感达到正式模板要求时才可作为正式音频」，由于维护者实听评分仅为 `2/5` 并明确驳回，本批次程序化合成 MIT WAV **仅作为工程治理与导出链路验证资产，不宣称商业音频听感通过**；后续需由维护者提供明确商用与开源再分发许可的真实录音/版权配乐（第一优先）或授权音频模型替换。
 
 ## 2. 音频来源、许可证与预算账本（交付物 1–4, 11–12）
 
@@ -61,7 +63,10 @@
   - SQLite 中 `production_asset` + `verified=true` + `license="MIT"` + 三方 SHA-256 一致的音频资产返回 `HTTP 201` + `mixed_licensed_audio` + `verified_passed`。
 - **真实 MotionStudio Chromium E2E**（`scripts/test_motion_studio_user_html_templates_e2e.py`）：`PASS`（`CONFIGURED_WITH_LICENSED_AUDIO` 状态栏、双模板实例化、播放/暂停/重播、Local Patch/Undo、跨模板清理与 MP4 导出全绿）。
 
-## 5. 本地音频试听与 A/B 对比工作台（交付物 7）
+## 5. 本地音频试听与 A/B 对比工作台及维护者实听结果（交付物 7）
 
-- 脚本：`scripts/user_template_audio_workbench.py`（本地服务 `http://127.0.0.1:8766/`）
-- 功能：双模板独立试听、候选 A/B BGM 对比、单播 BGM / 单播 SFX / 完整 16:9 & 9:16 混音 MP4、点击时间轴锚点同步跳转、音量/响度/格式与 MIT 许可证透明展示、听感评分与评语本地 JSON 自动持久化、独立导出评分 JSON 及刷新恢复。
+- 脚本：`scripts/user_template_audio_workbench.py`（本地服务 `http://127.0.0.1:8766/`，已修复点击评分重建 DOM 导致视频/音频中断的问题）
+- 维护者实听评审记录（`data/motion-quality/q8-user-templates-licensed-audio-20261231/user-template-audio-audition-scores.json`，`2026-12-31T05:37:43Z`）：
+  - **`tpl-star-rain-newyear`**：评分 **`2 / 5`**（偏好候选 A），评语：程序化音轨过于像 AI 合成音频，且 16s 音频听感存在噪音。
+  - **`tpl-christmas-code-letter`**：评分 **`2 / 5`**（偏好候选 A），评语：听感过于像 AI 合成音频，违和感强，未达到正式模板听感要求。
+- **冻结结论**：工程链路（资产治理、三方 SHA-256、`license_unknown` 拦截、FFmpeg/FFprobe 门禁、16:9/9:16 混音导出、工作台持久化）已验证通过；但程序化合成音轨听感 **`FAIL / REJECTED_BY_MAINTAINER`**，停止继续调整合成参数，等待维护者提供真实商用授权配乐素材或下一步指示。

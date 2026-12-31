@@ -189,8 +189,8 @@ function render() {
           <div><span class="sub">候选 B（备选 · 钢片琴与空灵弦乐 · bgm_candidate_b.wav）</span><audio controls src="/audio/${def.dir}/bgm_candidate_b.wav"></audio></div>
           <div class="actions">
             <span class="sub">偏好候选：</span>
-            <button class="btn ${st.preferredCandidate==='A'?'primary':''}" onclick="setPref('${def.id}','A')">选择候选 A</button>
-            <button class="btn ${st.preferredCandidate==='B'?'primary':''}" onclick="setPref('${def.id}','B')">选择候选 B</button>
+            <button class="btn pref-btn ${st.preferredCandidate==='A'?'primary':''}" data-tpl="${def.id}" data-cand="A" onclick="setPref('${def.id}','A')">选择候选 A</button>
+            <button class="btn pref-btn ${st.preferredCandidate==='B'?'primary':''}" data-tpl="${def.id}" data-cand="B" onclick="setPref('${def.id}','B')">选择候选 B</button>
           </div>
         </div>
         <div class="box">
@@ -219,7 +219,7 @@ function render() {
           </table>
           <div style="margin-top:8px">
             <div class="sub" style="margin-bottom:4px">听感综合评分 (1~5)：</div>
-            <div class="stars">${[1,2,3,4,5].map(n => `<button class="star ${st.score===n?'sel':''}" onclick="setScore('${def.id}',${n})">${n}</button>`).join('')}</div>
+            <div class="stars">${[1,2,3,4,5].map(n => `<button class="star score-btn ${st.score===n?'sel':''}" data-tpl="${def.id}" data-val="${n}" onclick="setScore('${def.id}',${n})">${n}</button>`).join('')}</div>
           </div>
           <textarea placeholder="填写听感评价、音画同步体验或替换意见..." oninput="setNote('${def.id}', this.value)">${st.note || ''}</textarea>
         </div>
@@ -229,8 +229,18 @@ function render() {
   });
 }
 
-function setPref(id, cand) { state.templates[id].preferredCandidate = cand; render(); saveScores(true); }
-function setScore(id, val) { state.templates[id].score = val; render(); saveScores(true); }
+function updateSelectionStyles(id) {
+  const st = state.templates[id];
+  document.querySelectorAll(`.pref-btn[data-tpl="${id}"]`).forEach(btn => {
+    btn.classList.toggle('primary', btn.dataset.cand === st.preferredCandidate);
+  });
+  document.querySelectorAll(`.score-btn[data-tpl="${id}"]`).forEach(btn => {
+    btn.classList.toggle('sel', Number(btn.dataset.val) === st.score);
+  });
+}
+
+function setPref(id, cand) { state.templates[id].preferredCandidate = cand; updateSelectionStyles(id); saveScores(true); }
+function setScore(id, val) { state.templates[id].score = val; updateSelectionStyles(id); saveScores(true); }
 function setNote(id, txt) { state.templates[id].note = txt; saveScores(true); }
 
 async function saveScores(silent) {
