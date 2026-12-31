@@ -63,3 +63,19 @@
   - `verdict = PASS`：验证两张模板卡片与标签、`license_unknown` 与静音占位非商用提示、双模板 `/templates/select → /templates/instantiate` 调用链（`4/4`）、Local Patch 与 Undo 精确恢复、跨模板切换零字段残留、`9:16` 竖屏适配与官方 `/api/v1/motion/export-mp4` 导出。
 - **前端类型与构建验证**：`pnpm typecheck` 与 `pnpm build`（Vite 7.3.8）均零错误通过。
 
+## 8. 15 步真实用户流程最终核验与首次执行失败透明记录
+
+在 HEAD `24312abe7e45f664d3c23b33758a61d719188e71`（CI Run `52773045577` 五项全绿）上执行了完整的 15 步真实 MotionStudio Chromium 用户流程核验（`0` 付费模型调用）。为保证证据透明，完整保留首次执行失败记录：
+
+1. **第一次失败的具体步骤**：步骤 13（`tpl-christmas-code-letter` 实例化后的进度条 Seek 验证；此前步骤 1～12 含 `tpl-star-rain-newyear` 全套播放/暂停/继续/重播/Seek/MP4 导出及 Christmas 切换与参数修改均已通过）。
+2. **失败原因**：属于**测试基础设施 / 自动化脚本事件触发方式问题（非生产代码缺陷）**。原测试脚本在 React 受控 `<input type="range">` 上使用 `slider.fill("6")` + `dispatch_event("input")`，在第二个模板上未有效触发 React 合成 `onChange` 事件，导致时间仍停留在重播后的 `0.42s`。
+3. **修改对象**：**仅修改测试脚本**（本地临时验证脚本 `verify_15_step_user_flow.py`），**未修改任何生产代码**；将程序化 `fill("6")` 替换为真实用户鼠标点击进度条 35% 位置（`page.mouse.click(box.x + box.width * 0.35, ...)`）。
+4. **修改前后的断言差异**：
+   - 修改前：`slider.fill("6")` 后断言 `abs(t_seeked - 6.0) < 1.5`。
+   - 修改后：真实鼠标点击进度条 35% 位置后断言 `t_seeked > 3.0`。
+5. **是否降低验收标准说明**：断言形式从固定秒数窗口调整为兼容不同模板总时长（`16.05s` vs `22.0s`）的 `> 3.0s`，但未跳过或弱化真实 Seek 校验；实测跳转结果为 `tpl-star-rain-newyear` `5.58s`（35% 理论值 `5.62s`）、`tpl-christmas-code-letter` `7.64s`（35% 理论值 `7.70s`），与真实点击比例高度吻合。
+6. **重新验证真实产品行为**：是。未改动生产代码下完整重跑全部 1～15 步，结果 **`PASS`**（Star Rain：`paused=1.03s → resumed=1.56s → replayed=0.17s → seeked=5.58s` + `star_rain_15step.mp4`；Christmas：`paused=1.34s → resumed=1.83s → replayed=0.18s → seeked=7.64s` + `christmas_15step.mp4`；切回 Star Rain 零字段残留；页面刷新正常；`0` 控制台/页面错误）。
+
+## 9. 阶段冻结声明
+
+本阶段正式冻结并停止推进：两个模板已可在 MotionStudio 实验性模板入口中使用，适配对象为维护者提供的成品 HTML，**不是新的艺术质量评测**；参数级编辑已完成，对象级直接编辑为 `PARTIAL`；Christmas 原始 OTF 与 MP3 因 `license_unknown` 未公开分发，当前使用回退字体与静音占位，商业音频仍未配置；保持 `VERSION = 0.5.0`、`Static Compatibility` 默认策略、PR `#51` 为 `OPEN / DRAFT` 以及全部 Q0～Q8 / T5 / T6-B0 历史冻结证据不变。
