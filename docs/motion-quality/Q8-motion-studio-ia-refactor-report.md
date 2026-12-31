@@ -91,6 +91,7 @@ MotionStudio (frontend/src/features/motion/MotionStudio.tsx)
 | 脚本 | 修改前行为 | 重构后新 UI 路径与断言强度核验 | 结论 |
 |---|---|---|---|
 | `scripts/e2e_smoke.py` / `scripts/test_motion_style_dna_ui.py` | 默认直接展示全部 8 张 Style DNA 卡片及分类标签，底部按钮为最后一枚按钮 | 先断言自由创作默认紧凑风格区 `<= 4` 张卡片，再点击 `motion-style-view-all-btn` 展开全部 8 张卡片与分类标签，完整保留 2 列网格、分类筛选、24 卡片压测、深浅主题、滚动条、窄屏抽屉与 `motion-primary-generate-btn` 可见性断言 | **等价增强（未降强度）** |
+| `scripts/test_motion_render_scenarios.py` | Scenario 18 直接在主边栏查找 `q4-creative-design-toggle` | 先点击默认折叠的 `motion-advanced-settings-toggle` 展开高级设置，再校验 `q4-creative-design-toggle` 默认关闭；其余 18 项渲染/生命周期/Q2/Q4 场景零改动 | **等价保留（未降强度）** |
 | `scripts/test_q6_m4_m6_e2e.py` | 直接在主边栏展开 `q6-experimental-panel` | 先展开折叠的 `motion-advanced-settings-toggle` 再展开 `q6-experimental-panel`；Local Patch、多时间点沙盒探针验证、冲突/拒绝回滚、Undo、MP4 导出断言 100% 保留 | **等价增强（未降强度）** |
 | `scripts/test_q7_m5_m6_studio_ui_e2e.py` | 直接在主边栏展开 `q7-experimental-panel` | 先断言 `q7-experimental-panel` 默认不在主视图暴露，再展开 `motion-advanced-settings-toggle` 核验 Q7 全部默认关闭、显式授权边界与 Blender 403/非管理员引导 | **更严格（新增默认隐藏断言）** |
 | `scripts/test_q8_m2_studio_ui_e2e.py` | Pro 入口直接展示 Q7 与生成按钮；Template 入口直接展示 Recipe 与提示词框 | 完整保留并恢复全部旧断言：① Fast 模式切至 Pro 再切回不静默升级；② Fast + styleframe 不发送冲突参数；③ `imageModel` 禁止硬编码默认值；④ `reference_only` 与 `production_asset` 治理隔离；⑤ 关闭重开/切换入口/生成后自动撤销图像授权；⑥ 在 `模板创作 → 历史兼容模板` 路径下完整恢复 Recipe A→B 无残留、非空用户输入不被覆盖、`recipeId` 真实入参且 `authorizeImageGeneration=false` | **100% 覆盖恢复（未降强度）** |
