@@ -60,19 +60,28 @@ func StarRainNewYearSpec() TemplateSpec {
 		AudioPlan: TemplateAudioPlan{
 			TargetLUFS: -14.0,
 			BGMSlot: TemplateAudioAssetRef{
-				AssetID:         "placeholder:star-rain-newyear-silence",
+				AssetID:         "builtin:user_templates/star_rain_newyear/bgm.wav",
 				Kind:            "bgm",
-				Event:           "star_rain_start",
+				Event:           "piano_chord_start",
 				TimeSec:         0.0,
 				DurationSec:     16.05,
-				VolumeDB:        -12,
-				PlaceholderKind: "silence",
-				License:         "synthetic_placeholder_not_commercial",
-				SHA256:          sha256Hex("placeholder:star-rain-newyear-silence:v1"),
+				FadeInSec:       0.12,
+				FadeOutSec:      1.05,
+				VolumeDB:        -4,
+				LoudnessLUFS:    -14.0,
+				PlaceholderKind: "licensed_asset",
+				License:         "MIT",
+				SHA256:          "308de20455af1f4c5d9b3005df66c33de3af3b84a4b429213b860b6d8c26a579",
 			},
-			SFXCues:        []TemplateAudioAssetRef{},
-			IsTestFixture:  true,
-			DegradedReason: "original_template_has_no_embedded_audio_user_may_attach_custom_audioAsset",
+			SFXCues: []TemplateAudioAssetRef{
+				{AssetID: "builtin:user_templates/star_rain_newyear/countdown.wav", Kind: "sfx", CueID: "sr_countdown_ticks", Event: "countdown_ticks", TimeSec: 0.0, DurationSec: 3.0, VolumeDB: -6, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "eb374c8dc44a2802220fdaf6f437d0ba6012105baeb768a7e33c07d841683c79"},
+				{AssetID: "builtin:user_templates/star_rain_newyear/particle_air.wav", Kind: "sfx", CueID: "sr_year_particles_form", Event: "year_particles_form", TimeSec: 3.0, DurationSec: 1.4, VolumeDB: -8, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "d0f89403eacc9b22b55b8b842298d76c5412d7ce7a86a16de8ca49f6f53be7fc"},
+				{AssetID: "builtin:user_templates/star_rain_newyear/particle_air.wav", Kind: "sfx", CueID: "sr_greeting1_form", Event: "greeting1_form", TimeSec: 5.2, DurationSec: 1.4, VolumeDB: -8, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "d0f89403eacc9b22b55b8b842298d76c5412d7ce7a86a16de8ca49f6f53be7fc"},
+				{AssetID: "builtin:user_templates/star_rain_newyear/particle_air.wav", Kind: "sfx", CueID: "sr_greeting2_form", Event: "greeting2_form", TimeSec: 8.0, DurationSec: 1.4, VolumeDB: -8, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "d0f89403eacc9b22b55b8b842298d76c5412d7ce7a86a16de8ca49f6f53be7fc"},
+				{AssetID: "builtin:user_templates/star_rain_newyear/particle_air.wav", Kind: "sfx", CueID: "sr_greeting3_form", Event: "greeting3_form", TimeSec: 10.7, DurationSec: 1.4, VolumeDB: -8, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "d0f89403eacc9b22b55b8b842298d76c5412d7ce7a86a16de8ca49f6f53be7fc"},
+				{AssetID: "builtin:user_templates/star_rain_newyear/midnight_chime.wav", Kind: "sfx", CueID: "sr_midnight_chime", Event: "midnight_chime", TimeSec: 12.8, DurationSec: 2.4, VolumeDB: -5, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "5adc1c38b83278a8cb46a9531376fa178e6a296672518325a3e68f49b5ba37a4"},
+			},
+			IsTestFixture: false,
 		},
 		AssetManifest: []TemplateAssetEntry{
 			{
@@ -80,7 +89,14 @@ func StarRainNewYearSpec() TemplateSpec {
 				Kind:    "legacy_html_adapter",
 				License: "MIT",
 				SHA256:  sha256Hex("tpl-star-rain-newyear:adapter:v1.0.0"),
-				Note:    "Faithful adapter of 星雨迎新_2027_可编辑模板.html; zero embedded fonts or audio; uses system Noto Serif CJK SC / monospace",
+				Note:    "Faithful adapter of 星雨迎新_2027_可编辑模板.html; uses system Noto Serif CJK SC / monospace",
+			},
+			{
+				AssetID: "builtin:user_templates/star_rain_newyear/bgm.wav",
+				Kind:    "licensed_audio",
+				License: "MIT",
+				SHA256:  "308de20455af1f4c5d9b3005df66c33de3af3b84a4b429213b860b6d8c26a579",
+				Note:    "Canvloom original MIT acoustic piano & strings score (16.05s, 48kHz stereo WAV; scripts/generate_user_template_audio.py)",
 			},
 		},
 		Security: TemplateSecuritySpec{
@@ -111,6 +127,9 @@ func RenderStarRainNewYear(p RenderParams) *RenderResult {
 	duration := parseBoundedFloat(p.TextSlots["duration"], 16.05, 4.0, 60.0)
 	fps := int(parseBoundedFloat(p.TextSlots["fps"], 60, 24, 120))
 	audioAsset := sanitizeLocalAudioPath(p.TextSlots["audioAsset"])
+	if audioAsset == "" {
+		audioAsset = "/motion/audio/user_templates/star_rain_newyear/bgm.wav"
+	}
 
 	cfgObj := map[string]any{
 		"width":      w,
@@ -293,7 +312,7 @@ func RenderStarRainNewYear(p RenderParams) *RenderResult {
 		HTML:             htmlDoc,
 		HTMLSHA256:       sha256Hex(htmlDoc),
 		Spec:             ms,
-		FallbackUsed:     audioAsset == "",
+		FallbackUsed:     false,
 		AudioPlan:        tpl.AudioPlan,
 		AssetManifest:    tpl.AssetManifest,
 		ResolvedParams:   resolved,

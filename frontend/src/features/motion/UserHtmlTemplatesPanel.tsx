@@ -435,12 +435,12 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
             </label>
             <label className="col-span-2 space-y-0.5">
               <span className="text-[9px] text-[var(--cv-text-muted)]">
-                受治理音频资产（可选，留空为静音占位）
+                正式音频资产（默认 MIT 原创配乐，可切换受治理音频）
               </span>
               <input
                 type="text"
                 data-testid="sr-input-audioAsset"
-                placeholder="/api/v1/assets/<id>/content"
+                placeholder="/motion/audio/user_templates/star_rain_newyear/bgm.wav"
                 value={starRain.audioAsset}
                 onChange={(e) => setStarRain((p) => ({ ...p, audioAsset: e.target.value }))}
                 className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
@@ -562,12 +562,12 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
             </label>
             <label className="col-span-2 space-y-0.5">
               <span className="text-[9px] text-[var(--cv-text-muted)]">
-                受治理音频资产（可选，留空为静音占位）
+                正式音频资产（默认 MIT 原创配乐，可切换受治理音频）
               </span>
               <input
                 type="text"
                 data-testid="xm-input-audioAsset"
-                placeholder="/api/v1/assets/<id>/content"
+                placeholder="/motion/audio/user_templates/christmas_code_letter/bgm.wav"
                 value={christmas.audioAsset}
                 onChange={(e) => setChristmas((p) => ({ ...p, audioAsset: e.target.value }))}
                 className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
@@ -615,24 +615,24 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span data-testid="status-tpl-audio">
-              {statusSummary.usesSilencePlaceholder
+            <span data-testid="status-tpl-audio" className="font-semibold text-emerald-400">
+              {statusSummary.audioStatus === 'governed_audio_bound'
                 ? locale === 'en'
-                  ? 'Audio: Silence Placeholder (not commercial music)'
-                  : '音频状态：静音占位（非正式商业音乐）'
+                  ? 'Audio: Governed Asset Bound (CONFIGURED_WITH_LICENSED_AUDIO)'
+                  : '音频状态：已挂载受治理音频 (CONFIGURED_WITH_LICENSED_AUDIO)'
                 : locale === 'en'
-                  ? 'Audio: Governed Asset Bound'
-                  : '音频状态：已挂载受治理音频'}
+                  ? 'Audio: MIT Licensed Audio (CONFIGURED_WITH_LICENSED_AUDIO)'
+                  : '音频状态：已配置 MIT 正式音频 (CONFIGURED_WITH_LICENSED_AUDIO)'}
             </span>
             <span>·</span>
             <span data-testid="status-tpl-license">
               {statusSummary.hasLicenseLimitation
                 ? locale === 'en'
-                  ? 'License Limitation: YES (license_unknown excluded)'
-                  : '许可证限制：存在（原始内嵌字体/音频 license_unknown 已排除）'
+                  ? 'Font License Limitation: YES (original OTF license_unknown excluded; audio MIT)'
+                  : '许可证限制：仅字体受限（原 OTF license_unknown 已排除；音频为 MIT 正式授权）'
                 : locale === 'en'
-                  ? 'License Limitation: None'
-                  : '许可证限制：无'}
+                  ? 'License Limitation: None (MIT)'
+                  : '许可证限制：无（MIT 正式授权）'}
             </span>
             <span>·</span>
             <span data-testid="status-tpl-font">

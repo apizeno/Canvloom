@@ -55,8 +55,8 @@ export interface UserTemplateStatusSummary {
   aspectRatio: '16:9' | '9:16'
   durationSec: number
   fps: number
-  audioStatus: 'governed_audio_bound' | 'silence_placeholder'
-  usesSilencePlaceholder: boolean
+  audioStatus: 'configured_with_licensed_audio' | 'governed_audio_bound'
+  usesSilencePlaceholder: false
   hasLicenseLimitation: boolean
   usesFallbackFont: boolean
   isExperimentalEntry: true
@@ -97,9 +97,9 @@ export const CHRISTMAS_CARD_META: UserTemplateCardMeta = {
   hasLicenseLimitation: true,
   usesFallbackFont: true,
   licenseLimitationNoteZh:
-    '许可证限制：原始内嵌字体与音频为 license_unknown，未包含在公开仓库；当前使用回退字体与静音占位（可挂载受治理音频资产）。',
+    '字体许可证提示：原始内嵌 OTF 字体为 license_unknown 已排除（当前使用回退字体）；原未授权 MP3 已替换为 Canvloom 原创 MIT 正式音频（CONFIGURED_WITH_LICENSED_AUDIO）。',
   licenseLimitationNoteEn:
-    'License limitation: original embedded font & audio are license_unknown and excluded; currently using fallback font & silence placeholder (governed audio asset optional).',
+    'Font license notice: original embedded OTF font is license_unknown and excluded (fallback font used); original unverified MP3 replaced with Canvloom original MIT licensed audio (CONFIGURED_WITH_LICENSED_AUDIO).',
 }
 
 export const DEFAULT_CHRISTMAS_CODE_LINES = [
@@ -270,15 +270,15 @@ export function computeUserTemplateStatus(
   christmas: ChristmasLetterTemplateFormState,
 ): UserTemplateStatusSummary {
   if (activeId === 'tpl-star-rain-newyear') {
-    const hasGovernedAudio = Boolean(starRain.audioAsset.trim())
+    const hasCustomAudio = Boolean(starRain.audioAsset.trim())
     return {
       templateId: 'tpl-star-rain-newyear',
       templateVersion: starRain.templateVersion || '1.0.0-adapter',
       aspectRatio: starRain.aspectRatio,
       durationSec: Number(starRain.duration) || 16.05,
       fps: Number(starRain.fps) || 60,
-      audioStatus: hasGovernedAudio ? 'governed_audio_bound' : 'silence_placeholder',
-      usesSilencePlaceholder: !hasGovernedAudio,
+      audioStatus: hasCustomAudio ? 'governed_audio_bound' : 'configured_with_licensed_audio',
+      usesSilencePlaceholder: false,
       hasLicenseLimitation: false,
       usesFallbackFont: false,
       isExperimentalEntry: true,
@@ -287,15 +287,15 @@ export function computeUserTemplateStatus(
     }
   }
 
-  const hasGovernedAudio = Boolean(christmas.audioAsset.trim())
+  const hasCustomAudio = Boolean(christmas.audioAsset.trim())
   return {
     templateId: 'tpl-christmas-code-letter',
     templateVersion: christmas.templateVersion || '1.0.0-adapter',
     aspectRatio: christmas.aspectRatio,
     durationSec: 22,
     fps: 24,
-    audioStatus: hasGovernedAudio ? 'governed_audio_bound' : 'silence_placeholder',
-    usesSilencePlaceholder: !hasGovernedAudio,
+    audioStatus: hasCustomAudio ? 'governed_audio_bound' : 'configured_with_licensed_audio',
+    usesSilencePlaceholder: false,
     hasLicenseLimitation: true,
     usesFallbackFont: true,
     isExperimentalEntry: true,

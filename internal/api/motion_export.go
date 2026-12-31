@@ -293,6 +293,85 @@ func (h *Handlers) verifyBuiltinT5OriginalAudio(assetID string, declaredSHA256 s
 	return "", fmt.Errorf("builtin audio %q not registered in manifest", assetID)
 }
 
+func (h *Handlers) verifyBuiltinUserTemplateAudio(assetID string, declaredSHA256 string, requireDeclaredSHA bool) (string, error) {
+	const prefix = "builtin:user_templates/"
+	rel := strings.TrimPrefix(assetID, prefix)
+	parts := strings.Split(rel, "/")
+	if len(parts) != 2 || strings.Contains(rel, "..") || strings.Contains(rel, "\\") {
+		return "", fmt.Errorf("invalid builtin user-template audio assetId %q", assetID)
+	}
+	tplDir, fileName := parts[0], parts[1]
+	if tplDir != "star_rain_newyear" && tplDir != "christmas_code_letter" {
+		return "", fmt.Errorf("unauthorized builtin user-template audio dir %q", tplDir)
+	}
+	candidates := []string{
+		filepath.Join("frontend", "public", "motion", "audio", "user_templates", tplDir),
+		filepath.Join("frontend", "dist", "motion", "audio", "user_templates", tplDir),
+		filepath.Join("..", "..", "frontend", "public", "motion", "audio", "user_templates", tplDir),
+	}
+	var baseDir string
+	for _, c := range candidates {
+		if st, err := os.Stat(filepath.Join(c, "manifest.json")); err == nil && !st.IsDir() {
+			baseDir = c
+			break
+		}
+	}
+	if baseDir == "" {
+		return "", fmt.Errorf("builtin user-template audio manifest unavailable for %q", assetID)
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(baseDir, "manifest.json"))
+	if err != nil {
+		return "", fmt.Errorf("failed reading user-template audio manifest: %w", err)
+	}
+	var manifest struct {
+		License string `json:"license"`
+		Tracks  []struct {
+			FileName                        string `json:"fileName"`
+			License                         string `json:"license"`
+			CommercialUseAllowed            bool   `json:"commercialUseAllowed"`
+			OpenSourceRedistributionAllowed bool   `json:"openSourceRedistributionAllowed"`
+			MimeType                        string `json:"mimeType"`
+			SHA256                          string `json:"sha256"`
+		} `json:"tracks"`
+	}
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return "", fmt.Errorf("invalid user-template audio manifest JSON: %w", err)
+	}
+	for _, tr := range manifest.Tracks {
+		if tr.FileName != fileName {
+			continue
+		}
+		if strings.TrimSpace(tr.License) != "MIT" || !tr.CommercialUseAllowed || !tr.OpenSourceRedistributionAllowed {
+			return "", fmt.Errorf("builtin user-template audio %q lacks verified MIT commercial & open-source redistribution license", assetID)
+		}
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(tr.MimeType)), "audio/") {
+			return "", fmt.Errorf("builtin user-template audio %q mimeType %q invalid", assetID, tr.MimeType)
+		}
+		diskPath := filepath.Join(baseDir, fileName)
+		data, rErr := os.ReadFile(diskPath)
+		if rErr != nil {
+			return "", fmt.Errorf("builtin user-template audio %q unreadable: %w", assetID, rErr)
+		}
+		sum := sha256.Sum256(data)
+		actualSHA := hex.EncodeToString(sum[:])
+		if !strings.EqualFold(strings.TrimSpace(tr.SHA256), actualSHA) {
+			return "", fmt.Errorf("%w: builtin user-template audio %q disk SHA-256 %q != manifest SHA-256 %q", errAudioSHA256Mismatch, assetID, actualSHA, tr.SHA256)
+		}
+		decl := strings.TrimSpace(declaredSHA256)
+		if requireDeclaredSHA || decl != "" {
+			if decl == "" || !strings.EqualFold(decl, actualSHA) {
+				return "", fmt.Errorf("%w: builtin user-template audio %q declared SHA-256 %q != verified SHA-256 %q", errAudioSHA256Mismatch, assetID, decl, actualSHA)
+			}
+		}
+		absPath, _ := filepath.Abs(diskPath)
+		if absPath != "" {
+			return absPath, nil
+		}
+		return diskPath, nil
+	}
+	return "", fmt.Errorf("builtin user-template audio %q not registered in manifest", assetID)
+}
+
 func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID string, declaredSHA256 string, requireDeclaredSHA bool) (string, error) {
 	id := strings.TrimSpace(assetID)
 	if id == "" {
@@ -300,6 +379,9 @@ func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID s
 	}
 	if strings.HasPrefix(id, "builtin:t5/") {
 		return h.verifyBuiltinT5OriginalAudio(id, declaredSHA256, requireDeclaredSHA)
+	}
+	if strings.HasPrefix(id, "builtin:user_templates/") {
+		return h.verifyBuiltinUserTemplateAudio(id, declaredSHA256, requireDeclaredSHA)
 	}
 	if h.assets == nil {
 		return "", fmt.Errorf("asset service unavailable")
@@ -330,7 +412,7 @@ func (h *Handlers) verifyRealAudioAssetGovernance(ctx context.Context, assetID s
 	}
 	lic := strings.TrimSpace(gov.License)
 	licL := strings.ToLower(lic)
-	if lic == "" || licL == "user_unverified" || licL == "unknown" || licL == "unverified" {
+	if lic == "" || licL == "user_unverified" || licL == "unknown" || licL == "unverified" || licL == "license_unknown" {
 		return "", fmt.Errorf("audio asset %q has empty or unverified license %q", id, lic)
 	}
 	combinedMeta := strings.ToLower(lic + " " + gov.OriginKind + " " + gov.ProvenanceJSON)

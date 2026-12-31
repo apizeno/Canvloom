@@ -26,22 +26,18 @@ func TestUserTemplatesRegisteredIndependently(t *testing.T) {
 	if sr.TemplateID == xm.TemplateID {
 		t.Fatalf("templates must have distinct template IDs")
 	}
-	if !strings.Contains(xm.AudioPlan.BGMSlot.License, "license_unknown") && !strings.Contains(xm.AudioPlan.DegradedReason, "license_unknown") {
-		t.Fatalf("expected Christmas template audio plan to honestly mark license_unknown exclusion")
-	}
-	// Silence placeholders must NEVER be misreported as commercial audio
+	// Both user templates must now declare MIT-licensed formal audio (never silence placeholders)
 	for _, ts := range []TemplateSpec{sr, xm} {
-		if !ts.AudioPlan.IsTestFixture || ts.AudioPlan.BGMSlot.PlaceholderKind != "silence" {
-			t.Fatalf("expected %s audioPlan to be marked IsTestFixture=true and PlaceholderKind=silence", ts.TemplateID)
+		if ts.AudioPlan.IsTestFixture || ts.AudioPlan.BGMSlot.PlaceholderKind != "licensed_asset" || ts.AudioPlan.BGMSlot.License != "MIT" || ts.AudioPlan.BGMSlot.SHA256 == "" {
+			t.Fatalf("expected %s audioPlan to declare licensed MIT audio (IsTestFixture=false), got %+v", ts.TemplateID, ts.AudioPlan)
 		}
-		hasNotComm := false
-		for _, tag := range ts.AudioPlan.FixtureTags {
-			if tag == "not_commercial_audio" {
-				hasNotComm = true
+		if len(ts.AudioPlan.SFXCues) < 5 {
+			t.Fatalf("expected %s to declare >=5 timed MIT SFX cues, got %d", ts.TemplateID, len(ts.AudioPlan.SFXCues))
+		}
+		for _, cue := range ts.AudioPlan.SFXCues {
+			if cue.PlaceholderKind != "licensed_asset" || cue.License != "MIT" || cue.SHA256 == "" {
+				t.Fatalf("expected %s SFX cue %s to declare licensed MIT asset & SHA-256, got %+v", ts.TemplateID, cue.CueID, cue)
 			}
-		}
-		if !hasNotComm {
-			t.Fatalf("expected %s audioPlan.FixtureTags to include not_commercial_audio, got %v", ts.TemplateID, ts.AudioPlan.FixtureTags)
 		}
 	}
 }

@@ -59,19 +59,27 @@ func ChristmasCodeLetterSpec() TemplateSpec {
 		AudioPlan: TemplateAudioPlan{
 			TargetLUFS: -14.0,
 			BGMSlot: TemplateAudioAssetRef{
-				AssetID:         "placeholder:christmas-code-letter-silence",
+				AssetID:         "builtin:user_templates/christmas_code_letter/bgm.wav",
 				Kind:            "bgm",
-				Event:           "envelope_open",
+				Event:           "gentle_piano_intro",
 				TimeSec:         0.0,
 				DurationSec:     22.0,
-				VolumeDB:        -12,
-				PlaceholderKind: "silence",
-				License:         "synthetic_placeholder_license_unknown_excluded",
-				SHA256:          sha256Hex("placeholder:christmas-code-letter-silence:v1"),
+				FadeInSec:       0.15,
+				FadeOutSec:      1.0,
+				VolumeDB:        -4,
+				LoudnessLUFS:    -14.0,
+				PlaceholderKind: "licensed_asset",
+				License:         "MIT",
+				SHA256:          "3184dbbec2bf94deb1e4a319780de0a86b022486dfc1f0af03c5b9390bc0d363",
 			},
-			SFXCues:        []TemplateAudioAssetRef{},
-			IsTestFixture:  true,
-			DegradedReason: "original_embedded_mp3_license_unknown_excluded_from_public_repo",
+			SFXCues: []TemplateAudioAssetRef{
+				{AssetID: "builtin:user_templates/christmas_code_letter/star_drop.wav", Kind: "sfx", CueID: "xm_star_drop", Event: "star_drop_impact", TimeSec: 2.0, DurationSec: 1.4, VolumeDB: -6, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "5bcd2fae5b5e65f94e2d196a4ca69896655f15e3831ef15e07ece8f7c2cb5aac"},
+				{AssetID: "builtin:user_templates/christmas_code_letter/ripple.wav", Kind: "sfx", CueID: "xm_water_ripple", Event: "water_ripple", TimeSec: 2.05, DurationSec: 1.6, VolumeDB: -6, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "f428ee94de273e1b5282cda8c2d982fff3e986ba40b0ff586b69938272c30b4f"},
+				{AssetID: "builtin:user_templates/christmas_code_letter/gift_open.wav", Kind: "sfx", CueID: "xm_gift_appear", Event: "gift_appear", TimeSec: 15.3, DurationSec: 1.8, VolumeDB: -8, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "eb63fe12b5580641c2cdc7ec110fef67723e79406d8de5390861dc0bfb003c10"},
+				{AssetID: "builtin:user_templates/christmas_code_letter/gift_open.wav", Kind: "sfx", CueID: "xm_gift_open", Event: "gift_open", TimeSec: 17.0, DurationSec: 1.8, VolumeDB: -5, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "eb63fe12b5580641c2cdc7ec110fef67723e79406d8de5390861dc0bfb003c10"},
+				{AssetID: "builtin:user_templates/christmas_code_letter/gift_open.wav", Kind: "sfx", CueID: "xm_merry_christmas", Event: "merry_christmas_particles", TimeSec: 19.1, DurationSec: 1.8, VolumeDB: -6, PlaceholderKind: "licensed_asset", License: "MIT", SHA256: "eb63fe12b5580641c2cdc7ec110fef67723e79406d8de5390861dc0bfb003c10"},
+			},
+			IsTestFixture: false,
 		},
 		AssetManifest: []TemplateAssetEntry{
 			{
@@ -79,7 +87,14 @@ func ChristmasCodeLetterSpec() TemplateSpec {
 				Kind:    "legacy_html_adapter",
 				License: "MIT",
 				SHA256:  sha256Hex("tpl-christmas-code-letter:adapter:v1.0.0"),
-				Note:    "Faithful adapter of Christmas.html; embedded Base64 OTF (URW++ Z003-MediumItalic) and Base64 MP3 (Lavf61.7.103) are marked license_unknown and excluded from public Git",
+				Note:    "Faithful adapter of Christmas.html; embedded Base64 OTF (URW++ Z003-MediumItalic) remains license_unknown and excluded; original license_unknown MP3 replaced by Canvloom MIT audio",
+			},
+			{
+				AssetID: "builtin:user_templates/christmas_code_letter/bgm.wav",
+				Kind:    "licensed_audio",
+				License: "MIT",
+				SHA256:  "3184dbbec2bf94deb1e4a319780de0a86b022486dfc1f0af03c5b9390bc0d363",
+				Note:    "Canvloom original MIT gentle piano, sleigh bells & warm strings score (22.0s, 48kHz stereo WAV; scripts/generate_user_template_audio.py)",
 			},
 		},
 		Security: TemplateSecuritySpec{
@@ -107,6 +122,9 @@ func RenderChristmasCodeLetter(p RenderParams) *RenderResult {
 	backgroundColor := clampText(p.TextSlots["backgroundColor"], "#100d20", 16)
 	heartColor := clampText(p.TextSlots["heartColor"], "#ff488f", 16)
 	audioAsset := sanitizeLocalAudioPath(p.TextSlots["audioAsset"])
+	if audioAsset == "" {
+		audioAsset = "/motion/audio/user_templates/christmas_code_letter/bgm.wav"
+	}
 	replayEnabled := parseBoolDefault(p.TextSlots["replayEnabled"], true)
 
 	defaultCodeLines := []string{

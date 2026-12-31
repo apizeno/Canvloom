@@ -1,0 +1,138 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "tpl-star-rain-newyear",
+  "durationSec": 16.05,
+  "license": "MIT",
+  "commercialUseAllowed": true,
+  "openSourceRedistributionAllowed": true,
+  "generatedAtUtc": "2026-12-31T05:22:51.194833Z",
+  "events": [
+    {
+      "timeSec": 0.0,
+      "event": "piano_chord_start",
+      "track": "bgm.wav"
+    },
+    {
+      "timeSec": 0.0,
+      "event": "countdown_ticks",
+      "track": "countdown.wav"
+    },
+    {
+      "timeSec": 3.0,
+      "event": "year_particles_form",
+      "track": "particle_air.wav"
+    },
+    {
+      "timeSec": 5.2,
+      "event": "greeting1_form",
+      "track": "particle_air.wav"
+    },
+    {
+      "timeSec": 8.0,
+      "event": "greeting2_form",
+      "track": "particle_air.wav"
+    },
+    {
+      "timeSec": 10.7,
+      "event": "greeting3_form",
+      "track": "particle_air.wav"
+    },
+    {
+      "timeSec": 12.8,
+      "event": "midnight_chime",
+      "track": "midnight_chime.wav"
+    },
+    {
+      "timeSec": 14.4,
+      "event": "strings_piano_climax",
+      "track": "bgm.wav"
+    },
+    {
+      "timeSec": 15.0,
+      "event": "gentle_fade_out",
+      "track": "bgm.wav"
+    }
+  ],
+  "tracks": [
+    {
+      "fileName": "bgm.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 16.05,
+      "bytes": 3081644,
+      "meanVolumeDb": -19.4,
+      "maxVolumeDb": -3.9,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "308de20455af1f4c5d9b3005df66c33de3af3b84a4b429213b860b6d8c26a579"
+    },
+    {
+      "fileName": "bgm_candidate_b.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 16.05,
+      "bytes": 3081644,
+      "meanVolumeDb": -18.0,
+      "maxVolumeDb": -4.9,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "4707731ad90db27893ae3a38711029e035e06c6de2e21336613001df991a7b4a"
+    },
+    {
+      "fileName": "countdown.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 3.0,
+      "bytes": 576044,
+      "meanVolumeDb": -22.2,
+      "maxVolumeDb": -3.9,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "eb374c8dc44a2802220fdaf6f437d0ba6012105baeb768a7e33c07d841683c79"
+    },
+    {
+      "fileName": "midnight_chime.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 2.4,
+      "bytes": 460844,
+      "meanVolumeDb": -20.2,
+      "maxVolumeDb": -3.9,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "5adc1c38b83278a8cb46a9531376fa178e6a296672518325a3e68f49b5ba37a4"
+    },
+    {
+      "fileName": "particle_air.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 1.4,
+      "bytes": 268844,
+      "meanVolumeDb": -20.8,
+      "maxVolumeDb": -7.7,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "d0f89403eacc9b22b55b8b842298d76c5412d7ce7a86a16de8ca49f6f53be7fc"
+    }
+  ]
+}
