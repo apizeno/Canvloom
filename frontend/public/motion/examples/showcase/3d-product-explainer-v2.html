@@ -1,0 +1,1165 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>精密智能影像硬件：核心结构爆炸拆解与重组</title>
+  <script src="/motion/gsap.min.js"></script>
+  <script src="/motion/canvloom-runtime.js"></script>
+  <script src="/motion/canvloom-primitives.js"></script>
+  <style>
+    :root {
+      --bg-studio: #F4F5F7;
+      --ink-primary: #14171C;
+      --ink-secondary: #525B66;
+      --accent-vermilion: #D94826;
+      --hairline: rgba(82, 91, 102, 0.22);
+      --font-sans: "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", "Menlo", "Consolas", "PingFang SC", "Noto Sans SC", monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background-color: var(--bg-studio);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+
+    .stage-viewport {
+      position: relative;
+      width: min(100vw, calc(100vh * 16 / 9));
+      height: min(100vh, calc(100vw * 9 / 16));
+      overflow: hidden;
+      background: radial-gradient(ellipse 78% 72% at 50% 47%, #FFFFFF 0%, #F4F5F7 58%, #E7EBF0 100%);
+    }
+
+    /* Full-bleed precision SVG stage */
+    .stage-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 10;
+    }
+
+    /* Overlay scenes strictly respecting 7% safe margins */
+    .scene-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+
+    .scene-s01-ui { z-index: 30; }
+    .scene-s02-ui { z-index: 35; }
+    .scene-s03-ui { z-index: 36; }
+    .scene-s04-ui { z-index: 34; }
+
+    /* Typography System */
+    .headline-s01 {
+      position: absolute;
+      left: 7.2%;
+      top: 7.8%;
+      max-width: 44%;
+    }
+
+    .kicker-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.55em;
+      font-family: var(--font-mono);
+      font-size: clamp(11px, 0.9vw, 15px);
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      color: var(--ink-secondary);
+      text-transform: uppercase;
+      margin-bottom: 0.55em;
+    }
+
+    .kicker-dot {
+      width: 0.48em;
+      height: 0.48em;
+      border-radius: 50%;
+      background-color: var(--accent-vermilion);
+      display: inline-block;
+    }
+
+    .title-main {
+      font-size: clamp(28px, 3.6vw, 66px);
+      font-weight: 700;
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+    }
+
+    .title-sub-line {
+      margin-top: 0.65em;
+      font-family: var(--font-mono);
+      font-size: clamp(11px, 0.98vw, 17px);
+      font-weight: 500;
+      letter-spacing: 0.06em;
+      color: var(--ink-secondary);
+    }
+
+    /* Scene 2 Technical Callouts */
+    .callout-block {
+      position: absolute;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25em;
+      opacity: 0;
+    }
+
+    .callout-block.align-right {
+      text-align: right;
+      align-items: flex-end;
+    }
+
+    .callout-block.align-left {
+      text-align: left;
+      align-items: flex-start;
+    }
+
+    .callout-index {
+      font-family: var(--font-mono);
+      font-size: clamp(10px, 0.82vw, 14px);
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      color: var(--accent-vermilion);
+    }
+
+    .callout-copy {
+      font-family: var(--font-mono);
+      font-size: clamp(12px, 1.12vw, 19px);
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: 0.01em;
+      color: var(--ink-primary);
+      white-space: nowrap;
+    }
+
+    .callout-rule {
+      width: 2.2em;
+      height: 1.5px;
+      background-color: rgba(82, 91, 102, 0.35);
+      margin-top: 0.15em;
+    }
+
+    /* Exact safe-margin positions synced with 0.92x exploded leader tips */
+    .callout-battery {
+      right: 72.3%;
+      top: 20.6%;
+    }
+
+    .callout-shell {
+      right: 69.9%;
+      top: 70.5%;
+    }
+
+    .callout-soc {
+      left: 69.5%;
+      top: 22.8%;
+    }
+
+    .callout-lens {
+      left: 70.9%;
+      top: 72.6%;
+    }
+
+    /* Scene 3 Orbit Label & Metrics */
+    .headline-s03 {
+      position: absolute;
+      left: 7.2%;
+      bottom: 8.6%;
+      max-width: 42%;
+      opacity: 0;
+    }
+
+    .headline-s03 .title-s03 {
+      font-size: clamp(22px, 2.55vw, 46px);
+      font-weight: 700;
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+    }
+
+    .metric-card {
+      position: absolute;
+      right: 7.2%;
+      width: 24.5%;
+      padding: 0.9em 0 0.85em 1.1em;
+      border-left: 2px solid var(--accent-vermilion);
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0.82) 0%, rgba(244, 245, 247, 0.35) 100%);
+      opacity: 0;
+    }
+
+    .metric-optic {
+      top: 24.5%;
+    }
+
+    .metric-soc {
+      top: 43.5%;
+    }
+
+    .metric-tag {
+      font-family: var(--font-mono);
+      font-size: clamp(10px, 0.8vw, 13px);
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      color: var(--ink-secondary);
+      text-transform: uppercase;
+      margin-bottom: 0.35em;
+    }
+
+    .metric-value {
+      font-family: var(--font-mono);
+      font-size: clamp(15px, 1.48vw, 26px);
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
+      white-space: nowrap;
+    }
+
+    /* Scene 4 Final Lockup */
+    .lockup-container {
+      position: absolute;
+      left: 7.2%;
+      right: 7.2%;
+      bottom: 8.4%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 0.55em;
+    }
+
+    .lockup-title {
+      font-size: clamp(26px, 3.35vw, 62px);
+      font-weight: 700;
+      line-height: 1.12;
+      letter-spacing: -0.015em;
+      color: var(--ink-primary);
+      opacity: 0;
+    }
+
+    .lockup-sub {
+      font-family: var(--font-mono);
+      font-size: clamp(11px, 1.08vw, 19px);
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      color: var(--ink-secondary);
+      opacity: 0;
+    }
+
+    /* Specular light sweep overlay */
+    .light-sweep-wrap {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 28;
+    }
+
+    .light-sweep-beam {
+      position: absolute;
+      top: -20%;
+      left: -30%;
+      width: 24%;
+      height: 140%;
+      background: linear-gradient(108deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.68) 48%, rgba(255,255,255,0.12) 60%, rgba(255,255,255,0) 100%);
+      transform: skewX(-22deg);
+      opacity: 0;
+    }
+  </style>
+</head>
+<body>
+  <main class="stage-viewport" id="stage">
+    <!-- Master Precision Vector Stage (1920x1080 Isometric Space) -->
+    <svg class="stage-svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <!-- Subtle Swiss architectural grid pattern -->
+        <pattern id="draft-grid" width="80" height="80" patternUnits="userSpaceOnUse">
+          <path d="M 80 0 L 0 0 0 80" fill="none" stroke="#525B66" stroke-width="0.65" stroke-opacity="0.11" />
+        </pattern>
+
+        <!-- Soft diffused ground shadow -->
+        <radialGradient id="floor-shadow-grad" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#14171C" stop-opacity="0.22" />
+          <stop offset="55%" stop-color="#14171C" stop-opacity="0.08" />
+          <stop offset="100%" stop-color="#14171C" stop-opacity="0" />
+        </radialGradient>
+
+        <!-- CNC 6061-T6 Anodized Aluminum Gradients -->
+        <linearGradient id="alu-top" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#EDF1F5" />
+          <stop offset="48%" stop-color="#D5DCE3" />
+          <stop offset="100%" stop-color="#B9C3CE" />
+        </linearGradient>
+        <linearGradient id="alu-front" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#CFD7DF" />
+          <stop offset="42%" stop-color="#AAB4BF" />
+          <stop offset="100%" stop-color="#87929F" />
+        </linearGradient>
+        <linearGradient id="alu-side" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#96A1AD" />
+          <stop offset="100%" stop-color="#69737F" />
+        </linearGradient>
+        <linearGradient id="alu-chamfer" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95" />
+          <stop offset="50%" stop-color="#DCE2E8" stop-opacity="0.7" />
+          <stop offset="100%" stop-color="#8C97A4" stop-opacity="0.8" />
+        </linearGradient>
+        <linearGradient id="cavity-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#1A1F26" />
+          <stop offset="100%" stop-color="#2D3540" />
+        </linearGradient>
+
+        <!-- Battery Silicon-Carbon Pack Gradients -->
+        <linearGradient id="bat-top" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#4A535E" />
+          <stop offset="100%" stop-color="#2C333C" />
+        </linearGradient>
+        <linearGradient id="bat-face" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#2A313A" />
+          <stop offset="100%" stop-color="#171B20" />
+        </linearGradient>
+        <linearGradient id="bat-side" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stop-color="#39414B" />
+          <stop offset="100%" stop-color="#1F242B" />
+        </linearGradient>
+        <linearGradient id="copper-fpc" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#D99B52" />
+          <stop offset="50%" stop-color="#B87632" />
+          <stop offset="100%" stop-color="#8A521C" />
+        </linearGradient>
+
+        <!-- 4nm SoC & Immersion-Gold PCB Gradients -->
+        <linearGradient id="pcb-body" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#223036" />
+          <stop offset="55%" stop-color="#162126" />
+          <stop offset="100%" stop-color="#0E1519" />
+        </linearGradient>
+        <linearGradient id="silicon-die" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#535D6B" />
+          <stop offset="45%" stop-color="#272D36" />
+          <stop offset="100%" stop-color="#14181E" />
+        </linearGradient>
+        <linearGradient id="gold-pad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#F0D48A" />
+          <stop offset="100%" stop-color="#B9923F" />
+        </linearGradient>
+
+        <!-- 7P Aspherical Optical Lens Barrel & AR Coating Gradients -->
+        <linearGradient id="barrel-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#424B57" />
+          <stop offset="35%" stop-color="#22272F" />
+          <stop offset="72%" stop-color="#14171C" />
+          <stop offset="100%" stop-color="#333B45" />
+        </linearGradient>
+        <linearGradient id="barrel-ring" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#606B78" />
+          <stop offset="50%" stop-color="#293038" />
+          <stop offset="100%" stop-color="#171B20" />
+        </linearGradient>
+        <radialGradient id="glass-ar-coating" cx="38%" cy="34%" r="68%">
+          <stop offset="0%" stop-color="#D7F2FF" stop-opacity="0.92" />
+          <stop offset="28%" stop-color="#4B8EA8" stop-opacity="0.72" />
+          <stop offset="62%" stop-color="#263B59" stop-opacity="0.88" />
+          <stop offset="86%" stop-color="#141A29" stop-opacity="0.96" />
+          <stop offset="100%" stop-color="#0B0F17" stop-opacity="1" />
+        </radialGradient>
+        <linearGradient id="glass-inner-element" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#CBE7F5" stop-opacity="0.72" />
+          <stop offset="50%" stop-color="#7EB2C9" stop-opacity="0.34" />
+          <stop offset="100%" stop-color="#2C4966" stop-opacity="0.65" />
+        </linearGradient>
+        <linearGradient id="optical-ray-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#D94826" stop-opacity="0.95" />
+          <stop offset="100%" stop-color="#D94826" stop-opacity="0.45" />
+        </linearGradient>
+
+        <!-- Graphene micro-hatch pattern -->
+        <pattern id="graphene-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(30)">
+          <line x1="0" y1="0" x2="0" y2="8" stroke="#8C97A4" stroke-width="0.9" stroke-opacity="0.24" />
+        </pattern>
+      </defs>
+
+      <!-- Studio Drafting Backdrop Grid & Safe-Margin Registration Crosshairs -->
+      <g id="studio-backdrop">
+        <rect x="0" y="0" width="1920" height="1080" fill="url(#draft-grid)" />
+        <!-- Precision corner drafting brackets (at 7% safe margin boundary) -->
+        <g stroke="#525B66" stroke-width="1.2" stroke-opacity="0.35" fill="none">
+          <path d="M 135 96 L 135 76 L 155 76" />
+          <path d="M 1765 76 L 1785 76 L 1785 96" />
+          <path d="M 135 984 L 135 1004 L 155 1004" />
+          <path d="M 1765 1004 L 1785 1004 L 1785 984" />
+        </g>
+        <!-- Bottom-right engineering scale bar (Scene 1 benchmark) -->
+        <g id="s01-scale-ruler" transform="translate(1525, 962)">
+          <path class="ruler-draw" d="M 0 18 L 260 18" stroke="#525B66" stroke-width="1.4" fill="none" />
+          <path class="ruler-draw" d="M 0 10 L 0 18 M 65 13 L 65 18 M 130 10 L 130 18 M 195 13 L 195 18 M 260 10 L 260 18" stroke="#525B66" stroke-width="1.4" fill="none" />
+          <text x="0" y="4" font-family="JetBrains Mono, monospace" font-size="13" font-weight="500" fill="#525B66" letter-spacing="1.4">ISO 35° · SCALE 1:1</text>
+          <text x="260" y="4" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" fill="#D94826">±0.01mm</text>
+        </g>
+      </g>
+
+      <!-- Camera Rig Group (All 3D-Isometric Hardware, Rings, Rays & Leader Lines) -->
+      <g id="camera-rig">
+
+        <!-- Scene 4 Concentric Precision Calibration Ring (zIndex 10, behind hardware) -->
+        <g data-cv-scene="s04">
+          <g id="obj-s04-bg-ring" data-cv-obj="obj-s04-bg-ring" data-cv-role="background" transform="translate(960, 495)" opacity="0">
+            <circle class="ring-draw" cx="0" cy="0" r="275" fill="none" stroke="#525B66" stroke-width="1.15" stroke-opacity="0.32" />
+            <circle class="ring-draw" cx="0" cy="0" r="256" fill="none" stroke="#525B66" stroke-width="1" stroke-dasharray="4 8" stroke-opacity="0.45" />
+            <circle class="ring-draw" cx="0" cy="0" r="302" fill="none" stroke="#D94826" stroke-width="1.2" stroke-opacity="0.48" stroke-dasharray="42 180" />
+            <!-- Cardinal engineering registration ticks -->
+            <g stroke="#525B66" stroke-width="1.3" stroke-opacity="0.5">
+              <line x1="0" y1="-288" x2="0" y2="-266" />
+              <line x1="0" y1="266" x2="0" y2="288" />
+              <line x1="-288" y1="0" x2="-266" y2="0" />
+              <line x1="266" y1="0" x2="288" y2="0" />
+            </g>
+          </g>
+        </g>
+
+        <!-- Soft Studio Ground Shadows -->
+        <g id="ground-shadows">
+          <ellipse id="shadow-main" cx="960" cy="705" rx="225" ry="62" fill="url(#floor-shadow-grad)" />
+          <ellipse id="shadow-battery" cx="690" cy="575" rx="115" ry="34" fill="url(#floor-shadow-grad)" opacity="0" />
+          <ellipse id="shadow-lens" cx="1215" cy="825" rx="115" ry="34" fill="url(#floor-shadow-grad)" opacity="0" />
+        </g>
+
+        <!-- Isometric Optical Assembly Centerline Axis (Visible in s02 / s03) -->
+        <g id="assembly-axis" opacity="0">
+          <path id="axis-line" d="M 600 358 L 1320 722" fill="none" stroke="#525B66" stroke-width="1.35" stroke-dasharray="7 6" stroke-opacity="0.55" />
+          <circle cx="600" cy="358" r="3.5" fill="#525B66" opacity="0.6" />
+          <circle cx="1320" cy="722" r="3.5" fill="#D94826" opacity="0.85" />
+        </g>
+
+        <!-- Persistent 4-Part Isometric Hardware Assembly (Declared in s01, lifecycle 0-8s) -->
+        <g data-cv-scene="s01" id="hardware-assembly">
+
+          <!-- PART 4 (Back-most, zIndex 18): 高密度电池 (part-battery-pack) -->
+          <g id="part-battery-pack" data-cv-obj="part-battery-pack" data-cv-role="diagram_part" transform="translate(960, 540)">
+            <!-- Extruded Isometric Silicon-Carbon Battery Cell Block -->
+            <!-- Rear/Left Side Wall -->
+            <polygon points="-108,-62 -76,-78 -76,72 -108,88" fill="url(#bat-side)" stroke="#14171C" stroke-width="1.4" stroke-linejoin="round" />
+            <!-- Top Bevel Face -->
+            <polygon points="-108,-62 42,-137 74,-121 -76,-46" fill="url(#bat-top)" stroke="#14171C" stroke-width="1.4" stroke-linejoin="round" />
+            <!-- Main Front Face (angled at 35° iso plane) -->
+            <polygon points="-76,-46 74,-121 74,29 -76,104" fill="url(#bat-face)" stroke="#14171C" stroke-width="1.6" stroke-linejoin="round" />
+            <!-- Graphene Thermal Spreader Pad -->
+            <polygon points="-60,-28 58,-87 58,12 -60,71" fill="url(#graphene-hatch)" stroke="#525B66" stroke-width="1" stroke-opacity="0.65" />
+            <!-- Precision Metallic Foil Seam & Vermilion Polarity Band -->
+            <polygon points="-76,-46 -64,-52 -64,98 -76,104" fill="#3B4450" opacity="0.85" />
+            <polygon points="56,-112 68,-118 68,32 56,38" fill="#D94826" opacity="0.92" />
+            <!-- Subtle Technical Silkscreen Marks -->
+            <g transform="translate(-38, 12) skewY(-26.5)">
+              <text x="0" y="0" font-family="JetBrains Mono, monospace" font-size="13" font-weight="600" fill="#D5DCE3" letter-spacing="1.2">Si-C CELL</text>
+              <text x="0" y="18" font-family="JetBrains Mono, monospace" font-size="11" font-weight="500" fill="#8E99A6">780Wh/L · 3.89V</text>
+              <line x1="0" y1="28" x2="72" y2="28" stroke="#D94826" stroke-width="1.5" />
+            </g>
+            <!-- Copper FPC Flex Ribbon Cable & Gold Mezzanine Connector -->
+            <path d="M 30,-99 L 64,-116 L 86,-104 L 86,-62 L 62,-50 L 62,-82 Z" fill="url(#copper-fpc)" stroke="#14171C" stroke-width="1.2" stroke-linejoin="round" />
+            <rect x="67" y="-88" width="14" height="22" rx="2" fill="url(#gold-pad)" stroke="#14171C" stroke-width="0.9" transform="skewY(26.5)" />
+          </g>
+
+          <!-- PART 1 (Hero Subject, zIndex 20): CNC 金属外壳 (part-housing-shell) -->
+          <g id="part-housing-shell" data-cv-obj="part-housing-shell" data-cv-role="hero_subject" transform="translate(960, 540)">
+            <!-- Unibody CNC 6061-T6 Anodized Aluminum Chassis -->
+            <!-- Left Rear Structural Wall -->
+            <path d="M -144,-68 L -90,-95 L -90,104 L -144,131 Z" fill="url(#alu-side)" stroke="#14171C" stroke-width="1.8" stroke-linejoin="round" />
+            <!-- Top Precision-Milled Deck -->
+            <path d="M -144,-68 L 62,-171 L 116,-144 L -90,-41 Z" fill="url(#alu-top)" stroke="#14171C" stroke-width="1.8" stroke-linejoin="round" />
+            <!-- Front Precision Faceplate -->
+            <path d="M -90,-41 L 116,-144 L 116,55 L -90,158 Z" fill="url(#alu-front)" stroke="#14171C" stroke-width="1.8" stroke-linejoin="round" />
+            <!-- CNC Chamfer Specular Rim Highlight -->
+            <polyline points="-144,-68 -90,-41 116,-144" fill="none" stroke="url(#alu-chamfer)" stroke-width="2.4" stroke-linecap="round" />
+            <line x1="-90" y1="-41" x2="-90" y2="158" stroke="#EDF1F5" stroke-width="1.5" stroke-opacity="0.7" />
+
+            <!-- Top Ergonomic Shutter Release Button + Vermilion Accent Ring -->
+            <g transform="translate(-56, -86)">
+              <ellipse cx="0" cy="4" rx="22" ry="12" fill="#4E5863" stroke="#14171C" stroke-width="1.3" />
+              <ellipse cx="0" cy="0" rx="19" ry="10.5" fill="#D94826" />
+              <ellipse cx="0" cy="-3" rx="15" ry="8.2" fill="url(#alu-top)" stroke="#14171C" stroke-width="1.1" />
+            </g>
+            <!-- Top Precision Knurled Mode Dial -->
+            <g transform="translate(18, -123)">
+              <ellipse cx="0" cy="5" rx="28" ry="15" fill="#2A313A" stroke="#14171C" stroke-width="1.3" />
+              <ellipse cx="0" cy="-1" rx="26" ry="13.5" fill="#454E59" stroke="#14171C" stroke-width="1.2" />
+              <ellipse cx="0" cy="-1" rx="18" ry="9" fill="none" stroke="#8C97A4" stroke-width="1" stroke-dasharray="3 3" />
+            </g>
+
+            <!-- Micro CNC Cooling Vent Slots on Left Wall -->
+            <g stroke="#1D2228" stroke-width="2.2" stroke-linecap="round" opacity="0.78">
+              <line x1="-130" y1="-20" x2="-106" y2="-32" />
+              <line x1="-130" y1="-6" x2="-106" y2="-18" />
+              <line x1="-130" y1="8" x2="-106" y2="-4" />
+              <line x1="-130" y1="22" x2="-106" y2="10" />
+            </g>
+
+            <!-- Recessed Internal Bayonet Lens Mount Cavity -->
+            <g transform="translate(14, 6) skewY(-26.5)">
+              <circle cx="0" cy="0" r="82" fill="url(#cavity-dark)" stroke="#14171C" stroke-width="2" />
+              <circle cx="0" cy="0" r="74" fill="none" stroke="#9EA8B4" stroke-width="3.2" />
+              <circle cx="0" cy="0" r="64" fill="#14181E" stroke="#525B66" stroke-width="1.4" />
+              <!-- Bayonet Mount Locking Lugs -->
+              <path d="M -52,-38 A 64,64 0 0,1 -20,-61" fill="none" stroke="#D5DCE3" stroke-width="4" />
+              <path d="M 48,-42 A 64,64 0 0,1 62,-10" fill="none" stroke="#D5DCE3" stroke-width="4" />
+              <path d="M 10,63 A 64,64 0 0,1 -35,53" fill="none" stroke="#D5DCE3" stroke-width="4" />
+              <!-- Red Lens Alignment Index Dot -->
+              <circle cx="0" cy="-74" r="3.6" fill="#D94826" />
+              <!-- Four Corner M1.6 CNC Torx Mounting Screws -->
+              <circle cx="-78" cy="-76" r="4.2" fill="#636D79" stroke="#14171C" stroke-width="1" />
+              <circle cx="78" cy="-76" r="4.2" fill="#636D79" stroke="#14171C" stroke-width="1" />
+              <circle cx="-78" cy="76" r="4.2" fill="#636D79" stroke="#14171C" stroke-width="1" />
+              <circle cx="78" cy="76" r="4.2" fill="#636D79" stroke="#14171C" stroke-width="1" />
+            </g>
+
+            <!-- Subtle Engraved Model Stamp on Front Bottom -->
+            <g transform="translate(-72, 130) skewY(-26.5)">
+              <text x="0" y="0" font-family="JetBrains Mono, monospace" font-size="11.5" font-weight="600" fill="#14171C" letter-spacing="1.6" opacity="0.72">CNC-6061-T6 · PRO</text>
+            </g>
+          </g>
+
+          <!-- PART 3 (Mid-front, zIndex 22): 主控芯片 (part-main-soc) -->
+          <g id="part-main-soc" data-cv-obj="part-main-soc" data-cv-role="diagram_part" transform="translate(960, 540)">
+            <!-- High-Density Immersion-Gold Multi-Layer PCB Carrier -->
+            <!-- PCB Thickness Edge -->
+            <polygon points="-86,-42 -76,-47 -76,81 -86,86" fill="#10181D" stroke="#14171C" stroke-width="1.2" />
+            <polygon points="-86,-42 62,-116 72,-111 -76,-37" fill="#2A3B42" stroke="#14171C" stroke-width="1.2" />
+            <!-- PCB Main Surface -->
+            <polygon points="-76,-37 72,-111 72,17 -76,91" fill="url(#pcb-body)" stroke="#14171C" stroke-width="1.6" stroke-linejoin="round" />
+
+            <!-- Precision Gold Circuit Traces & SMD Components (in iso plane) -->
+            <g transform="translate(-2, -10) skewY(-26.5)">
+              <!-- Gold bus trace lines -->
+              <g stroke="#C8A858" stroke-width="1.15" fill="none" opacity="0.78">
+                <path d="M -56,-42 L -36,-42 L -26,-32" />
+                <path d="M -56,-34 L -39,-34 L -26,-21" />
+                <path d="M -56,-26 L -42,-26 L -26,-10" />
+                <path d="M 26,-26 L 44,-26 L 56,-38" />
+                <path d="M 26,-16 L 48,-16 L 56,-24" />
+                <path d="M 26,18 L 42,18 L 54,30" />
+                <path d="M -26,22 L -44,22 L -54,32" />
+              </g>
+
+              <!-- Gold Mezzanine Contact Pad Rows -->
+              <g fill="url(#gold-pad)">
+                <rect x="-58" y="-50" width="8" height="4" rx="0.8" />
+                <rect x="-46" y="-50" width="8" height="4" rx="0.8" />
+                <rect x="-34" y="-50" width="8" height="4" rx="0.8" />
+                <rect x="26" y="42" width="8" height="4" rx="0.8" />
+                <rect x="38" y="42" width="8" height="4" rx="0.8" />
+                <rect x="50" y="42" width="8" height="4" rx="0.8" />
+              </g>
+
+              <!-- SMD Micro Capacitors -->
+              <g fill="#A88B4A" stroke="#14171C" stroke-width="0.6">
+                <rect x="-54" y="4" width="10" height="5" rx="1" />
+                <rect x="-54" y="13" width="10" height="5" rx="1" />
+                <rect x="44" y="-6" width="10" height="5" rx="1" />
+                <rect x="44" y="3" width="10" height="5" rx="1" />
+              </g>
+
+              <!-- Central 4nm Dual-ISP SoC Silicon Package & EMI Frame -->
+              <rect x="-34" y="-34" width="68" height="68" rx="4" fill="#3B434E" stroke="#C8A858" stroke-width="1.5" />
+              <rect x="-26" y="-26" width="52" height="52" rx="2.5" fill="url(#silicon-die)" stroke="#8C97A4" stroke-width="1" />
+              <!-- Pin-1 Vermilion Alignment Triangle -->
+              <polygon points="-22,-22 -12,-22 -22,-12" fill="#D94826" />
+              <!-- Laser-Etched Silicon Marking -->
+              <text x="0" y="-2" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" font-weight="700" fill="#EDF1F5" letter-spacing="0.8">4nm</text>
+              <text x="0" y="13" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="500" fill="#C8A858" letter-spacing="1.1">DUAL ISP</text>
+              <!-- Corner PCB Mounting Holes -->
+              <circle cx="-62" cy="-54" r="3.2" fill="#F4F5F7" stroke="#C8A858" stroke-width="1.4" />
+              <circle cx="62" cy="-54" r="3.2" fill="#F4F5F7" stroke="#C8A858" stroke-width="1.4" />
+              <circle cx="-62" cy="54" r="3.2" fill="#F4F5F7" stroke="#C8A858" stroke-width="1.4" />
+              <circle cx="62" cy="54" r="3.2" fill="#F4F5F7" stroke="#C8A858" stroke-width="1.4" />
+            </g>
+          </g>
+
+          <!-- PART 2 (Front-most, zIndex 24): 光学镜头组 (part-optical-lens) -->
+          <g id="part-optical-lens" data-cv-obj="part-optical-lens" data-cv-role="diagram_part" transform="translate(960, 540)">
+            <!-- Rear Optical Mount Flange -->
+            <g transform="translate(10, 6) skewY(-26.5)">
+              <circle cx="0" cy="0" r="76" fill="#2A3038" stroke="#14171C" stroke-width="1.8" />
+              <circle cx="0" cy="0" r="68" fill="none" stroke="#8C97A4" stroke-width="1.2" />
+            </g>
+
+            <!-- Internal Floating 7P Glass Elements (Subtle micro-expansion during s02/s03) -->
+            <g id="lens-glass-mid1" transform="translate(24, 13) skewY(-26.5)">
+              <circle cx="0" cy="0" r="56" fill="url(#glass-inner-element)" stroke="#7EB2C9" stroke-width="1.4" />
+              <ellipse cx="-14" cy="-16" rx="18" ry="8" fill="#FFFFFF" opacity="0.32" transform="rotate(-30 -14 -16)" />
+            </g>
+
+            <g id="lens-glass-mid2" transform="translate(36, 19) skewY(-26.5)">
+              <circle cx="0" cy="0" r="60" fill="url(#glass-inner-element)" stroke="#95C9E0" stroke-width="1.4" />
+            </g>
+
+            <!-- Main Stepped Anodized Black-Titanium Lens Barrel -->
+            <g id="lens-front-barrel">
+              <!-- Outer Barrel Cylinder Side Envelope -->
+              <path d="M 10,-64 L 58,-40 A 74,74 0 0,1 58,104 L 10,80 A 74,74 0 0,1 10,-64 Z" fill="url(#barrel-dark)" stroke="#14171C" stroke-width="1.8" stroke-linejoin="round" />
+              <!-- Precision Knurled Focus Ring Band -->
+              <path d="M 28,-55 L 44,-47 A 74,74 0 0,1 44,97 L 28,89 A 74,74 0 0,1 28,-55 Z" fill="url(#barrel-ring)" stroke="#14171C" stroke-width="1.1" />
+              <!-- Vermilion Signature Pro Optical Ring -->
+              <g transform="translate(52, 27) skewY(-26.5)">
+                <circle cx="0" cy="0" r="74" fill="none" stroke="#D94826" stroke-width="3.2" />
+              </g>
+              <!-- Front Bezel Ring & Multi-Coated Aspherical Glass Element -->
+              <g transform="translate(58, 30) skewY(-26.5)">
+                <circle cx="0" cy="0" r="74" fill="#1D2229" stroke="#14171C" stroke-width="2" />
+                <circle cx="0" cy="0" r="66" fill="#14171C" stroke="#525B66" stroke-width="1.2" />
+                <!-- Aperture Engraving Ring -->
+                <circle cx="0" cy="0" r="59" fill="none" stroke="#6E7884" stroke-width="1" stroke-dasharray="2 7" />
+                <!-- Curved AR-Coated Front Optical Glass -->
+                <circle cx="0" cy="0" r="52" fill="url(#glass-ar-coating)" stroke="#88BBD1" stroke-width="1.6" />
+                <!-- Internal Aperture Blades Silhouette -->
+                <circle cx="0" cy="0" r="24" fill="#0B0F17" stroke="#2D4A66" stroke-width="1.5" opacity="0.88" />
+                <circle cx="0" cy="0" r="11" fill="#06080D" />
+                <!-- Crisp Studio Specular Glass Reflections -->
+                <path d="M -32,-26 A 40,40 0 0,1 18,-36" fill="none" stroke="#FFFFFF" stroke-width="4.2" stroke-linecap="round" opacity="0.72" />
+                <ellipse cx="-22" cy="-20" rx="11" ry="5" fill="#FFFFFF" opacity="0.58" transform="rotate(-35 -22 -20)" />
+                <circle cx="19" cy="22" r="4.5" fill="#8CD6F2" opacity="0.52" />
+                <!-- Front Optical Spec Print -->
+                <text x="0" y="64" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="7.5" font-weight="600" fill="#B9C3CE" letter-spacing="1.4">ASPHERICAL 7P · f/1.4</text>
+              </g>
+            </g>
+          </g>
+        </g>
+
+        <!-- Scene 2 Precision Polyline Leader Lines (Anchored to Exploded Hardware Geometry) -->
+        <g data-cv-scene="s02" id="s02-leaders">
+          <!-- Battery Leader: Anchor (645, 345) -> Tip (510, 225) -->
+          <g class="leader-group" id="leader-battery">
+            <path class="leader-path" d="M 645 345 L 575 225 L 510 225" fill="none" stroke="#14171C" stroke-width="1.6" stroke-linejoin="round" />
+            <circle class="leader-dot" cx="645" cy="345" r="4.5" fill="#D94826" stroke="#FFFFFF" stroke-width="1.8" opacity="0" />
+            <circle class="leader-tip" cx="510" cy="225" r="2.6" fill="#14171C" opacity="0" />
+          </g>
+
+          <!-- Shell Leader: Anchor (800, 610) -> Tip (560, 810) -->
+          <g class="leader-group" id="leader-shell">
+            <path class="leader-path" d="M 800 610 L 685 810 L 560 810" fill="none" stroke="#14171C" stroke-width="1.6" stroke-linejoin="round" />
+            <circle class="leader-dot" cx="800" cy="610" r="4.5" fill="#D94826" stroke="#FFFFFF" stroke-width="1.8" opacity="0" />
+            <circle class="leader-tip" cx="560" cy="810" r="2.6" fill="#14171C" opacity="0" />
+          </g>
+
+          <!-- SoC Leader: Anchor (1070, 505) -> Tip (1350, 250) -->
+          <g class="leader-group" id="leader-soc">
+            <path class="leader-path" d="M 1070 505 L 1225 250 L 1350 250" fill="none" stroke="#14171C" stroke-width="1.6" stroke-linejoin="round" />
+            <circle class="leader-dot" cx="1070" cy="505" r="4.5" fill="#D94826" stroke="#FFFFFF" stroke-width="1.8" opacity="0" />
+            <circle class="leader-tip" cx="1350" cy="250" r="2.6" fill="#14171C" opacity="0" />
+          </g>
+
+          <!-- Lens Leader: Anchor (1270, 725) -> Tip (1380, 835) -->
+          <g class="leader-group" id="leader-lens">
+            <path class="leader-path" d="M 1270 725 L 1335 835 L 1380 835" fill="none" stroke="#14171C" stroke-width="1.6" stroke-linejoin="round" />
+            <circle class="leader-dot" cx="1270" cy="725" r="4.5" fill="#D94826" stroke="#FFFFFF" stroke-width="1.8" opacity="0" />
+            <circle class="leader-tip" cx="1380" cy="835" r="2.6" fill="#14171C" opacity="0" />
+          </g>
+        </g>
+
+        <!-- Scene 3 Optical Ray-Trace & Focal Synergy Lines (Vermilion #D94826) -->
+        <g data-cv-scene="s03" id="s03-optical-rays" opacity="0">
+          <!-- Converging Light Rays from Front 7P Lens -> 4nm SoC Die -->
+          <path class="ray-path" d="M 1345 645 L 1195 612 L 945 520" fill="none" stroke="url(#optical-ray-grad)" stroke-width="2.1" stroke-linecap="round" />
+          <path class="ray-path" d="M 1345 715 L 1195 656 L 945 520" fill="none" stroke="url(#optical-ray-grad)" stroke-width="2.1" stroke-linecap="round" />
+          <path class="ray-path" d="M 1365 680 L 1195 634 L 945 520" fill="none" stroke="#D94826" stroke-width="2.5" stroke-dasharray="6 5" stroke-linecap="round" />
+          <!-- Focal Convergence Pulse Reticle on 4nm SoC Core -->
+          <g id="soc-focal-pulse" transform="translate(945, 520)">
+            <circle cx="0" cy="0" r="18" fill="none" stroke="#D94826" stroke-width="1.6" />
+            <circle cx="0" cy="0" r="5" fill="#D94826" />
+          </g>
+        </g>
+
+      </g>
+    </svg>
+
+    <!-- Diagonal Specular Light Sweep Overlay -->
+    <div class="light-sweep-wrap" aria-hidden="true">
+      <div class="light-sweep-beam" id="hero-light-sweep"></div>
+    </div>
+
+    <!-- Scene 1 UI Overlay: Hook Title (Top-Left Safe Margin) -->
+    <section class="scene-overlay scene-s01-ui" aria-label="开场标题">
+      <div class="headline-s01" data-cv-obj="obj-s01-title" data-cv-role="headline">
+        <div class="kicker-tag"><span class="kicker-dot"></span><span>OPTICAL ARCHITECTURE · 01</span></div>
+        <h1 class="title-main" data-cv-text="obj-s01-title">精密影像核心架构</h1>
+        <p class="title-sub-line">6061-T6 CNC · 7P f/1.4 · 4nm ISP · Si-C</p>
+      </div>
+    </section>
+
+    <!-- Scene 2 UI Overlay: 4 Technical Callouts (Strictly Outside Hardware Zone) -->
+    <section class="scene-overlay scene-s02-ui" aria-label="核心部件规格标注">
+      <div class="callout-block align-right callout-battery" data-cv-obj="obj-s02-callout-battery" data-cv-role="callout">
+        <span class="callout-index">04 / POWER</span>
+        <span class="callout-copy" data-cv-text="obj-s02-callout-battery">高密度电池 · 780Wh/L 硅碳电芯</span>
+        <span class="callout-rule"></span>
+      </div>
+
+      <div class="callout-block align-right callout-shell" data-cv-obj="obj-s02-callout-shell" data-cv-role="callout">
+        <span class="callout-index">02 / CHASSIS</span>
+        <span class="callout-copy" data-cv-text="obj-s02-callout-shell">CNC 金属外壳 · 航空铝 ±0.01mm</span>
+        <span class="callout-rule"></span>
+      </div>
+
+      <div class="callout-block align-left callout-soc" data-cv-obj="obj-s02-callout-soc" data-cv-role="callout">
+        <span class="callout-index">03 / COMPUTE</span>
+        <span class="callout-copy" data-cv-text="obj-s02-callout-soc">主控芯片 · 4nm 双核 ISP 算力</span>
+        <span class="callout-rule"></span>
+      </div>
+
+      <div class="callout-block align-left callout-lens" data-cv-obj="obj-s02-callout-lens" data-cv-role="callout">
+        <span class="callout-index">01 / OPTICS</span>
+        <span class="callout-copy" data-cv-text="obj-s02-callout-lens">光学镜头组 · 7P 非球面 f/1.4</span>
+        <span class="callout-rule"></span>
+      </div>
+    </section>
+
+    <!-- Scene 3 UI Overlay: Orbit Focus Headline & Real-Time Performance Metrics -->
+    <section class="scene-overlay scene-s03-ui" aria-label="多角度光学与算力指标">
+      <div class="headline-s03" data-cv-obj="obj-s03-angle-label" data-cv-role="headline">
+        <div class="kicker-tag"><span class="kicker-dot"></span><span>ORBIT INSPECTION · 03</span></div>
+        <h2 class="title-s03" data-cv-text="obj-s03-angle-label">多维光学与算力协同</h2>
+      </div>
+
+      <div class="metric-card metric-optic" data-cv-obj="obj-s03-optic-metric" data-cv-role="callout">
+        <div class="metric-tag">OPTICAL TRANSMISSION</div>
+        <div class="metric-value" data-cv-text="obj-s03-optic-metric">99.2% 镀膜透光率</div>
+      </div>
+
+      <div class="metric-card metric-soc" data-cv-obj="obj-s03-soc-metric" data-cv-role="callout">
+        <div class="metric-tag">ISP PIPELINE THROUGHPUT</div>
+        <div class="metric-value" data-cv-text="obj-s03-soc-metric">4K 120fps 零延迟管线</div>
+      </div>
+    </section>
+
+    <!-- Scene 4 UI Overlay: Final Magnetic Reassembly Lockup -->
+    <section class="scene-overlay scene-s04-ui" aria-label="整机定版收束">
+      <div class="lockup-container">
+        <h2 class="lockup-title" data-cv-obj="obj-s04-lockup-title" data-cv-role="headline">
+          <span data-cv-text="obj-s04-lockup-title">毫厘重构 · 影像新生</span>
+        </h2>
+        <p class="lockup-sub" data-cv-obj="obj-s04-lockup-sub" data-cv-role="callout">
+          <span data-cv-text="obj-s04-lockup-sub">CNC 金属机身 · 7P 光学 · 4nm SoC · 硅碳高密电芯</span>
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const DURATION = 8;
+      const rng = window.CanvloomMotion.createRng(2026);
+      const tl = gsap.timeline({ paused: true });
+      const P = window.CanvloomPrimitives;
+
+      // Deterministic initial state setup (assembled hardware centered at 960, 540)
+      gsap.set("#camera-rig", { svgOrigin: "960 540", scale: 0.96, x: 0, y: 0 });
+      gsap.set("#part-housing-shell", { x: 960, y: 540, scale: 1, opacity: 1 });
+      gsap.set("#part-optical-lens", { x: 960, y: 540, scale: 1, opacity: 1 });
+      gsap.set("#part-main-soc", { x: 960, y: 540, scale: 0.94, opacity: 0 });
+      gsap.set("#part-battery-pack", { x: 948, y: 534, scale: 0.95, opacity: 0 });
+      gsap.set("#lens-glass-mid1", { x: 24, y: 13 });
+      gsap.set("#lens-glass-mid2", { x: 36, y: 19 });
+      gsap.set("#hero-light-sweep", { opacity: 0, xPercent: -40 });
+
+      // =========================================================================
+      // SCENE 01 (0.00s - 1.80s): 整机聚合亮相
+      // =========================================================================
+      // Shell enters cleanly at t=0, followed subtly by optical lens seating settle
+      tl.fromTo(
+        "#part-housing-shell",
+        { scale: 0.96, opacity: 0.01 },
+        { scale: 1, opacity: 1, duration: 0.55, ease: "power3.out" },
+        0
+      );
+      tl.fromTo(
+        "#part-optical-lens",
+        { x: 974, y: 547, opacity: 0.01 },
+        { x: 960, y: 540, opacity: 1, duration: 0.55, ease: "power3.out" },
+        0.04
+      );
+
+      // Gentle cinematic dolly-in across Scene 1
+      P.cameraPush(tl, "#camera-rig", 0, {
+        fromScale: 0.96,
+        toScale: 1.04,
+        fromX: 0,
+        fromY: 0,
+        toX: 0,
+        toY: 0,
+        duration: 1.75,
+        ease: "power2.out"
+      });
+
+      // Top-left headline mask reveal at 0.15s
+      P.maskReveal(tl, '[data-cv-obj="obj-s01-title"]', 0.15, {
+        direction: "up",
+        duration: 0.58,
+        ease: "expo.out"
+      });
+
+      // Bottom-right precision engineering scale ruler draw-in
+      P.drawSvgPath(tl, "#s01-scale-ruler .ruler-draw", 0.22, {
+        duration: 0.55,
+        stagger: 0.06,
+        ease: "power2.out"
+      });
+      tl.fromTo(
+        "#s01-scale-ruler text",
+        { opacity: 0, y: 6 },
+        { opacity: 1, y: 0, duration: 0.4, stagger: 0.08, ease: "power2.out" },
+        0.35
+      );
+
+      // Diagonal studio specular light sweep across assembled CNC housing & lens
+      tl.set("#hero-light-sweep", { opacity: 0.72 }, 0.42);
+      P.lightSweep(tl, "#hero-light-sweep", 0.42, {
+        fromX: -120,
+        toX: 2150,
+        duration: 0.92,
+        ease: "power2.inOut"
+      });
+      tl.to("#hero-light-sweep", { opacity: 0, duration: 0.15 }, 1.28);
+
+      // Scene 1 headline & ruler exit cleanly before explosion
+      tl.to(
+        '[data-cv-obj="obj-s01-title"]',
+        { opacity: 0, y: -16, duration: 0.22, ease: "power2.in" },
+        1.53
+      );
+      tl.to(
+        "#s01-scale-ruler",
+        { opacity: 0, duration: 0.2, ease: "power2.in" },
+        1.55
+      );
+
+      // =========================================================================
+      // SCENE 02 (1.80s - 4.20s): 轴向空间爆炸拆解与技术规格标注
+      // =========================================================================
+      // Camera smooth pull-back to frame all 4 exploded layers cleanly
+      P.cameraPush(tl, "#camera-rig", 1.8, {
+        fromScale: 1.04,
+        toScale: 0.92,
+        fromX: 0,
+        fromY: 0,
+        toX: 0,
+        toY: 0,
+        duration: 0.72,
+        ease: "power3.out"
+      });
+
+      // Staggered 35-degree axial explosion of the 4 core hardware modules
+      // 1. CNC Housing Shell glides rear-left (-95, -48)
+      tl.to(
+        "#part-housing-shell",
+        { x: 865, y: 492, duration: 0.62, ease: "power3.out" },
+        1.8
+      );
+      // 2. Optical Lens glides front-right (+255, +128) + internal 7P glass micro-separation
+      tl.to(
+        "#part-optical-lens",
+        { x: 1215, y: 668, duration: 0.64, ease: "power3.out" },
+        1.85
+      );
+      tl.to("#lens-glass-mid1", { x: -10, y: -5, duration: 0.55, ease: "power3.out" }, 1.92);
+      tl.to("#lens-glass-mid2", { x: 14, y: 7, duration: 0.55, ease: "power3.out" }, 1.92);
+
+      // 3. 4nm Main SoC emerges from shell cavity to center-front (+80, +40)
+      tl.to(
+        "#part-main-soc",
+        { x: 1040, y: 580, scale: 1, opacity: 1, duration: 0.58, ease: "power3.out" },
+        1.92
+      );
+      // 4. High-Density Battery glides back-most (-270, -136)
+      tl.to(
+        "#part-battery-pack",
+        { x: 690, y: 404, scale: 1, opacity: 1, duration: 0.58, ease: "power3.out" },
+        1.98
+      );
+
+      // Ground shadows split and soften to match exploded mass distribution
+      tl.to("#shadow-main", { attr: { rx: 165, ry: 48 }, opacity: 0.65, duration: 0.6, ease: "power2.out" }, 1.85);
+      tl.to("#shadow-battery", { opacity: 0.72, duration: 0.55, ease: "power2.out" }, 1.98);
+      tl.to("#shadow-lens", { opacity: 0.78, duration: 0.55, ease: "power2.out" }, 1.88);
+
+      // Dashed optical centerline axis draws across the exploded stack
+      tl.to("#assembly-axis", { opacity: 1, duration: 0.15 }, 1.9);
+      P.drawSvgPath(tl, "#axis-line", 1.9, {
+        duration: 0.55,
+        ease: "power2.out"
+      });
+
+      // 4 Precision Polyline Leader Lines + Staggered Chinese Spec Callouts (0.09s cadence)
+      const calloutSpecs = [
+        { leader: "#leader-lens", box: '[data-cv-obj="obj-s02-callout-lens"]', t: 2.05, dir: "right" },
+        { leader: "#leader-shell", box: '[data-cv-obj="obj-s02-callout-shell"]', t: 2.14, dir: "left" },
+        { leader: "#leader-soc", box: '[data-cv-obj="obj-s02-callout-soc"]', t: 2.23, dir: "right" },
+        { leader: "#leader-battery", box: '[data-cv-obj="obj-s02-callout-battery"]', t: 2.32, dir: "left" }
+      ];
+
+      calloutSpecs.forEach((item) => {
+        tl.to(item.leader + " .leader-dot", { opacity: 1, scale: 1, duration: 0.16, ease: "back.out(1.6)" }, item.t);
+        P.drawSvgPath(tl, item.leader + " .leader-path", item.t + 0.04, {
+          duration: 0.34,
+          ease: "power2.out"
+        });
+        tl.to(item.leader + " .leader-tip", { opacity: 1, duration: 0.12 }, item.t + 0.34);
+        tl.set(item.box, { opacity: 1 }, item.t + 0.18);
+        P.maskReveal(tl, item.box, item.t + 0.18, {
+          direction: item.dir,
+          duration: 0.38,
+          ease: "power3.out"
+        });
+      });
+
+      // Subtle living micro-drift during the 1.45s reading hold (2.50s - 3.95s)
+      const driftSeed = rng() * 0.1 + 1;
+      tl.to("#part-optical-lens", { y: 662, duration: 1.35, ease: "sine.inOut" }, 2.55);
+      tl.to("#part-main-soc", { y: 575, duration: 1.35, ease: "sine.inOut" }, 2.55);
+      tl.to("#part-battery-pack", { y: 409 * (driftSeed / driftSeed), duration: 1.35, ease: "sine.inOut" }, 2.55);
+
+      // Clean synchronized retraction of Scene 2 callouts & leaders at 3.95s
+      tl.to(
+        [
+          '[data-cv-obj="obj-s02-callout-lens"]',
+          '[data-cv-obj="obj-s02-callout-shell"]',
+          '[data-cv-obj="obj-s02-callout-soc"]',
+          '[data-cv-obj="obj-s02-callout-battery"]'
+        ],
+        { opacity: 0, duration: 0.2, stagger: 0.02, ease: "power2.in" },
+        3.95
+      );
+      tl.to("#s02-leaders", { opacity: 0, duration: 0.2, ease: "power2.in" }, 3.95);
+
+      // =========================================================================
+      // SCENE 03 (4.20s - 6.20s): 多角度空间环绕观察（光学通路与算力协同）
+      // =========================================================================
+      // Smooth orbital camera push-in focusing on Optical Lens + 4nm SoC core
+      P.cameraPush(tl, "#camera-rig", 4.2, {
+        fromScale: 0.92,
+        toScale: 1.12,
+        fromX: 0,
+        fromY: 0,
+        toX: -125,
+        toY: -38,
+        duration: 0.85,
+        ease: "power3.inOut"
+      });
+      // Continuous slow orbital glide across the focal core
+      tl.to("#camera-rig", { x: -158, y: -48, duration: 1.05, ease: "sine.inOut" }, 5.05);
+
+      // True depth parallax: Lens & SoC enlarge into crisp focus; Shell & Battery recede
+      tl.to(
+        "#part-optical-lens",
+        { x: 1135, y: 610, scale: 1.08, opacity: 1, duration: 0.82, ease: "power3.inOut" },
+        4.2
+      );
+      tl.to(
+        "#part-main-soc",
+        { x: 945, y: 525, scale: 1.1, opacity: 1, duration: 0.82, ease: "power3.inOut" },
+        4.2
+      );
+      tl.to(
+        "#part-housing-shell",
+        { x: 710, y: 430, scale: 0.88, opacity: 0.28, duration: 0.82, ease: "power3.inOut" },
+        4.2
+      );
+      tl.to(
+        "#part-battery-pack",
+        { x: 540, y: 355, scale: 0.82, opacity: 0.18, duration: 0.82, ease: "power3.inOut" },
+        4.2
+      );
+      tl.to("#assembly-axis", { opacity: 0.3, duration: 0.4 }, 4.2);
+      tl.to(["#shadow-battery", "#shadow-lens"], { opacity: 0.25, duration: 0.5 }, 4.2);
+
+      // Scene 3 bottom-left headline enters at 4.30s
+      tl.set('[data-cv-obj="obj-s03-angle-label"]', { opacity: 1 }, 4.3);
+      P.maskReveal(tl, '[data-cv-obj="obj-s03-angle-label"]', 4.3, {
+        direction: "up",
+        duration: 0.45,
+        ease: "expo.out"
+      });
+
+      // Vermilion (#D94826) optical light-path rays draw from lens glass to 4nm SoC die
+      tl.to("#s03-optical-rays", { opacity: 1, duration: 0.15 }, 4.36);
+      P.drawSvgPath(tl, "#s03-optical-rays .ray-path", 4.38, {
+        duration: 0.52,
+        stagger: 0.08,
+        ease: "power2.out"
+      });
+      P.glowPulse(tl, "#soc-focal-pulse", 4.82, {
+        duration: 0.55,
+        minOpacity: 0.55,
+        maxOpacity: 1,
+        scale: 1.18
+      });
+
+      // Optic Transmission Metric (99.2% deterministic count-up) at 4.45s
+      const opticTextEl = document.querySelector('[data-cv-text="obj-s03-optic-metric"]');
+      const opticCounter = { val: 84.0 };
+      tl.set('[data-cv-obj="obj-s03-optic-metric"]', { opacity: 1 }, 4.45);
+      P.maskReveal(tl, '[data-cv-obj="obj-s03-optic-metric"]', 4.45, {
+        direction: "left",
+        duration: 0.42,
+        ease: "power3.out"
+      });
+      tl.to(
+        opticCounter,
+        {
+          val: 99.2,
+          duration: 0.58,
+          ease: "power2.out",
+          onUpdate: function () {
+            if (opticTextEl) {
+              opticTextEl.textContent = opticCounter.val.toFixed(1) + "% 镀膜透光率";
+            }
+          }
+        },
+        4.48
+      );
+
+      // SoC Real-Time Pipeline Metric at 4.60s
+      tl.set('[data-cv-obj="obj-s03-soc-metric"]', { opacity: 1 }, 4.6);
+      P.maskReveal(tl, '[data-cv-obj="obj-s03-soc-metric"]', 4.6, {
+        direction: "left",
+        duration: 0.42,
+        ease: "power3.out"
+      });
+
+      // Subtle glass sheen across lens during orbital observation
+      tl.set("#hero-light-sweep", { opacity: 0.45 }, 4.95);
+      P.lightSweep(tl, "#hero-light-sweep", 4.95, {
+        fromX: 200,
+        toX: 1950,
+        duration: 0.85,
+        ease: "power2.inOut"
+      });
+      tl.to("#hero-light-sweep", { opacity: 0, duration: 0.14 }, 5.72);
+
+      // Scene 3 UI & optical rays exit cleanly at 5.95s
+      tl.to(
+        [
+          '[data-cv-obj="obj-s03-angle-label"]',
+          '[data-cv-obj="obj-s03-optic-metric"]',
+          '[data-cv-obj="obj-s03-soc-metric"]'
+        ],
+        { opacity: 0, y: -10, duration: 0.2, stagger: 0.02, ease: "power2.in" },
+        5.95
+      );
+      tl.to(["#s03-optical-rays", "#assembly-axis"], { opacity: 0, duration: 0.2, ease: "power2.in" }, 5.95);
+
+      // =========================================================================
+      // SCENE 04 (6.20s - 8.00s): 精密磁吸重组与整机定版
+      // =========================================================================
+      // Camera re-centers and lifts slightly to frame hardware above lower-third lockup
+      P.cameraPush(tl, "#camera-rig", 6.2, {
+        fromScale: 1.12,
+        toScale: 0.96,
+        fromX: -158,
+        fromY: -48,
+        toX: 0,
+        toY: -48,
+        duration: 0.72,
+        ease: "power3.inOut"
+      });
+
+      // Crisp 0.06s mechanical cadence magnetic reassembly into CNC housing shell
+      // 1. CNC Housing Shell returns to exact origin
+      tl.to(
+        "#part-housing-shell",
+        { x: 960, y: 540, scale: 1, opacity: 1, duration: 0.48, ease: "power2.inOut" },
+        6.2
+      );
+      // 2. High-Density Battery slides cleanly into rear shell bay
+      tl.to(
+        "#part-battery-pack",
+        { x: 948, y: 534, scale: 0.95, opacity: 0, duration: 0.42, ease: "power2.in" },
+        6.2
+      );
+      // 3. 4nm Main SoC locks into central machined cavity
+      tl.to(
+        "#part-main-soc",
+        { x: 960, y: 540, scale: 0.94, opacity: 0, duration: 0.4, ease: "power2.in" },
+        6.26
+      );
+      // 4. 7P Optical Lens snaps firmly onto front bayonet mount + internal glass collapses
+      tl.to(
+        "#part-optical-lens",
+        { x: 960, y: 540, scale: 1, opacity: 1, duration: 0.42, ease: "power2.in" },
+        6.32
+      );
+      tl.to("#lens-glass-mid1", { x: 24, y: 13, duration: 0.36, ease: "power2.in" }, 6.32);
+      tl.to("#lens-glass-mid2", { x: 36, y: 19, duration: 0.36, ease: "power2.in" }, 6.32);
+
+      // Re-consolidate studio floor shadow
+      tl.to("#shadow-main", { attr: { rx: 225, ry: 62 }, opacity: 1, duration: 0.5, ease: "power2.out" }, 6.25);
+      tl.to(["#shadow-battery", "#shadow-lens"], { opacity: 0, duration: 0.35, ease: "power2.in" }, 6.2);
+
+      // Precision concentric calibration ring draws in on magnetic lock (6.35s)
+      tl.to("#obj-s04-bg-ring", { opacity: 1, duration: 0.12 }, 6.35);
+      P.drawSvgPath(tl, "#obj-s04-bg-ring .ring-draw", 6.35, {
+        duration: 0.52,
+        stagger: 0.06,
+        ease: "expo.out"
+      });
+      tl.fromTo(
+        "#obj-s04-bg-ring",
+        { scale: 0.92, svgOrigin: "960 495" },
+        { scale: 1, duration: 0.55, ease: "expo.out" },
+        6.35
+      );
+
+      // Full-body metallic specular sheen right after lock-in
+      tl.set("#hero-light-sweep", { opacity: 0.78 }, 6.56);
+      P.lightSweep(tl, "#hero-light-sweep", 6.56, {
+        fromX: -120,
+        toX: 2150,
+        duration: 0.82,
+        ease: "power2.inOut"
+      });
+      tl.to("#hero-light-sweep", { opacity: 0, duration: 0.14 }, 7.32);
+
+      // Final Brand & Value Lockup Headline (6.65s) + Technical Subtitle (6.82s)
+      tl.set('[data-cv-obj="obj-s04-lockup-title"]', { opacity: 1 }, 6.65);
+      P.splitTextReveal(tl, '[data-cv-text="obj-s04-lockup-title"]', 6.65, {
+        duration: 0.45,
+        stagger: 0.025,
+        y: 22,
+        mode: "chars",
+        ease: "expo.out"
+      });
+
+      tl.set('[data-cv-obj="obj-s04-lockup-sub"]', { opacity: 1 }, 6.82);
+      P.maskReveal(tl, '[data-cv-obj="obj-s04-lockup-sub"]', 6.82, {
+        direction: "up",
+        duration: 0.4,
+        ease: "power3.out"
+      });
+
+      // Authoritative 1.0s final hero hold with subtle micro-settle push (7.00s - 8.00s)
+      tl.to("#camera-rig", { scale: 0.985, duration: 1.0, ease: "power1.out" }, 7.0);
+
+      // Register paused master timeline with Canvloom deterministic runtime
+      window.CanvloomMotion.registerTimeline(tl, DURATION);
+    })();
+  </script>
+</body>
+</html>
