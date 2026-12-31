@@ -21,6 +21,7 @@
 | **Style DNA 2.0** | `M9`（原规划归属 `v0.6.0`） | **已批准规划（待授权实施）** | 与模板优先工作室协同演进的风格基因协议与工作台探索体验专项（见本文第 4 节） |
 | **Motion Audio & Sound Design** | 独立音频专项（暂不强行指定 `Q9`/`Q10`/`M10` 编号） | **已批准规划（待授权实施）** | 详见 `Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md`，与模板优先路线图中的 BGM/SFX/音画同步/淡入淡出/FFmpeg 混音对齐 |
 | **Advanced AI 3D Production** | 高级 AI 三维制作专项（暂不强行指定编号） | **研究与立项规划（待授权实施）** | 详见 `Canvloom_Advanced_AI_3D_Production_Roadmap.md`（Three.js 实时编排 + Blender 可选外部建模） |
+| **Local AI Runtime（本地 AI 推理与混合创作）** | `L0`～`L6`（独立 AI 推理基础设施专项，不占 `Q`/`M` 编号） | **已批准规划 / 待授权实施** | 详见 `Canvloom_Local_AI_Runtime_Roadmap.md`（完全本地 / 云端 API / 混合创作、Ollama/`llama.cpp`/ComfyUI 生态复用与许可治理；不重开 Q7/Q8，不改变既有优先级） |
 
 > **编号约束**：`Q9`、`Q10`、`M10` 并非当前已正式立项的阶段编号，任何文档或 PR 不得假定其存在；音频专项与高级 AI 三维专项的具体版本号与阶段编号由维护者后续决定。
 
@@ -110,3 +111,4 @@ M9 保持为**独立于 Motion Agent 2.5** 的后续产品专项（原规划归�
 - 工程治理与开源就绪（E0～E8）：[Canvloom_Engineering_and_Open_Source_Readiness_Roadmap.md](Canvloom_Engineering_and_Open_Source_Readiness_Roadmap.md)
 - 独立音频专项：[Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md](Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md)
 - 高级 AI 三维制作专项：[Canvloom_Advanced_AI_3D_Production_Roadmap.md](Canvloom_Advanced_AI_3D_Production_Roadmap.md)
+- 本地 AI 推理与混合创作专项（L0～L6，已批准规划 / 待授权实施）：[Canvloom_Local_AI_Runtime_Roadmap.md](Canvloom_Local_AI_Runtime_Roadmap.md)
