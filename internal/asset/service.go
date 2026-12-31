@@ -391,15 +391,16 @@ func (s *Service) saveFromReaderAtomic(
 		govVerified = govOverride.Verified && verified
 	}
 
-	// P1-02 Anti-laundering guard on physical SHA-256 deduplication:
-	// If an existing asset with the exact same SHA-256 already exists in SQLite with an unknown/restricted
-	// license or unverified flag, a default user upload MUST NOT silently launder/promote its license
-	// into user_private_use. (Business usageClass remains scoped to each explicit upload channel.)
+	// P1-01A Anti-laundering guard on physical SHA-256 deduplication:
+	// Uses the single authoritative ClassifyImageLicense allowlist (via LEFT JOIN so missing
+	// historical governance rows are also caught fail-closed). Any historical same-SHA-256 asset
+	// with an unauthorized/unrecognized/missing license or verified=0 MUST NOT be silently laundered
+	// into user_private_use by default upload, while preserving per-channel usageClass isolation.
 	if strings.EqualFold(license, "user_private_use") && strings.EqualFold(source, "upload") {
 		rows, qErr := tx.QueryContext(ctx, `
 			SELECT g.license, g.verified
 			FROM assets a
-			JOIN asset_governance g ON g.asset_id = a.id
+			LEFT JOIN asset_governance g ON g.asset_id = a.id
 			WHERE a.sha256 = ? AND a.id != ?
 		`, a.SHA256, a.ID)
 		if qErr != nil {
@@ -409,26 +410,38 @@ func (s *Service) saveFromReaderAtomic(
 		var restrictedLic string
 		var hasUnverified bool
 		for rows.Next() {
-			var l string
-			var v int
-			if scanErr := rows.Scan(&l, &v); scanErr != nil {
+			var licNull sql.NullString
+			var verNull sql.NullInt64
+			if scanErr := rows.Scan(&licNull, &verNull); scanErr != nil {
 				_ = rows.Close()
 				rollbackAndCleanup()
 				return nil, fmt.Errorf("scan existing sha256 governance: %w", scanErr)
 			}
-			lL := strings.ToLower(strings.TrimSpace(l))
-			switch lL {
-			case "", "unknown", "license_unknown", "unverified", "user_unverified", "all_rights_reserved", "license_pending", "non_commercial", "cc-by-nc", "cc-by-nc-4.0":
+			if !licNull.Valid || !verNull.Valid {
 				if restrictedLic == "" {
-					restrictedLic = l
-					if strings.TrimSpace(restrictedLic) == "" {
+					restrictedLic = "unknown"
+				}
+				hasUnverified = true
+				continue
+			}
+			rawLic := strings.TrimSpace(licNull.String)
+			if _, ok, _ := ClassifyImageLicense(rawLic); !ok {
+				if restrictedLic == "" {
+					if rawLic == "" {
 						restrictedLic = "unknown"
+					} else {
+						restrictedLic = rawLic
 					}
 				}
 			}
-			if v == 0 {
+			if verNull.Int64 == 0 {
 				hasUnverified = true
 			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			rollbackAndCleanup()
+			return nil, fmt.Errorf("iterate existing sha256 governance: %w", err)
 		}
 		_ = rows.Close()
 		if restrictedLic != "" {

@@ -3,6 +3,7 @@ import type { MotionAssetManifestEntry, MotionSpec } from '../../api/client'
 export interface MotionVersionEntry {
   version: number
   revisionId?: string
+  templateId?: string | null
   label: string
   html: string
   spec: MotionSpec | null
@@ -79,6 +80,28 @@ export function getActiveAssetManifest(
 }
 
 /**
+ * Returns the authoritative templateId bound to the exact activeVersion entry (or its MotionSpec),
+ * or null for non-template free-form works. Prevents state cross-talk across Undo/switches.
+ */
+export function getActiveTemplateId(
+  history: MotionVersionEntry[],
+  activeVersion: number,
+  fallbackSpec?: MotionSpec | null,
+): string | null {
+  const entry = getActiveVersionEntry(history, activeVersion)
+  if (entry) {
+    if (entry.templateId !== undefined) {
+      const tid = (entry.templateId ?? '').trim()
+      return tid || null
+    }
+    const specTid = ((entry.spec as unknown as { templateId?: string } | null)?.templateId ?? '').trim()
+    return specTid || null
+  }
+  const fbTid = ((fallbackSpec as unknown as { templateId?: string } | null)?.templateId ?? '').trim()
+  return fbTid || null
+}
+
+/**
  * Appends a new edited/repaired version with a strictly monotonic unique version ID,
  * inheriting the AssetManifest from the exact baseVersion (or baseRevisionId when specified)
  * unless assetManifestOverride is provided by the authoritative server response.
@@ -109,6 +132,7 @@ export function appendEditedVersion(
   const entry: MotionVersionEntry = {
     version: nextVer,
     revisionId: opts.revisionId,
+    templateId: baseEntry?.templateId ?? null,
     label: `v${nextVer} · ${opts.labelSuffix}`,
     html: opts.html,
     spec: opts.spec,

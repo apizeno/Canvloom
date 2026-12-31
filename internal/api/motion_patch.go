@@ -248,33 +248,68 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		}
 		usageClass := asset.UsageProductionAsset
 		originKind := "legacy_unclassified"
-		gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID)
-		if gErr != nil {
-			if !errors.Is(gErr, asset.ErrNotFound) {
-				c.JSON(http.StatusInternalServerError, gin.H{
+		licenseStr := ""
+		authScope := ""
+		publicRedist := false
+
+		// P1-01B: Template-derived runs (identified strictly from authoritative server QualityRun state,
+		// never client-forged flags) MUST enforce the exact same full fail-closed governance gate as
+		// /templates/select and /templates/instantiate on replace_asset.
+		isTemplateDerivedRun := strings.TrimSpace(run.TemplateID) != "" ||
+			run.Source == "template_t2" ||
+			activeRev.EditMode == "template_instantiate"
+		if isTemplateDerivedRun {
+			ev, vErr := h.verifyTemplateImageAssetGovernance(c.Request.Context(), strings.TrimSpace(resolvedOps[i].ObjectID), a.ID)
+			if vErr != nil {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
 					"status":         motionagent.RunStatusFailed,
 					"applied":        false,
-					"fallbackReason": "asset_governance_lookup_failed",
-					"error":          fmt.Sprintf("op[%d]: governance lookup failed for %q: %v", i, aid, gErr),
+					"fallbackReason": "asset_governance_rejected",
+					"error":          fmt.Sprintf("op[%d]: template replace_asset governance rejected for %q: %v", i, aid, vErr),
 					"llmCallsUsed":   0,
 					"imageCallsUsed": 0,
 				})
 				return
 			}
-		} else if gov != nil {
-			usageClass = gov.UsageClass
-			originKind = gov.OriginKind
-		}
-		if usageClass != asset.UsageProductionAsset {
-			c.JSON(http.StatusForbidden, gin.H{
-				"status":         motionagent.RunStatusFailed,
-				"applied":        false,
-				"fallbackReason": "asset_not_authorized_for_production",
-				"error":          fmt.Sprintf("op[%d]: asset %q (usageClass=%q) is not authorized for production replace_asset", i, aid, usageClass),
-				"llmCallsUsed":   0,
-				"imageCallsUsed": 0,
-			})
-			return
+			usageClass = ev.UsageClass
+			originKind = ev.OriginKind
+			licenseStr = ev.License
+			authScope = ev.AuthorizationScope
+			publicRedist = ev.PublicRedistributionAllow
+		} else {
+			gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID)
+			if gErr != nil {
+				if !errors.Is(gErr, asset.ErrNotFound) {
+					c.JSON(http.StatusInternalServerError, gin.H{
+						"status":         motionagent.RunStatusFailed,
+						"applied":        false,
+						"fallbackReason": "asset_governance_lookup_failed",
+						"error":          fmt.Sprintf("op[%d]: governance lookup failed for %q: %v", i, aid, gErr),
+						"llmCallsUsed":   0,
+						"imageCallsUsed": 0,
+					})
+					return
+				}
+			} else if gov != nil {
+				usageClass = gov.UsageClass
+				originKind = gov.OriginKind
+				licenseStr = gov.License
+				if sc, ok, pub := asset.ClassifyImageLicense(gov.License); ok {
+					authScope = sc
+					publicRedist = pub
+				}
+			}
+			if usageClass != asset.UsageProductionAsset {
+				c.JSON(http.StatusForbidden, gin.H{
+					"status":         motionagent.RunStatusFailed,
+					"applied":        false,
+					"fallbackReason": "asset_not_authorized_for_production",
+					"error":          fmt.Sprintf("op[%d]: asset %q (usageClass=%q) is not authorized for production replace_asset", i, aid, usageClass),
+					"llmCallsUsed":   0,
+					"imageCallsUsed": 0,
+				})
+				return
+			}
 		}
 
 		resolvedOps[i].ResolvedAsset = &motionpatch.ResolvedPatchAsset{
@@ -294,18 +329,21 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		// Upsert authoritative manifest entry for target objectId in nextManifest
 		// (previous revision's AssetManifest remains completely immutable).
 		newEntry := spec.MotionAssetManifestEntry{
-			AssetID:                 a.ID,
-			URL:                     a.URL,
-			MimeType:                a.MimeType,
-			Width:                   a.Width,
-			Height:                  a.Height,
-			SHA256:                  a.SHA256,
-			HasAlpha:                a.HasAlpha,
-			UsageClass:              usageClass,
-			OriginKind:              originKind,
-			AuthorizedForProduction: true,
-			ObjectID:                strings.TrimSpace(resolvedOps[i].ObjectID),
-			Label:                   a.FileName,
+			AssetID:                   a.ID,
+			URL:                       a.URL,
+			MimeType:                  a.MimeType,
+			Width:                     a.Width,
+			Height:                    a.Height,
+			SHA256:                    a.SHA256,
+			HasAlpha:                  a.HasAlpha,
+			UsageClass:                usageClass,
+			OriginKind:                originKind,
+			License:                   licenseStr,
+			AuthorizationScope:        authScope,
+			PublicRedistributionAllow: publicRedist,
+			AuthorizedForProduction:   true,
+			ObjectID:                  strings.TrimSpace(resolvedOps[i].ObjectID),
+			Label:                     a.FileName,
 		}
 		replaced := false
 		for mi := range nextManifest {
@@ -1244,6 +1282,10 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			verScope = "multi_timestamp_user_edit"
 		}
 		rep := run.BuildRunReportLocked()
+		blankFrameEvalStatus := "evaluated"
+		if len(body.AfterFrames) == 0 && body.BlankFrameCount == 0 {
+			blankFrameEvalStatus = "not_evaluated_in_probe_only_mode"
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"runId":                      run.RunID,
 			"status":                     motionagent.RunStatusSucceeded,
@@ -1265,7 +1307,15 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			"rolledBack":                 false,
 			"objectBindingReport":        run.ObjectBindingReport,
 			"samplingScopeNote":          "finite keyframe probe verifies sampled timestamp(s) only; advisory evidence combined with server static checks",
-			"runReport":                  rep,
+			"runtimeEvidenceBoundary": gin.H{
+				"objectSamplingVerified":      true,
+				"fullVisualQualityChecked":    false,
+				"blankFrameCheckStatus":       blankFrameEvalStatus,
+				"unsampledTimestampsVerified": false,
+				"artisticQualityStatus":       "not_evaluated",
+				"commercialUsabilityStatus":   "not_evaluated",
+			},
+			"runReport": rep,
 		})
 		return
 

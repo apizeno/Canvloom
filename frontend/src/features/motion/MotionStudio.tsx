@@ -75,6 +75,7 @@ import { useThemeStore } from '../../theme'
 import {
   appendEditedVersion,
   getActiveAssetManifest,
+  getActiveTemplateId,
   syncServerUndo,
   undoLatestVersion,
   type MotionVersionEntry,
@@ -1792,6 +1793,7 @@ export function MotionStudio({
         html: activeHtml,
         spec: aiSpec,
         model: aiModelUsed,
+        templateId: getActiveTemplateId(prev, aiVersion, aiSpec),
         assetManifest: getActiveAssetManifest(prev, aiVersion),
       },
     ])
@@ -1820,6 +1822,9 @@ export function MotionStudio({
     setExportProgress(2)
     setExportErr(null)
     setExportedResult(null)
+    const resolvedTemplateId = aiHtml
+      ? getActiveTemplateId(versionHistory, aiVersion, aiSpec)
+      : null
     void exportMotionVideo({
       html: activeHtml,
       durationSec: scene.durationSec,
@@ -1828,6 +1833,7 @@ export function MotionStudio({
       fps: activeFps,
       audioAssetId: selectedAudioId || undefined,
       audioPlan: !selectedAudioId && activeAudioPlan ? activeAudioPlan : undefined,
+      templateId: resolvedTemplateId || undefined,
       profile: exportProfile,
       assetManifest: !aiHtml
         ? []
@@ -1858,6 +1864,7 @@ export function MotionStudio({
     activeAudioPlan,
     exportProfile,
     aiHtml,
+    aiSpec,
     versionHistory,
     aiVersion,
     logoAsset,
@@ -2320,6 +2327,7 @@ export function MotionStudio({
                       {
                         version: nextVer,
                         revisionId: inst.revisionId,
+                        templateId: inst.templateId,
                         label: `${inst.templateId} (${inst.templateVersion})`,
                         html: inst.html,
                         spec: inst.spec,
@@ -2459,6 +2467,7 @@ export function MotionStudio({
                                 {
                                   version: nextVer,
                                   revisionId: inst.revisionId,
+                                  templateId: inst.templateId,
                                   label: `${inst.templateId} (${inst.templateVersion})`,
                                   html: inst.html,
                                   spec: inst.spec,
@@ -3304,6 +3313,7 @@ export function MotionStudio({
                   {
                     version: nextVer,
                     revisionId: inst.revisionId,
+                    templateId: inst.templateId,
                     label: `${t('motion.t5BirthdayCardTitle')} (${inst.templateVersion})`,
                     html: inst.html,
                     spec: inst.spec,
@@ -3645,6 +3655,7 @@ export function MotionStudio({
                   {
                     version: nextVer,
                     revisionId: inst.revisionId,
+                    templateId: inst.templateId,
                     label: `代码雨与烟花跨年 (${inst.templateVersion})`,
                     html: inst.html,
                     spec: inst.spec,
@@ -3844,6 +3855,7 @@ export function MotionStudio({
                   {
                     version: nextVer,
                     revisionId: inst.revisionId,
+                    templateId: inst.templateId,
                     label,
                     html: inst.html,
                     spec: inst.spec,
@@ -3884,6 +3896,7 @@ export function MotionStudio({
                     html: snap.html,
                     spec: snap.spec as unknown as MotionSpec,
                     model: null,
+                    templateId: snap.templateId,
                     assetManifest: [],
                   },
                 ])

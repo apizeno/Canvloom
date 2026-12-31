@@ -997,6 +997,9 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 	}
 
 	c.Header("X-Canvloom-Export-Evidence-Status", probeSummary.ExportEvidenceStatus)
+	if probeSummary.ExportToleranceMode != "" {
+		c.Header("X-Canvloom-Export-Tolerance-Mode", probeSummary.ExportToleranceMode)
+	}
 	if probeSummary.Verified {
 		c.Header("X-Canvloom-Export-Verified", "true")
 		c.Header("X-Canvloom-Export-Dims", fmt.Sprintf("%dx%d", probeSummary.Width, probeSummary.Height))
@@ -1025,7 +1028,7 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 		return
 	}
 
-	if body.AudioPlan != nil || body.RequireAudio {
+	if body.AudioPlan != nil || body.RequireAudio || strings.TrimSpace(body.TemplateID) != "" {
 		c.JSON(http.StatusCreated, gin.H{
 			"id":                   saved.ID,
 			"fileName":             saved.FileName,

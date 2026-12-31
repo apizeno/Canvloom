@@ -130,7 +130,7 @@
 3. **如何建立视觉设计 → 核心镜头原型 → 成片 → 参数化 → 人工验收的逐级生产流程？**
    - **Stage 1 视觉设计与分镜定义**：先产出关键帧视觉标杆（色彩、光影、字体层级、构图安全区）与 5～8 镜头因果脚本，维护者确认方向后再编码。
    - **Stage 2 核心高潮镜头原型（3～5s）**：先只做最难的核心高潮镜头并导出 1080p 短片自检质感，未过关直接迭代，避免投入整片开发后返工。
-   - **Stage 3 完整成片与横竖屏原生适配**：补齐首尾衔接镜头与 16:9 / 9:16 原生构图重排，满足 T8-A02/A03 全部工程与 0.15s 导出门槛。
+   - **Stage 3 完整成片与横竖屏原生适配**：补齐首尾衔接镜头与 16:9 / 9:16 原生构图重排，满足 T8-A02/A03 全部工程与 0.15s 导出门槛；并在此阶段落实**关键镜头覆盖、高潮段与结尾关键帧验证**（含完整像素空白帧与高潮视觉完整性核验，不以 T8-A02 的前半段对象采样替代全片视觉验收）。
    - **Stage 4 结构化参数化与边界压测**：抽离白名单槽位（文案长度截断、配色对比度、受治理图片槽位、Local Patch 与 Undo）。
    - **Stage 5 独立匿名人工验收**：复用 `motion_review_workbench.py` 静音先审视觉再审音画，只有人工视觉与商业可用性达标后才准入正式精选库。
 4. **如何积累经过实际质量验证的专业特效组件？**
@@ -187,3 +187,25 @@
 3. **P2-01：导出原始精度 `0.15s` 严格门槛与生产路径防静默降级**
    - **原始未舍入差值判断**（`internal/api/motion_export.go`）：改为以原始绝对差值 `rawDelta = |videoDur - audioDur| <= maxDurationDeltaSec + 1e-9` 进行门槛判定，四舍五入仅用于展示字段 `durationDeltaSec`（同时保留 `rawDurationDeltaSec`），实测 `0.1504s` 在 `0.15s` 门槛下严格拒绝且零产物落盘。
    - **防止模板导出静默回退旧版容差**（`internal/api/motion_export.go`、`frontend/src/api/client.ts`、`motionExporter.ts`）：新增 `templateId` 与 `exportMode` 显式字段，凡含 `audioPlan`、`requireAudio`、`templateId` 或 `exportMode=template_strict` 一律强制 `template_strict_0.15s`；仅旧版自由创作单音轨保留 `legacy_single_audio_0.35s`，无声作品继续兼容 `silent_video`。
+
+---
+
+## 十、T8-A 最终生产链路收口记录（P1-01 / P1-02 / P2-01）
+
+针对独立技术顾问对 PR #52 第二轮复审指出的两项生产链路 P1 与一项非阻塞 P2 边界问题，已在同分支 `antigravity/motion-t8a-template-readiness` 完成最终限定范围收口：
+
+1. **P1-01：统一资产授权门禁，关闭重复上传洗白与 Local Patch `replace_asset` 绕过**
+   - **A. 单一权威许可证分类器与重复上传防洗白**（`internal/asset/governance.go`、`internal/asset/service.go`、`internal/api/motion_templates.go`）：在 `internal/asset/governance.go` 建立唯一规范函数 `ClassifyImageLicense(lic)`（显式白名单区分 `public_redistribution` / `commercial_licensed` / `local_private_use` / `unauthorized`），`api.ClassifyTemplateImageLicense` 直接委托调用，彻底消除双标准；`internal/asset/service.go` 的同 SHA-256 去重查询改为 `LEFT JOIN asset_governance`，对缺失治理行、任意未识别许可证（如 `custom_proprietary_xyz_99`）、受限许可证（`all_rights_reserved`）及历史 `verified=false` 全部 fail-closed 禁止默认重复上传静默提升授权，同时完整保留 `usageClass` 业务通道隔离（不回退 Q8-M2 既有行为）与合法用户自有素材本地使用能力。
+   - **B. 模板衍生创作 Local Patch `replace_asset` 治理门禁**（`internal/api/motion_patch.go`、`internal/motion/templates/seaside_postcard.go`）：严格基于服务端权威 `QualityRun` 字段（`run.TemplateID`、`run.Source == "template_t2"`、`activeRev.EditMode == "template_instantiate"`）识别模板衍生创作，不采信可伪造客户端字段；在 `replace_asset` 中直接复用 `verifyTemplateImageAssetGovernance` 完整校验（许可证白名单、`usageClass`、`verified`、图片 MIME、真实像素解码与 SHA-256 一致性），校验失败返回 HTTP `422`（`fallbackReason: "asset_governance_rejected"`, `applied: false`）且零错误版本/资产写入；校验通过时将 `License`、`AuthorizationScope`、`PublicRedistributionAllow` 完整写入新版本权威 `AssetManifest`。`TestT8A01TemplateProductionAssetGovernanceMatrix` 扩展至 26 项正负向集成用例（覆盖重复上传防洗白矩阵、模板 `replace_asset` 5 项负向拒斥 + 合法替换 + Undo）并全部 `PASS`。
+2. **P1-02：修复 Motion Studio 实际模板导出 `templateId` 接线与真实 UI 自定义音轨导出闭环**
+   - **前端版本状态与导出接线**（`frontend/src/features/motion/motionVersionState.ts`、`MotionStudio.tsx`）：在 `MotionVersionEntry` 中新增 `templateId?: string | null` 与权威解析辅助函数 `getActiveTemplateId(history, activeVersion, fallbackSpec)`，确保全部 5 处模板实例化、`appendEditedVersion`、`handleSaveVersion` 与 `onRestoreUndo` 均准确绑定并隔离当前活动版本的 `templateId`；`MotionStudio.tsx` 的 `handleExportMp4` 显式透传 `templateId: resolvedTemplateId || undefined` 给 `exportMotionVideo`，确保用户为模板替换本地自定义音轨（`audioPlan` 自动省略）时仍强制走 `template_strict` / `template_strict_0.15s`，而不降级至 `legacy_single_audio_0.35s`。
+   - **后端响应可观测性**（`internal/api/motion_export.go`）：新增 `X-Canvloom-Export-Tolerance-Mode` 响应头，并在 `body.TemplateID != ""` 时于 JSON 中同步返回完整 `exportProbe`。
+   - **真实生产 UI E2E 验证**（`scripts/test_q8_t3_studio_selection_e2e.py`）：在真实无头 Chromium Motion Studio 中完成「选择海边生日模板 → 实例化并等待自动 `/patch/verify` → 通过真实 Studio 音频上传控件上传 20.0s 本地 WAV 并授权 → 点击真实 Studio 顶栏『导出 MP4』按钮 → 观测真实 `POST /api/v1/motion/export-mp4` 请求（确认携带 `audioAssetId`、省略 `audioPlan`、携带 `templateId="tpl-seaside-birthday-postcard"` 与 `exportMode="template_strict"`）及后端真实响应（HTTP `201`、`X-Canvloom-Export-Tolerance-Mode=template_strict_0.15s`、`exportProbe.videoCodec=h264`、`audioCodec=aac`、`durationConsistentOk=true`）」。
+3. **P2-01（非阻塞）：明示自动运行时探针采样证据边界**
+   - **后端响应结构化明示**（`internal/api/motion_patch.go`）：在 `/patch/verify` 响应中新增 `runtimeEvidenceBoundary` 对象，如实区分：
+     - `objectSamplingVerified: true`（已完成的技术运行时对象采样验证，当前自动探针主要覆盖前半段代表时间点）；
+     - `fullVisualQualityChecked: false`（未执行的完整视觉质量检查）；
+     - `blankFrameCheckStatus: "not_evaluated_in_probe_only_mode"`（纯探针模式未执行像素空白帧检测，严禁将默认 `blankFrameCount: 0` 解读为「已检测确认零空白帧」）；
+     - `unsampledTimestampsVerified: false`（尚未验证的其他动画阶段）；
+     - `artisticQualityStatus: "not_evaluated"` 与 `commercialUsabilityStatus: "not_evaluated"`（尚未完成的人工艺术质量及商业可用性验证）。
+   - **后续规划登记**：模板关键镜头覆盖、高潮段与结尾关键帧完整像素/空白帧验证已正式登记于本文第六节「Stage 3 完整成片与横竖屏原生适配」，作为后续经维护者授权的精品模板生产阶段验收项推进，不为本记录单独开启新研发阶段。

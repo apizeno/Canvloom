@@ -19,14 +19,18 @@ from __future__ import annotations
 import base64
 import http.server
 import json
+import math
 import os
 import socket
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.request
+import wave
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -60,6 +64,20 @@ def http_json(url: str, payload: dict) -> tuple[int, dict]:
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
         return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
+def write_test_wav(path: Path, duration_sec: float, sample_rate: int = 16000) -> None:
+    """Generate a deterministic local PCM WAV track with exact duration_sec."""
+    total_frames = int(round(duration_sec * sample_rate))
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        buf = bytearray()
+        for i in range(total_frames):
+            val = int(7000 * math.sin(2.0 * math.pi * 440.0 * i / sample_rate))
+            buf.extend(struct.pack("<h", val))
+        wf.writeframes(bytes(buf))
 
 
 def main() -> int:
@@ -200,6 +218,70 @@ def main() -> int:
                 status_text = page.locator('[data-testid="motion-t3-selection-status"]').inner_text()
                 assert "tpl-seaside-birthday-postcard" in status_text and "calls=0" in status_text, f"unexpected status: {status_text}"
 
+                # 3b. P1-02 Real Production UI Custom-Audio Template Export E2E:
+                # Wait for seaside template automatic runtime verification, upload a valid 20.0s local WAV
+                # through the real Studio audio input, authorize it in SQLite governance, click the real
+                # Studio "导出 MP4" button, and verify POST /api/v1/motion/export-mp4 carries templateId +
+                # exportMode="template_strict" (even though audioPlan is omitted) and enforces
+                # template_strict_0.15s on the backend.
+                seaside_run_id = api_events[1]["res"]["runId"]
+                page.wait_for_function(
+                    """(wantRunId) => {
+                        const el = document.querySelector('[data-testid="motion-template-runtime-status"]');
+                        return el && el.getAttribute('data-run-id') === wantRunId && el.getAttribute('data-verification-state') === 'runtime_verified';
+                    }""",
+                    arg=seaside_run_id,
+                    timeout=15000,
+                )
+
+                custom_wav = tmp / "seaside_custom_local_20s.wav"
+                write_test_wav(custom_wav, duration_sec=20.0)
+                with page.expect_response(
+                    lambda r: r.url.endswith("/api/v1/assets") and r.request.method == "POST",
+                    timeout=15000,
+                ) as up_info:
+                    page.set_input_files('[data-testid="motion-audio-upload-input"]', str(custom_wav))
+                uploaded_audio = up_info.value.json()
+                uploaded_audio_id = uploaded_audio.get("id")
+                assert uploaded_audio_id, f"custom audio upload failed: {uploaded_audio}"
+
+                conn = sqlite3.connect(str(tmp / "data" / "canvloom.db"))
+                try:
+                    conn.execute(
+                        """UPDATE asset_governance
+                           SET usage_class = 'production_asset', license = 'CC0-1.0', verified = 1
+                           WHERE asset_id = ?""",
+                        (uploaded_audio_id,),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                page.wait_for_timeout(300)
+                export_btn = page.locator("button[title='导出 MP4'], button[title='Export MP4']").first
+                export_btn.wait_for(state="visible", timeout=10000)
+                with page.expect_response(
+                    lambda r: r.url.endswith("/api/v1/motion/export-mp4") and r.request.method == "POST",
+                    timeout=120000,
+                ) as ui_exp_info:
+                    export_btn.click()
+
+                ui_exp_resp = ui_exp_info.value
+                ui_exp_req = json.loads(ui_exp_resp.request.post_data or "{}")
+                ui_exp_body = ui_exp_resp.json()
+                assert ui_exp_resp.status == 201, f"real UI custom-audio export failed: {ui_exp_resp.status} {ui_exp_body}"
+                assert ui_exp_req.get("audioAssetId") == uploaded_audio_id, f"expected audioAssetId={uploaded_audio_id}, got {ui_exp_req.get('audioAssetId')}"
+                assert ui_exp_req.get("audioPlan") is None, f"expected audioPlan omitted with custom audio, got {ui_exp_req.get('audioPlan')}"
+                assert ui_exp_req.get("templateId") == "tpl-seaside-birthday-postcard", f"expected templateId=tpl-seaside-birthday-postcard, got {ui_exp_req.get('templateId')}"
+                assert ui_exp_req.get("exportMode") == "template_strict", f"expected exportMode=template_strict, got {ui_exp_req.get('exportMode')}"
+                assert ui_exp_resp.headers.get("x-canvloom-export-tolerance-mode") == "template_strict_0.15s", (
+                    f"template custom-audio export downgraded tolerance mode! headers={ui_exp_resp.headers}"
+                )
+                assert ui_exp_resp.headers.get("x-canvloom-export-evidence-status") == "verified_passed"
+                ui_probe = ui_exp_body.get("exportProbe") or {}
+                assert ui_probe.get("exportToleranceMode") == "template_strict_0.15s", ui_probe
+                assert ui_probe.get("videoCodec") == "h264" and ui_probe.get("audioCodec") == "aac" and ui_probe.get("durationConsistentOk") is True, ui_probe
+
                 # 4. Switch to explicit New Year template -> MUST clear birthday photo & MUST NOT send photoUrl
                 prev_len = len(api_events)
                 page.click('[data-testid="motion-t2-load-tpl-newyear-code-rain-fireworks"]')
@@ -327,6 +409,8 @@ def main() -> int:
                         "fallbackBadgeVisible": True,
                         "probeObjectCount": probe_and_frames["probeObjectCount"],
                         "exportEvidenceStatus": eres["exportEvidenceStatus"],
+                        "uiCustomAudioTemplateStrictExportVerified": True,
+                        "uiCustomAudioToleranceMode": ui_probe["exportToleranceMode"],
                         "videoCodec": probe["videoCodec"],
                         "audioCodec": probe["audioCodec"],
                         "durationDeltaSec": probe["durationDeltaSec"],

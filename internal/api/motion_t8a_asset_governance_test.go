@@ -381,4 +381,195 @@ func TestT8A01TemplateProductionAssetGovernanceMatrix(t *testing.T) {
 			}
 		})
 	}
+
+	// --- P1-01A: UNIFIED ALLOWLIST ANTI-LAUNDERING ON RE-UPLOAD (DEDUP) ---
+	t.Run("p1_01a_reupload_anti_laundering_matrix", func(t *testing.T) {
+		uploadRaw := func(name string, raw []byte) (string, string) {
+			t.Helper()
+			var buf bytes.Buffer
+			mw := multipart.NewWriter(&buf)
+			fw, _ := mw.CreateFormFile("file", name)
+			_, _ = fw.Write(raw)
+			_ = mw.Close()
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/assets", &buf)
+			req.Header.Set("Content-Type", mw.FormDataContentType())
+			w := httptest.NewRecorder()
+			routerEng.ServeHTTP(w, req)
+			if w.Code != http.StatusCreated {
+				t.Fatalf("upload %s failed: %d %s", name, w.Code, w.Body.String())
+			}
+			var out struct {
+				ID  string `json:"id"`
+				URL string `json:"url"`
+			}
+			_ = json.Unmarshal(w.Body.Bytes(), &out)
+			return out.ID, out.URL
+		}
+
+		// 1. Historical arbitrary unrecognized license (custom_proprietary_xyz_99)
+		unrecBytes := makeT8ATestPNG(201, 22, 91)
+		_, _ = assetSvc.SaveWithGovernanceAndRef(ctx, unrecBytes, "hist_unrec.png", "image/png", "import", &asset.AssetGovernance{
+			OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, License: "custom_proprietary_xyz_99", Verified: true,
+		}, nil, false)
+		reUnrecID, reUnrecURL := uploadRaw("reupload_unrec.png", unrecBytes)
+		govUnrec, _ := assetSvc.GetGovernance(ctx, reUnrecID)
+		if govUnrec == nil || govUnrec.License != "custom_proprietary_xyz_99" {
+			t.Fatalf("re-upload laundered unrecognized license: got %+v", govUnrec)
+		}
+		if sc, _ := doJSON(http.MethodPost, "/api/v1/motion/templates/select", map[string]any{
+			"preferredTemplateId": templates.TemplateIDNewYearCodeRainFireworks, "assetBindings": map[string]string{"logoUrl": reUnrecURL}, "strictMode": true,
+		}); sc != http.StatusUnprocessableEntity {
+			t.Fatalf("re-uploaded unrecognized license must be rejected 422 in /select, got %d", sc)
+		}
+		if ic, _ := doJSON(http.MethodPost, "/api/v1/motion/templates/instantiate", map[string]any{
+			"templateId": templates.TemplateIDNewYearCodeRainFireworks, "assetSlots": map[string]string{"logoUrl": reUnrecURL}, "strictAssetGovernance": true,
+		}); ic != http.StatusUnprocessableEntity {
+			t.Fatalf("re-uploaded unrecognized license must be rejected 422 in /instantiate, got %d", ic)
+		}
+
+		// 2. Historical restricted license (all_rights_reserved)
+		arrBytes := makeT8ATestPNG(202, 23, 92)
+		_, _ = assetSvc.SaveWithGovernanceAndRef(ctx, arrBytes, "hist_arr.png", "image/png", "import", &asset.AssetGovernance{
+			OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, License: "all_rights_reserved", Verified: true,
+		}, nil, false)
+		reArrID, reArrURL := uploadRaw("reupload_arr.png", arrBytes)
+		govArr, _ := assetSvc.GetGovernance(ctx, reArrID)
+		if govArr == nil || govArr.License != "all_rights_reserved" {
+			t.Fatalf("re-upload laundered all_rights_reserved: got %+v", govArr)
+		}
+		if ic, _ := doJSON(http.MethodPost, "/api/v1/motion/templates/instantiate", map[string]any{
+			"templateId": templates.TemplateIDNewYearCodeRainFireworks, "assetSlots": map[string]string{"logoUrl": reArrURL}, "strictAssetGovernance": true,
+		}); ic != http.StatusUnprocessableEntity {
+			t.Fatalf("re-uploaded all_rights_reserved must be rejected 422, got %d", ic)
+		}
+
+		// 3. Historical verified=false asset
+		unverBytes := makeT8ATestPNG(203, 24, 93)
+		_, _ = assetSvc.SaveWithGovernanceAndRef(ctx, unverBytes, "hist_unver.png", "image/png", "import", &asset.AssetGovernance{
+			OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, License: "MIT", Verified: false,
+		}, nil, false)
+		reUnverID, reUnverURL := uploadRaw("reupload_unver.png", unverBytes)
+		govUnver, _ := assetSvc.GetGovernance(ctx, reUnverID)
+		if govUnver == nil || govUnver.Verified {
+			t.Fatalf("re-upload laundered verified=false: got %+v", govUnver)
+		}
+		if ic, _ := doJSON(http.MethodPost, "/api/v1/motion/templates/instantiate", map[string]any{
+			"templateId": templates.TemplateIDNewYearCodeRainFireworks, "assetSlots": map[string]string{"logoUrl": reUnverURL}, "strictAssetGovernance": true,
+		}); ic != http.StatusUnprocessableEntity {
+			t.Fatalf("re-uploaded verified=false must be rejected 422, got %d", ic)
+		}
+
+		// 4. Historical missing governance row (LEFT JOIN fail-closed)
+		missingGovBytes := makeT8ATestPNG(204, 25, 94)
+		histNoGov, _ := assetSvc.SaveFromBytes(ctx, missingGovBytes, "hist_no_gov.png", "image/png", "import")
+		_, _ = db.ExecContext(ctx, `DELETE FROM asset_governance WHERE asset_id = ?`, histNoGov.ID)
+		reNoGovID, reNoGovURL := uploadRaw("reupload_no_gov.png", missingGovBytes)
+		govNoGov, _ := assetSvc.GetGovernance(ctx, reNoGovID)
+		if govNoGov == nil || govNoGov.Verified || govNoGov.License != "unknown" {
+			t.Fatalf("re-upload of asset missing historical governance must fail-closed to unknown/unverified, got %+v", govNoGov)
+		}
+		if ic, _ := doJSON(http.MethodPost, "/api/v1/motion/templates/instantiate", map[string]any{
+			"templateId": templates.TemplateIDNewYearCodeRainFireworks, "assetSlots": map[string]string{"logoUrl": reNoGovURL}, "strictAssetGovernance": true,
+		}); ic != http.StatusUnprocessableEntity {
+			t.Fatalf("re-uploaded missing-governance asset must be rejected 422, got %d", ic)
+		}
+
+		// 5. Business channel usageClass isolation preserved (Q8-M2): same authorized user_uploaded image
+		// previously uploaded as reference_only still gets production_asset on normal upload channel
+		chanBytes := makeT8ATestPNG(205, 26, 95)
+		_, _ = assetSvc.SaveWithGovernanceAndRef(ctx, chanBytes, "styleframe_ref.png", "image/png", "motion_styleframe", &asset.AssetGovernance{
+			OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageReferenceOnly, License: "user_uploaded", Verified: true,
+		}, nil, false)
+		reChanID, _ := uploadRaw("normal_prod_upload.png", chanBytes)
+		govChan, _ := assetSvc.GetGovernance(ctx, reChanID)
+		if govChan == nil || govChan.UsageClass != asset.UsageProductionAsset || govChan.License != "user_private_use" {
+			t.Fatalf("per-channel usageClass isolation broken: got %+v", govChan)
+		}
+	})
+
+	// --- P1-01B: TEMPLATE LOCAL PATCH replace_asset GOVERNANCE GATE ---
+	t.Run("p1_01b_template_local_patch_replace_asset_governance", func(t *testing.T) {
+		// Instantiate seaside birthday postcard with a valid governed photo bound to obj-photo-slot
+		iCode, iRes := doJSON(http.MethodPost, "/api/v1/motion/templates/instantiate", map[string]any{
+			"templateId":            templates.TemplateIDSeasideBirthdayPostcard,
+			"aspectRatio":           "16:9",
+			"assetSlots":            map[string]string{"photoUrl": "/api/v1/assets/" + validLicensed.ID + "/content"},
+			"strictAssetGovernance": true,
+		})
+		if iCode != http.StatusOK {
+			t.Fatalf("instantiate seaside failed: %d %+v", iCode, iRes)
+		}
+		runID := iRes["runId"].(string)
+		rev0 := iRes["revisionId"].(string)
+		htmlSHA0 := iRes["htmlSha256"].(string)
+		specSHA0 := iRes["specSha256"].(string)
+
+		// Negative replace_asset attempts MUST ALL be rejected (HTTP 422, applied=false, no new revision)
+		for _, bad := range []struct {
+			name string
+			id   string
+		}{
+			{"unknown_license", unknownLic.ID},
+			{"unrecognized_license", unrecognizedLic.ID},
+			{"verified_false", unverifiedAsset.ID},
+			{"disk_sha256_mismatch", tamperedAsset.ID},
+			{"reference_only", refOnlyAsset.ID},
+		} {
+			pCode, pRes := doJSON(http.MethodPost, "/api/v1/motion/runs/"+runID+"/patch", map[string]any{
+				"baseRevisionId": rev0,
+				"baseHtmlSha256": htmlSHA0,
+				"baseSpecSha256": specSHA0,
+				"source":         "user_edit",
+				"ops": []map[string]any{
+					{"op": "replace_asset", "objectId": "obj-photo-slot-img", "assetId": bad.id},
+				},
+			})
+			if pCode != http.StatusUnprocessableEntity || pRes["applied"] != false || pRes["fallbackReason"] != "asset_governance_rejected" {
+				t.Fatalf("replace_asset [%s] MUST return 422 asset_governance_rejected, got %d %+v", bad.name, pCode, pRes)
+			}
+		}
+
+		// Positive replace_asset with valid user_private_use uploaded asset MUST succeed and preserve authorizationScope/publicRedistributionAllowed=false
+		okCode, okRes := doJSON(http.MethodPost, "/api/v1/motion/runs/"+runID+"/patch", map[string]any{
+			"baseRevisionId": rev0,
+			"baseHtmlSha256": htmlSHA0,
+			"baseSpecSha256": specSHA0,
+			"source":         "user_edit",
+			"ops": []map[string]any{
+				{"op": "replace_asset", "objectId": "obj-photo-slot-img", "assetId": uploadedUserAsset.ID},
+			},
+		})
+		if okCode != http.StatusOK || okRes["applied"] != true {
+			t.Fatalf("replace_asset with valid user_private_use asset failed: %d %+v", okCode, okRes)
+		}
+		manifest, _ := okRes["assetManifest"].([]any)
+		foundUpdated := false
+		for _, item := range manifest {
+			m, _ := item.(map[string]any)
+			if m["assetId"] == uploadedUserAsset.ID {
+				foundUpdated = true
+				if m["license"] != "user_private_use" || m["authorizationScope"] != "local_private_use" {
+					t.Fatalf("replace_asset manifest lost license/authorizationScope: %+v", m)
+				}
+				if pub, _ := m["publicRedistributionAllowed"].(bool); pub {
+					t.Fatalf("user_private_use asset must NEVER have publicRedistributionAllowed=true: %+v", m)
+				}
+			}
+		}
+		if !foundUpdated {
+			t.Fatalf("expected updated asset %s in new authoritative assetManifest: %+v", uploadedUserAsset.ID, manifest)
+		}
+
+		// Undo after accept_unverified restores rev-000 cleanly
+		_, _ = doJSON(http.MethodPost, "/api/v1/motion/runs/"+runID+"/patch/verify", map[string]any{
+			"revisionId": okRes["revisionId"],
+			"htmlSha256": okRes["htmlSha256"],
+			"specSha256": okRes["specSha256"],
+			"action":     "accept_unverified",
+		})
+		rbCode, rbRes := doJSON(http.MethodPost, "/api/v1/motion/runs/"+runID+"/rollback", map[string]any{"action": "undo"})
+		if rbCode != http.StatusOK || rbRes["revisionId"] != rev0 {
+			t.Fatalf("undo after replace_asset failed: %d %+v", rbCode, rbRes)
+		}
+	})
 }

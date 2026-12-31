@@ -105,21 +105,11 @@ func extractTemplateLocalAssetID(rawURL string) (string, bool) {
 	return rest, true
 }
 
-// ClassifyTemplateImageLicense enforces a strict explicit allowlist (NO permissive fallback).
-// Separates public redistribution, explicit commercial license, and local private use;
-// any empty, unknown, restricted, non-commercial, or unrecognized license string is rejected.
+// ClassifyTemplateImageLicense delegates to the single authoritative asset.ClassifyImageLicense
+// allowlist so template selection, instantiation, upload anti-laundering, and Local Patch
+// replace_asset enforce the exact same licensing boundary.
 func ClassifyTemplateImageLicense(lic string) (scope string, authorized bool, publicRedistribution bool) {
-	low := strings.ToLower(strings.TrimSpace(lic))
-	switch low {
-	case "mit", "cc0-1.0", "cc0", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc", "public_domain", "original_generated":
-		return "public_redistribution", true, true
-	case "commercial_licensed", "royalty_free_commercial":
-		return "commercial_licensed", true, false
-	case "user_private_use", "user_owned", "user_uploaded", "user_confirmed_at_upload":
-		return "local_private_use", true, false
-	default:
-		return "unauthorized", false, false
-	}
+	return asset.ClassifyImageLicense(lic)
 }
 
 func (h *Handlers) verifyTemplateImageAssetGovernance(ctx context.Context, slotID, assetID string) (*templates.VerifiedAssetEvidence, error) {

@@ -188,9 +188,13 @@ func RenderSeasideBirthdayPostcard(p RenderParams) *RenderResult {
 	for i, hs := range heartSlots {
 		var mediaContent string
 		if i < len(userPhotos) {
+			imgObjAttr := ""
+			if i == 0 {
+				imgObjAttr = ` data-cv-obj="obj-photo-slot-img"`
+			}
 			mediaContent = fmt.Sprintf(
-				`<img src="%s" alt="Memory %d" style="width:100%%;height:100%%;object-fit:cover;display:block;border-radius:4px;" />`,
-				escHTML(userPhotos[i]), i+1,
+				`<img%s src="%s" alt="Memory %d" style="width:100%%;height:100%%;object-fit:cover;display:block;border-radius:4px;" />`,
+				imgObjAttr, escHTML(userPhotos[i]), i+1,
 			)
 		} else {
 			mediaContent = renderDiaryFallbackCardSVG(hs.diaryKind, i, locationText, dateText, accentColor, seaColor)
@@ -295,10 +299,19 @@ func RenderSeasideBirthdayPostcard(p RenderParams) *RenderResult {
 				ID: "s02_photo_heart_postcard", Start: 5.0, End: 10.5,
 				Purpose: "photo_heart_collage_and_postcard_flip", Visual: "独立照片与海边手账依次飞入围成爱心、3D翻出明信片寄语",
 				Camera: "collage_orbit", Engine: "gsap-html",
-				Objects: []spec.SceneObject{
-					{ID: "obj-photo-collage", Label: "Photo Heart Collage", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{5.0, 9.6}},
-					{ID: "obj-postcard-flip", Label: "Flipped Postcard", Role: "callout", RenderKind: "html", Lifecycle: [2]float64{9.2, 10.5}, CopyText: postcardNote},
-				},
+				Objects: func() []spec.SceneObject {
+					objs := []spec.SceneObject{
+						{ID: "obj-photo-collage", Label: "Photo Heart Collage", Role: "hero_subject", RenderKind: "hybrid", Lifecycle: [2]float64{5.0, 9.6}},
+						{ID: "obj-postcard-flip", Label: "Flipped Postcard", Role: "callout", RenderKind: "html", Lifecycle: [2]float64{9.2, 10.5}, CopyText: postcardNote},
+					}
+					if len(userPhotos) > 0 {
+						objs = append(objs, spec.SceneObject{
+							ID: "obj-photo-slot-img", Label: "Primary Birthday Photo", Role: "hero_subject",
+							RenderKind: "html", Lifecycle: [2]float64{5.0, 9.6}, EditableProps: []string{"asset", "scale"},
+						})
+					}
+					return objs
+				}(),
 			},
 			{
 				ID: "s03_cake_candle_smoke", Start: 10.5, End: 15.8,
