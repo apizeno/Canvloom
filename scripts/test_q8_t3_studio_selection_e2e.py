@@ -119,7 +119,11 @@ def main() -> int:
 
                 def on_response(resp):
                     url = resp.url
-                    if "/api/v1/motion/templates/select" in url or "/api/v1/motion/templates/instantiate" in url:
+                    if (
+                        "/api/v1/motion/templates/select" in url
+                        or "/api/v1/motion/templates/instantiate" in url
+                        or "/patch/verify" in url
+                    ):
                         req_body = {}
                         try:
                             req_body = json.loads(resp.request.post_data or "{}")
@@ -130,7 +134,12 @@ def main() -> int:
                             res_body = resp.json()
                         except Exception:
                             pass
-                        kind = "select" if url.endswith("/select") else "instantiate"
+                        if url.endswith("/select"):
+                            kind = "select"
+                        elif url.endswith("/instantiate"):
+                            kind = "instantiate"
+                        else:
+                            kind = "verify"
                         api_events.append({"kind": kind, "status": resp.status, "req": req_body, "res": res_body})
                         if kind == "instantiate":
                             last_inst_body.clear()
@@ -206,13 +215,39 @@ def main() -> int:
                 slot_after_switch = page.locator('[data-testid="motion-t3-birthday-photo-slot"]').inner_text()
                 assert "birthday_sunset_photo.png" not in slot_after_switch, f"birthday photo must be cleared after template switch: {slot_after_switch}"
 
-                # 5. Verify HTML, MotionSpec, templateVersion, truthful runtime state (T8-A02), and sandbox probe + frame capture
+                # 5. Verify HTML, MotionSpec, templateVersion, truthful initial pending state (T8-A02),
+                # AND wait for the REAL production frontend UI to automatically run sandbox probes and
+                # POST /api/v1/motion/runs/:runId/patch/verify (NEVER sent by test script!).
                 assert last_inst_body.get("strictCspEnabled") is True
                 assert last_inst_body.get("templateVersion") == new_events[0]["res"]["templateVersion"] and last_inst_body.get("templateVersion")
                 assert last_inst_body.get("runtimeVerified") is False
                 assert last_inst_body.get("verificationState") == "pending_runtime_verification"
                 assert last_inst_body.get("spec") is not None
                 assert isinstance(last_inst_body.get("assetManifest"), list)
+
+                target_run_id = last_inst_body["runId"]
+                page.wait_for_function(
+                    """(wantRunId) => {
+                        const el = document.querySelector('[data-testid="motion-template-runtime-status"]');
+                        return el && el.getAttribute('data-run-id') === wantRunId && el.getAttribute('data-verification-state') === 'runtime_verified';
+                    }""",
+                    arg=target_run_id,
+                    timeout=15000,
+                )
+                verify_events = [
+                    ev for ev in api_events
+                    if ev["kind"] == "verify" and ev["res"].get("runId") == target_run_id
+                ]
+                assert len(verify_events) >= 1, f"expected real production UI to call /patch/verify for {target_run_id}, got {api_events}"
+                v_ev = verify_events[-1]
+                assert v_ev["status"] == 200 and v_ev["res"].get("runtimeVerified") is True
+                assert v_ev["res"].get("verificationState") == "runtime_verified"
+                assert v_ev["res"].get("visualQualityVerified") is False
+                sent_probes = v_ev["req"].get("afterProbes") or []
+                assert len(sent_probes) >= 1, f"production UI verify request missing afterProbes: {v_ev['req']}"
+                for sp in sent_probes:
+                    assert sp.get("requestId") and sp.get("runSessionId") == v_ev["req"].get("runSessionId")
+                    assert isinstance(sp.get("objects"), list) and len(sp["objects"]) > 0, f"production UI probe sent empty objects[]: {sp}"
 
                 # Capture frames & probe objects from the live sandboxed preview iframe in MotionStudio
                 probe_and_frames = page.evaluate(

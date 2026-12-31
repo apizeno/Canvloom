@@ -44,6 +44,7 @@ type ExportProbeSummary struct {
 	AudioCodec            string   `json:"audioCodec,omitempty"`
 	AudioDurationSec      float64  `json:"audioDurationSec,omitempty"`
 	DurationDeltaSec      float64  `json:"durationDeltaSec"`
+	RawDurationDeltaSec   float64  `json:"rawDurationDeltaSec,omitempty"`
 	DurationToleranceSec  float64  `json:"durationToleranceSec,omitempty"`
 	ExportToleranceMode   string   `json:"exportToleranceMode,omitempty"` // template_strict_0.15s | legacy_single_audio_0.35s | silent_video
 	DurationConsistentOK  bool     `json:"durationConsistentOk"`
@@ -227,15 +228,19 @@ func EvaluateExportProbeGateWithTolerance(
 		}
 		sum.DurationToleranceSec = maxDurationDeltaSec
 		sum.ExportToleranceMode = toleranceMode
-		sum.DurationDeltaSec = math.Round(math.Abs(sum.VideoDurationSec-sum.AudioDurationSec)*1000) / 1000
-		sum.DurationConsistentOK = sum.DurationDeltaSec <= maxDurationDeltaSec
+		// P2-01: Evaluate threshold against the RAW unrounded absolute delta (with 1e-9 float64 epsilon)
+		// so deltas like 0.1504s NEVER pass a 0.15s gate via premature rounding. Rounding is display-only.
+		rawDelta := math.Abs(sum.VideoDurationSec - sum.AudioDurationSec)
+		sum.RawDurationDeltaSec = rawDelta
+		sum.DurationDeltaSec = math.Round(rawDelta*1000) / 1000
+		sum.DurationConsistentOK = rawDelta <= maxDurationDeltaSec+1e-9
 		if !sum.DurationConsistentOK {
 			sum.ExportEvidenceStatus = "verified_failed"
 			sum.Verified = false
 			return sum, &exportGateFailure{
 				Code:                 "audio_video_duration_mismatch",
 				ExportEvidenceStatus: "verified_failed",
-				DegradedReason:       fmt.Sprintf("audio/video duration delta %.3fs exceeds %.2fs tolerance (%s)", sum.DurationDeltaSec, maxDurationDeltaSec, toleranceMode),
+				DegradedReason:       fmt.Sprintf("audio/video raw duration delta %.4fs exceeds %.2fs tolerance (%s)", rawDelta, maxDurationDeltaSec, toleranceMode),
 				DurationDeltaSec:     sum.DurationDeltaSec,
 			}
 		}
@@ -503,6 +508,8 @@ type motionExportReq struct {
 	AudioPlan                  *templates.TemplateAudioPlan `json:"audioPlan,omitempty"`
 	AllowSyntheticAudioFixture bool                         `json:"allowSyntheticAudioFixture,omitempty"`
 	RequireAudio               bool                         `json:"requireAudio,omitempty"`
+	TemplateID                 string                       `json:"templateId,omitempty"`
+	ExportMode                 string                       `json:"exportMode,omitempty"` // template_strict | legacy_single_audio
 	Title                      string                       `json:"title"`
 }
 
@@ -947,12 +954,16 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 	}
 
 	// Authoritative FFprobe verification BEFORE saving the MP4.
-	strictProbeGate := body.AudioPlan != nil || body.RequireAudio || hasAudio
+	isTemplateStrict := body.AudioPlan != nil ||
+		body.RequireAudio ||
+		strings.TrimSpace(body.TemplateID) != "" ||
+		strings.EqualFold(strings.TrimSpace(body.ExportMode), "template_strict")
+	strictProbeGate := isTemplateStrict || hasAudio
 	expectAudio := hasAudio || body.RequireAudio
 	toleranceMode := "silent_video"
 	toleranceSec := 0.0
 	if expectAudio {
-		if body.AudioPlan != nil || body.RequireAudio {
+		if isTemplateStrict {
 			toleranceMode = "template_strict_0.15s"
 			toleranceSec = TemplateAudioVideoDurationToleranceSec
 		} else {

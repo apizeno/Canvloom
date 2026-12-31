@@ -121,19 +121,54 @@ func TestT8A01TemplateProductionAssetGovernanceMatrix(t *testing.T) {
 		t.Fatalf("parse uploaded user asset: %v body=%s", err, upW.Body.String())
 	}
 
-	// 2. Unknown license assets (unknown, license_unknown, empty)
-	unknownLic, err := assetSvc.SaveWithGovernanceAndRef(ctx, makeT8ATestPNG(10, 20, 30), "unknown_lic.png", "image/png", "user_upload", &asset.AssetGovernance{
+	// 2. Unknown, restricted, non-commercial, and unrecognized license assets
+	makeWithLicense := func(r, g, b uint8, name, lic string) *asset.Asset {
+		t.Helper()
+		a, err := assetSvc.SaveWithGovernanceAndRef(ctx, makeT8ATestPNG(r, g, b), name, "image/png", "user_upload", &asset.AssetGovernance{
+			OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, License: lic, Verified: true,
+		}, nil, false)
+		if err != nil {
+			t.Fatalf("save %s: %v", name, err)
+		}
+		return a
+	}
+	unknownLic := makeWithLicense(10, 20, 30, "unknown_lic.png", "unknown")
+	licenseUnknown := makeWithLicense(11, 21, 31, "lic_unknown.png", "license_unknown")
+	emptyLic := makeWithLicense(12, 22, 32, "empty_lic.png", "")
+	if _, err := db.ExecContext(ctx, `UPDATE asset_governance SET license = '' WHERE asset_id = ?`, emptyLic.ID); err != nil {
+		t.Fatalf("force empty license: %v", err)
+	}
+	allRightsReserved := makeWithLicense(13, 23, 33, "arr.png", "all_rights_reserved")
+	licensePending := makeWithLicense(14, 24, 34, "pending.png", "license_pending")
+	unrecognizedLic := makeWithLicense(15, 25, 35, "weird.png", "custom_proprietary_xyz_99")
+	nonCommercialLic := makeWithLicense(16, 26, 36, "cc_nc.png", "CC-BY-NC-4.0")
+
+	// 2b. P1-02 Anti-laundering dedup test: re-uploading exact same bytes of an existing unknown-license asset
+	// via POST /api/v1/assets MUST NOT launder it into user_private_use!
+	restrictedRawBytes := makeT8ATestPNG(199, 17, 88)
+	_, err = assetSvc.SaveWithGovernanceAndRef(ctx, restrictedRawBytes, "historical_unknown.png", "image/png", "import", &asset.AssetGovernance{
 		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, License: "unknown", Verified: true,
 	}, nil, false)
 	if err != nil {
-		t.Fatalf("save unknown_lic: %v", err)
+		t.Fatalf("save historical unknown: %v", err)
 	}
-	licenseUnknown, err := assetSvc.SaveWithGovernanceAndRef(ctx, makeT8ATestPNG(11, 21, 31), "lic_unknown.png", "image/png", "user_upload", &asset.AssetGovernance{
-		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, License: "license_unknown", Verified: true,
-	}, nil, false)
-	if err != nil {
-		t.Fatalf("save license_unknown: %v", err)
+	var dedupBuf bytes.Buffer
+	dedupMW := multipart.NewWriter(&dedupBuf)
+	dedupFW, _ := dedupMW.CreateFormFile("file", "reupload_launder_attempt.png")
+	_, _ = dedupFW.Write(restrictedRawBytes)
+	_ = dedupMW.Close()
+	dedupReq := httptest.NewRequest(http.MethodPost, "/api/v1/assets", &dedupBuf)
+	dedupReq.Header.Set("Content-Type", dedupMW.FormDataContentType())
+	dedupW := httptest.NewRecorder()
+	routerEng.ServeHTTP(dedupW, dedupReq)
+	if dedupW.Code != http.StatusCreated {
+		t.Fatalf("dedup upload failed unexpectedly: %d %s", dedupW.Code, dedupW.Body.String())
 	}
+	var dedupUploaded struct {
+		ID  string `json:"id"`
+		URL string `json:"url"`
+	}
+	_ = json.Unmarshal(dedupW.Body.Bytes(), &dedupUploaded)
 
 	// 3. Non-image MIME (text/plain with verified=1 forced in DB) and MIME content mismatch (DB claims image/png, bytes are JPEG)
 	nonImageAsset, err := assetSvc.SaveWithGovernanceAndRef(ctx, []byte("not an image payload"), "readme.txt", "text/plain", "user_upload", &asset.AssetGovernance{
@@ -202,14 +237,16 @@ func TestT8A01TemplateProductionAssetGovernanceMatrix(t *testing.T) {
 		t.Fatalf("save unverified: %v", err)
 	}
 
-	// --- POSITIVE CASES ---
+	// --- POSITIVE CASES + AUTHORIZATION BOUNDARY VERIFICATION ---
 	t.Run("positive_valid_licensed_and_user_uploaded_assets", func(t *testing.T) {
 		for _, tc := range []struct {
-			name string
-			url  string
+			name             string
+			url              string
+			wantScope        string
+			wantPublicRedist bool
 		}{
-			{"cc0_licensed", "/api/v1/assets/" + validLicensed.ID + "/content"},
-			{"user_private_upload", uploadedUserAsset.URL},
+			{"cc0_licensed", "/api/v1/assets/" + validLicensed.ID + "/content", "public_redistribution", true},
+			{"user_private_upload", uploadedUserAsset.URL, "local_private_use", false},
 		} {
 			sCode, sRes := doJSON(http.MethodPost, "/api/v1/motion/templates/select", map[string]any{
 				"preferredTemplateId": templates.TemplateIDNewYearCodeRainFireworks,
@@ -232,6 +269,14 @@ func TestT8A01TemplateProductionAssetGovernanceMatrix(t *testing.T) {
 			authAssets, _ := iRes["authorizedAssets"].([]any)
 			if len(authAssets) != 1 {
 				t.Fatalf("%s: expected 1 authorizedAsset in manifest, got %+v", tc.name, authAssets)
+			}
+			entry, _ := authAssets[0].(map[string]any)
+			if entry["authorizationScope"] != tc.wantScope {
+				t.Fatalf("%s: expected authorizationScope=%q, got %+v", tc.name, tc.wantScope, entry)
+			}
+			pubRedist, _ := entry["publicRedistributionAllowed"].(bool)
+			if pubRedist != tc.wantPublicRedist {
+				t.Fatalf("%s: expected publicRedistributionAllowed=%t (never conflate private use with public redistribution), got %+v", tc.name, tc.wantPublicRedist, entry)
 			}
 		}
 	})
@@ -258,6 +303,12 @@ func TestT8A01TemplateProductionAssetGovernanceMatrix(t *testing.T) {
 	}{
 		{"unknown_license", "/api/v1/assets/" + unknownLic.ID + "/content"},
 		{"license_unknown", "/api/v1/assets/" + licenseUnknown.ID + "/content"},
+		{"empty_license", "/api/v1/assets/" + emptyLic.ID + "/content"},
+		{"all_rights_reserved", "/api/v1/assets/" + allRightsReserved.ID + "/content"},
+		{"license_pending", "/api/v1/assets/" + licensePending.ID + "/content"},
+		{"unrecognized_license_string", "/api/v1/assets/" + unrecognizedLic.ID + "/content"},
+		{"non_commercial_cc_by_nc", "/api/v1/assets/" + nonCommercialLic.ID + "/content"},
+		{"dedup_upload_does_not_launder_unknown_license", dedupUploaded.URL},
 		{"non_image_mime", "/api/v1/assets/" + nonImageAsset.ID + "/content"},
 		{"mime_content_mismatch", "/api/v1/assets/" + mimeMismatchAsset.ID + "/content"},
 		{"empty_sha256", "/api/v1/assets/" + emptySHAAsset.ID + "/content"},

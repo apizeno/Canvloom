@@ -1816,6 +1816,8 @@ export async function exportMotionMp4Api(params: {
   audioPlan?: Record<string, unknown>
   allowSyntheticAudioFixture?: boolean
   requireAudio?: boolean
+  templateId?: string
+  exportMode?: 'template_strict' | 'legacy_single_audio'
   title?: string
 }): Promise<AssetItem> {
   return apiJson<AssetItem>('/api/v1/motion/export-mp4', {

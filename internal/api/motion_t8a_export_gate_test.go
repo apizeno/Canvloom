@@ -20,13 +20,22 @@ import (
 // TestT8A03ExportToleranceBoundaryContract verifies the 0.15s template duration delta gate,
 // the explicit 0.35s legacy single-audio compatibility contract, and silent video compatibility.
 func TestT8A03ExportToleranceBoundaryContract(t *testing.T) {
-	// 1. Template strict 0.15s boundary: 0.150s PASS, 0.151s FAIL, 0.250s FAIL (was previously allowed at 0.35s!)
+	// 1. Template strict 0.15s boundary (P2-01 raw unrounded comparison):
+	//    0.1500s PASS; 0.1504s FAIL (would have passed if rounded to 0.150s first!); 0.151s FAIL; 0.250s FAIL.
 	pass150, fail150 := EvaluateExportProbeGate(
 		[]byte(`{"streams":[{"codec_type":"video","codec_name":"h264","width":960,"height":540,"duration":"10.000"},{"codec_type":"audio","codec_name":"aac","duration":"10.150"}]}`),
 		nil, true, "aac",
 	)
 	if fail150 != nil || !pass150.Verified || !pass150.DurationConsistentOK || pass150.ExportToleranceMode != "template_strict_0.15s" {
-		t.Fatalf("expected 0.150s delta PASS under template_strict_0.15s, got sum=%+v fail=%+v", pass150, fail150)
+		t.Fatalf("expected 0.1500s delta PASS under template_strict_0.15s, got sum=%+v fail=%+v", pass150, fail150)
+	}
+
+	failSum1504, fail1504 := EvaluateExportProbeGate(
+		[]byte(`{"streams":[{"codec_type":"video","codec_name":"h264","width":960,"height":540,"duration":"10.0000"},{"codec_type":"audio","codec_name":"aac","duration":"10.1504"}]}`),
+		nil, true, "aac",
+	)
+	if fail1504 == nil || fail1504.Code != "audio_video_duration_mismatch" || failSum1504.Verified || failSum1504.DurationConsistentOK {
+		t.Fatalf("P2-01: raw delta 0.1504s MUST FAIL 0.15s gate (must NOT pass via rounding to 0.150s), got sum=%+v fail=%+v", failSum1504, fail1504)
 	}
 
 	failSum151, fail151 := EvaluateExportProbeGate(
@@ -203,7 +212,19 @@ func TestT8A03RealFFmpegExportGateAndZeroArtifactOnFailure(t *testing.T) {
 		out      []byte
 		err      error
 		wantCode string
+		useTplID bool
 	}{
+		{
+			name:     "raw_delta_0.1504s_rejected_under_0.15s_gate",
+			out:      []byte(`{"streams":[{"codec_type":"video","codec_name":"h264","width":960,"height":540,"duration":"1.0000"},{"codec_type":"audio","codec_name":"aac","duration":"1.1504"}]}`),
+			wantCode: "audio_video_duration_mismatch",
+		},
+		{
+			name:     "template_id_without_audioPlan_still_enforces_0.15s",
+			out:      []byte(`{"streams":[{"codec_type":"video","codec_name":"h264","width":960,"height":540,"duration":"1.0000"},{"codec_type":"audio","codec_name":"aac","duration":"1.2000"}]}`),
+			wantCode: "audio_video_duration_mismatch",
+			useTplID: true,
+		},
 		{
 			name:     "delta_0.20s_rejected_under_0.15s_gate",
 			out:      []byte(`{"streams":[{"codec_type":"video","codec_name":"h264","width":960,"height":540,"duration":"1.000"},{"codec_type":"audio","codec_name":"aac","duration":"1.200"}]}`),
@@ -224,18 +245,24 @@ func TestT8A03RealFFmpegExportGateAndZeroArtifactOnFailure(t *testing.T) {
 			return tc.out, tc.err
 		}
 		before := countAssets()
-		c, r := postExport(map[string]any{
-			"title":        "t8a03_" + tc.name,
-			"fps":          24,
-			"frames":       frames,
-			"requireAudio": true,
-			"audioPlan": templates.TemplateAudioPlan{
+		payload := map[string]any{
+			"title":  "t8a03_" + tc.name,
+			"fps":    24,
+			"frames": frames,
+		}
+		if tc.useTplID {
+			payload["templateId"] = templates.TemplateIDNewYearCodeRainFireworks
+			payload["audioAssetId"] = validAudio.ID
+		} else {
+			payload["requireAudio"] = true
+			payload["audioPlan"] = templates.TemplateAudioPlan{
 				BGMSlot: templates.TemplateAudioAssetRef{
 					AssetID: validAudio.ID, Kind: "bgm", Event: "bgm", TimeSec: 0, DurationSec: 1.0,
 					VolumeDB: -10, PlaceholderKind: "licensed_asset", License: "CC0-1.0", SHA256: validAudio.SHA256,
 				},
-			},
-		})
+			}
+		}
+		c, r := postExport(payload)
 		if c != http.StatusUnprocessableEntity || r["code"] != tc.wantCode {
 			t.Fatalf("[%s] expected 422 %s, got %d %+v", tc.name, tc.wantCode, c, r)
 		}

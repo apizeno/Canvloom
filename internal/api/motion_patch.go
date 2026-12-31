@@ -1024,6 +1024,132 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			}
 		}
 
+		// P1-01: Strict runtime verification gate for deterministic template instances (rev-000).
+		// Prevents empty probes, empty objects[], decorative-only placeholders, missing session binding,
+		// unmeaningful timestamps, or missing required MotionSpec objects from entering runtime_verified.
+		if cand.EditMode == "template_instantiate" || cand.Source == "template_t2" {
+			expSess := strings.TrimSpace(body.ExpectedSession)
+			if expSess == "" {
+				techFail = true
+				failReasons = append(failReasons, "template runtime verification requires non-empty expectedSession")
+			}
+			hasMeaningfulTime := false
+			for idx, ap := range afterList {
+				if strings.TrimSpace(ap.RequestID) == "" {
+					techFail = true
+					failReasons = append(failReasons, fmt.Sprintf("template afterProbe[%d] missing requestId", idx))
+				}
+				if expSess != "" && strings.TrimSpace(ap.RunSessionID) != expSess {
+					techFail = true
+					failReasons = append(failReasons, fmt.Sprintf("template afterProbe[%d] runSessionId %q does not match expectedSession %q", idx, ap.RunSessionID, expSess))
+				}
+				if ap.ViewportWidth <= 0 || ap.ViewportHeight <= 0 {
+					techFail = true
+					failReasons = append(failReasons, fmt.Sprintf("template afterProbe[%d] has invalid viewport %dx%d", idx, ap.ViewportWidth, ap.ViewportHeight))
+				}
+				if len(ap.Objects) == 0 {
+					techFail = true
+					failReasons = append(failReasons, fmt.Sprintf("template afterProbe[%d] returned empty objects array", idx))
+				}
+				if maxDur < 2.0 || ap.TimeSec >= 0.5 || len(distinctTimes) >= 2 {
+					hasMeaningfulTime = true
+				}
+			}
+			if len(afterList) > 0 && !hasMeaningfulTime {
+				techFail = true
+				failReasons = append(failReasons, "template runtime verification probes did not sample a meaningful animation timestamp (>= 0.5s or multiple distinct timestamps)")
+			}
+
+			if cand.Spec != nil && len(afterList) > 0 {
+				declaredAll := make(map[string]bool)
+				declaredRequired := make(map[string]bool)
+				type sceneWindow struct {
+					start float64
+					end   float64
+				}
+				requiredWindows := make(map[string][]sceneWindow)
+				for _, sc := range cand.Spec.Scenes {
+					for _, obj := range sc.Objects {
+						oid := strings.TrimSpace(obj.ID)
+						if oid == "" {
+							continue
+						}
+						declaredAll[oid] = true
+						roleL := strings.ToLower(strings.TrimSpace(obj.Role))
+						rkL := strings.ToLower(strings.TrimSpace(obj.RenderKind))
+						if rkL == "canvas-custom" || roleL == "background" || roleL == "decoration" || roleL == "overlay" || roleL == "watermark" {
+							continue
+						}
+						declaredRequired[oid] = true
+						requiredWindows[oid] = append(requiredWindows[oid], sceneWindow{start: sc.Start, end: sc.End})
+					}
+				}
+
+				seenRequired := make(map[string]bool)
+				visibleRequired := make(map[string]bool)
+				matchedAnyDeclared := false
+				for _, ap := range afterList {
+					probeByID := make(map[string]critic.RuntimeProbeObject, len(ap.Objects))
+					for _, o := range ap.Objects {
+						probeByID[o.ObjectID] = o
+						if declaredAll[o.ObjectID] {
+							matchedAnyDeclared = true
+						}
+						oRoleL := strings.ToLower(strings.TrimSpace(o.Role))
+						isObjDecor := o.IsDecorativeLayer || oRoleL == "background" || oRoleL == "decoration" || oRoleL == "overlay" || oRoleL == "watermark"
+						if declaredRequired[o.ObjectID] && o.ExistsAtRuntime && !isObjDecor {
+							seenRequired[o.ObjectID] = true
+							if o.Visible && !o.HiddenByAncestor && o.EffectiveOpacity > 0.05 {
+								visibleRequired[o.ObjectID] = true
+							}
+						}
+					}
+					// Lifecycle-aware check: for required objects whose scene window is strictly active at ap.TimeSec,
+					// verify they exist at runtime in that probe (never requiring pre-entry/post-exit objects to be visible).
+					for reqID, wins := range requiredWindows {
+						inActiveWindow := false
+						for _, w := range wins {
+							if w.end-w.start >= 0.4 && ap.TimeSec >= w.start+0.15 && ap.TimeSec <= w.end-0.15 {
+								inActiveWindow = true
+								break
+							}
+						}
+						if inActiveWindow {
+							o, ok := probeByID[reqID]
+							if !ok || !o.ExistsAtRuntime {
+								techFail = true
+								failReasons = append(failReasons, fmt.Sprintf("required template object %q missing from runtime probe during active scene window at t=%.2fs", reqID, ap.TimeSec))
+							}
+						}
+					}
+				}
+
+				if len(declaredAll) > 0 && !matchedAnyDeclared {
+					techFail = true
+					failReasons = append(failReasons, "runtime probe objects do not match any declared object in template MotionSpec")
+				}
+				if len(declaredRequired) > 0 {
+					if len(seenRequired) == 0 {
+						techFail = true
+						failReasons = append(failReasons, "template runtime verification found zero required non-decorative declared objects (decorative placeholders cannot substitute)")
+					} else {
+						minRequired := len(declaredRequired)
+						if minRequired > 2 {
+							minRequired = (len(declaredRequired) + 1) / 2
+						}
+						if len(seenRequired) < minRequired {
+							techFail = true
+							failReasons = append(failReasons, fmt.Sprintf("template runtime verification covered only %d/%d required declared objects (minimum %d)", len(seenRequired), len(declaredRequired), minRequired))
+						}
+					}
+					if len(visibleRequired) == 0 {
+						visualSafetyFail = true
+						failReasons = append(failReasons, "template runtime verification observed zero visible required non-decorative objects across sampled timestamps")
+					}
+				}
+			}
+		}
+
 		if len(failReasons) > 0 {
 			reason := "runtime verification failed (" + strings.Join(failReasons, "; ") + ")"
 			restored, rolledBack := restoreParent("verification_failed_rolled_back", reason)

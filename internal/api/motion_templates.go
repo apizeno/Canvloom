@@ -105,32 +105,21 @@ func extractTemplateLocalAssetID(rawURL string) (string, bool) {
 	return rest, true
 }
 
-func isPublicRedistributionImageLicense(lic string) bool {
-	switch strings.ToLower(strings.TrimSpace(lic)) {
-	case "mit", "cc0-1.0", "cc0", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc", "public_domain", "original_generated":
-		return true
-	default:
-		return false
-	}
-}
-
-func isTemplateImageLicenseAuthorized(lic string) bool {
-	trimmed := strings.TrimSpace(lic)
-	if trimmed == "" {
-		return false
-	}
-	low := strings.ToLower(trimmed)
+// ClassifyTemplateImageLicense enforces a strict explicit allowlist (NO permissive fallback).
+// Separates public redistribution, explicit commercial license, and local private use;
+// any empty, unknown, restricted, non-commercial, or unrecognized license string is rejected.
+func ClassifyTemplateImageLicense(lic string) (scope string, authorized bool, publicRedistribution bool) {
+	low := strings.ToLower(strings.TrimSpace(lic))
 	switch low {
-	case "unknown", "license_unknown", "unverified", "user_unverified", "none", "n/a":
-		return false
+	case "mit", "cc0-1.0", "cc0", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc", "public_domain", "original_generated":
+		return "public_redistribution", true, true
+	case "commercial_licensed", "royalty_free_commercial":
+		return "commercial_licensed", true, false
+	case "user_private_use", "user_owned", "user_uploaded", "user_confirmed_at_upload":
+		return "local_private_use", true, false
+	default:
+		return "unauthorized", false, false
 	}
-	if strings.Contains(low, "synthetic_test_fixture") || strings.Contains(low, "not_commercial") || strings.Contains(low, "unknown") {
-		return false
-	}
-	// Explicitly distinguish public-redistribution licenses from user private-use licenses
-	// (user_private_use / user_owned / user_uploaded / user_confirmed_at_upload) while allowing both
-	// for local user creation without ever promoting unknown licenses.
-	return true
 }
 
 func (h *Handlers) verifyTemplateImageAssetGovernance(ctx context.Context, slotID, assetID string) (*templates.VerifiedAssetEvidence, error) {
@@ -155,8 +144,9 @@ func (h *Handlers) verifyTemplateImageAssetGovernance(ctx context.Context, slotI
 		return nil, fmt.Errorf("asset %q governance not authorized (usageClass=%q verified=%t)", assetID, gov.UsageClass, gov.Verified)
 	}
 	lic := strings.TrimSpace(gov.License)
-	if !isTemplateImageLicenseAuthorized(lic) {
-		return nil, fmt.Errorf("asset %q has empty, unknown, or unverified license %q", assetID, lic)
+	authScope, licAuthorized, publicRedist := ClassifyTemplateImageLicense(lic)
+	if !licAuthorized {
+		return nil, fmt.Errorf("asset %q license %q is not in the explicit authorized allowlist (scope=%s)", assetID, lic, authScope)
 	}
 	combinedMeta := strings.ToLower(lic + " " + gov.OriginKind + " " + gov.ProvenanceJSON)
 	if strings.Contains(combinedMeta, "synthetic_test_fixture") {
@@ -205,7 +195,8 @@ func (h *Handlers) verifyTemplateImageAssetGovernance(ctx context.Context, slotI
 		UsageClass:                gov.UsageClass,
 		OriginKind:                gov.OriginKind,
 		License:                   lic,
-		PublicRedistributionAllow: isPublicRedistributionImageLicense(lic),
+		AuthorizationScope:        authScope,
+		PublicRedistributionAllow: publicRedist,
 		Verified:                  gov.Verified,
 	}, nil
 }

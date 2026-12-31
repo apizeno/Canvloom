@@ -74,13 +74,14 @@ def main() -> None:
             browser = pw.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1440, "height": 960})
             console_errs, page_errs = [], []
-            select_calls, inst_calls = [], []
+            select_calls, inst_calls, verify_calls = [], [], []
 
             page.on("console", lambda m: console_errs.append(m.text) if m.type == "error" else None)
             page.on("pageerror", lambda e: page_errs.append(str(e)))
             page.on("request", lambda r: (
                 select_calls.append(r.post_data_json) if r.url.endswith("/api/v1/motion/templates/select") else None,
                 inst_calls.append(r.post_data_json) if r.url.endswith("/api/v1/motion/templates/instantiate") else None,
+                verify_calls.append(r.post_data_json) if "/patch/verify" in r.url else None,
             ))
 
             # 1. Open MotionStudio and switch to experimental Template entry
@@ -111,11 +112,20 @@ def main() -> None:
             assert xm_card.get_attribute("data-has-license-limitation") == "true"
             assert "license_unknown" not in xm_txt and "AUDIO_QUALITY_FAIL" not in xm_txt
 
-            # 3. Select & Instantiate Star Rain New Year (16:9)
+            # 3. Select & Instantiate Star Rain New Year (16:9) & verify production UI auto-runs /patch/verify
             page.click("[data-testid='motion-user-tpl-select-tpl-star-rain-newyear']")
             page.locator("[data-testid='motion-user-tpl-form-tpl-star-rain-newyear']").wait_for(state="visible")
             page.click("[data-testid='motion-user-tpl-instantiate-tpl-star-rain-newyear']")
-            page.wait_for_timeout(700)
+            page.wait_for_function(
+                """() => {
+                    const el = document.querySelector('[data-testid="motion-template-runtime-status"]');
+                    return el && el.getAttribute('data-verification-state') === 'runtime_verified';
+                }""",
+                timeout=15000,
+            )
+            assert len(verify_calls) >= 1 and len(verify_calls[-1].get("afterProbes") or []) >= 1, (
+                f"expected production UI to auto-send /patch/verify with real afterProbes: {verify_calls}"
+            )
 
             status_el = page.locator("[data-testid='motion-user-tpl-status']")
             assert status_el.get_attribute("data-template-id") == "tpl-star-rain-newyear"

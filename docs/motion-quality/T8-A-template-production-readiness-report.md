@@ -170,3 +170,20 @@
 | 新增直接模型费用（USD） | `0` | `0` | 严格合规 |
 
 - **历史基线与冻结证据保护**：`motion-m8-quality-baseline` 仍指向 `95592a3403943779755f6af807ec2935e3f146df`；8 个 M8 冻结示例与 `manifest.json` 零改动；全部历史评分 JSON、SHA-256 索引、T7 v3.1 历史成片与历史失败结论完好无损。
+
+---
+
+## 九、PR #52 独立技术复审限定范围整改记录（P1-01 / P1-02 / P2-01）
+
+针对独立技术顾问在 PR #52 首轮审查中指出的两项 P1 合并阻塞项与一项 P2 精度问题，已在同一分支 `antigravity/motion-t8a-template-readiness` 完成全部根因修复与真实回归：
+
+1. **P1-01：模板运行时验证真实性与生产前端闭环**
+   - **修复 E2E 证据读取缺陷**（`scripts/test_q8_t2_templates_e2e.py`）：移除错误的 `res.get("probe", {}).get("objects", [])` 空数组拼装，改为强断言并原样透传真实 Chromium 沙盒返回的 `res["probes"]`（含真实 `requestId`、`runSessionId`、`timeSec`、`viewportWidth/Height` 与全部 `12` 个真实对象），并补齐空 `objects: []` 负向断言。
+   - **加固后端模板运行时验证门禁**（`internal/api/motion_patch.go`）：针对 `template_instantiate` / `template_t2` 强制校验非空 `runSessionId` 与跨探针一致、非空 `requestId`、有效视口、非空 `objects[]`、有意义采样时间点、按 `MotionSpec` 场景生命周期校验活跃窗口必要非装饰对象存在性与覆盖率底线，禁止装饰性占位对象替代必要对象；`TestT8A02TemplateRuntimeVerificationStateTruthfulness` 补齐 7 项负向门禁测试并全部 `PASS`。
+   - **打通生产前端自动探针闭环**（`frontend/src/features/motion/sandboxMaterializer.ts`、`runtimeProbe.ts`、`MotionStudio.tsx`）：支持白名单内联本地模块化模板脚本 `/motion/templates/*.js`；新增 `verifyTemplateInstanceRuntime` 复用既有隔离沙盒与 `canvloom-inspect-objects` 探针协议，在全部 5 处模板实例化入口自动采样并调用 `POST /api/v1/motion/runs/:runId/patch/verify`，带 `AbortController` 与序号防过期竞态保护；在 `test_q8_t3_studio_selection_e2e.py` 与 `test_motion_studio_user_html_templates_e2e.py` 中直接观测生产 UI 自动发起 `/patch/verify` 并将 `motion-template-runtime-status` 从 `pending_runtime_verification` 真实推进至 `runtime_verified`（零测试脚本代发）。
+2. **P1-02：模板资产授权显式白名单门禁与去重防洗白**
+   - **严格显式白名单分类器**（`internal/api/motion_templates.go`）：将宽松黑名单改为 `ClassifyTemplateImageLicense` 显式白名单，严格区分 `public_redistribution`（MIT/CC0/Apache/BSD/ISC/`original_generated`）、`commercial_licensed`、`local_private_use`（`user_private_use`/`user_owned`/`user_uploaded`/`user_confirmed_at_upload`，`publicRedistributionAllowed=false`），默认拒绝空、`unknown`、`all_rights_reserved`、`license_pending`、`CC-BY-NC-4.0` 及一切未知字符串；授权边界字段 `license`、`authorizationScope`、`publicRedistributionAllowed` 透传至 `MotionAssetManifestEntry`。
+   - **单事务原子写入与上传去重防洗白**（`internal/asset/service.go`、`internal/api/handlers.go`）：新增 `SaveFromReaderWithGovernance` 消除 `_ = h.assets.SetGovernance(...)` 吞错；在同事务内校验同 SHA-256 历史治理记录，禁止重复上传相同文件时将历史 `unknown`/`reference_only`/`subject_anchor` 资产洗白提升为 `user_private_use`/`production_asset`；`TestT8A01TemplateProductionAssetGovernanceMatrix` 扩展至 24 项正负向用例全部 `PASS`。
+3. **P2-01：导出原始精度 `0.15s` 严格门槛与生产路径防静默降级**
+   - **原始未舍入差值判断**（`internal/api/motion_export.go`）：改为以原始绝对差值 `rawDelta = |videoDur - audioDur| <= maxDurationDeltaSec + 1e-9` 进行门槛判定，四舍五入仅用于展示字段 `durationDeltaSec`（同时保留 `rawDurationDeltaSec`），实测 `0.1504s` 在 `0.15s` 门槛下严格拒绝且零产物落盘。
+   - **防止模板导出静默回退旧版容差**（`internal/api/motion_export.go`、`frontend/src/api/client.ts`、`motionExporter.ts`）：新增 `templateId` 与 `exportMode` 显式字段，凡含 `audioPlan`、`requireAudio`、`templateId` 或 `exportMode=template_strict` 一律强制 `template_strict_0.15s`；仅旧版自由创作单音轨保留 `legacy_single_audio_0.35s`，无声作品继续兼容 `silent_video`。

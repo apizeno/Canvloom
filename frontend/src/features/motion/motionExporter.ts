@@ -332,6 +332,7 @@ export async function exportMotionVideo(opts: {
   audioAssetId?: string
   audioPlan?: Record<string, unknown> | null
   requireAudio?: boolean
+  templateId?: string | null
   profile?: MotionExportProfile
   assetManifest?: AuthoritativeAssetManifestEntry[] | null
   legacyLogoUrl?: string | null
@@ -382,12 +383,15 @@ export async function exportMotionVideo(opts: {
   }))
 
   if (caps.ffmpegAvailable) {
+    const isTemplateExport = Boolean(opts.audioPlan || opts.templateId)
     const asset = await exportMotionMp4Api({
       frames,
       fps,
       audioAssetId: opts.audioAssetId || undefined,
       audioPlan: !opts.audioAssetId && opts.audioPlan ? opts.audioPlan : undefined,
       requireAudio: Boolean(opts.requireAudio),
+      templateId: opts.templateId || undefined,
+      exportMode: isTemplateExport ? 'template_strict' : undefined,
       title: opts.title,
     })
     opts.onProgress?.(100, 'encode')

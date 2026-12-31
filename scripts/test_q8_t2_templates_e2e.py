@@ -539,20 +539,63 @@ def main() -> int:
                             assert len(assets_after_sha) == len(assets_before), "SHA-256 mismatch export must NOT persist an MP4 asset!"
                             summary["audioSha256MismatchFailClosedVerified"] = True
 
-                            # T8-A02: Real Chromium sandbox probe -> /patch/verify transitions pending -> runtime_verified,
-                            # and subsequent Local Patch invalidates stale rev-000 evidence (HTTP 409)
+                            # P1-01 / T8-A02: Use REAL Chromium sandbox probes returned by res["probes"]
+                            # (never empty or hand-fabricated objects[]). Fail explicitly if probes/objects are empty.
+                            real_probes = res.get("probes")
+                            assert isinstance(real_probes, list) and len(real_probes) >= 1, f"missing real Chromium probes: {res.keys()}"
+                            probe_session_id = ""
+                            cleaned_probes = []
+                            for pr in real_probes:
+                                assert isinstance(pr, dict), f"malformed probe entry: {pr}"
+                                objs = pr.get("objects")
+                                assert isinstance(objs, list) and len(objs) > 0, f"real Chromium probe returned empty objects[] at t={pr.get('timeSec')}"
+                                assert pr.get("requestId"), f"probe missing requestId: {pr}"
+                                assert pr.get("runSessionId"), f"probe missing runSessionId: {pr}"
+                                assert int(pr.get("viewportWidth", 0)) > 0 and int(pr.get("viewportHeight", 0)) > 0, f"probe invalid viewport: {pr}"
+                                probe_session_id = str(pr["runSessionId"])
+                                cleaned_probes.append({
+                                    "requestId": pr["requestId"],
+                                    "runSessionId": pr["runSessionId"],
+                                    "timeSec": pr["timeSec"],
+                                    "viewportWidth": pr["viewportWidth"],
+                                    "viewportHeight": pr["viewportHeight"],
+                                    "objects": objs,
+                                    "unregisteredLandmarks": pr.get("unregisteredLandmarks") or [],
+                                })
+
+                            # Negative API gate check on separate fresh instance: empty objects[] MUST fail
+                            neg_st, neg_inst = http_json(
+                                f"{base_url}/api/v1/motion/templates/instantiate",
+                                {"templateId": tpl_id, "aspectRatio": "16:9"},
+                            )
+                            assert neg_st == 200
+                            empty_vst, empty_vres = http_json(
+                                f"{base_url}/api/v1/motion/runs/{neg_inst['runId']}/patch/verify",
+                                {
+                                    "revisionId": neg_inst["revisionId"],
+                                    "htmlSha256": neg_inst["htmlSha256"],
+                                    "specSha256": neg_inst["specSha256"],
+                                    "action": "verify",
+                                    "runSessionId": "t2-e2e-empty-neg",
+                                    "afterProbes": [{
+                                        "requestId": "req-empty-neg",
+                                        "runSessionId": "t2-e2e-empty-neg",
+                                        "timeSec": 1.0,
+                                        "viewportWidth": w,
+                                        "viewportHeight": h,
+                                        "objects": [],
+                                    }],
+                                },
+                            )
+                            assert empty_vst == 200 and empty_vres.get("runtimeVerified") is False and empty_vres.get("verificationState") == "runtime_verification_failed", (
+                                f"empty objects[] probe MUST be rejected, got {empty_vst} {empty_vres}"
+                            )
+
+                            # Positive real-Chromium probe verification on current instance
                             run_id = inst["runId"]
                             rev0_id = inst["revisionId"]
                             rev0_html_sha = inst["htmlSha256"]
                             rev0_spec_sha = inst["specSha256"]
-                            real_probe = {
-                                "requestId": "t8a02-chromium-probe-1",
-                                "runSessionId": "t8a02-e2e-session",
-                                "timeSec": 1.0,
-                                "viewportWidth": w,
-                                "viewportHeight": h,
-                                "objects": res.get("probe", {}).get("objects", []),
-                            }
                             vst, vres = http_json(
                                 f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify",
                                 {
@@ -560,11 +603,11 @@ def main() -> int:
                                     "htmlSha256": rev0_html_sha,
                                     "specSha256": rev0_spec_sha,
                                     "action": "verify",
-                                    "expectedSession": "t8a02-e2e-session",
-                                    "afterProbes": [real_probe],
+                                    "runSessionId": probe_session_id,
+                                    "afterProbes": cleaned_probes,
                                 },
                             )
-                            assert vst == 200 and vres.get("runtimeVerified") is True and vres.get("verificationState") == "runtime_verified", f"T8-A02 probe verify failed: {vst} {vres}"
+                            assert vst == 200 and vres.get("runtimeVerified") is True and vres.get("verificationState") == "runtime_verified", f"T8-A02 real Chromium probe verify failed: {vst} {vres}"
                             assert vres.get("visualQualityVerified") is False
 
                             # Patch rev-000 -> rev-001 resets to pending_runtime_verification & rejects stale rev-000 hashes
@@ -592,12 +635,13 @@ def main() -> int:
                                         "htmlSha256": rev0_html_sha,
                                         "specSha256": rev0_spec_sha,
                                         "action": "verify",
-                                        "expectedSession": "t8a02-e2e-session",
-                                        "afterProbes": [real_probe],
+                                        "runSessionId": probe_session_id,
+                                        "afterProbes": cleaned_probes,
                                     },
                                 )
                                 assert stale_st == 409, f"stale rev-000 hash must be rejected 409, got {stale_st}"
                             summary["t8a02ChromiumRuntimeStateVerified"] = True
+                            summary["t8a02RealProbeObjectCounts"] = [len(p["objects"]) for p in cleaned_probes]
 
                 browser.close()
 

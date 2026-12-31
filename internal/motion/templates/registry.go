@@ -405,15 +405,18 @@ func (r *TemplateRegistry) ResolveTemplateInstance(
 			// Normalize URL to canonical /api/v1/assets/<id>/content returned by governance verifier.
 			safeParams.AssetSlots[slot.SlotID] = ev.URL
 			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
-				AssetID:                 ev.AssetID,
-				URL:                     ev.URL,
-				MimeType:                ev.MimeType,
-				SHA256:                  ev.SHA256,
-				UsageClass:              ev.UsageClass,
-				OriginKind:              ev.OriginKind,
-				SemanticRole:            "hero_subject",
-				AuthorizedForProduction: true,
-				Label:                   slot.SlotID,
+				AssetID:                   ev.AssetID,
+				URL:                       ev.URL,
+				MimeType:                  ev.MimeType,
+				SHA256:                    ev.SHA256,
+				UsageClass:                ev.UsageClass,
+				OriginKind:                ev.OriginKind,
+				License:                   ev.License,
+				AuthorizationScope:        ev.AuthorizationScope,
+				PublicRedistributionAllow: ev.PublicRedistributionAllow,
+				SemanticRole:              "hero_subject",
+				AuthorizedForProduction:   true,
+				Label:                     slot.SlotID,
 			})
 		} else {
 			delete(safeParams.AssetSlots, slot.SlotID)

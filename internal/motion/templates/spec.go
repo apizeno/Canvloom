@@ -225,6 +225,7 @@ type VerifiedAssetEvidence struct {
 	UsageClass                string `json:"usageClass"`
 	OriginKind                string `json:"originKind"`
 	License                   string `json:"license"`
+	AuthorizationScope        string `json:"authorizationScope"`
 	PublicRedistributionAllow bool   `json:"publicRedistributionAllowed"`
 	Verified                  bool   `json:"verified"`
 }

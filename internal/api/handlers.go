@@ -634,7 +634,15 @@ func (h *Handlers) UploadAsset(c *gin.Context) {
 	defer f.Close()
 
 	mimeType := fileHeader.Header.Get("Content-Type")
-	a, err := h.assets.SaveFromReader(c.Request.Context(), f, fileHeader.Filename, mimeType, "upload")
+	// Atomically persist user upload with explicit private-use license boundary (distinct from
+	// unknown licenses and public redistribution). Never swallows governance errors and never
+	// launders pre-existing restricted SHA-256 assets.
+	a, err := h.assets.SaveFromReaderWithGovernance(c.Request.Context(), f, fileHeader.Filename, mimeType, "upload", &asset.AssetGovernance{
+		OriginKind: asset.OriginUserUpload,
+		UsageClass: asset.UsageProductionAsset,
+		License:    "user_private_use",
+		Verified:   true,
+	})
 	if errors.Is(err, asset.ErrFileTooLarge) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": err.Error()})
 		return
@@ -642,13 +650,6 @@ func (h *Handlers) UploadAsset(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
-	}
-	// Mark direct user uploads with explicit private-use license boundary (distinct from unknown/public-redistribution).
-	if gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID); gErr == nil && gov != nil {
-		if gov.OriginKind == asset.OriginUserUpload && strings.EqualFold(strings.TrimSpace(gov.License), "unknown") {
-			gov.License = "user_private_use"
-			_ = h.assets.SetGovernance(c.Request.Context(), *gov)
-		}
 	}
 	c.JSON(http.StatusCreated, a)
 }
