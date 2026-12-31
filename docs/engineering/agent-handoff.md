@@ -85,8 +85,9 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. **当前阶段（T8-A 模板生产基座整改与精品模板生产准入）**：已在独立分支 `antigravity/motion-t8a-template-readiness` 完成 T8-A01～T8-A06 工程整改与 Draft PR 提交，等待独立技术顾问复审与维护者后续授权。`VERSION=0.5.0`，默认策略保持 `Static Compatibility`。
+1. **当前阶段（T8-A 模板生产基座整改与精品模板生产准入）**：已在独立分支 `antigravity/motion-t8a-template-readiness`（Draft PR #52）完成 T8-A01～T8-A06 工程整改与最终生产链路收口，等待独立技术顾问复审与维护者后续授权。`VERSION=0.5.0`，默认策略保持 `Static Compatibility`。未获维护者与独立技术顾问新一轮明确授权前，**严禁**自行进入精品模板正式生产、真实 AI 参数化、M9、独立音频专项、高级 AI 三维制作专项或 Local AI Runtime 生产实施，不得升版、创建 Tag/Release 或触发付费模型调用。
 2. 经维护者与独立技术顾问复审授权后，按更新后的正式研发顺序推进：`2. 精品模板生产体系 → 3. 真实 AI 参数化 → 4. M9（Style DNA 2.0）→ 5. Motion Audio & Sound Design 独立音频专项 → 6. Advanced AI 3D Production 高级 AI 三维制作专项`（详见 `docs/roadmap/Canvloom_Product_Development_Roadmap.md`）。
+3. **独立基础架构规划已登记**：**Canvloom Local AI Runtime（本地 AI 推理与混合创作系统，L0～L6）** 正式路线图已登记于 `docs/roadmap/Canvloom_Local_AI_Runtime_Roadmap.md`，状态为 **`规划完成 / 待实施授权`**（L0 规划合入不代表 L1 已授权，仅文档规划，不重开 Q7/Q8，不改变既有研发顺序，待独立技术顾问最终复审与维护者明确授权后再决定何时启动 L1）。
 
 ## 禁止事项
 
