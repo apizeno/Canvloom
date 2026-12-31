@@ -59,18 +59,18 @@ export function ProjectHeader({
               {projectTitle || (locale === 'zh' ? '未命名动效项目' : 'Untitled Motion Project')}
             </span>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--cv-text-secondary)]">
+          <div className="mt-1 flex items-center gap-1.5 text-[12px] text-[var(--cv-text-secondary)]">
             <span
               data-testid="motion-project-source"
               data-source-id={sourceId || ''}
-              className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-0.5 font-medium text-[var(--cv-text-secondary)]"
+              className="inline-flex min-w-0 items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-0.5 font-medium text-[var(--cv-text-secondary)]"
             >
-              <Layers className="h-3 w-3" />
-              {sourceLabel}
+              <Layers className="h-3 w-3 shrink-0" />
+              <span className="truncate">{sourceLabel}</span>
             </span>
             <span
               data-testid="motion-project-version"
-              className="rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[12px] font-semibold text-[var(--cv-accent-text)]"
+              className="shrink-0 rounded-md bg-[var(--cv-accent-soft)] px-2 py-0.5 font-mono text-[12px] font-semibold text-[var(--cv-accent-text)]"
             >
               {versionNumber > 0 ? `v${versionNumber}` : locale === 'zh' ? '草稿' : 'Draft'}
             </span>

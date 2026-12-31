@@ -34,19 +34,8 @@ export function StyleSection({
   autoStyleHint,
   sectionTitle,
 }: StyleSectionProps) {
-  // Default compact view: show current selected preset + up to 3 recommended presets (max 4 total)
-  const displayedPresets = expanded
-    ? presets
-    : (() => {
-        const picked: MotionPreset[] = []
-        const current = presets.find((p) => p.id === selectedPresetId)
-        if (current) picked.push(current)
-        for (const p of presets) {
-          if (picked.length >= 4) break
-          if (!picked.some((x) => x.id === p.id)) picked.push(p)
-        }
-        return picked
-      })()
+  // Always preserve static registration order; never move the selected card to index 0.
+  const displayedPresets = expanded ? presets : presets.slice(0, 4)
 
   return (
     <section

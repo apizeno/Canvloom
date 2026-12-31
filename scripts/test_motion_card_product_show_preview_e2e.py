@@ -316,7 +316,76 @@ def main() -> int:
                 if not rs["selected"]:
                     assert unselected_cps["className"] == rs["className"], f"Special card class detected vs {rid}"
 
-            # Click the existing card-product-show card
+            # Click all 4 compact cards one by one and verify:
+            # - Card ID order never changes
+            # - Every card's bounding box stays identical (<= 1.0px)
+            # - Sidebar scrollTop & window.scrollY stay identical
+            # - Only the clicked card has data-selected="true"
+            # - Zero style-list network requests triggered
+            order_shots_dir = Path("data/motion-quality/q8-style-dna-order-fix-20261231/screenshots")
+            order_shots_dir.mkdir(parents=True, exist_ok=True)
+
+            def snapshot_grid_state() -> dict:
+                return page.evaluate("""() => {
+                    const cards = Array.from(document.querySelectorAll('[data-testid="motion-style-preset-card"]'));
+                    const scrollEl = document.querySelector('[data-testid="motion-settings-scroll"]');
+                    return {
+                        ids: cards.map(c => c.getAttribute('data-preset-id')),
+                        selectedIds: cards.filter(c => c.getAttribute('data-selected') === 'true').map(c => c.getAttribute('data-preset-id')),
+                        rects: Object.fromEntries(cards.map(c => {
+                            const r = c.getBoundingClientRect();
+                            return [c.getAttribute('data-preset-id'), {
+                                x: Math.round(r.left * 10) / 10,
+                                y: Math.round(r.top * 10) / 10,
+                                w: Math.round(r.width * 10) / 10,
+                                h: Math.round(r.height * 10) / 10,
+                            }];
+                        })),
+                        sidebarScrollTop: scrollEl ? Math.round(scrollEl.scrollTop) : 0,
+                        windowScrollY: Math.round(window.scrollY),
+                    };
+                }""")
+
+            baseline_grid = snapshot_grid_state()
+            assert baseline_grid["ids"] == [
+                "card-product-show",
+                "ink-knowledge",
+                "black-gold-corp",
+                "3d-product-explainer",
+            ], f"Unexpected initial fixed order: {baseline_grid['ids']}"
+            style_section.screenshot(path=str(order_shots_dir / "after_initial_order.png"))
+
+            order_transitions = []
+            for idx, target_id in enumerate(baseline_grid["ids"]):
+                req_count_before = len(loaded_urls)
+                page.locator(f'[data-testid="motion-style-preset-card"][data-preset-id="{target_id}"]').click()
+                page.wait_for_timeout(250)
+                after_grid = snapshot_grid_state()
+                assert after_grid["ids"] == baseline_grid["ids"], (
+                    f"Order changed after clicking {target_id}: {baseline_grid['ids']} -> {after_grid['ids']}"
+                )
+                assert after_grid["selectedIds"] == [target_id], (
+                    f"Expected only {target_id} selected, got {after_grid['selectedIds']}"
+                )
+                assert after_grid["sidebarScrollTop"] == baseline_grid["sidebarScrollTop"], (
+                    f"Sidebar scrolled unexpectedly on click {target_id}"
+                )
+                assert after_grid["windowScrollY"] == baseline_grid["windowScrollY"], (
+                    f"Window scrolled unexpectedly on click {target_id}"
+                )
+                for cid, br in baseline_grid["rects"].items():
+                    ar = after_grid["rects"][cid]
+                    assert abs(ar["x"] - br["x"]) <= 1.0 and abs(ar["y"] - br["y"]) <= 1.0 and abs(ar["w"] - br["w"]) <= 1.0 and abs(ar["h"] - br["h"]) <= 1.0, (
+                        f"Bounding box moved for {cid} when clicking {target_id}: {br} -> {ar}"
+                    )
+                new_reqs = loaded_urls[req_count_before:]
+                assert not any("/api/v1/motion/presets" in u or "/api/v1/styles" in u for u in new_reqs), (
+                    f"Unexpected style list network request: {new_reqs}"
+                )
+                style_section.screenshot(path=str(order_shots_dir / f"after_select_{idx + 1}_{target_id}.png"))
+                order_transitions.append({"clicked": target_id, "idsAfter": after_grid["ids"], "selectedAfter": after_grid["selectedIds"]})
+
+            # Click the existing card-product-show card for full 33s HTML preview verification
             preview_active = True
             card.click()
             page.wait_for_timeout(900)
@@ -440,6 +509,9 @@ def main() -> int:
                         "status": "PASS",
                         "presetId": "card-product-show",
                         "styleCardCountExpanded": 8,
+                        "fixedOrder": baseline_grid["ids"],
+                        "baselineRects": baseline_grid["rects"],
+                        "orderTransitions": order_transitions,
                         "hashes": hash_info,
                         "playback": {
                             "initial": t_initial,
