@@ -240,11 +240,13 @@ def main() -> int:
 
             # Pre-M3 #1: Switching to Pro entrypoint MUST NOT silently upgrade Fast tier to Pro!
             page.locator("button").filter(has_text="快速").or_(page.locator("button").filter(has_text="Fast")).first.click()
+            page.locator('[data-testid="motion-entry-pro"]').click()
+            page.locator('[data-testid="motion-entry-free"]').click()
             page.locator('[data-testid="motion-advanced-settings-toggle"]').click()
             page.locator('[data-testid="q7-experimental-panel"] summary').click()
             page.locator('[data-testid="q7-styleframe-toggle"]').wait_for(state="visible", timeout=10000)
             page.locator('[data-testid="q7-styleframe-toggle"]').check()
-            # Fast mode notice MUST still be shown (proves mode stayed Fast, NOT upgraded to Pro!)
+            # Fast mode notice MUST still be shown (proves Pro switch did NOT auto-upgrade Fast to Pro!)
             page.locator('[data-testid="q7-image-fast-cap-notice"]').wait_for(state="visible", timeout=5000)
 
             # Pre-M3 #3: Fast mode with selected styleframe MUST NOT send conflicting strictStyleframeReuse/styleframeAssetId (must not 422)!
@@ -303,7 +305,38 @@ def main() -> int:
             # Legacy Recipes live under the Legacy tab in Template mode
             page.locator('[data-testid="motion-tpl-cat-legacy"]').click()
             page.locator('[data-testid="motion-recipes-panel"]').wait_for(state="visible", timeout=10000)
+
+            # Pre-M3 #4 (RESTORED): Recipe A -> Recipe B switching on empty prompt leaves ZERO Recipe A residue!
+            recipe_input = page.locator('[data-testid="motion-legacy-recipe-prompt-input"]')
+            recipe_input.fill("")
             page.locator('[data-testid="motion-recipe-recipe-3d-product-explainer"]').click()
+            val_a = recipe_input.input_value()
+            assert "Exploded Hardware" in val_a, f"expected Recipe A scaffold: {val_a!r}"
+            page.locator('[data-testid="motion-recipe-recipe-card-product-show"]').click()
+            val_b = recipe_input.input_value()
+            assert "Exploded Hardware" not in val_b and len(val_b) > 0 and val_b != val_a, (
+                f"Template B switch left Recipe A residue: {val_b!r}"
+            )
+
+            # Q8-P0-04 (RESTORED): Non-empty user prompt is NOT overwritten by Recipe click, and recipeId is sent!
+            user_prompt = "Showcase our modular smart audio interface"
+            recipe_input.fill(user_prompt)
+            page.locator('[data-testid="motion-recipe-recipe-3d-product-explainer"]').click()
+            assert recipe_input.input_value() == user_prompt, "recipe click must NOT overwrite user prompt"
+
+            page.locator('[data-testid="motion-legacy-recipe-generate-btn"]').click()
+            page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=15000)
+            page.wait_for_timeout(150)
+
+            assert len(captured_payloads) >= 2
+            req_tpl = captured_payloads[1]
+            assert req_tpl.get("entryMode") == "template", f"expected entryMode=template: {req_tpl}"
+            assert req_tpl.get("recipeId") == "recipe-3d-product-explainer", f"expected explicit recipeId: {req_tpl}"
+            assert req_tpl.get("stylePreset") == "", f"autoStyle ON must send empty stylePreset: {req_tpl}"
+            assert req_tpl.get("authorizeImageGeneration") is False, (
+                f"Q8-P0-01 VIOLATION: switching to template leaked authorizeImageGeneration=true: {req_tpl}"
+            )
+            assert req_tpl.get("maxImageCalls") is None, f"Q8-P0-01 VIOLATION: leaked maxImageCalls: {req_tpl}"
 
             # Switch back to Free mode to run authorized Q7 generation and verify explicit BYOK imageModel + auto-revoke
             page.locator('[data-testid="motion-entry-free"]').click()
@@ -315,7 +348,7 @@ def main() -> int:
             page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=15000)
             page.wait_for_timeout(150)
 
-            assert len(captured_payloads) >= 2
+            assert len(captured_payloads) >= 3
             req_auth = captured_payloads[-1]
             assert req_auth.get("styleframeAssetId") == sf_asset_id
             assert req_auth.get("strictStyleframeReuse") is True

@@ -82,4 +82,33 @@ MotionStudio (frontend/src/features/motion/MotionStudio.tsx)
    - `06_christmas_editing.png`（Christmas 模板编辑状态）
    - `07_pro_timeline.png`（专业时间轴状态）
    - `08_narrow_900px.png`（窄屏状态）
-4. **既有 Studio 浏览器 E2E 回归**：`test_q7_m5_m6_studio_ui_e2e.py`、`test_q8_m2_studio_ui_e2e.py`、`test_q8_m2_real_backend_e2e.py`、`test_motion_studio_user_html_templates_e2e.py` 均已适配折叠式高级设置与诚实音频口径并完成本地回归。
+4. **既有 Studio 浏览器 E2E 回归**：`e2e_smoke.py`（含 `test_motion_style_dna_ui.py`）、`test_q6_m4_m6_e2e.py`、`test_q7_m5_m6_studio_ui_e2e.py`、`test_q8_m2_studio_ui_e2e.py`、`test_q8_m2_real_backend_e2e.py`、`test_motion_studio_user_html_templates_e2e.py` 均已完成覆盖审计与全量回归。
+
+---
+
+## 5. 既有 E2E 覆盖审计对照表（零强度下降核验）
+
+| 脚本 | 修改前行为 | 重构后新 UI 路径与断言强度核验 | 结论 |
+|---|---|---|---|
+| `scripts/e2e_smoke.py` / `scripts/test_motion_style_dna_ui.py` | 默认直接展示全部 8 张 Style DNA 卡片及分类标签，底部按钮为最后一枚按钮 | 先断言自由创作默认紧凑风格区 `<= 4` 张卡片，再点击 `motion-style-view-all-btn` 展开全部 8 张卡片与分类标签，完整保留 2 列网格、分类筛选、24 卡片压测、深浅主题、滚动条、窄屏抽屉与 `motion-primary-generate-btn` 可见性断言 | **等价增强（未降强度）** |
+| `scripts/test_q6_m4_m6_e2e.py` | 直接在主边栏展开 `q6-experimental-panel` | 先展开折叠的 `motion-advanced-settings-toggle` 再展开 `q6-experimental-panel`；Local Patch、多时间点沙盒探针验证、冲突/拒绝回滚、Undo、MP4 导出断言 100% 保留 | **等价增强（未降强度）** |
+| `scripts/test_q7_m5_m6_studio_ui_e2e.py` | 直接在主边栏展开 `q7-experimental-panel` | 先断言 `q7-experimental-panel` 默认不在主视图暴露，再展开 `motion-advanced-settings-toggle` 核验 Q7 全部默认关闭、显式授权边界与 Blender 403/非管理员引导 | **更严格（新增默认隐藏断言）** |
+| `scripts/test_q8_m2_studio_ui_e2e.py` | Pro 入口直接展示 Q7 与生成按钮；Template 入口直接展示 Recipe 与提示词框 | 完整保留并恢复全部旧断言：① Fast 模式切至 Pro 再切回不静默升级；② Fast + styleframe 不发送冲突参数；③ `imageModel` 禁止硬编码默认值；④ `reference_only` 与 `production_asset` 治理隔离；⑤ 关闭重开/切换入口/生成后自动撤销图像授权；⑥ 在 `模板创作 → 历史兼容模板` 路径下完整恢复 Recipe A→B 无残留、非空用户输入不被覆盖、`recipeId` 真实入参且 `authorizeImageGeneration=false` | **100% 覆盖恢复（未降强度）** |
+| `scripts/test_q8_m2_real_backend_e2e.py` | Pro 入口直接点击 Q7 与底部生成按钮 | 展开 `motion-advanced-settings-toggle` 访问 Q7 并通过 `motion-primary-generate-btn` 执行 3 个真实后端场景（样稿视觉注入 0 生图、生产素材真实 iframe 加载 + FFprobe MP4 导出、BYOK 显式生图 1/1 + 未知费用不显示 `$0` + 自动撤权） | **等价保留（未降强度）** |
+| `scripts/test_motion_studio_user_html_templates_e2e.py` | 校验双用户模板卡片与旧音频标签 `CONFIGURED_WITH_LICENSED_AUDIO` | 全部 15 步交互、跨模板隔离、Local Patch + Undo、9:16、暂停/重播、`license_unknown` 与 MP4 导出断言完整保留；仅将音频标签断言同步修正为诚实结论 `AUDIO_QUALITY_FAIL / ENGINEERING_ONLY` | **诚实口径对齐（未降强度）** |
+
+---
+
+## 6. 状态管理唯一权威来源审计
+
+| 状态类别 | 唯一权威来源 | 同步/隔离规则 | 是否存在双写 |
+|---|---|---|---|
+| 当前创作分栏 (`entryMode`) | `useMotionStudioStore.entryMode` (`motionStudioStore.ts`) | 切换时调用 `revokeImageAuth()`，不清空项目状态 | **无双写** |
+| 当前项目 UI 与持久化元信息 | `useMotionStudioStore` + `MotionStudio.tsx` (`scene` + `canvloom.motion.projectSnapshot.v1`) | 统一经 `markSaved` / `markDirty` 与 `persistProjectSnapshot` 同步，刷新恢复一致 | **无双写** |
+| 当前模板 (`activeT2TemplateId`) | `MotionStudio.tsx`（单一 owner，向下透传 `activeTemplateId`） | 切换模板时由 `onSelectTemplate` 统一更新并触发跨模板清理 | **无双写** |
+| 模板字段 (`starRain`, `christmas`) | `UserHtmlTemplatesPanel.tsx` + `userHtmlTemplatesState.ts` | 切换模板时经 `resetForeignUserTemplateState` 强制重置异构字段 | **无双写** |
+| 素材绑定 (`logoAsset`, `birthdayPhotoAsset`, Q7 资产) | `MotionStudio.tsx` 既有资产状态 | 透传至 `AssetSection` 按模板槽位过滤显示 | **无双写** |
+| 音频绑定 (`selectedAudioId`, `activeAudioPlan`) | `MotionStudio.tsx` 既有音频状态 | 透传至 `AssetSection`、`AudioStatusSection` 与 `MotionPlayer` | **无双写** |
+| 付费图像授权状态 | 前端显式 opt-in + 后端权威执行门禁 | 切换分栏、切换 Fast、关闭重开、运行结束后自动撤销；后端独立二次门禁 | **无双写** |
+| 版本历史与撤销 | `MotionStudio.tsx` + `motionVersionState.ts` | 单一版本栈透传至 `ProjectHeader`、`ProfessionalSidebar` 与 `MotionPlayer` | **无双写** |
+

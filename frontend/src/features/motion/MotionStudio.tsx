@@ -2078,6 +2078,32 @@ export function MotionStudio({
                   })}
                 </div>
               )}
+              {motionRecipes.length > 0 && (
+                <div className="space-y-1.5 border-t border-[var(--cv-border)] pt-2">
+                  <input
+                    type="text"
+                    data-testid="motion-legacy-recipe-prompt-input"
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder={
+                      locale === 'zh'
+                        ? '可选：历史配方补充说明（不覆盖已有内容）'
+                        : 'Optional legacy recipe brief (never overwrites custom text)'
+                    }
+                    className="h-7 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-[10px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="motion-legacy-recipe-generate-btn"
+                    disabled={generating || !selectedRecipeId}
+                    onClick={() => void handleGenerate()}
+                    className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-lg bg-[var(--cv-accent)] text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-50"
+                  >
+                    <Wand2 className="h-3 w-3" />
+                    <span>{locale === 'zh' ? '按历史配方生成' : 'Generate with Legacy Recipe'}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
