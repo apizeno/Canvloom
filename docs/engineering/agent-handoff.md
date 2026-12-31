@@ -2,7 +2,7 @@
 
 ## 交接对象
 
-本文面向 Antigravity、Codex 和其他 AI 编程工具。当前已合并 `main` 基线为 `483447d94f1366b0f562b9320a51356c3ba63eba`（已合并至 PR #50 Q7 结项，合并后 `main` CI Run `51753723959` 五项全绿，本地与远端 Q7 分支已清理），产品版本为 `0.5.0`。当前 Q8 整合研发分支为 `antigravity/motion-q8-integration`（Draft PR #51，已完成 Q8-M1~M3、T1~T4、T5 冻结 [`FAIL / NOT_ACHIEVED`]、T6-A 分镜、T6-B0 冻结 [`1.61/5 FAIL`]、双用户 HTML 模板独立忠实适配与 MotionStudio 接入、程序化音频听感冻结 [`AUDIO_QUALITY_FAIL / ENGINEERING_ONLY`]、**Motion Studio 信息架构重构、WCAG 对比度整改与产品化打磨**，以及 **现有 Style DNA `card-product-show`（`卡片动效产品秀`）预览运行时与缩略图原位替换（`card-product-show-current.html`，33s · 16:9，8 张风格卡片总数不变，Strict CSP + 沙盒，0 外部请求，稳定对象探针，真实 Chromium 缩略图，M8 冻结示例 `card-product-show.html` 与 `manifest.json` 保持逐字节原样）** [`docs/motion-quality/Q8-motion-studio-ia-refactor-report.md`]；保持 `OPEN / DRAFT`、`VERSION=0.5.0`、`Static Compatibility` 默认策略，等待维护者与独立技术顾问复审）。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
+本文面向 Antigravity、Codex 和其他 AI 编程工具。**Q8 已完成正式收敛与诚实的实验性工程结项并经维护者授权通过 PR #51 Squash Merge 合入 `main`**（详见 `docs/motion-quality/Q8-final-closeout-report.md`），产品版本保持 `0.5.0`（不升版、不创建 Tag、不发布 Release），默认策略保持 `Static Compatibility`（Q3～Q7、Three.js 混编、Blender 外部扩展与视觉质量诊断默认关闭），保护标签 `motion-m8-quality-baseline` 保持指向 `95592a3403943779755f6af807ec2935e3f146df` 且 8 个 M8 历史冻结示例零改动。所有历史未达标质量结论永久冻结保留（`Q8.4=NOT_ACHIEVED`、`artisticQuality=NOT_PROVEN`、`commercialUsability=FAIL`、T5/T6-B0 `FAIL`、双用户模板音频 `AUDIO_QUALITY_FAIL / ENGINEERING_ONLY (2/5)`、C3 真实自主 GLB `NOT_VERIFIED`、T7 人工评审 `NOT_RUN`、费用 `unknown`）。当前项目处于**结项暂停态**，严禁自行启动 T8、M9、独立音频专项或高级 AI 三维制作专项，等待维护者与新任独立技术顾问下达下一阶段正式指令。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
 
 ## 先读文件
 
@@ -84,10 +84,8 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. **当前暂停点**：等待维护者在审片工作台 Tab 11 完成 **T6-A 跨年代码雨与烟花三套创意分镜方向拍板（选定 A / B / C / 混合 / 全部否决）**，以及独立技术顾问对 Draft PR #51 的复审。未获拍板前不进入 T6-B 正式制作，不转 Ready、不合并、不升版、不发布 Release。
-2. 经维护者明确拍板并授权后，按批准方向推进 **T6-B 旗舰跨年成片制作与验收** 及 **Q8 最终发布验收**（保持既有质量门槛，不降低标准）。
-3. 随后独立推进 **M9（Style DNA 2.0）**（原规划 `v0.6.0`，含层叠卡片风格探索 UI 规划）。
-4. 随后推进 **Motion Audio & Sound Design 独立音频专项**（见 `docs/roadmap/Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md`）与 **Advanced AI 3D Production 高级 AI 三维制作专项**（见 `docs/roadmap/Canvloom_Advanced_AI_3D_Production_Roadmap.md`）。完整总览见 `docs/roadmap/Canvloom_Product_Development_Roadmap.md`（暂不强行指定 `Q9`/`Q10`/`M10` 编号）。
+1. **当前暂停点（Q8 实验性工程结项完成）**：PR #51 已按维护者授权完成 Squash Merge 合入 `main`，`VERSION=0.5.0`，默认策略保持 `Static Compatibility`。未获维护者与独立技术顾问新一轮明确授权前，**严禁**自行进入 T8、M9、独立音频专项或高级 AI 三维制作专项，不得升版、创建 Tag/Release 或触发付费模型调用。
+2. 经维护者后续明确授权后，再按正式路线图顺序推进 **M9（Style DNA 2.0，原规划 `v0.6.0`）**、**Motion Audio & Sound Design 独立音频专项**与 **Advanced AI 3D Production 高级 AI 三维制作专项**（完整总览见 `docs/roadmap/Canvloom_Product_Development_Roadmap.md` 与 `docs/motion-quality/Q8-final-closeout-report.md`）。
 
 ## 禁止事项
 

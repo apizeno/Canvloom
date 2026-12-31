@@ -16,8 +16,8 @@
 | **工程治理与开源就绪** | `E0`～`E8`（PR #38/#39 已合并） | **已完成并归档** | 安全边界、CI 门禁与漏洞报告通道长期生效 |
 | **Motion Agent 2.5 前期阶段** | `Q0`～`Q6`（PR #40～#49 已合并） | **已完成并归档** | `main` 基线 `7560980f7b7cc2c2eeadae9f18a20797f9b9403f`，所有冻结 SHA-256 索引完整保留 |
 | **Motion Agent 2.5 · Q7** | `Q7`（PR #50 已 Squash Merge 至 `main` `483447d9`） | **已完成实验性工程结项并归档** | 合并后 `main` CI Run `51753723959` 五项全绿；总体艺术质量 `NOT_PROVEN`、C3 真实自主 GLB `NOT_VERIFIED`、原 M7 费用 `unknown` 永久保留 |
-| **Motion Agent 2.5 · Q8** | `Q8`（Draft PR #51，`antigravity/motion-q8-integration`） | **工程整合与零付费诊断完成 / 艺术质量 `NOT_ACHIEVED`** | Q8-M1～M3 工程整合完成；Q8-M4 8 样本受控实测诚实归档（`4/8` 成片、盲评均分 `1.85/5`、商用率 `0/4`、`Q8.4=NOT_ACHIEVED`、`artisticQuality=NOT_PROVEN`、`C3=VERIFIED_ENGINEERING_ONLY`）；零付费视觉诊断与浏览器→FFmpeg 闭环已通过复审；PR #51 保持 `DRAFT` |
-| **模板优先 AI 动效工作室** | `T1`～`T4`（产品主线调整） | **已授权整理路线图（待逐阶段授权实施）** | 详见 `Canvloom_Template_First_AI_Motion_Studio_Roadmap.md`：模板负责构图/镜头/节奏/视觉风格/动画结构，AI 负责模板选择/字段填充/内容适配/局部修改；首批规划「代码雨与烟花跨年短片」与「海边生日明信片短片」及 FFmpeg 混音音频系统 |
+| **Motion Agent 2.5 · Q8** | `Q8`（PR #51 已 Squash Merge 至 `main`） | **已完成实验性工程结项并归档** | 详见 `docs/motion-quality/Q8-final-closeout-report.md`：工程整合、隐私门禁、零付费诊断、T1～T3、双用户 HTML 模板适配、MIT 音频治理链路、Motion Studio IA 重构与 Style DNA 展示更新均工程 `PASS` 并合入 `main`；艺术质量与商业可用性诚实冻结为 `Q8.4=NOT_ACHIEVED`、`artisticQuality=NOT_PROVEN`、`commercialUsability=FAIL`、T5/T6-B0 `FAIL`、音频 `AUDIO_QUALITY_FAIL / ENGINEERING_ONLY (2/5)`、C3 真实自主 GLB `NOT_VERIFIED`、T7 人工评审 `NOT_RUN`、`VERSION=0.5.0` |
+| **模板优先 AI 动效工作室** | `T1`～`T7`（工程基座已随 PR #51 合入；后续规划待授权） | **T1～T3/双用户模板工程已合入；T5/T6-B0 盲评冻结 `FAIL`；T7 待人工审片** | 详见 `Canvloom_Template_First_AI_Motion_Studio_Roadmap.md` 与 `docs/motion-quality/Q8-final-closeout-report.md`；不擅自进入 T8 |
 | **Style DNA 2.0** | `M9`（原规划归属 `v0.6.0`） | **已批准规划（待授权实施）** | 与模板优先工作室协同演进的风格基因协议与工作台探索体验专项（见本文第 4 节） |
 | **Motion Audio & Sound Design** | 独立音频专项（暂不强行指定 `Q9`/`Q10`/`M10` 编号） | **已批准规划（待授权实施）** | 详见 `Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md`，与模板优先路线图中的 BGM/SFX/音画同步/淡入淡出/FFmpeg 混音对齐 |
 | **Advanced AI 3D Production** | 高级 AI 三维制作专项（暂不强行指定编号） | **研究与立项规划（待授权实施）** | 详见 `Canvloom_Advanced_AI_3D_Production_Roadmap.md`（Three.js 实时编排 + Blender 可选外部建模） |
