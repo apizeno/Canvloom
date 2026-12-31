@@ -1,4 +1,4 @@
-import { AlertTriangle, Music, RefreshCw, Volume2, VolumeX } from 'lucide-react'
+import { AlertTriangle, Loader2, Music, Upload, Volume2, VolumeX } from 'lucide-react'
 import type { AssetItem } from '../../../api/client'
 import { resolveHonestAudioStatus } from '../motionStudioStore'
 
@@ -9,6 +9,8 @@ interface AudioStatusSectionProps {
   activeTemplateId: string | null
   durationSec: number
   audioAssets: AssetItem[]
+  uploadingAudio?: boolean
+  onUploadAudioClick?: () => void
   onSelectAudioId: (id: string) => void
   onOpenAssetAudio?: () => void
 }
@@ -20,6 +22,8 @@ export function AudioStatusSection({
   activeTemplateId,
   durationSec,
   audioAssets,
+  uploadingAudio = false,
+  onUploadAudioClick,
   onSelectAudioId,
   onOpenAssetAudio,
 }: AudioStatusSectionProps) {
@@ -96,15 +100,15 @@ export function AudioStatusSection({
         {locale === 'zh' ? status.detailZh : status.detailEn}
       </p>
 
-      {/* Real working audio actions */}
-      <div className="flex items-center gap-2 pt-0.5">
-        {audioAssets.length > 0 ? (
+      {/* Real working audio actions: direct upload + select existing audio */}
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {audioAssets.length > 0 && (
           <select
             data-testid="motion-audio-quick-select"
             aria-label={locale === 'zh' ? '选择配乐' : 'Select music'}
             value={selectedAudioId}
             onChange={(e) => onSelectAudioId(e.target.value)}
-            className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-[12px] text-[var(--cv-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)]"
+            className="h-8 min-w-[140px] flex-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-[12px] text-[var(--cv-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)]"
           >
             <option value="">
               {locale === 'zh' ? '使用默认 / 暂无配乐' : 'Default / No music'}
@@ -115,19 +119,36 @@ export function AudioStatusSection({
               </option>
             ))}
           </select>
-        ) : (
-          onOpenAssetAudio && (
-            <button
-              type="button"
-              data-testid="motion-audio-replace-btn"
-              onClick={onOpenAssetAudio}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-[12px] font-medium text-[var(--cv-text)] transition hover:border-[var(--cv-accent)] focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)]"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>{locale === 'zh' ? '更换配乐' : 'Replace Music'}</span>
-            </button>
-          )
         )}
+
+        <button
+          type="button"
+          data-testid="motion-audio-replace-btn"
+          disabled={uploadingAudio}
+          onClick={() => {
+            if (onUploadAudioClick) {
+              onUploadAudioClick()
+            } else if (onOpenAssetAudio) {
+              onOpenAssetAudio()
+            }
+          }}
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-[12px] font-medium text-[var(--cv-text)] transition hover:border-[var(--cv-accent)] focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)] disabled:opacity-50"
+        >
+          {uploadingAudio ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Upload className="h-3.5 w-3.5" />
+          )}
+          <span>
+            {uploadingAudio
+              ? locale === 'zh'
+                ? '上传中...'
+                : 'Uploading...'
+              : locale === 'zh'
+                ? '更换配乐'
+                : 'Upload Music'}
+          </span>
+        </button>
 
         {selectedAudioId && (
           <button

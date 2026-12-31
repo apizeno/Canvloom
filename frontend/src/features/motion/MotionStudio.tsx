@@ -171,6 +171,7 @@ export function MotionStudio({
   const queryClient = useQueryClient()
   const logoInputRef = useRef<HTMLInputElement>(null)
   const birthdayPhotoInputRef = useRef<HTMLInputElement>(null)
+  const audioInputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLElement>(null)
   const workspaceRef = useRef<HTMLDivElement>(null)
   const [workspaceWidth, setWorkspaceWidth] = useState(1440)
@@ -276,6 +277,7 @@ export function MotionStudio({
   const q7StyleframeFileRef = useRef<HTMLInputElement>(null)
   const q7ProdAssetFileRef = useRef<HTMLInputElement>(null)
   const [selectedAudioId, setSelectedAudioId] = useState('')
+  const [uploadingAudio, setUploadingAudio] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
   const [exportProfile, setExportProfile] =
@@ -1685,6 +1687,25 @@ export function MotionStudio({
   useEffect(() => {
     persistProjectSnapshot()
   }, [persistProjectSnapshot])
+
+  const handleUploadAudio = useCallback(
+    async (file: File | undefined) => {
+      if (!file) return
+      setUploadingAudio(true)
+      setMotionErr(null)
+      try {
+        const uploaded = await uploadAsset(file)
+        await queryClient.invalidateQueries({ queryKey: ['assets'] })
+        setSelectedAudioId(uploaded.id)
+        markDirty()
+      } catch (err) {
+        setMotionErr((err as Error).message)
+      } finally {
+        setUploadingAudio(false)
+      }
+    },
+    [queryClient, markDirty],
+  )
 
   const handleSaveVersion = useCallback(() => {
     const nowIso = new Date().toISOString()
@@ -3786,6 +3807,19 @@ export function MotionStudio({
             />
           )}
 
+          {/* Hidden audio file input for one-click music upload */}
+          <input
+            ref={audioInputRef}
+            type="file"
+            accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac"
+            data-testid="motion-audio-upload-input"
+            className="hidden"
+            onChange={(e) => {
+              void handleUploadAudio(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+
           {/* 4.3 Unified Asset Section (default collapsed) */}
           <AssetSection
             locale={locale === 'en' ? 'en' : 'zh'}
@@ -3800,6 +3834,8 @@ export function MotionStudio({
             onUploadBirthdayPhotoClick={() => birthdayPhotoInputRef.current?.click()}
             audioAssets={audioAssets}
             selectedAudioId={selectedAudioId}
+            uploadingAudio={uploadingAudio}
+            onUploadAudioClick={() => audioInputRef.current?.click()}
             onSelectAudioId={(id) => {
               setSelectedAudioId(id)
               markDirty()
@@ -3814,6 +3850,8 @@ export function MotionStudio({
             activeTemplateId={activeT2TemplateId}
             durationSec={scene.durationSec}
             audioAssets={audioAssets}
+            uploadingAudio={uploadingAudio}
+            onUploadAudioClick={() => audioInputRef.current?.click()}
             onSelectAudioId={(id) => {
               setSelectedAudioId(id)
               markDirty()

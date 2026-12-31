@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FolderOpen, ImageUp, Music, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, FolderOpen, ImageUp, Loader2, Music, Upload, X } from 'lucide-react'
 import type { AssetItem } from '../../../api/client'
 
 interface AssetSectionProps {
@@ -14,6 +14,8 @@ interface AssetSectionProps {
   onUploadBirthdayPhotoClick: () => void
   audioAssets: AssetItem[]
   selectedAudioId: string
+  uploadingAudio?: boolean
+  onUploadAudioClick?: () => void
   onSelectAudioId: (id: string) => void
 }
 
@@ -30,6 +32,8 @@ export function AssetSection({
   onUploadBirthdayPhotoClick,
   audioAssets,
   selectedAudioId,
+  uploadingAudio = false,
+  onUploadAudioClick,
   onSelectAudioId,
 }: AssetSectionProps) {
   const showBirthdaySlot = activeTemplateId === 'tpl-seaside-birthday-postcard'
@@ -151,20 +155,38 @@ export function AssetSection({
             </div>
           )}
 
-          {/* Governed Audio Asset Binding */}
-          <div className="space-y-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1.5">
-            <div className="flex items-center gap-1.5 font-medium text-[var(--cv-text)]">
-              <Music className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
-              <span>{locale === 'zh' ? '受治理音频素材' : 'Governed Audio Asset'}</span>
+          {/* Background Music Asset Binding + Direct Upload */}
+          <div className="space-y-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--cv-text)]">
+                <Music className="h-3.5 w-3.5 shrink-0 text-[var(--cv-accent)]" />
+                <span>{locale === 'zh' ? '背景配乐素材' : 'Background Music'}</span>
+              </div>
+              {onUploadAudioClick && (
+                <button
+                  type="button"
+                  data-testid="motion-asset-audio-upload-btn"
+                  disabled={uploadingAudio}
+                  onClick={onUploadAudioClick}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-0.5 text-[12px] font-medium text-[var(--cv-text)] hover:border-[var(--cv-accent)] disabled:opacity-50"
+                >
+                  {uploadingAudio ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Upload className="h-3 w-3" />
+                  )}
+                  <span>{locale === 'zh' ? '上传音频' : 'Upload'}</span>
+                </button>
+              )}
             </div>
             <select
               data-testid="motion-asset-audio-select"
               value={selectedAudioId}
               onChange={(e) => onSelectAudioId(e.target.value)}
-              className="h-7 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 text-[10px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+              className="h-8 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 text-[12px] text-[var(--cv-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)]"
             >
               <option value="">
-                {locale === 'zh' ? '不挂载外部音轨（默认状态）' : 'No external audio track'}
+                {locale === 'zh' ? '使用默认 / 暂无配乐' : 'Default / No audio'}
               </option>
               {audioAssets.map((a) => (
                 <option key={a.id} value={a.id}>
