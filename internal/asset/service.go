@@ -393,11 +393,11 @@ func (s *Service) saveFromReaderAtomic(
 
 	// P1-02 Anti-laundering guard on physical SHA-256 deduplication:
 	// If an existing asset with the exact same SHA-256 already exists in SQLite with an unknown/restricted
-	// license or non-production usage_class (e.g. reference_only / subject_anchor), a default user upload
-	// MUST NOT silently launder/promote that content into user_private_use / production_asset.
+	// license or unverified flag, a default user upload MUST NOT silently launder/promote its license
+	// into user_private_use. (Business usageClass remains scoped to each explicit upload channel.)
 	if strings.EqualFold(license, "user_private_use") && strings.EqualFold(source, "upload") {
 		rows, qErr := tx.QueryContext(ctx, `
-			SELECT g.usage_class, g.license, g.verified
+			SELECT g.license, g.verified
 			FROM assets a
 			JOIN asset_governance g ON g.asset_id = a.id
 			WHERE a.sha256 = ? AND a.id != ?
@@ -406,22 +406,17 @@ func (s *Service) saveFromReaderAtomic(
 			rollbackAndCleanup()
 			return nil, fmt.Errorf("check existing sha256 governance: %w", qErr)
 		}
-		var restrictedUsage string
 		var restrictedLic string
 		var hasUnverified bool
 		for rows.Next() {
-			var u, l string
+			var l string
 			var v int
-			if scanErr := rows.Scan(&u, &l, &v); scanErr != nil {
+			if scanErr := rows.Scan(&l, &v); scanErr != nil {
 				_ = rows.Close()
 				rollbackAndCleanup()
 				return nil, fmt.Errorf("scan existing sha256 governance: %w", scanErr)
 			}
-			uL := strings.ToLower(strings.TrimSpace(u))
 			lL := strings.ToLower(strings.TrimSpace(l))
-			if uL == UsageReferenceOnly || uL == UsageSubjectAnchor {
-				restrictedUsage = uL
-			}
 			switch lL {
 			case "", "unknown", "license_unknown", "unverified", "user_unverified", "all_rights_reserved", "license_pending", "non_commercial", "cc-by-nc", "cc-by-nc-4.0":
 				if restrictedLic == "" {
@@ -436,9 +431,6 @@ func (s *Service) saveFromReaderAtomic(
 			}
 		}
 		_ = rows.Close()
-		if restrictedUsage != "" {
-			usageClass = restrictedUsage
-		}
 		if restrictedLic != "" {
 			license = restrictedLic
 		}
