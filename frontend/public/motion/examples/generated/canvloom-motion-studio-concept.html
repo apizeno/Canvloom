@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'" />
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>Canvloom 产品工作流</title>
+<style>
+:root{box-sizing:border-box}
+*,*::before,*::after{box-sizing:border-box;margin:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#0d1020;color:#eef0ff;font-family:"PingFang SC","Noto Sans SC","Hiragino Sans GB","Microsoft YaHei",system-ui,-apple-system,sans-serif}
+body{display:flex;align-items:center;justify-content:center}
+#view{position:relative;overflow:hidden;background:#0d1020}
+#stage{position:absolute;left:0;top:0;width:1280px;height:720px;transform-origin:0 0}
+#world,#world svg{position:absolute;left:0;top:0;overflow:visible}
+#world{transform-origin:0 0}
+.n{position:absolute;width:250px;height:176px;left:0;top:0;padding:14px;border-radius:16px;background:#1a1f3a;border:1px solid #343c6b;cursor:pointer;text-align:left;overflow:hidden;color:inherit;font:inherit}
+.n.on{border-color:#8ea2ff;box-shadow:0 0 36px #5b6dff77}
+.n b{font-size:16px;display:block}
+.n p{font-size:12px;color:#aab2e0;margin:6px 0;min-height:34px;line-height:1.45}
+.pic{height:68px;border-radius:9px;background:#252b4d;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:13px}
+.done .pic{background:linear-gradient(120deg,#ffb36b,#c8566b 55%,#4a3a8c)}
+.bar{position:absolute;left:0;bottom:0;height:5px;background:#7cf0c8}
+.app{position:absolute;left:40px;top:40px;width:1220px;height:590px;border:1px solid #2c335c;border-radius:22px;background:radial-gradient(#2c335c 1px,transparent 1px) 0 0/24px 24px}
+.app b{position:absolute;left:22px;top:16px;font-size:15px}
+.info{position:absolute;width:230px;padding:16px;border-radius:14px;background:#eef0ff;color:#171b33;font-size:13px;line-height:1.6}
+.info b{display:block;font-size:17px}
+#final{position:absolute;left:2050px;top:120px;width:640px;height:400px;border-radius:20px;background:#1a1f3a;border:1px solid #8ea2ff;padding:24px}
+#final .pic{height:250px;margin:16px 0;font-size:30px;background:linear-gradient(120deg,#ffb36b,#c8566b 55%,#4a3a8c)}
+#cur{position:absolute;width:20px;height:26px;background:#fff;clip-path:polygon(0 0,100% 65%,55% 68%,38% 100%)}
+#end{position:absolute;inset:0;background:#f3f5ff;color:#171b33;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;opacity:0;pointer-events:none}
+#end h1{font-size:68px;letter-spacing:-1px}
+#end p{font-size:28px;color:#4a5178}
+#go{font:inherit;font-size:22px;padding:16px 44px;border-radius:40px;border:0;background:#4355e8;color:#fff;cursor:pointer}
+#cap{position:absolute;left:0;right:0;bottom:22px;text-align:center;font-size:24px;text-shadow:0 2px 8px #000}
+</style>
+</head>
+<body>
+<div id="view">
+  <div id="stage" data-cv-scene="scene-product-workflow">
+    <div id="world">
+      <div class="app" id="app" data-cv-obj="obj-workspace-canvas" data-cv-role="container">
+        <b data-cv-obj="obj-idea-input" data-cv-role="text">Canvloom Motion Studio　任务：秋季桂花拿铁 15 秒发布短片</b>
+      </div>
+      <svg width="1" height="1" fill="none" stroke="#8ea2ff" stroke-width="3" id="svg"></svg>
+      <div id="final" data-cv-obj="obj-final-video" data-cv-role="card">
+        <b style="font-size:22px">✓ 短片已合成</b>
+        <div class="pic">桂花拿铁，秋天第一口</div>
+        <p>15 秒　1080p　含旁白　MP4</p>
+      </div>
+      <div id="cur"></div>
+    </div>
+    <div id="cap"></div>
+    <div id="end">
+      <h1>Canvloom Motion Studio</h1>
+      <p>一张画布，把一句想法织成片</p>
+      <button id="go" type="button">开始创作</button>
+    </div>
+  </div>
+</div>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+(function () {
+  'use strict';
+  const DURATION = 33;
+  const FPS = 60;
+  const $ = (id) => document.getElementById(id);
+  const W = $('world');
+  const NS = 'http://www.w3.org/2000/svg';
+  const clamp = (x) => Math.max(0, Math.min(1, x));
+  const ease = (x) => { x = clamp(x); return x * x * (3 - 2 * x); };
+  const mix = (a, b, k) => a + (b - a) * k;
+
+  const N = [
+    ['Agent 拆解需求', '输入：做一支桂花拿铁发布短片', '已生成 3 个分镜与旁白', 90, 240, -40, 40, 'obj-agent-breakdown'],
+    ['生成关键画面', '提示词：暖光下的拿铁，@桂花杯', '关键帧 v2 已选定', 390, 110, 980, 20, 'obj-keyframe-generation'],
+    ['生成旁白配音', '“秋天第一口，是桂花香。”', '配音 4.2 秒', 390, 400, 120, 500, 'obj-voice-generation'],
+    ['首帧生成视频', '运镜：缓慢推近', '镜头已生成', 700, 240, 820, 470, 'obj-video-generation'],
+    ['故事板合成', '画面、配音按时间轴排好', 'MP4 导出完成', 990, 240, 520, 270, 'obj-storyboard-composition'],
+  ];
+
+  const els = N.map((n, i) => {
+    const d = document.createElement('button');
+    d.type = 'button';
+    d.className = 'n';
+    d.setAttribute('data-cv-obj', n[7]);
+    d.setAttribute('data-cv-role', 'card');
+    d.innerHTML = '<b>' + n[0] + '</b><p></p><div class="pic"><span></span><i class="bar"></i></div>';
+    d.onclick = () => {
+      t = 6 + i * 3 + 0.2;
+      play = true;
+      draw();
+      postTime(true);
+    };
+    W.appendChild(d);
+    return d;
+  });
+
+  const line = (d) => {
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d);
+    $('svg').appendChild(p);
+    p.L = p.getTotalLength();
+    p.style.strokeDasharray = p.L;
+    return p;
+  };
+
+  const L = [
+    'M340 328C370 328 360 198 390 198',
+    'M340 328C370 328 360 488 390 488',
+    'M640 198C680 198 660 328 700 328',
+    'M640 488C680 488 660 328 700 328',
+    'M950 328H990',
+  ].map(line);
+
+  const I = [
+    ['模型路由', '按优先级自动选择通道', 1360, 90, 'obj-model-routing'],
+    ['任务中心', '排队、生成、完成状态实时更新', 1550, 450, 'obj-task-center'],
+    ['用量记录', '耗时与估算费用可查', 1760, 160, 'obj-usage-record'],
+  ];
+
+  const L2 = [
+    'M1240 328C1300 328 1300 150 1360 150',
+    'M1475 210C1475 400 1500 500 1550 500',
+    'M1780 500C1900 500 1875 380 1875 270',
+    'M1990 210C2040 210 2000 320 2050 320',
+  ].map(line);
+
+  const E = I.map((c) => {
+    const d = document.createElement('div');
+    d.className = 'info';
+    d.setAttribute('data-cv-obj', c[4]);
+    d.setAttribute('data-cv-role', 'card');
+    d.style.left = c[2] + 'px';
+    d.style.top = c[3] + 'px';
+    d.innerHTML = '<b>' + c[0] + '</b>' + c[1];
+    W.appendChild(d);
+    return d;
+  });
+
+  const K = [
+    [0, 640, 360, 0.82],
+    [3, 640, 360, 1],
+    [6, 650, 340, 1],
+    ...N.flatMap((n, i) => [
+      [7 + i * 3, n[3] + 125, n[4] + 88, 2.5],
+      [8.6 + i * 3, n[3] + 125, n[4] + 88, 2.6],
+    ]),
+    [22, 1115, 328, 1.5],
+    [23.2, 1475, 170, 1.6],
+    [24.3, 1665, 490, 1.6],
+    [25.4, 1875, 230, 1.6],
+    [27, 2370, 320, 1.55],
+    [33, 2370, 320, 1.65],
+  ];
+
+  let t = 0;
+  let play = !window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+  let last = 0;
+  let lastPostedAt = 0;
+  let rafId = 0;
+  let disposed = false;
+
+  function setLifecycle(el, state) {
+    if (el) el.setAttribute('data-cv-lifecycle', state);
+  }
+
+  function draw() {
+    let j = K.findIndex((k) => k[0] > t);
+    j = j < 0 ? K.length - 1 : Math.max(1, j);
+    const a = K[j - 1];
+    const b = K[j];
+    const k = ease((t - a[0]) / (b[0] - a[0]));
+    const z = mix(a[3], b[3], k);
+    W.style.transform = `translate(${640 - mix(a[1], b[1], k) * z}px,${360 - mix(a[2], b[2], k) * z}px) scale(${z})`;
+
+    const g = ease((t - 2.5) / 3);
+    const appEl = $('app');
+    appEl.style.opacity = String(g);
+    setLifecycle(appEl, g <= 0.01 ? 'hidden' : g < 0.99 ? 'entering' : 'active');
+    const ideaEl = appEl.querySelector('[data-cv-obj="obj-idea-input"]');
+    setLifecycle(ideaEl, g <= 0.01 ? 'hidden' : g < 0.99 ? 'entering' : 'active');
+
+    els.forEach((d, i) => {
+      const n = N[i];
+      const f = 1 - g;
+      const x = mix(n[5] + Math.sin(t * 1.3 + i * 2) * 24, n[3], g);
+      const y = mix(n[6] + Math.cos(t + i) * 20, n[4], g);
+      d.style.transform = `translate(${x}px,${y}px) rotate(${(i % 2 ? 7 : -7) * f}deg) scale(${1 + ((i % 3) - 1) * 0.14 * f})`;
+      const s = 6 + i * 3;
+      const p = clamp((t - s - 1) / 1.4);
+      const done = p >= 1;
+      const isOn = t >= s + 0.8 && t < s + 3;
+      d.classList.toggle('on', isOn);
+      d.classList.toggle('done', done);
+      d.children[1].textContent = t < s + 1 ? n[1] : n[1].slice(0, Math.ceil(n[1].length * clamp(p * 2)));
+      if (t < 6) d.children[1].textContent = n[1];
+      d.querySelector('span').textContent = done ? n[2] : p > 0 ? '生成中 ' + Math.round(p * 100) + '%' : '点击开始';
+      d.querySelector('i').style.width = p * 100 + '%';
+      setLifecycle(d, done ? 'completed' : isOn ? 'active' : 'entering');
+    });
+
+    L.forEach((p, i) => {
+      p.style.strokeDashoffset = String(p.L * (1 - ease((t - [8, 8.3, 11, 14, 17][i]) / 1) * g));
+    });
+    L2.forEach((p, i) => {
+      p.style.strokeDashoffset = String(p.L * (1 - ease((t - 22 - i * 1.15) / 1.1)));
+    });
+    E.forEach((e, i) => {
+      const op = ease((t - 22.8 - i * 1.1) / 0.6);
+      e.style.opacity = String(op);
+      setLifecycle(e, op <= 0.01 ? 'hidden' : op < 0.99 ? 'entering' : 'active');
+    });
+
+    const finalOp = ease((t - 25.8) / 0.8);
+    const finalEl = $('final');
+    finalEl.style.opacity = String(finalOp);
+    setLifecycle(finalEl, finalOp <= 0.01 ? 'hidden' : finalOp < 0.99 ? 'entering' : 'active');
+
+    const i = Math.floor((t - 6) / 3);
+    const c = $('cur');
+    c.style.opacity = t >= 6 && t < 21 ? '1' : '0';
+    if (c.style.opacity === '1' && N[i]) {
+      const n = N[i];
+      const q = ease((t - 6 - i * 3) / 0.9);
+      c.style.left = n[3] + mix(290, 150, q) + 'px';
+      c.style.top = n[4] + mix(200, 135, q) + 'px';
+      c.style.transform = `scale(${t - 6 - i * 3 > 0.9 && t - 6 - i * 3 < 1.1 ? 0.7 : 1})`;
+    }
+
+    $('cap').textContent =
+      t < 3
+        ? '想法、画面、声音，原本散落各处'
+        : t < 6
+          ? '收进同一张画布'
+          : t < 21 && N[i]
+            ? N[i][0]
+            : t < 26
+              ? '沿着连线，查看任务背后的信息'
+              : t < 28.5
+                ? '从一句需求，到一支成片'
+                : '';
+
+    const o = ease((t - 28.5) / 1);
+    $('end').style.opacity = String(o);
+    $('end').style.pointerEvents = o > 0.9 ? 'auto' : 'none';
+    $('go').style.visibility = t > 29.8 ? 'visible' : 'hidden';
+    $('go').style.transform = `scale(${ease((t - 29.8) / 0.6)})`;
+  }
+
+  function postTime(force) {
+    const now = performance.now();
+    if (!force && now - lastPostedAt < 60) return;
+    lastPostedAt = now;
+    try {
+      window.parent.postMessage(
+        {
+          type: 'canvloom-time',
+          timeSec: Math.round(t * 1000) / 1000,
+          durationSec: DURATION,
+          playing: play,
+        },
+        '*',
+      );
+    } catch (_e) {}
+  }
+
+  function fit() {
+    const s = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    const view = $('view');
+    const stage = $('stage');
+    view.style.width = Math.max(1, Math.round(1280 * s)) + 'px';
+    view.style.height = Math.max(1, Math.round(720 * s)) + 'px';
+    stage.style.transform = `scale(${s})`;
+  }
+
+  function loop(now) {
+    if (disposed) return;
+    if (play) {
+      t = Math.min(DURATION, t + Math.min(0.1, (now - (last || now)) / 1000));
+      if (t >= DURATION) {
+        t = DURATION;
+        play = false;
+        draw();
+        postTime(true);
+      } else {
+        draw();
+        postTime(false);
+      }
+    }
+    last = now;
+    rafId = requestAnimationFrame(loop);
+  }
+
+  // Safe local CTA on the ending screen (0 external network requests, no parent DOM access).
+  $('go').onclick = () => {
+    t = 0;
+    play = true;
+    last = performance.now();
+    draw();
+    postTime(true);
+  };
+
+  window.__canvloomMotion = {
+    fps: FPS,
+    durationSec: DURATION,
+    seek(targetSec) {
+      t = Math.max(0, Math.min(DURATION, Number(targetSec) || 0));
+      play = false;
+      draw();
+      postTime(true);
+    },
+    play() {
+      if (t >= DURATION - 0.05) {
+        t = 0;
+      }
+      play = true;
+      last = performance.now();
+      draw();
+      postTime(true);
+    },
+    pause() {
+      play = false;
+      draw();
+      postTime(true);
+    },
+    getState() {
+      return {
+        timeSec: Math.round(t * 1000) / 1000,
+        durationSec: DURATION,
+        playing: play,
+      };
+    },
+    dispose() {
+      disposed = true;
+      play = false;
+      if (rafId) cancelAnimationFrame(rafId);
+    },
+  };
+
+  window.addEventListener('resize', fit);
+  fit();
+  draw();
+  postTime(true);
+  try {
+    window.parent.postMessage(
+      {
+        type: 'canvloom-ready',
+        hasBridge: true,
+        durationSec: DURATION,
+        assetStatus: { total: 0, loaded: 0, failed: [] },
+      },
+      '*',
+    );
+  } catch (_e) {}
+  rafId = requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

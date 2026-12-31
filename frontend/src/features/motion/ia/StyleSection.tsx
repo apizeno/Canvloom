@@ -137,17 +137,53 @@ export function StyleSection({
                   : 'border-[var(--cv-border)] bg-[var(--cv-card)] hover:border-[var(--cv-text-muted)]'
               }`}
             >
-              <div
-                style={{ background: preset.bgPreview }}
-                className="h-7 w-full border-b border-black/10"
-              />
-              <div className="px-2 py-1">
-                <div className="truncate text-[10.5px] font-semibold text-[var(--cv-text)]">
-                  {locale === 'zh' ? preset.nameZh : preset.nameEn}
+              {preset.thumbnailUrl ? (
+                <div className="relative h-14 w-full overflow-hidden border-b border-black/10 bg-[#0d1020]">
+                  <img
+                    src={preset.thumbnailUrl}
+                    alt={locale === 'zh' ? preset.nameZh : preset.nameEn}
+                    className="h-full w-full object-cover"
+                    loading="lazy"
+                  />
                 </div>
-                <div className="mt-0.5 truncate text-[8.5px] text-[var(--cv-text-muted)]">
-                  {preset.defaultDuration}s · {preset.defaultRatio}
+              ) : (
+                <div
+                  style={{ background: preset.bgPreview }}
+                  className="h-7 w-full border-b border-black/10"
+                />
+              )}
+              <div className="flex flex-1 flex-col justify-between px-2 py-1.5">
+                <div>
+                  <div className="truncate text-[11px] font-semibold text-[var(--cv-text)]">
+                    {locale === 'zh' ? preset.nameZh : preset.nameEn}
+                  </div>
+                  <div className="mt-0.5 truncate text-[10px] text-[var(--cv-text-secondary)]">
+                    {preset.defaultDuration}s · {preset.defaultRatio}
+                  </div>
+                  {(locale === 'zh' ? preset.tagsZh : preset.tagsEn)?.length ? (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {(locale === 'zh' ? preset.tagsZh : preset.tagsEn)!.slice(0, 2).map((tag) => (
+                        <span
+                          key={tag}
+                          className="rounded bg-[var(--cv-well)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--cv-text-secondary)]"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
+                {preset.thumbnailUrl && (
+                  <div className="mt-1.5 text-[10px] font-semibold text-[var(--cv-accent-text)]">
+                    {selected
+                      ? locale === 'zh'
+                        ? '当前已选'
+                        : 'Selected'
+                      : locale === 'zh'
+                        ? '使用此风格'
+                        : 'Use Style'}
+                  </div>
+                )}
               </div>
             </button>
           )

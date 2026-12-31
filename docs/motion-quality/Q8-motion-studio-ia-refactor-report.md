@@ -129,7 +129,20 @@
 
 ---
 
-## 六、最终验收结论与 Ready 判定
+## 六、Style DNA 独立产品工作流示例接入（`Canvloom 产品工作流`）
 
-- **Motion Studio 信息架构重构工程验收结论**：**`PASS`**
+已将用户提供的《Canvloom Motion Studio 概念演示.html》作为独立可运行 live HTML 示例接入自由创作模式的 Style DNA 视觉基因区，未改动任何历史冻结 M8 示例：
+
+- **独立 HTML 示例**：`frontend/public/motion/examples/generated/canvloom-motion-studio-concept.html`（LF SHA-256：`37bd1d71f719152e546301a77aa55a45a4cb990c8c0eb8bd7b08473bedcac076`），保留原始 33 秒时间线、五张任务卡片、聚合进入画布、节点逐个激活、SVG 贝塞尔连线、模型路由/任务中心/用量记录卡片、最终短片合成卡片及结束页；采用 Strict CSP（`connect-src 'none'`）与 `sandbox="allow-scripts"`，结束页按钮改为本地安全重播触发（预览全程 `0` 外部网络请求、不访问父页面 DOM）。
+- **代表性 Chromium 实拍缩略图**：`frontend/public/motion/examples/thumbnails/canvloom-motion-studio-concept.png`（SHA-256：`d66c4a570bcbd34e9b6252ddd941550217fa53a97b422b84cefc1daee1f28352`）；四阶段实拍截图保存在本地忽略目录 `data/motion-quality/q8-style-canvloom-concept-20261231/screenshots/`（开场漂浮卡片、五卡聚合进入画布、节点连线、最终短片合成卡）。
+- **Style DNA 注册与卡片产品化**：注册 `style-canvloom-product-workflow`（`frontend/src/features/motion/motionPresets.ts`）并通过 `SHOWCASE_PREVIEW_OVERRIDES`（`frontend/src/features/motion/motionExamples.ts`）加载，保持 `frontend/public/motion/examples/manifest.json` 严格维持 8 条 M8 冻结基线示例；用户界面仅呈现产品文案（`Canvloom 产品工作流`、`33s · 16:9`、`产品展示`、`工作流演示`、`使用此风格`），不暴露任何内部 ID、枚举或研发编号；点击后保留用户既有提示词、保持自由创作模式、不展开高级设置、`0` 付费调用。
+- **统一 MotionPlayer 控制与 11 个稳定对象探针**：接入 `canvloom-runtime.js`，支持播放、暂停、继续、重播、进度条 Seek、真实 `33s` 时长回报以及 `canvloom-inspect-objects` 对 11 个稳定对象 ID（`obj-idea-input`、`obj-agent-breakdown`、`obj-keyframe-generation`、`obj-voice-generation`、`obj-video-generation`、`obj-storyboard-composition`、`obj-workspace-canvas`、`obj-model-routing`、`obj-task-center`、`obj-usage-record`、`obj-final-video`）的跨关键时间点探测。
+- **冻结基线保护核验**：`frontend/public/motion/examples/generated/card-product-show.html` 与 `motion-m8-quality-baseline` 逐字节一致（SHA-256：`e420376099dfdd3aebf27942e123625a52b15bbcd84c56ee65174a54e1998e41`，`git diff` 为空）。
+- **专项回归**：新增 `scripts/test_motion_style_canvloom_concept_e2e.py`（全项 `PASS`：`0` 控制台错误、`0` 外部请求、`0` 付费调用、6 关键时间点 11/11 对象探针有效、4 窗口尺寸响应式通过），同步更新 `scripts/test_motion_style_dna_ui.py`（15/15 `PASS`）。
+
+---
+
+## 七、最终验收结论与 Ready 判定
+
+- **Motion Studio 信息架构重构与 Style DNA 新示例工程验收结论**：**`PASS`**
 - **当前是否允许转 Ready**：**否（`NOT_READY` 供合并）** — PR `#51` 仍保持 `OPEN / DRAFT`，未转 Ready、未合并、未升版（`VERSION=0.5.0`）、未创建 Tag/Release，等待维护者与独立技术顾问完成最终复审。

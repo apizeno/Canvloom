@@ -37,6 +37,11 @@ export interface MotionPreset {
   promptEn: string
   accent: string
   bgPreview: string
+  thumbnailUrl?: string
+  tagsZh?: string[]
+  tagsEn?: string[]
+  source?: 'bundled_m8' | 'user_provided_html'
+  isFrozenHistoricalExample?: boolean
   badgeZh?: string
   badgeEn?: string
   defaultDuration: number
@@ -44,6 +49,25 @@ export interface MotionPreset {
 }
 
 export const MOTION_PRESETS: MotionPreset[] = [
+  {
+    id: 'style-canvloom-product-workflow',
+    category: 'brand',
+    nameZh: 'Canvloom 产品工作流',
+    nameEn: 'Canvloom Product Workflow',
+    descZh: '漂浮卡片聚成创作画布，演示从一句需求到短片成片的完整工作流',
+    descEn: 'Floating cards assemble into a live canvas workflow from idea to final video',
+    promptZh: '用工作流节点画布动效展示我的产品如何从一句需求自动拆解、生成画面与配音并合成最终短片',
+    promptEn: 'Showcase how my product turns a single prompt into storyboard nodes, voiceover, and a final video on an interactive canvas',
+    accent: '#8ea2ff',
+    bgPreview: 'linear-gradient(135deg, #0d1020 0%, #1a1f3a 55%, #4355e8 100%)',
+    thumbnailUrl: '/motion/examples/thumbnails/canvloom-motion-studio-concept.png',
+    tagsZh: ['产品展示', '工作流演示'],
+    tagsEn: ['Product', 'Workflow'],
+    source: 'user_provided_html',
+    isFrozenHistoricalExample: false,
+    defaultDuration: 33,
+    defaultRatio: '16:9',
+  },
   {
     id: 'card-product-show',
     category: 'brand',

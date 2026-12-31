@@ -242,8 +242,8 @@ def run_suite(origin: str, screenshot_dir: Path | None) -> dict:
                         page.screenshot(path=str(screenshot_dir / f"after-style-dna-{case_name}.png"))
 
                     # Assertions
-                    if info["cardCount"] != 8:
-                        case_errs.append(f"expected 8 style cards, got {info['cardCount']}")
+                    if info["cardCount"] != 9:
+                        case_errs.append(f"expected 9 style cards, got {info['cardCount']}")
                     if info["distinctCols"] != 2:
                         case_errs.append(f"expected 2-column grid, got {info['distinctCols']} columns")
                     if info["cardWidthDelta"] > 2.5:
@@ -279,8 +279,8 @@ def run_suite(origin: str, screenshot_dir: Path | None) -> dict:
                         page.locator('[data-testid="motion-style-cat-brand"]').click()
                         page.wait_for_timeout(150)
                         filtered = inspect_style_dna(page)
-                        if filtered["cardCount"] <= 0 or filtered["cardCount"] >= 8:
-                            case_errs.append(f"brand filter expected 1..7 cards, got {filtered['cardCount']}")
+                        if filtered["cardCount"] <= 0 or filtered["cardCount"] >= 9:
+                            case_errs.append(f"brand filter expected 1..8 cards, got {filtered['cardCount']}")
                         if filtered["gridHorizontalOverflow"]:
                             case_errs.append("horizontal overflow after brand category filter")
                         # Select first visible filtered card
