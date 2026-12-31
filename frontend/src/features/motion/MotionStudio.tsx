@@ -93,6 +93,7 @@ import { BlenderExtensionPanel } from './BlenderExtensionPanel'
 import { UserHtmlTemplatesPanel } from './UserHtmlTemplatesPanel'
 import {
   computeWorkflowStage,
+  getFriendlyTemplateName,
   getSidebarVisibility,
   useMotionStudioStore,
 } from './motionStudioStore'
@@ -190,6 +191,7 @@ export function MotionStudio({
     setNarrowDrawerOpen,
     setAdvancedDrawerOpen,
     toggleAdvancedDrawer,
+    setAssetSectionOpen,
     toggleAssetSection,
     setStylePickerExpanded,
     setTemplateCategory,
@@ -1813,7 +1815,7 @@ export function MotionStudio({
     isExportingOrExported: Boolean(exporting || exportedResult),
   })
   const projectSourceLabel = activeT2TemplateId
-    ? activeT2TemplateId
+    ? getFriendlyTemplateName(activeT2TemplateId, locale === 'en' ? 'en' : 'zh') || activeT2TemplateId
     : entryMode === 'template'
       ? locale === 'zh'
         ? '模板创作'
@@ -1957,13 +1959,14 @@ export function MotionStudio({
             locale={locale === 'en' ? 'en' : 'zh'}
             projectTitle={scene.title}
             sourceLabel={projectSourceLabel}
+            sourceId={activeT2TemplateId}
             versionNumber={aiVersion}
             hasUnsavedChanges={hasUnsavedChanges}
             lastSavedAt={lastSavedAt}
             workflowStage={workflowStage}
           />
 
-          {/* Template Entry: Category Filter Tabs & Official Honest Empty State */}
+          {/* Template Entry: Category Filter Tabs & Featured Empty State */}
           {entryMode === 'template' && (
             <div className="space-y-2">
               <TemplateCategoryTabs
@@ -1974,11 +1977,11 @@ export function MotionStudio({
               {templateCategory === 'official' && (
                 <div
                   data-testid="motion-official-templates-empty"
-                  className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px] leading-relaxed text-[var(--cv-text-muted)]"
+                  className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-3 text-[12px] leading-relaxed text-[var(--cv-text-secondary)]"
                 >
                   {locale === 'zh'
-                    ? '当前尚无通过人工视觉盲评与正式商业音频验收的官方精品模板。可切换“用户模板”体验独立忠实适配模板，或查看“实验性模板”。'
-                    : 'No official flagship templates have passed human artistic blind review and commercial audio verification yet. Switch to User HTML or Experimental templates below.'}
+                    ? '精选模板正在持续扩充中，您可先在「用户模板」或「更多模板」中选择并自定义模板。'
+                    : 'Featured templates are coming soon. Browse User Templates or More below to start creating.'}
                 </div>
               )}
             </div>
@@ -3098,8 +3101,8 @@ export function MotionStudio({
           )}
 
 
-          {/* 4.5 Experimental Birthday Template Card (ONLY in Template mode under Experimental / All) */}
-          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'experimental') && (() => {
+          {/* 4.5 More Templates: Birthday Postcard (shown under More Templates tab) */}
+          {entryMode === 'template' && templateCategory === 'experimental' && (() => {
             const bStatus = computeBirthdayStatusSummary(
               {
                 ...birthdayForm,
@@ -3485,8 +3488,8 @@ export function MotionStudio({
             )
           })()}
 
-          {/* 4.6 Experimental New Year Code-Rain & Fireworks Card (ONLY in Template mode under Experimental / All) */}
-          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'experimental') && (() => {
+          {/* 4.6 More Templates: New Year Code-Rain & Fireworks (shown under More Templates tab) */}
+          {entryMode === 'template' && templateCategory === 'experimental' && (() => {
             const nyBusy = loadingT2TemplateId === 'tpl-newyear-code-rain-fireworks'
             const applyNewYearTemplate = async (nextForm?: NewYearTemplateFormState) => {
               const eff = nextForm ?? newYearForm
@@ -3803,13 +3806,19 @@ export function MotionStudio({
             }}
           />
 
-          {/* 4.5 Honest Audio Status Section (never labels programmatic audio as commercial music) */}
+          {/* 4.5 Unified Background Music Section */}
           <AudioStatusSection
             locale={locale === 'en' ? 'en' : 'zh'}
             selectedAudioId={selectedAudioId}
             activeAudioPlan={activeAudioPlan}
             activeTemplateId={activeT2TemplateId}
             durationSec={scene.durationSec}
+            audioAssets={audioAssets}
+            onSelectAudioId={(id) => {
+              setSelectedAudioId(id)
+              markDirty()
+            }}
+            onOpenAssetAudio={() => setAssetSectionOpen(true)}
           />
 
           {/* 4.6 Advanced Settings Drawer (default COLLAPSED: Q6/Q7/Three.js/Blender/CSP/Protocol) */}

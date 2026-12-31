@@ -156,7 +156,7 @@ const userTplMod = await loadTsModule('frontend/src/features/motion/userHtmlTemp
   assert.equal(switched.christmas.recipient, 'Alice')
 }
 
-// 6. Honest audio status & license_unknown accuracy (NEVER labels programmatic audio as commercial music)
+// 6. Honest internal audio/license state + clean user-facing product copy mapping
 {
   const engAudio = storeMod.resolveHonestAudioStatus({
     selectedAudioId: '',
@@ -165,7 +165,8 @@ const userTplMod = await loadTsModule('frontend/src/features/motion/userHtmlTemp
   })
   assert.equal(engAudio.code, 'AUDIO_QUALITY_FAIL_ENGINEERING_ONLY')
   assert.equal(engAudio.isCommercialMusic, false)
-  assert.ok(engAudio.labelZh.includes('AUDIO_QUALITY_FAIL / ENGINEERING_ONLY'))
+  assert.equal(engAudio.labelZh, '示例配乐 · 可替换')
+  assert.ok(!engAudio.labelZh.includes('AUDIO_QUALITY_FAIL'))
   assert.ok(!engAudio.labelZh.includes('正式商业音乐'))
 
   const silence = storeMod.resolveHonestAudioStatus({
@@ -176,6 +177,7 @@ const userTplMod = await loadTsModule('frontend/src/features/motion/userHtmlTemp
   assert.equal(silence.code, 'SILENCE_PLACEHOLDER')
   assert.equal(silence.isSilencePlaceholder, true)
   assert.equal(silence.isCommercialMusic, false)
+  assert.equal(silence.labelZh, '暂无配乐')
 
   const governed = storeMod.resolveHonestAudioStatus({
     selectedAudioId: 'ast_audio_001',
@@ -184,6 +186,7 @@ const userTplMod = await loadTsModule('frontend/src/features/motion/userHtmlTemp
   })
   assert.equal(governed.code, 'GOVERNED_AUDIO_BOUND')
   assert.equal(governed.isGovernedAudio, true)
+  assert.equal(governed.labelZh, '已添加配乐')
 
   const xmStatus = userTplMod.computeUserTemplateStatus(
     'tpl-christmas-code-letter',
@@ -194,8 +197,9 @@ const userTplMod = await loadTsModule('frontend/src/features/motion/userHtmlTemp
   assert.equal(xmStatus.isCommercialMusic, false)
   assert.equal(xmStatus.hasLicenseLimitation, true)
   assert.equal(xmStatus.usesFallbackFont, true)
-  assert.ok(xmStatus.licenseNoticeZh.includes('license_unknown'))
-  assert.ok(xmStatus.licenseNoticeZh.includes('AUDIO_QUALITY_FAIL / ENGINEERING_ONLY'))
+  assert.equal(xmStatus.licenseNoticeZh, '已使用替代字体')
+  assert.equal(storeMod.getFriendlyTemplateName('tpl-star-rain-newyear', 'zh'), '星雨迎新 2027')
+  assert.equal(storeMod.getFriendlyTemplateName('tpl-christmas-code-letter', 'zh'), '代码信笺圣诞贺卡')
 }
 
 console.log(

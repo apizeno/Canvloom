@@ -101,12 +101,15 @@ def main() -> None:
             xm_card.wait_for(state="visible", timeout=10000)
 
             sr_txt = sr_card.inner_text()
-            for token in ("星雨迎新 2027", "跨年祝福", "16.05 秒", "16:9", "60fps", "代码雨", "粒子文字"):
+            for token in ("星雨迎新 2027", "16.05 秒", "16:9", "60fps", "代码雨", "粒子文字"):
                 assert token in sr_txt, f"Star Rain card missing {token}: {sr_txt}"
+            assert "tpl-star-rain-newyear" not in sr_txt and "v1.0.0-adapter" not in sr_txt
 
             xm_txt = xm_card.inner_text()
-            for token in ("代码信笺圣诞贺卡", "节日贺卡", "22 秒", "16:9", "24fps", "代码信笺", "粒子圣诞树", "互动贺卡", "license_unknown", "回退字体", "AUDIO_QUALITY_FAIL / ENGINEERING_ONLY"):
+            for token in ("代码信笺圣诞贺卡", "22 秒", "16:9", "24fps", "节日祝福", "粒子动画"):
                 assert token in xm_txt, f"Christmas card missing {token}: {xm_txt}"
+            assert xm_card.get_attribute("data-has-license-limitation") == "true"
+            assert "license_unknown" not in xm_txt and "AUDIO_QUALITY_FAIL" not in xm_txt
 
             # 3. Select & Instantiate Star Rain New Year (16:9)
             page.click("[data-testid='motion-user-tpl-select-tpl-star-rain-newyear']")
@@ -114,10 +117,13 @@ def main() -> None:
             page.click("[data-testid='motion-user-tpl-instantiate-tpl-star-rain-newyear']")
             page.wait_for_timeout(700)
 
-            status_txt = page.locator("[data-testid='motion-user-tpl-status']").inner_text()
-            assert "tpl-star-rain-newyear" in status_txt and "v1.0.0-adapter" in status_txt, status_txt
-            assert "AUDIO_QUALITY_FAIL / ENGINEERING_ONLY" in status_txt, status_txt
-            assert "实验性入口" in status_txt, status_txt
+            status_el = page.locator("[data-testid='motion-user-tpl-status']")
+            assert status_el.get_attribute("data-template-id") == "tpl-star-rain-newyear"
+            assert status_el.get_attribute("data-template-version") == "1.0.0-adapter"
+            assert status_el.get_attribute("data-audio-status") == "audio_quality_fail_engineering_only"
+            audio_sec = page.locator("[data-testid='motion-audio-status-section']")
+            assert audio_sec.get_attribute("data-audio-status") == "AUDIO_QUALITY_FAIL_ENGINEERING_ONLY"
+            assert "示例配乐" in audio_sec.inner_text()
             assert len(select_calls) >= 1 and len(inst_calls) >= 1, (len(select_calls), len(inst_calls))
             assert select_calls[-1]["preferredTemplateId"] == "tpl-star-rain-newyear", select_calls[-1]
 
@@ -167,9 +173,13 @@ def main() -> None:
             page.click("[data-testid='motion-user-tpl-instantiate-tpl-christmas-code-letter']")
             page.wait_for_timeout(700)
 
-            xm_status = page.locator("[data-testid='motion-user-tpl-status']").inner_text()
-            assert "tpl-christmas-code-letter" in xm_status and "9:16" in xm_status, xm_status
-            assert "license_unknown" in xm_status and "使用回退字体" in xm_status and "AUDIO_QUALITY_FAIL / ENGINEERING_ONLY" in xm_status, xm_status
+            xm_status_el = page.locator("[data-testid='motion-user-tpl-status']")
+            assert xm_status_el.get_attribute("data-template-id") == "tpl-christmas-code-letter"
+            assert xm_status_el.get_attribute("data-license-limitation") == "true"
+            assert xm_status_el.get_attribute("data-uses-fallback-font") == "true"
+            assert xm_status_el.get_attribute("data-audio-status") == "audio_quality_fail_engineering_only"
+            xm_status = xm_status_el.inner_text()
+            assert "代码信笺圣诞贺卡" in xm_status and "9:16" in xm_status and "已使用替代字体" in xm_status, xm_status
             assert "greeting1" not in json.dumps(select_calls[-1]), f"Star Rain leaked into Christmas: {select_calls[-1]}"
 
             # Local Patch Christmas recipient -> Undo

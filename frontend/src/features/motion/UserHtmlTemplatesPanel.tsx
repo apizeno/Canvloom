@@ -242,21 +242,16 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
       className="space-y-2 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2.5"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-[var(--cv-text)]">
-          {locale === 'en'
-            ? 'User HTML Templates (Faithful Independent Adapters)'
-            : '用户模板（独立忠实适配 · 实验性入口）'}
+        <span className="text-[14px] font-semibold text-[var(--cv-text)]">
+          {locale === 'en' ? 'User Templates' : '用户模板'}
         </span>
-        <span
-          data-testid="motion-user-tpl-experimental-badge"
-          className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[9px] font-semibold text-amber-500"
-        >
-          {locale === 'en' ? 'User Template · Experimental' : '用户模板 · 实验性入口'}
+        <span className="text-[12px] text-[var(--cv-text-muted)]">
+          {locale === 'en' ? 'Editable' : '可编辑'}
         </span>
       </div>
 
-      {/* Two Independent Template Cards */}
-      <div className="grid grid-cols-1 gap-2">
+      {/* Two Independent Template Cards (clean product layout: thumbnail, name, meta, max 2 tags, primary CTA) */}
+      <div className="grid grid-cols-1 gap-2.5">
         {cards.map((meta) => {
           const isSelected = selectedCard === meta.templateId
           const isBusy = busyId === meta.templateId
@@ -264,78 +259,72 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
             <div
               key={meta.templateId}
               data-testid={`motion-user-tpl-card-${meta.templateId}`}
-              className={`space-y-1.5 rounded-lg border p-2 transition ${
+              data-template-id={meta.templateId}
+              data-has-license-limitation={meta.hasLicenseLimitation ? 'true' : 'false'}
+              className={`overflow-hidden rounded-xl border transition ${
                 isSelected
-                  ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)]/25'
+                  ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)]/40'
                   : 'border-[var(--cv-border)] bg-[var(--cv-well)]'
               }`}
             >
-              <div className="flex items-start justify-between gap-2">
+              {/* Real Chromium-captured Template Preview Thumbnail */}
+              <div className="relative aspect-video w-full overflow-hidden border-b border-[var(--cv-border)] bg-[#0b0a14]">
+                <img
+                  src={meta.thumbnailUrl}
+                  alt={locale === 'en' ? meta.nameEn : meta.nameZh}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+
+              <div className="space-y-2 p-2.5">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-semibold text-[var(--cv-text)]">
+                  <div className="truncate text-[14px] font-semibold text-[var(--cv-text)]">
                     {locale === 'en' ? meta.nameEn : meta.nameZh}
                   </div>
-                  <div className="text-[9px] text-[var(--cv-text-muted)]">
-                    {locale === 'en' ? meta.categoryEn : meta.categoryZh} ·{' '}
+                  <div className="mt-0.5 text-[12px] text-[var(--cv-text-muted)]">
                     {locale === 'en' ? meta.durationLabelEn : meta.durationLabelZh} · {meta.defaultAspectRatio} ·{' '}
                     {meta.defaultFps}fps
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(locale === 'en' ? meta.tagsEn : meta.tagsZh).slice(0, 2).map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-0.5 text-[12px] font-medium text-[var(--cv-text-secondary)]"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    data-testid={`motion-user-tpl-instantiate-${meta.templateId}`}
+                    onClick={() => void runInstantiateOrPatch(meta.templateId, false)}
+                    className="inline-flex h-8 flex-1 items-center justify-center rounded-lg bg-[var(--cv-accent)] px-3 text-[12px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)] disabled:opacity-50"
+                  >
+                    {isBusy ? '...' : locale === 'en' ? 'Use Template' : '使用模板'}
+                  </button>
                   <button
                     type="button"
                     data-testid={`motion-user-tpl-select-${meta.templateId}`}
                     onClick={() => handleSelectCard(meta.templateId)}
-                    className="rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-0.5 text-[9px] font-medium text-[var(--cv-text)] hover:border-[var(--cv-accent-border)]"
+                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-[12px] font-medium text-[var(--cv-text)] transition hover:border-[var(--cv-accent)] focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)]"
                   >
                     {isSelected
                       ? locale === 'en'
                         ? 'Editing'
                         : '编辑中'
                       : locale === 'en'
-                        ? 'Configure'
-                        : '填写字段'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    data-testid={`motion-user-tpl-instantiate-${meta.templateId}`}
-                    onClick={() => void runInstantiateOrPatch(meta.templateId, false)}
-                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-0.5 text-[9px] font-semibold text-[var(--cv-accent-fg)] hover:opacity-90 disabled:opacity-50"
-                  >
-                    {isBusy ? '...' : locale === 'en' ? 'Use Template' : '使用此模板'}
+                        ? 'Customize'
+                        : '自定义内容'}
                   </button>
                 </div>
               </div>
-
-              <div className="flex flex-wrap gap-1">
-                <span className="rounded bg-[var(--cv-accent-soft)] px-1.5 py-0.5 text-[8.5px] font-medium text-[var(--cv-accent-text)]">
-                  {locale === 'en' ? 'User Template' : '用户模板'}
-                </span>
-                <span className="rounded bg-[var(--cv-card)] px-1.5 py-0.5 text-[8.5px] text-[var(--cv-text-muted)]">
-                  {locale === 'en' ? 'Params: Full · Objects: Partial' : '参数编辑: 支持 · 对象编辑: 部分'}
-                </span>
-                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[8.5px] font-medium text-amber-500">
-                  {locale === 'en' ? 'Audio: ENGINEERING_ONLY' : '音频: 仅工程验证(非商业配乐)'}
-                </span>
-                {(locale === 'en' ? meta.tagsEn : meta.tagsZh).map((tag) => (
-                  <span
-                    key={tag}
-                    className="rounded bg-[var(--cv-card)] px-1.5 py-0.5 text-[8.5px] text-[var(--cv-text-muted)]"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
-
-              {meta.hasLicenseLimitation && (
-                <div
-                  data-testid="motion-user-tpl-christmas-license-notice"
-                  className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[9px] text-amber-300"
-                >
-                  {locale === 'en' ? meta.licenseLimitationNoteEn : meta.licenseLimitationNoteZh}
-                </div>
-              )}
             </div>
           )
         })}
@@ -443,8 +432,8 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
               />
             </label>
             <label className="col-span-2 space-y-0.5">
-              <span className="text-[9px] text-[var(--cv-text-muted)]">
-                受治理音频资产（留空则用工程测试音轨 · 非正式商业配乐）
+              <span className="text-[12px] text-[var(--cv-text-muted)]">
+                {locale === 'en' ? 'Custom audio asset (optional)' : '自定义配乐资产（可选）'}
               </span>
               <input
                 type="text"
@@ -570,8 +559,8 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
               <span className="text-[9.5px] text-[var(--cv-text)]">允许重播按钮 (replayEnabled)</span>
             </label>
             <label className="col-span-2 space-y-0.5">
-              <span className="text-[9px] text-[var(--cv-text-muted)]">
-                受治理音频资产（留空则用工程测试音轨 · 非正式商业配乐）
+              <span className="text-[12px] text-[var(--cv-text-muted)]">
+                {locale === 'en' ? 'Custom audio asset (optional)' : '自定义配乐资产（可选）'}
               </span>
               <input
                 type="text"
@@ -606,63 +595,51 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
         </div>
       )}
 
-      {/* Explicit Honest Status Banner */}
+      {/* Concise Product Status Bar (internal state codes kept in data-* attributes only) */}
       {statusSummary && (
         <div
           data-testid="motion-user-tpl-status"
-          className="space-y-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[9px] text-[var(--cv-text-muted)]"
+          data-template-id={statusSummary.templateId}
+          data-template-version={statusSummary.templateVersion}
+          data-audio-status={statusSummary.audioStatus}
+          data-license-limitation={statusSummary.hasLicenseLimitation ? 'true' : 'false'}
+          data-uses-fallback-font={statusSummary.usesFallbackFont ? 'true' : 'false'}
+          className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-3 py-2 text-[12px] text-[var(--cv-text-secondary)]"
         >
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-[var(--cv-text)]" data-testid="status-tpl-id">
-              {statusSummary.templateId}
+              {statusSummary.templateId === 'tpl-star-rain-newyear'
+                ? locale === 'en'
+                  ? 'Star Rain New Year 2027'
+                  : '星雨迎新 2027'
+                : locale === 'en'
+                  ? 'Christmas Code Letter Card'
+                  : '代码信笺圣诞贺卡'}
             </span>
-            <span data-testid="status-tpl-ver">v{statusSummary.templateVersion}</span>
-            <span data-testid="status-tpl-ar">{statusSummary.aspectRatio}</span>
-            <span data-testid="status-tpl-dur">{statusSummary.durationSec}s · {statusSummary.fps}fps</span>
-            <span data-testid="status-tpl-exp" className="text-amber-400">
-              {locale === 'en' ? 'Experimental' : '实验性入口'}
+            <span className="font-mono text-[12px] text-[var(--cv-text-muted)]" data-testid="status-tpl-dur">
+              {statusSummary.aspectRatio} · {statusSummary.durationSec}s · {statusSummary.fps}fps
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span
-              data-testid="status-tpl-audio"
-              className={`font-semibold ${
-                statusSummary.audioStatus === 'governed_audio_bound'
-                  ? 'text-emerald-500'
-                  : 'text-amber-500'
-              }`}
+          <div className="text-[12px] text-[var(--cv-text-muted)]">
+            {locale === 'en'
+              ? 'Supports editing copy, colors, and aspect ratio; core animation structure stays fixed.'
+              : '支持自定义文字、配色与画幅；底层动画节奏保持固定结构。'}
+          </div>
+          {statusSummary.usesFallbackFont && (
+            <div
+              data-testid="motion-user-tpl-christmas-license-notice"
+              style={{
+                color: 'var(--cv-info-text)',
+                backgroundColor: 'var(--cv-info-bg)',
+                borderColor: 'var(--cv-info-border)',
+              }}
+              className="rounded-lg border px-2.5 py-1 text-[12px] font-medium"
             >
-              {statusSummary.audioStatus === 'governed_audio_bound'
-                ? locale === 'en'
-                  ? 'Audio: Governed Asset Bound (governed_audio_bound)'
-                  : '音频状态：已绑定受治理音频 (governed_audio_bound)'
-                : locale === 'en'
-                  ? 'Audio: AUDIO_QUALITY_FAIL / ENGINEERING_ONLY (Not Commercial Music)'
-                  : '音频状态：AUDIO_QUALITY_FAIL / ENGINEERING_ONLY（非正式商业配乐）'}
-            </span>
-            <span>·</span>
-            <span data-testid="status-tpl-license">
-              {statusSummary.hasLicenseLimitation
-                ? locale === 'en'
-                  ? 'License Limitation: YES (original OTF/MP3 license_unknown excluded)'
-                  : '许可证限制：存在（原始 OTF/MP3 为 license_unknown 已排除）'
-                : locale === 'en'
-                  ? 'License Limitation: None (MIT adapter)'
-                  : '许可证限制：无（MIT 适配）'}
-            </span>
-            <span>·</span>
-            <span data-testid="status-tpl-font">
-              {statusSummary.usesFallbackFont
-                ? locale === 'en'
-                  ? 'Font: Fallback Font'
-                  : '字体：使用回退字体'
-                : locale === 'en'
-                  ? 'Font: System Font'
-                  : '字体：系统字体'}
-            </span>
-          </div>
+              {locale === 'en' ? 'Fallback font applied' : '已使用替代字体'}
+            </div>
+          )}
           {lastPatchedLabel && (
-            <div data-testid="status-tpl-last-action" className="text-[var(--cv-accent-text)]">
+            <div data-testid="status-tpl-last-action" className="text-[12px] font-medium text-[var(--cv-accent-text)]">
               {lastPatchedLabel}
             </div>
           )}

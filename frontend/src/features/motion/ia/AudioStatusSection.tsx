@@ -1,4 +1,5 @@
-import { AlertTriangle, Volume2, VolumeX } from 'lucide-react'
+import { AlertTriangle, Music, RefreshCw, Volume2, VolumeX } from 'lucide-react'
+import type { AssetItem } from '../../../api/client'
 import { resolveHonestAudioStatus } from '../motionStudioStore'
 
 interface AudioStatusSectionProps {
@@ -7,6 +8,9 @@ interface AudioStatusSectionProps {
   activeAudioPlan: Record<string, unknown> | null
   activeTemplateId: string | null
   durationSec: number
+  audioAssets: AssetItem[]
+  onSelectAudioId: (id: string) => void
+  onOpenAssetAudio?: () => void
 }
 
 export function AudioStatusSection({
@@ -15,6 +19,9 @@ export function AudioStatusSection({
   activeAudioPlan,
   activeTemplateId,
   durationSec,
+  audioAssets,
+  onSelectAudioId,
+  onOpenAssetAudio,
 }: AudioStatusSectionProps) {
   const status = resolveHonestAudioStatus({
     selectedAudioId,
@@ -22,66 +29,118 @@ export function AudioStatusSection({
     activeTemplateId,
   })
 
-  const badgeToneClass =
+  const selectedAsset = audioAssets.find((a) => a.id === selectedAudioId) ?? null
+
+  const badgeStyle =
     status.tone === 'emerald'
-      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
+      ? {
+          color: 'var(--cv-ok-text)',
+          backgroundColor: 'var(--cv-ok-bg)',
+          borderColor: 'var(--cv-ok-border)',
+        }
       : status.tone === 'amber'
-        ? 'border-amber-500/40 bg-amber-500/10 text-amber-500'
-        : 'border-[var(--cv-border)] bg-[var(--cv-card)] text-[var(--cv-text-muted)]'
+        ? {
+            color: 'var(--cv-warn-text)',
+            backgroundColor: 'var(--cv-warn-bg)',
+            borderColor: 'var(--cv-warn-border)',
+          }
+        : {
+            color: 'var(--cv-text-secondary)',
+            backgroundColor: 'var(--cv-card)',
+            borderColor: 'var(--cv-border)',
+          }
 
   return (
     <section
       data-testid="motion-audio-status-section"
       data-audio-status={status.code}
-      className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px]"
+      className="space-y-2 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-3"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 font-semibold text-[var(--cv-text)]">
+        <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--cv-text)]">
           {status.isSilencePlaceholder ? (
-            <VolumeX className="h-3.5 w-3.5 text-[var(--cv-text-muted)]" />
+            <VolumeX className="h-4 w-4 text-[var(--cv-text-muted)]" />
           ) : status.tone === 'amber' ? (
-            <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+            <AlertTriangle className="h-4 w-4" style={{ color: 'var(--cv-warn-text)' }} />
           ) : (
-            <Volume2 className="h-3.5 w-3.5 text-emerald-500" />
+            <Volume2 className="h-4 w-4" style={{ color: 'var(--cv-ok-text)' }} />
           )}
-          <span>{locale === 'zh' ? '音频区' : 'Audio'}</span>
+          <span>{locale === 'zh' ? '背景配乐' : 'Background Music'}</span>
         </span>
-        <span className="font-mono text-[9px] text-[var(--cv-text-muted)]">
+        <span className="font-mono text-[12px] text-[var(--cv-text-muted)]">
           {durationSec}s
         </span>
       </div>
 
       <div
         data-testid="motion-audio-status-badge"
-        className={`rounded-md border px-2 py-1 text-[9.5px] font-semibold ${badgeToneClass}`}
+        style={badgeStyle}
+        className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[12px] font-semibold"
       >
-        {locale === 'zh' ? status.labelZh : status.labelEn}
-      </div>
-
-      <div className="flex flex-wrap gap-1 text-[8.5px] text-[var(--cv-text-muted)]">
-        <span className="rounded bg-[var(--cv-card)] px-1.5 py-0.5">
-          {locale === 'zh'
-            ? `静音占位: ${status.isSilencePlaceholder ? '是' : '否'}`
-            : `Silence: ${status.isSilencePlaceholder ? 'Yes' : 'No'}`}
-        </span>
-        <span className="rounded bg-[var(--cv-card)] px-1.5 py-0.5">
-          {locale === 'zh'
-            ? `测试/工程音: ${status.isTestTone ? '是' : '否'}`
-            : `Test/Eng: ${status.isTestTone ? 'Yes' : 'No'}`}
-        </span>
-        <span className="rounded bg-[var(--cv-card)] px-1.5 py-0.5">
-          {locale === 'zh'
-            ? `受治理音频: ${status.isGovernedAudio ? '是' : '否'}`
-            : `Governed: ${status.isGovernedAudio ? 'Yes' : 'No'}`}
+        <span className="flex min-w-0 items-center gap-1.5 truncate">
+          <Music className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
+            {selectedAsset
+              ? `${locale === 'zh' ? '已添加配乐' : 'Music Added'} · ${selectedAsset.fileName}`
+              : locale === 'zh'
+                ? status.labelZh
+                : status.labelEn}
+          </span>
         </span>
       </div>
 
       <p
         data-testid="motion-audio-status-detail"
-        className="text-[9px] leading-relaxed text-[var(--cv-text-muted)]"
+        className="text-[12px] leading-relaxed text-[var(--cv-text-muted)]"
       >
         {locale === 'zh' ? status.detailZh : status.detailEn}
       </p>
+
+      {/* Real working audio actions */}
+      <div className="flex items-center gap-2 pt-0.5">
+        {audioAssets.length > 0 ? (
+          <select
+            data-testid="motion-audio-quick-select"
+            aria-label={locale === 'zh' ? '选择配乐' : 'Select music'}
+            value={selectedAudioId}
+            onChange={(e) => onSelectAudioId(e.target.value)}
+            className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-[12px] text-[var(--cv-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)]"
+          >
+            <option value="">
+              {locale === 'zh' ? '使用默认 / 暂无配乐' : 'Default / No music'}
+            </option>
+            {audioAssets.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.fileName}
+              </option>
+            ))}
+          </select>
+        ) : (
+          onOpenAssetAudio && (
+            <button
+              type="button"
+              data-testid="motion-audio-replace-btn"
+              onClick={onOpenAssetAudio}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-[12px] font-medium text-[var(--cv-text)] transition hover:border-[var(--cv-accent)] focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>{locale === 'zh' ? '更换配乐' : 'Replace Music'}</span>
+            </button>
+          )
+        )}
+
+        {selectedAudioId && (
+          <button
+            type="button"
+            data-testid="motion-audio-mute-btn"
+            onClick={() => onSelectAudioId('')}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2.5 text-[12px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] focus-visible:ring-2 focus-visible:ring-[var(--cv-accent)]"
+          >
+            <VolumeX className="h-3.5 w-3.5" />
+            <span>{locale === 'zh' ? '移除' : 'Mute'}</span>
+          </button>
+        )}
+      </div>
     </section>
   )
 }

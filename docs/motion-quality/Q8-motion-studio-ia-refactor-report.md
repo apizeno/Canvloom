@@ -50,6 +50,18 @@
 
 `scripts/test_motion_studio_ia_e2e.py` 已新增自动 DOM 归属断言（`panel.contains(el)`）、文档顺序断言（`compareDocumentPosition`）、零网络请求/零控制台报错断言，以及三大分栏（收起与展开态）可见文本节点全量扫描，确认页面中不存在 `Q3`、`Q4`、`Q5`、`Q6`、`Q7`、`实验能力`、`研发阶段`、`内部协议`。
 
+### 3. 产品化打磨、WCAG 对比度实测与视觉交付（2026-12-31 收尾）
+
+- **研发信息与产品界面边界**：保留全部底层状态、资产治理、许可证限制与内部枚举（仅存于 `data-*` 属性、API、日志与研发报告），通过前端映射层将普通用户可见界面全部转为产品语言：
+  - 模板卡片：仅保留真实 Chromium 运行时渲染的 16:9 缩略图（`frontend/public/motion/templates/thumbnails/star-rain-newyear.png`、`christmas-code-letter.png`）、模板名称、时长与画幅、最多 2 个风格标签与「使用模板 / 自定义内容」按钮；移除 `tpl-*`、`v1.0.0-adapter`、长篇许可证说明与重复音频告警；Christmas 替代字体提示精简为展开详情中的「已使用替代字体」。
+  - 背景配乐区（`AudioStatusSection.tsx`）：作为唯一配乐状态入口，映射为「暂无配乐」「示例配乐 · 可替换」「已添加配乐」并提供真实可用的更换/移除配乐操作，彻底消除重复提示与 `AUDIO_QUALITY_FAIL` / `2/5` 等内部信息露出。
+  - 开发者信息子抽屉（`AdvancedSettingsDrawer.tsx`）：将 CSP、Sandbox、运行环境、模型协议与供应商统计移至高级设置最底部默认关闭的「开发者信息」折叠区（`motion-developer-info`），高级设置展开时不会自动展开。
+- **浏览器实际计算样式对比度实测（`scripts/test_motion_studio_ia_e2e.py`）**：
+  - **浅色主题（Light）**：最低实测对比度 **`6.19:1`**（全部 `>= 4.5:1` WCAG AA；项目名 `14.53:1`、同步徽章 `7.29:1`、配乐警告徽章 `#92400E/#FFFBEB` `9.47:1`、配乐说明 `6.19:1`、工具栏标题 `16.29:1`，字号均 `>= 12px`）。
+  - **深色主题（Dark）**：最低实测对比度 **`7.47:1`**（全部 `>= 4.5:1`；项目名 `17.58:1`、同步徽章 `7.58:1`、配乐徽章 `11.62:1`、配乐说明 `7.47:1`、工具栏标题 `15.77:1`）。
+- **12 张真实浏览器视觉回归截图**（本地保存于 `data/motion-quality/q8-studio-polish-20261231/screenshots/`，不入公开 Git）：
+  `01_free_default_light.png`、`02_template_default_light.png`、`03_user_templates_list_light.png`、`04_star_rain_editing_light.png`、`05_christmas_editing_light.png`、`06_audio_section_light.png`、`07_advanced_expanded_light.png`、`08_developer_info_expanded_light.png`、`09_pro_mode_light.png`、`10_dark_theme_templates.png`、`11_viewport_1280x800.png`、`12_viewport_900px_narrow.png`。
+
 ---
 
 ## 二、旧断言 → 新测试位置完整对照表（17 项覆盖审计）

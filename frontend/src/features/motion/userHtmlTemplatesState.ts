@@ -33,6 +33,7 @@ export interface ChristmasLetterTemplateFormState {
 
 export interface UserTemplateCardMeta {
   templateId: UserHtmlTemplateId
+  thumbnailUrl: string
   nameZh: string
   nameEn: string
   categoryZh: string
@@ -67,6 +68,7 @@ export interface UserTemplateStatusSummary {
 
 export const STAR_RAIN_CARD_META: UserTemplateCardMeta = {
   templateId: 'tpl-star-rain-newyear',
+  thumbnailUrl: '/motion/templates/thumbnails/star-rain-newyear.png',
   nameZh: '星雨迎新 2027',
   nameEn: 'Star Rain New Year 2027',
   categoryZh: '跨年祝福',
@@ -75,8 +77,8 @@ export const STAR_RAIN_CARD_META: UserTemplateCardMeta = {
   durationLabelEn: '16.05s',
   defaultAspectRatio: '16:9',
   defaultFps: 60,
-  tagsZh: ['代码雨', '粒子文字', '跨年', '可编辑'],
-  tagsEn: ['Code Rain', 'Particle Text', 'New Year', 'Editable'],
+  tagsZh: ['代码雨', '粒子文字'],
+  tagsEn: ['Code Rain', 'Particle Text'],
   hasLicenseLimitation: false,
   usesFallbackFont: false,
   licenseLimitationNoteZh: null,
@@ -85,6 +87,7 @@ export const STAR_RAIN_CARD_META: UserTemplateCardMeta = {
 
 export const CHRISTMAS_CARD_META: UserTemplateCardMeta = {
   templateId: 'tpl-christmas-code-letter',
+  thumbnailUrl: '/motion/templates/thumbnails/christmas-code-letter.png',
   nameZh: '代码信笺圣诞贺卡',
   nameEn: 'Christmas Code Letter Card',
   categoryZh: '节日贺卡',
@@ -93,14 +96,12 @@ export const CHRISTMAS_CARD_META: UserTemplateCardMeta = {
   durationLabelEn: '22s',
   defaultAspectRatio: '16:9',
   defaultFps: 24,
-  tagsZh: ['代码信笺', '粒子圣诞树', '互动贺卡', '可编辑'],
-  tagsEn: ['Code Letter', 'Particle Tree', 'Interactive Card', 'Editable'],
+  tagsZh: ['节日祝福', '粒子动画'],
+  tagsEn: ['Holiday Card', 'Particle Tree'],
   hasLicenseLimitation: true,
   usesFallbackFont: true,
-  licenseLimitationNoteZh:
-    '字体许可证提示：原始内嵌 OTF 字体为 license_unknown 已排除（当前使用回退字体）；原未授权 MP3 已排除，当前内置 MIT 程序化音频状态为 AUDIO_QUALITY_FAIL / ENGINEERING_ONLY（非正式商业配乐）。',
-  licenseLimitationNoteEn:
-    'Font license notice: original embedded OTF font is license_unknown and excluded (fallback font used); original unverified MP3 excluded; built-in programmatic MIT audio is AUDIO_QUALITY_FAIL / ENGINEERING_ONLY (NOT formal commercial music).',
+  licenseLimitationNoteZh: '已使用替代字体',
+  licenseLimitationNoteEn: 'Fallback font applied',
 }
 
 export const DEFAULT_CHRISTMAS_CODE_LINES = [

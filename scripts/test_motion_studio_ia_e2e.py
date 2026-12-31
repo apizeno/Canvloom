@@ -25,7 +25,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST_DIR = ROOT / "frontend" / "dist"
-SCREENSHOT_DIR = ROOT / "data" / "motion-quality" / "q8-studio-ia-refactor-20261231" / "screenshots"
+SCREENSHOT_DIR = ROOT / "data" / "motion-quality" / "q8-studio-polish-20261231" / "screenshots"
 
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -201,7 +201,82 @@ def main() -> int:
                     break
             page.locator('[data-testid="motion-toolbar"]').wait_for(state="visible", timeout=15000)
 
-            FORBIDDEN_VISIBLE_TERMS = ["Q3", "Q4", "Q5", "Q6", "Q7", "实验能力", "研发阶段", "内部协议"]
+            FORBIDDEN_VISIBLE_TERMS = [
+                "Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8",
+                "AUDIO_QUALITY_FAIL", "ENGINEERING_ONLY", "NOT_PROVEN", "NOT_ACHIEVED",
+                "license_unknown", "synthetic_test_fixture", "not_commercial_audio",
+                "Static Compatibility", "tpl-", "v1.0.0-adapter",
+                "实验能力", "研发阶段", "内部协议", "测试夹具", "人工听感",
+            ]
+
+            def measure_theme_contrast(theme_name: str) -> dict:
+                page.evaluate(f"() => document.documentElement.setAttribute('data-theme', '{theme_name}')")
+                page.wait_for_timeout(150)
+                return page.evaluate(
+                    """() => {
+                        const parseColor = (str) => {
+                            const m = (str || '').match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);
+                            if (!m) return null;
+                            return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+                        };
+                        const blend = (fg, bg) => ({
+                            r: Math.round(fg.r * fg.a + bg.r * (1 - fg.a)),
+                            g: Math.round(fg.g * fg.a + bg.g * (1 - fg.a)),
+                            b: Math.round(fg.b * fg.a + bg.b * (1 - fg.a)),
+                            a: 1,
+                        });
+                        const getEffectiveBg = (el) => {
+                            const stack = [];
+                            let cur = el;
+                            while (cur && cur.nodeType === 1) {
+                                const c = parseColor(getComputedStyle(cur).backgroundColor);
+                                if (c && c.a > 0) stack.push(c);
+                                cur = cur.parentElement;
+                            }
+                            let bg = { r: 245, g: 245, b: 247, a: 1 };
+                            if (document.documentElement.getAttribute('data-theme') !== 'light') {
+                                bg = { r: 10, g: 10, b: 12, a: 1 };
+                            }
+                            for (let i = stack.length - 1; i >= 0; i--) {
+                                bg = blend(stack[i], bg);
+                            }
+                            return bg;
+                        };
+                        const lum = (c) => {
+                            const f = (v) => {
+                                const s = v / 255;
+                                return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+                            };
+                            return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+                        };
+                        const ratio = (a, b) => {
+                            const l1 = lum(a), l2 = lum(b);
+                            return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+                        };
+                        const targets = [
+                            '[data-testid="motion-project-name"]',
+                            '[data-testid="motion-project-save-status"]',
+                            '[data-testid="motion-audio-status-badge"]',
+                            '[data-testid="motion-audio-status-detail"]',
+                            '[data-testid="motion-advanced-settings-toggle"]',
+                            '[data-testid="motion-toolbar-title"]',
+                        ];
+                        const samples = [];
+                        for (const sel of targets) {
+                            const el = document.querySelector(sel);
+                            if (!el) continue;
+                            const cs = getComputedStyle(el);
+                            const fg = parseColor(cs.color);
+                            if (!fg) continue;
+                            const bg = getEffectiveBg(el);
+                            const effFg = fg.a < 1 ? blend(fg, bg) : fg;
+                            const cr = Math.round(ratio(effFg, bg) * 100) / 100;
+                            samples.push({ sel, contrast: cr, fontSize: cs.fontSize });
+                        }
+                        const minContrast = samples.length ? Math.min(...samples.map((s) => s.contrast)) : 0;
+                        return { minContrast, samples };
+                    }"""
+                )
 
             def assert_visible_copy_clean(context_label: str) -> None:
                 hits = page.evaluate(
@@ -261,11 +336,11 @@ def main() -> int:
                         const assetSec = document.querySelector('[data-testid="motion-asset-section"]');
                         const audioSec = document.querySelector('[data-testid="motion-audio-status-section"]');
                         const targets = [
-                            'motion-advanced-tech-summary',
                             'q4-creative-design-toggle',
                             'q5-reference-panel',
                             'q6-experimental-panel',
                             'q7-experimental-panel',
+                            'motion-developer-info',
                         ];
                         const notContained = [];
                         for (const tid of targets) {
@@ -287,10 +362,20 @@ def main() -> int:
                 )
                 assert not dom_check["notContained"], f"Advanced controls outside panel in {mode_label}: {dom_check}"
                 assert dom_check["orderOk"], f"Sidebar DOM order broken in {mode_label}: {dom_check}"
+                # Developer Info must remain collapsed by default even when Advanced Settings opens!
+                assert page.locator('[data-testid="motion-developer-info"]').get_attribute("data-open") == "false"
+                assert page.locator('[data-testid="motion-developer-info-panel"]').count() == 0
                 assert_visible_copy_clean(f"{mode_label}_expanded")
 
                 if take_screenshot:
-                    page.screenshot(path=str(SCREENSHOT_DIR / "04_advanced_expanded.png"))
+                    page.screenshot(path=str(SCREENSHOT_DIR / "07_advanced_expanded_light.png"))
+                    # Expand Developer Info sub-drawer, capture screenshot 08, then collapse it back
+                    dev_toggle = page.locator('[data-testid="motion-developer-info-toggle"]')
+                    dev_toggle.scroll_into_view_if_needed()
+                    dev_toggle.click()
+                    page.locator('[data-testid="motion-developer-info-panel"]').wait_for(state="visible", timeout=5000)
+                    page.screenshot(path=str(SCREENSHOT_DIR / "08_developer_info_expanded_light.png"))
+                    dev_toggle.click()
 
                 # 3. Collapse back & verify zero side effects (no mode change, no prompt change, 0 network requests)
                 adv_toggle.click()
@@ -308,8 +393,12 @@ def main() -> int:
                 "Free mode must NOT render full template cards"
             assert page.locator('[data-testid="motion-asset-section"]').get_attribute("data-open") == "false"
 
-            # Screenshot 1: Free Create default state
-            page.screenshot(path=str(SCREENSHOT_DIR / "01_free_default.png"))
+            # Start in Light theme to capture Light screenshots + measure WCAG AA contrast in both themes
+            contrast_light = measure_theme_contrast("light")
+            assert contrast_light["minContrast"] >= 4.5, f"Light theme contrast < 4.5:1: {contrast_light}"
+
+            # Screenshot 1: Free Create default state (Light)
+            page.screenshot(path=str(SCREENSHOT_DIR / "01_free_default_light.png"))
 
             # Step 1: Free Create prompt + Generate (zero-paid local mock)
             page.locator('[data-testid="motion-free-create-sidebar"] textarea').fill("展示 Canvloom 极简产品卡片动画")
@@ -327,7 +416,17 @@ def main() -> int:
                 "Template mode must NOT show free director prompt"
             assert page.locator('[data-testid="motion-style-presets-section"]').count() == 0, \
                 "Template mode must NOT show Style DNA grid"
-            page.screenshot(path=str(SCREENSHOT_DIR / "02_template_default.png"))
+            page.screenshot(path=str(SCREENSHOT_DIR / "02_template_default_light.png"))
+            page.locator('[data-testid="motion-tpl-cat-user"]').click()
+            page.wait_for_timeout(200)
+            page.screenshot(path=str(SCREENSHOT_DIR / "03_user_templates_list_light.png"))
+            # Capture Dark theme templates screenshot & verify Dark theme WCAG AA contrast
+            contrast_dark = measure_theme_contrast("dark")
+            assert contrast_dark["minContrast"] >= 4.5, f"Dark theme contrast < 4.5:1: {contrast_dark}"
+            page.screenshot(path=str(SCREENSHOT_DIR / "10_dark_theme_templates.png"))
+            # Restore Light theme for remaining screenshots
+            page.evaluate("() => document.documentElement.setAttribute('data-theme', 'light')")
+            page.wait_for_timeout(150)
             assert_advanced_settings_containment_and_order("template")
             steps_passed.append("2_template_mode_open")
 
@@ -337,22 +436,25 @@ def main() -> int:
             page.locator('[data-testid="sr-input-greeting1"]').fill("新春大吉")
             page.locator('[data-testid="sr-input-greeting2"]').fill("万事顺意")
             page.locator('[data-testid="sr-input-greeting3"]').fill("星河长明")
-            page.screenshot(path=str(SCREENSHOT_DIR / "05_star_rain_editing.png"))
+            page.screenshot(path=str(SCREENSHOT_DIR / "04_star_rain_editing_light.png"))
             page.locator('[data-testid="motion-user-tpl-instantiate-tpl-star-rain-newyear"]').click()
             page.wait_for_timeout(1200)
-            status_audio = page.locator('[data-testid="status-tpl-audio"]').inner_text()
-            assert "AUDIO_QUALITY_FAIL / ENGINEERING_ONLY" in status_audio, f"Unexpected audio status: {status_audio}"
-            assert "正式商业音乐" not in status_audio
+            audio_sec = page.locator('[data-testid="motion-audio-status-section"]')
+            assert audio_sec.get_attribute("data-audio-status") == "AUDIO_QUALITY_FAIL_ENGINEERING_ONLY"
+            assert "示例配乐" in audio_sec.inner_text()
+            assert "AUDIO_QUALITY_FAIL" not in audio_sec.inner_text()
+            audio_sec.scroll_into_view_if_needed()
+            page.screenshot(path=str(SCREENSHOT_DIR / "06_audio_section_light.png"))
             steps_passed.extend(["3_star_rain_edit", "4_star_rain_instantiate_preview"])
 
-            # Step 5 & 6: Switch to tpl-christmas-code-letter & verify clean state + license_unknown
+            # Step 5 & 6: Switch to tpl-christmas-code-letter & verify clean state + fallback font note
             page.locator('[data-testid="motion-user-tpl-select-tpl-christmas-code-letter"]').click()
             page.locator('[data-testid="xm-input-recipient"]').wait_for(state="visible", timeout=8000)
             assert page.locator('[data-testid="sr-input-year"]').count() == 0, "Star Rain inputs must NOT leak into Christmas"
             xm_notice = page.locator('[data-testid="motion-user-tpl-christmas-license-notice"]').inner_text()
-            assert "license_unknown" in xm_notice
+            assert "已使用替代字体" in xm_notice and "license_unknown" not in xm_notice
             page.locator('[data-testid="xm-input-recipient"]').fill("Canvloom Reviewer")
-            page.screenshot(path=str(SCREENSHOT_DIR / "06_christmas_editing.png"))
+            page.screenshot(path=str(SCREENSHOT_DIR / "05_christmas_editing_light.png"))
             page.locator('[data-testid="motion-user-tpl-instantiate-tpl-christmas-code-letter"]').click()
             page.wait_for_timeout(1200)
             steps_passed.extend(["5_switch_christmas", "6_no_foreign_field_leak"])
@@ -365,7 +467,7 @@ def main() -> int:
             assert page.locator('[data-testid="motion-primary-generate-btn"]').count() == 0
             page.locator('[data-testid="motion-pro-shots-section"]').wait_for(state="visible")
             page.locator('[data-testid="motion-pro-objects-section"]').wait_for(state="visible")
-            page.screenshot(path=str(SCREENSHOT_DIR / "03_pro_default.png"))
+            page.screenshot(path=str(SCREENSHOT_DIR / "09_pro_mode_light.png"))
             assert_advanced_settings_containment_and_order("pro")
             steps_passed.extend(["7_enter_pro", "8_pro_timeline_shots_objects"])
 
@@ -373,7 +475,6 @@ def main() -> int:
             page.locator('[data-testid="motion-pro-local-patch-input"]').fill("微调圣诞树爱心高亮")
             page.locator('[data-testid="motion-pro-apply-edit-btn"]').click()
             page.wait_for_timeout(400)
-            page.screenshot(path=str(SCREENSHOT_DIR / "07_pro_timeline.png"))
             steps_passed.append("9_pro_local_patch")
 
             # Step 10: Undo
@@ -389,15 +490,16 @@ def main() -> int:
             # Step 12: Return to Template Create without clearing project
             page.locator('[data-testid="motion-pro-return-create-btn"]').click()
             page.locator('[data-testid="motion-user-html-templates-section"]').wait_for(state="visible", timeout=8000)
-            src_text = page.locator('[data-testid="motion-project-source"]').inner_text()
-            assert "tpl-christmas-code-letter" in src_text, f"Project source lost on return: {src_text}"
+            src_el = page.locator('[data-testid="motion-project-source"]')
+            assert src_el.get_attribute("data-source-id") == "tpl-christmas-code-letter", f"Project source lost on return: {src_el.inner_text()}"
+            assert "代码信笺圣诞贺卡" in src_el.inner_text()
             steps_passed.append("12_return_to_template_preserved")
 
             # Step 13 & 14: Refresh page & verify project state restores
             page.reload(wait_until="networkidle")
             page.locator('[data-testid="motion-project-header"]').wait_for(state="visible", timeout=15000)
-            restored_src = page.locator('[data-testid="motion-project-source"]').inner_text()
-            assert "tpl-christmas-code-letter" in restored_src, f"Project state did not restore after reload: {restored_src}"
+            restored_el = page.locator('[data-testid="motion-project-source"]')
+            assert restored_el.get_attribute("data-source-id") == "tpl-christmas-code-letter", f"Project state did not restore after reload: {restored_el.inner_text()}"
             steps_passed.extend(["13_page_reload", "14_project_state_restored"])
 
             # Step 15: Verify Export MP4 button + real backend export-mp4 endpoint
@@ -426,9 +528,11 @@ def main() -> int:
                     "workspaceWidth": round(ws["width"]),
                     "tier": page.locator('[data-testid="motion-workspace"]').get_attribute("data-workspace-tier"),
                 }
+                if label == "1280x800":
+                    page.screenshot(path=str(SCREENSHOT_DIR / "11_viewport_1280x800.png"))
                 if label == "900x760_narrow":
                     assert page.locator('[data-testid="motion-advanced-settings"]').get_attribute("data-open") == "false"
-                    page.screenshot(path=str(SCREENSHOT_DIR / "08_narrow_900px.png"))
+                    page.screenshot(path=str(SCREENSHOT_DIR / "12_viewport_900px_narrow.png"))
 
             # Verify sidebar collapse & expand
             page.set_viewport_size({"width": 1440, "height": 900})
@@ -442,12 +546,16 @@ def main() -> int:
             browser.close()
 
         screenshots = sorted(p.name for p in SCREENSHOT_DIR.glob("*.png"))
-        assert len(screenshots) == 8, f"Expected 8 screenshots, got {screenshots}"
+        assert len(screenshots) == 12, f"Expected 12 screenshots, got {screenshots}"
         print(json.dumps({
             "verdict": "PASS",
-            "suite": "MotionStudio IA 15-Step E2E + Responsive + Visual Regression",
+            "suite": "MotionStudio IA 15-Step E2E + Computed Contrast + 12 Screenshots",
             "stepsPassedCount": len(steps_passed),
             "stepsPassed": steps_passed,
+            "contrastAudit": {
+                "light": contrast_light,
+                "dark": contrast_dark,
+            },
             "responsive": responsive_results,
             "screenshotsDir": str(SCREENSHOT_DIR.relative_to(ROOT)),
             "screenshots": screenshots,

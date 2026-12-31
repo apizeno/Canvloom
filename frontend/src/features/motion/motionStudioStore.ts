@@ -117,9 +117,34 @@ export function computeWorkflowStage(params: {
 }
 
 /**
- * Honest audio status resolver.
- * NEVER labels programmatic MIT audio (AUDIO_QUALITY_FAIL / ENGINEERING_ONLY)
- * or silence placeholders as formal commercial music.
+ * Maps internal template IDs to friendly user-facing product names.
+ * Internal IDs remain in data-* attributes, API payloads, and logs only.
+ */
+export function getFriendlyTemplateName(
+  templateId: string | null,
+  locale: 'zh' | 'en',
+): string | null {
+  if (!templateId) return null
+  if (templateId === 'tpl-star-rain-newyear') {
+    return locale === 'en' ? 'Star Rain New Year 2027' : '星雨迎新 2027'
+  }
+  if (templateId === 'tpl-christmas-code-letter') {
+    return locale === 'en' ? 'Christmas Code Letter Card' : '代码信笺圣诞贺卡'
+  }
+  if (templateId === 'tpl-seaside-birthday-postcard') {
+    return locale === 'en' ? 'Seaside Birthday Postcard' : '海边生日明信片'
+  }
+  if (templateId === 'tpl-newyear-code-rain-fireworks') {
+    return locale === 'en' ? 'New Year Code Rain & Fireworks' : '代码雨与烟花跨年'
+  }
+  return locale === 'en' ? 'Custom Template' : '自定义模板'
+}
+
+/**
+ * Honest audio status resolver with user-facing product copy mapping.
+ * Internal state codes (e.g. AUDIO_QUALITY_FAIL_ENGINEERING_ONLY) and
+ * isCommercialMusic=false are preserved in structured state & data-* attributes,
+ * while user-visible labels use clear product language without internal enums.
  */
 export function resolveHonestAudioStatus(params: {
   selectedAudioId: string
@@ -129,10 +154,10 @@ export function resolveHonestAudioStatus(params: {
   if (params.selectedAudioId && params.selectedAudioId.trim().length > 0) {
     return {
       code: 'GOVERNED_AUDIO_BOUND',
-      labelZh: '受治理音频已绑定',
-      labelEn: 'Governed Audio Bound',
-      detailZh: '已绑定用户受治理音频资产（导出时执行 FFprobe 校验）。',
-      detailEn: 'User-governed audio asset bound (verified by FFprobe on export).',
+      labelZh: '已添加配乐',
+      labelEn: 'Music Added',
+      detailZh: '已使用您选择的配乐文件，支持预览与视频导出。',
+      detailEn: 'Using your selected audio track for preview and video export.',
       isCommercialMusic: false,
       isSilencePlaceholder: false,
       isTestTone: false,
@@ -155,12 +180,12 @@ export function resolveHonestAudioStatus(params: {
   ) {
     return {
       code: 'AUDIO_QUALITY_FAIL_ENGINEERING_ONLY',
-      labelZh: 'AUDIO_QUALITY_FAIL / ENGINEERING_ONLY',
-      labelEn: 'AUDIO_QUALITY_FAIL / ENGINEERING_ONLY',
+      labelZh: '示例配乐 · 可替换',
+      labelEn: 'Sample Music · Replaceable',
       detailZh:
-        '当前内置 MIT 程序化音轨人工听感未通过（2/5），仅用于本地验证，非正式商业配乐。',
+        '当前使用模板内置示例配乐，可在素材区随时更换为您自己的配乐文件。',
       detailEn:
-        'Built-in programmatic MIT audio failed human audition (2/5); engineering verification only, NOT formal commercial music.',
+        'Using built-in sample music. Replace it anytime with your own audio in Assets.',
       isCommercialMusic: false,
       isSilencePlaceholder: false,
       isTestTone: true,
@@ -172,10 +197,10 @@ export function resolveHonestAudioStatus(params: {
   if (bgmPlaceholder === 'synthetic_test_tone') {
     return {
       code: 'SYNTHETIC_TEST_TONE',
-      labelZh: '合成测试音（非正式配乐）',
-      labelEn: 'Synthetic Test Tone (Non-Commercial)',
-      detailZh: '仅用于工程混音验证的合成测试音，非正式商业音乐。',
-      detailEn: 'Synthetic test tone for engineering verification only, not commercial music.',
+      labelZh: '示例配乐 · 可替换',
+      labelEn: 'Sample Music · Replaceable',
+      detailZh: '当前为示例音轨，可在素材区更换为您的配乐文件。',
+      detailEn: 'Sample audio active; replace with your own audio file in Assets.',
       isCommercialMusic: false,
       isSilencePlaceholder: false,
       isTestTone: true,
@@ -186,10 +211,10 @@ export function resolveHonestAudioStatus(params: {
 
   return {
     code: 'SILENCE_PLACEHOLDER',
-    labelZh: '静音占位（未配置商业音乐）',
-    labelEn: 'Silence Placeholder (No Commercial Audio)',
-    detailZh: '当前未挂载商业配乐，可在素材区绑定受治理音频文件。',
-    detailEn: 'No commercial music configured; bind a governed audio asset in Assets.',
+    labelZh: '暂无配乐',
+    labelEn: 'No Music',
+    detailZh: '当前未添加背景音乐，点击下方可从素材库选择配乐。',
+    detailEn: 'No background music selected yet. Choose an audio file below.',
     isCommercialMusic: false,
     isSilencePlaceholder: true,
     isTestTone: false,
