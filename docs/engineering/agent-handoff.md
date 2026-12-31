@@ -84,8 +84,9 @@ cd frontend && pnpm install --frozen-lockfile && pnpm build
 
 ## 后续开发顺序
 
-1. **当前暂停点（Q8 实验性工程结项完成）**：PR #51 已按维护者授权完成 Squash Merge 合入 `main`，`VERSION=0.5.0`，默认策略保持 `Static Compatibility`。未获维护者与独立技术顾问新一轮明确授权前，**严禁**自行进入 T8、M9、独立音频专项或高级 AI 三维制作专项，不得升版、创建 Tag/Release 或触发付费模型调用。
+1. **当前暂停点（Q8 实验性工程结项完成）**：PR #51 已按维护者授权完成 Squash Merge 合入 `main`，`VERSION=0.5.0`，默认策略保持 `Static Compatibility`。未获维护者与独立技术顾问新一轮明确授权前，**严禁**自行进入 T8、M9、独立音频专项、高级 AI 三维制作专项或 Local AI Runtime 生产实施，不得升版、创建 Tag/Release 或触发付费模型调用。
 2. 经维护者后续明确授权后，再按正式路线图顺序推进 **M9（Style DNA 2.0，原规划 `v0.6.0`）**、**Motion Audio & Sound Design 独立音频专项**与 **Advanced AI 3D Production 高级 AI 三维制作专项**（完整总览见 `docs/roadmap/Canvloom_Product_Development_Roadmap.md` 与 `docs/motion-quality/Q8-final-closeout-report.md`）。
+3. **独立基础架构规划已登记**：**Canvloom Local AI Runtime（本地 AI 推理与混合创作系统，L0～L6）** 正式路线图已登记于 `docs/roadmap/Canvloom_Local_AI_Runtime_Roadmap.md`，状态为 **`规划完成 / 待实施授权`**（L0 规划合入不代表 L1 已授权，仅文档规划，不重开 Q7/Q8，不改变既有研发顺序，待独立技术顾问最终复审与维护者明确授权后再决定何时启动 L1）。
 
 ## 禁止事项
 
