@@ -4,8 +4,8 @@
 > **英文名称**：Canvloom Local AI Runtime  
 > **适用项目**：[apizeno/Canvloom](https://github.com/apizeno/Canvloom)（MIT 许可证）  
 > **当前产品版本**：`0.5.0`（默认策略保持 `Static Compatibility`，Q3～Q7 实验能力默认关闭）  
-> **专项当前状态**：**已批准规划 / 待授权实施**（本文件为架构设计与立项规划文档，**不代表**已开发、已部署或已验证；本轮零生产代码改动、零大型依赖安装、零模型权重下载、零付费模型调用）  
-> **编制日期**：2026-12-31
+> **专项当前状态**：**规划完成 / 待实施授权**（L0 架构规划与 L1 实施授权严格分离；本文件经独立技术顾问复审收尾，**不代表** L1 已获授权，亦不代表已开发、已部署或已验证；本轮零生产代码改动、零大型依赖安装、零模型权重下载、零付费模型调用）  
+> **编制日期**：2026-12-31（复审收尾修订：2026-12-31）
 
 ---
 
@@ -79,67 +79,71 @@ Canvloom 的核心定位是**独立开源、供应商无关、本地优先（Loc
 
 ### 4.1 本地语言与视觉推理（LLM / VLM）
 
-| 推理引擎 | 开源许可证 | Qwen4 官方/社区支持 | 多模态输入（图/视频） | OpenAI 兼容 API | 流式 / 结构化输出 / 工具调用 | 量化与 CPU/GPU 混合推理 | 平台兼容性 | 适用定位与维护成本 |
+| 推理引擎 | 开源许可证 | Qwen4 与轻量化模型支持 | 多模态输入（图/视频） | OpenAI 兼容 API 与原生能力差异 | 流式 / 结构化输出 / 工具调用 | 量化与 CPU/GPU 混合推理 | 平台兼容性 | 适用定位与维护成本 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Ollama** | **MIT** | 支持（如 `qwen4:35b-a3b`，基于 `llama.cpp` 并逐步扩展 MLX；版本偶略滞后上游 `llama.cpp` 内核优化） | 支持（图像等视觉模型经 `/v1/chat/completions` 与原生 API） | 原生 `/v1/chat/completions`、`/v1/models` | 流式完整支持；支持 JSON Mode / JSON Schema 与 Tool Calling | GGUF 量化，自动 CPU/GPU 分层卸载；支持 `keep_alive: 0` 立即释放显存 | Windows / Linux / macOS 全平台，官方 Docker 支持 | **首期首选（桌面与个人用户）**：安装与模型管理维护成本最低，免 Python 环境 |
-| **llama.cpp (`llama-server`)** | **MIT** | Day-0 / 较快原生支持 `Qwen4-35B-A3B` GGUF（含 `Q2_K`/`Q4_K_M`/`Q8_0` 及 N-gram 表 RAM/SSD 卸载优化） | 支持（`mmproj` 多模态视觉投影） | 原生 `/v1/chat/completions`、`/v1/models` | 流式、GBNF Grammar / JSON Schema 严格约束、工具调用 | 极强：支持 CPU-only、CUDA、ROCm、Vulkan、Metal 及混合分层卸载 | Windows / Linux / macOS 全平台，单二进制极简部署 | **首期首选（精细控制与托管引擎）**：无守护进程黑盒，适合 Canvloom 按需托管或高级用户精确控制上下文与显存 |
-| **vLLM** | **Apache 2.0** | Day-0 原生支持 `Qwen4-35B-A3B`（v0.36.0+，原生优化稀疏注意力与 MoE 路由） | 完善支持多模态视觉模型 | 原生完整 OpenAI 兼容 API | 流式、Guided Decoding（JSON Schema）、Tool Calling 成熟 | FP8 / AWQ / GPTQ 等 GPU 量化；PagedAttention 高并发；弱 CPU-only | Linux 原生（Windows 仅 WSL2，macOS 实验性） | **推荐服务器方案（L1 连接支持）**：面向独立 Linux GPU 服务器与多人高吞吐场景，作为外部自建服务接入 |
-| **SGLang** | **Apache 2.0** | Day-0 原生支持 `Qwen4-35B-A3B` | 支持多模态视觉模型 | 原生完整 OpenAI 兼容 API | **极强**：RadixAttention 前缀缓存复用 + 极速压缩有限状态机结构化 JSON 输出 | FP8 / 量化支持，专注数据中心 GPU 吞吐 | Linux 原生（Windows 仅 WSL2） | **Agent 工作流服务器候选（L1 连接支持）**：适合 MotionSpec 多轮长前缀与严格 JSON 场景，作为外部服务接入 |
-| **MLX / `mlx-vlm` / `oMLX`** | **MIT** | 社区与官方生态支持（如 `mlx-community` 3-bit/4-bit 量化与 SSD N-gram 卸载） | `mlx-vlm` 支持图像/视频多模态 | 可通过 `mlx_lm.server` / `oMLX` 暴露 OpenAI 兼容接口 | 流式支持；结构化输出与工具调用依赖上层 server 适配 | 原生 Apple 统一内存高带宽利用率，支持 32GB+ Mac 配合 SSD 卸载 | **仅 macOS Apple Silicon (M1–M4)** | **macOS 专属增强候选（二期/外部连接）**：通过 OpenAI 兼容接口连接，不作为首期强制托管依赖 |
+| **Ollama** | **MIT** | 支持 `Qwen4-35B-A3B` 及常见 3B–14B 轻量 GGUF 模型（具体版本支持以实际目标版本核验为准，待实测） | 支持（图像等视觉模型经 `/v1/chat/completions` 与原生 API） | `/v1/chat/completions` **不原生支持 `keep_alive`**；仅原生 `/api/generate`、`/api/chat` 支持 `keep_alive`；且支持云端模型路由（配置 `OLLAMA_API_KEY` 或云端模型标签时可能外发云端） | 流式支持；支持 JSON Mode / JSON Schema 与 Tool Calling（能力随模型与版本变化，待验证） | GGUF 量化，自动 CPU/GPU 分层卸载 | Windows / Linux / macOS 全平台，官方 Docker 支持 | **首期优先验证对象**：连接用户已有实例维护成本最低，免 Python 环境 |
+| **llama.cpp (`llama-server`)** | **MIT** | 支持 `Qwen4-35B-A3B` 及各类轻量 GGUF（含 `Q2_K`/`Q4_K_M`/`Q8_0` 及 N-gram 表 RAM/SSD 卸载；具体版本与硬件吞吐待实测） | 支持（`mmproj` 多模态视觉投影） | 原生 `/v1/chat/completions`、`/v1/models`；生命周期参数与 Ollama 不同，不共享 `keep_alive` 契约 | 流式、GBNF Grammar / JSON Schema 约束、工具调用 | 极强：支持 CPU-only、CUDA、ROCm、Vulkan、Metal 及混合分层卸载 | Windows / Linux / macOS 全平台，单二进制部署 | **首期连接与后续托管候选**：无守护进程黑盒，适合精确控制上下文与显存 |
+| **vLLM** | **Apache 2.0** | 社区/官方支持 `Qwen4-35B-A3B`（以实际部署版本与 Model Card 核验为准，待实测） | 支持多模态视觉模型 | 原生 OpenAI 兼容 API；服务端模型常驻，不支持客户端随意卸载 | 流式、Guided Decoding（JSON Schema）、Tool Calling | FP8 / AWQ / GPTQ 等 GPU 量化；PagedAttention 高并发；弱 CPU-only | Linux 原生（Windows 仅 WSL2，macOS 实验性） | **服务器方案（外部连接支持）**：面向独立 Linux GPU 服务器与多人高吞吐场景 |
+| **SGLang** | **Apache 2.0** | 支持 `Qwen4-35B-A3B`（具体版本待实测） | 支持多模态视觉模型 | 原生 OpenAI 兼容 API；服务端常驻 | RadixAttention 前缀缓存复用 + 结构化 JSON 输出 | FP8 / 量化支持，专注数据中心 GPU 吞吐 | Linux 原生（Windows 仅 WSL2） | **Agent 服务器候选（外部连接支持）**：适合多轮长前缀与严格 JSON 场景 |
+| **MLX / `mlx-vlm` / `oMLX`** | **MIT** | 支持 `mlx-community` 量化模型与轻量模型（具体版本与 SSD 卸载效果待实测） | `mlx-vlm` 支持图像/视频多模态 | 通过上层 server 暴露 OpenAI 兼容接口，生命周期接口因封装而异 | 流式支持；结构化输出与工具调用依赖上层 server | 原生 Apple 统一内存高带宽利用率 | **仅 macOS Apple Silicon (M1–M4)** | **macOS 专属候选（外部连接）**：不作为首期强制托管依赖 |
 
-**首期（L1）选型结论**：
+**首期（L1）选型与能力差异声明**：
 
-- **默认首选协议**：统一通过 Canvloom 既有 **`openai.chat`**（补齐 `response_format` JSON Schema 与多模态输入验证）对接本地推理服务，实现一次接入即兼容 **Ollama、llama.cpp (`llama-server`)、vLLM、SGLang、LM Studio、oMLX**。
-- **首期托管/深度集成优先级**：优先深度适配 **Ollama**（支持原生 `keep_alive: 0` 显存释放、模型列表查询与下载进度）与 **`llama.cpp` (`llama-server`)**（单二进制、零 Python 依赖、跨 Windows/Linux/macOS）；vLLM、SGLang 与 MLX 在 L1 直接作为「用户自建 OpenAI 兼容推理服务」连接支持，不在首期强行内建安装器。
-- **长上下文与 KV Cache 治理**：`Qwen4-35B-A3B` 原生支持 1M 上下文并采用 Gated DeltaNet + Qwen Sparse Attention 混合结构降低长上下文显存膨胀，但本地部署仍受限于总权重体积（约 35B MoE + 20.5B Per-Layer N-gram Embedding + 2B MTP，合计约 56B–57B 参数）与 KV Cache；Canvloom 默认下发保守上下文上限（如 `16K`～`32K`），由用户按硬件显存显式调高。
+- **先验证用户价值，再扩展生态**：L1 优先验证**一种**成熟的用户已有兼容推理服务（如已部署 Ollama 或 `llama.cpp`），经既有 `openai.chat`（补齐 `response_format` JSON Schema 与多模态输入）完成真实本地动效生成与 MP4 导出，**不要求首期实现全引擎安装器或复杂生命周期管理器**。
+- **严禁假定跨引擎统一生命周期能力**：Ollama 的 `keep_alive` 仅在其原生 `/api/*` 生效而不在 OpenAI 兼容 `/v1/chat/completions` 生效；vLLM / SGLang / 外部代理通常不开放客户端模型卸载。Canvloom 必须按引擎能力矩阵显式探测与降级，绝不假定所有 OpenAI 兼容端点支持统一加载/卸载。
+- **长上下文与 KV Cache 治理**：模型权重体积、量化位宽、上下文长度与实际运行显存需求并不等同（KV Cache 随上下文长度与批量大小显著增长）；Canvloom 默认下发保守上下文上限（如 `8K`～`16K`，按模型与硬件档位调整），不提前承诺在消费级显存下启用超大上下文。
 
 ### 4.2 本地图像与视频生成
 
-| 框架 / 方案 | 开源许可证 | 核心能力覆盖 | API 与任务控制 | 与 Canvloom 集成边界 |
+| 框架 / 方案 | 开源许可证 | 核心能力覆盖 | API 与任务控制真实边界 | 与 Canvloom 集成边界 |
 | --- | --- | --- | --- | --- |
-| **ComfyUI（Headless Server）** | **GPL-3.0** | 文生图、图生图、局部重绘、文生视频、图生视频、首尾帧控制（FLF2V）、多参考输入、视频+同步音频工作流；原生内置支持 **Wan2.1/2.2、FLUX、Qwen-Image** 及社区模板 **MiniMax-H3** | `POST /prompt` 提交、`GET /queue` 队列、`GET /history/{id}` 产物、`GET /view` 下载、`WS /ws?clientId=...` 实时步级进度、`POST /api/interrupt` 立即中断、`POST /free`（`unload_models: true, free_memory: true`）释放显存 | **首期首选外部图像/视频引擎**：因 **GPL-3.0** 许可红线，严禁将 ComfyUI 源码复制进 Canvloom MIT 核心或打包进默认镜像；严格作为独立外部进程通过 HTTP/WebSocket API 通信，**仅使用 Canvloom 审核签名的内置核心节点工作流模板，禁止将未经审计的第三方 Custom Nodes 设为默认依赖** |
-| **Hugging Face Diffusers** | **Apache 2.0** | 官方第一时间跟进新模型参考实现（如 `MiniMax-H3`、`Wan2.2`、`FLUX`、`Qwen-Image`） | 本身是 Python 库，无内置任务队列与 WebSocket 进度，需外包 FastAPI/Worker 进程 | **二期/高阶可选后端**：许可友好（Apache 2.0），适合需要无 GPL 隔离顾虑的独立外部推理服务或新模型抢先验证，但不内置进 Canvloom 核心包 |
-| **MiniMax-H3 官方实现** | **MiniMax H3 Community License（受限）** | 全模态输入（文/图/视/音）生成高分辨率视频与原生立体声音频；`MiniMax-H3-Image` 支持最高 16MP 图像生成与编辑 | 提供 Diffusers 与 ComfyUI（`Comfy-Org/MiniMax-H3`）工作流；注意部分增强环节（如 `H3-Context-IR`、`H3-Regenerate-2K`）可能依赖托管服务 | **仅作用户自行授权的可选外部模型**：存在明确地域排除与商业营收门槛（详见第 5 节），**严禁作为全球默认模型或由 Canvloom 打包再分发** |
-| **Wan 系列（Wan2.1 / Wan2.2）** | **Apache 2.0** | T2V、I2V、TI2V-5B、A14B MoE、FLF2V 首尾帧控制，ComfyUI 原生内置节点完善 | ComfyUI 原生支持，FP8 量化 + CPU 卸载可在 16–24 GB 消费级显存运行（理论/社区估算，待实测） | **全球默认本地视频模型首要候选**：Apache 2.0 许可干净、无地域限制、ComfyUI 内置节点成熟 |
-| **Qwen-Image / FLUX.1-schnell** | **Apache 2.0** | `Qwen-Image` 擅长中英文排版与图像编辑；`FLUX.1-schnell` 4 步极速文生图 | ComfyUI 原生节点支持，量化后适配 12–16 GB 显存（理论/社区估算，待实测） | **全球默认本地图像模型首要候选**：注意与 **FLUX.1-dev（非商用许可）** 严格区分，禁止混用 |
+| **ComfyUI（Headless Server）** | **GPL-3.0**（核心源码；第三方 Custom Nodes 许可各异，需逐项独立核验） | 文生图、图生图、局部重绘、文生视频、图生视频、首尾帧控制（FLF2V）、多参考输入、视频+同步音频；支持 **Wan2.1/2.2、FLUX、Qwen-Image** 及社区模板 **MiniMax-H3** | `POST /prompt` 提交、`GET /queue` 队列、`GET /history/{id}` 产物、`GET /view` 下载、`WS /ws` 进度；**注意**：① 自托管原生 `POST /api/interrupt` 与 `POST /free` 均为**全局操作**，可能中断/清空共享实例上其他应用的任务；定向取消需核验版本/API 能力（如 Comfy API v2 `POST /api/v2/jobs/{id}/cancel` 或 `/queue` 精准删除挂起 `prompt_id`）；② ComfyUI 内置 **Partner Nodes（API Nodes）** 可在 `localhost` 下调用外部付费商业云端 API（v0.39+ 支持 `--disable-api-nodes` 启动参数禁用） | **首期首选外部图像/视频引擎**：因 **GPL-3.0** 许可红线，严禁将 ComfyUI 源码复制进 Canvloom MIT 核心或打包进默认镜像；严格作为独立外部进程通过 HTTP/WebSocket API 通信；**仅使用 Canvloom 审核签名的内置核心节点工作流模板，禁止将未经审计的第三方 Custom Nodes 设为默认依赖；禁止对 `external_managed` 共享实例调用全局 `/free` 或全局 `/api/interrupt`** |
+| **Hugging Face Diffusers** | **Apache 2.0** | 官方参考实现（如 `MiniMax-H3`、`Wan2.2`、`FLUX`、`Qwen-Image`） | Python 库，无内置任务队列与 WebSocket 进度，需独立 Worker 进程封装 | **二期可选外部后端**：Apache 2.0 许可友好，不内置进 Canvloom 核心包 |
+| **MiniMax-H3 官方实现** | **MiniMax H3 Community License（受限）** | 全模态输入生成高分辨率视频与原生立体声音频；`MiniMax-H3-Image` 支持图像生成与编辑 | 提供 Diffusers 与 ComfyUI（`Comfy-Org/MiniMax-H3`）工作流；部分高阶增强环节（如 `H3-Context-IR`、`H3-Regenerate-2K`）可能依赖托管服务 | **仅作用户自行授权的可选外部模型**：存在明确地域排除与商业营收门槛（详见第 5 节），**严禁作为全球默认模型或由 Canvloom 打包再分发** |
+| **Wan 系列（Wan2.1 / Wan2.2）** | **Apache 2.0** | T2V、I2V、TI2V-5B、A14B MoE、FLF2V 首尾帧控制，ComfyUI 原生内置节点完善 | ComfyUI 原生支持；具体消费级显存门槛（含 FP8/卸载）标记为**理论估算/待实测**，不作提前承诺 | **全球默认本地视频模型首要候选**：Apache 2.0 许可干净、无地域限制、ComfyUI 内置节点成熟 |
+| **Qwen-Image (v1) / FLUX.1-schnell** | **Apache 2.0** | `Qwen/Qwen-Image` 擅长中英文排版；`FLUX.1-schnell` 4 步快速文生图（注意：`Qwen-Image-2.1` 等后续迭代已转为自定义许可，不与 v1 混同） | ComfyUI 原生节点支持；显存与速度数据标记为**待实测** | **全球默认本地图像模型首要候选**：严格区分 `FLUX.1-dev`（权重非商用）与自定义许可迭代版本 |
 
-**图像/视频能力全覆盖设计要点**：
+**图像/视频能力全覆盖与非破坏性控制要点**：
 
 - **文生图 / 图生图 / 局部重绘**：复用 `internal/imagegen/service.go` 入口，通过受审 ComfyUI JSON 工作流映射提示词、分辨率、参考图、蒙版图与随机种子。
-- **文生视频 / 图生视频 / 首尾帧控制 / 多参考素材**：复用 `protocol.VideoSubmitRequest`（已含 `InputImageAssetID`、`LastFrameAssetID`、`ReferenceAssetIDs`、`DurationSec`、`FPS`、`Resolution`）与 `internal/scheduler` 持久化队列，由 ComfyUI 适配器上传临时参考资产至推理端 `/upload/image` 并映射至对应工作流节点。
-- **进度、取消、显存不足与产物溯源**：订阅 ComfyUI `/ws` 事件实时推送至 `/api/v1/events` SSE；用户取消任务时先调用 `/api/interrupt` 并在队列中删除挂起 `prompt_id`；捕获 CUDA OOM 异常后自动调用 `POST /free` 清理显存并返回结构化错误码 `local_runtime_oom`；产物下载后经 `ffprobe` 校验音视频流（区分有声与无声视频）并记录实际模型文件名、工作流模板版本与 SHA-256。
+- **文生视频 / 图生视频 / 首尾帧控制 / 多参考素材**：复用 `protocol.VideoSubmitRequest`（已含 `InputImageAssetID`、`LastFrameAssetID`、`ReferenceAssetIDs`、`DurationSec`、`FPS`、`Resolution`）与 `internal/scheduler` 持久化队列，由 ComfyUI 适配器受控上传参考资产并映射至白名单工作流节点。
+- **进度、定向取消与断连恢复**：订阅 ComfyUI `/ws` 事件实时推送至 `/api/v1/events` SSE；**WebSocket 断连后自动切换为主动轮询 `/queue` 与 `/history/{prompt_id}` 恢复任务状态与产物**；对挂起任务可按 `prompt_id` 定向移出队列；对运行中任务仅在目标引擎经版本与能力核验支持定向取消时才下发定向取消，**不支持定向取消时仅停止本地等待并标记 `cancel_requested` / `unknown`，严禁谎报上游已取消，严禁对 `external_managed` 共享服务下发全局 `/api/interrupt` 或全局 `/free`**。产物下载后经 `ffprobe` 校验音视频流并记录实际模型文件名、多文件依赖与工作流模板版本。
 
 ---
 
 ## 5. 模型许可证与商业使用矩阵
 
-> **调研基准日期**：2026-12-31。**合规铁律**：严禁将“开放权重（Open Weights）”自动等同于 MIT 或 Apache 2.0 开源；严禁通过代理、修改地区声明或其他技术手段规避许可证地域限制。以下所有条款均须在正式上线下载目录前由维护者及法律顾问复核官方最新 `LICENSE` 原文。
+> **核验日期**：2026-12-31。**合规铁律**：
+> 1. 严禁将“开放权重（Open Weights）”自动等同于 MIT 或 Apache 2.0 开源；
+> 2. **用户自行提供本地或远程服务地址，不意味着免除对应模型权重的许可证合规要求**；
+> 3. 必须严格区分 **引擎源码许可**（如 Ollama/llama.cpp MIT、ComfyUI GPL-3.0）、**模型权重许可**、**工作流模板许可** 与 **第三方自定义节点许可**，四者不可混为一谈；
+> 4. 严禁通过代理、修改地区声明或其他技术手段规避许可证地域限制。以下全部条款在正式进入下载目录前须由维护者与法律顾问复核官方最新 `LICENSE` 原文。
 
-### 5.1 重点模型九维度许可核验矩阵
+### 5.1 重点模型九维度许可核验矩阵（固定版本、官方来源与核验日期：2026-12-31）
 
-| 模型与版本标识 | 1. 源码许可证 | 2. 模型权重许可证 | 3. 商业使用权限 | 4. 地域限制 | 5. 权重再分发权限 | 6. 修改与衍生模型 | 7. 输出成片与素材权益 | 8. 产品集成与品牌署名 | 9. 第三方服务与用户授权义务 | Canvloom 准入结论 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **`Qwen/Qwen4-35B-A3B`**（2026-12-04 发布） | Apache 2.0 | **Apache 2.0** | 允许（含商业产品与服务） | **无地域排除** | 允许（须保留 LICENSE 与 NOTICE） | 允许修改、微调与量化衍生 | 用户可自由商用（仍须遵守适用法律） | 按 Apache 2.0 保留版权与声明，无强制 UI 品牌水印 | 允许第三方集成部署，无营收上限 | **可列为全球默认推荐候选（本地 LLM/VLM）** |
-| **`Qwen4-Max`**（2026-11-16 发布） | 闭源专有 | **无开放权重**（仅托管 API） | 依阿里云/QwenCloud 服务条款 | 依云服务条款 | 禁止（无权重分发） | 不可本地修改 | 依云 API 条款 | 依云 API 条款 | 仅能通过 BYOK 云端 API 接入 | **仅支持云端 API 模式，不纳入本地目录** |
-| **`MiniMaxAI/MiniMax-H3`** & **`MiniMax-H3-Image`**（H3-Base 开放权重） | 配套脚本以官方仓库声明为准（待逐仓复核） | **MiniMax H3 Community License**（定制社区许可，非 OSI 开源） | **有条件允许**：仅限适用地域内且年总营收 **低于 USD 20,000,000** 免版税商用；超出须书面企业授权 | **存在明确排除地域**：默认适用地域排除 **美国、欧盟、英国、韩国**（排除地区须另行书面授权） | 有条件允许：须附带 `NOTICE` 与下游许可传导，**禁止**以无管理 API 聚合/推理即服务/模型市场形式提供 | 允许在适用地域与条款内衍生；**严禁**利用输出训练或蒸馏竞品基础模型 | 官方不主张原始输出所有权，但输出使用仍受地域与禁止条款约束 | 商业产品集成须在界面显著标注 `"MiniMax H3"` 等品牌署名 | 第三方托管/分发受严格限制；Canvloom **不得**代用户授权或再分发权重 | **禁止设为全球默认；禁止打包分发；仅限适用地域用户自行确认许可后按需连接/安装（待法律顾问复审）** |
-| **`Wan-AI/Wan2.2`** & **`Wan2.1`**（TI2V-5B / A14B / FLF2V-14B） | Apache 2.0 | **Apache 2.0** | 允许（免费商用） | **无地域排除** | 允许（须保留 LICENSE 与 NOTICE） | 允许微调、量化与衍生 | 用户可自由商用（仍须遵守适用法律） | 按 Apache 2.0 保留声明 | 无营收上限 | **全球默认本地视频模型首要候选** |
-| **`Qwen/Qwen-Image`**（含 2.x 编辑系列） | Apache 2.0 | **Apache 2.0** | 允许（免费商用） | **无地域排除** | 允许（须保留 LICENSE 与 NOTICE） | 允许微调、量化与衍生 | 用户可自由商用 | 按 Apache 2.0 保留声明 | 无营收上限 | **全球默认本地图像模型首要候选** |
-| **`black-forest-labs/FLUX.1-schnell`** | Apache 2.0 | **Apache 2.0** | 允许（免费商用） | **无地域排除** | 允许（须保留 LICENSE 与 NOTICE） | 允许 | 用户可自由商用 | 按 Apache 2.0 保留声明 | 无营收上限 | **全球默认本地快速生图候选** |
-| **`black-forest-labs/FLUX.1-dev`** | Apache 2.0（参考代码） | **FLUX.1 [dev] Non-Commercial License** | **默认禁止商用**（需另购商业许可） | 无特殊地域排除 | 禁止无授权商业再分发 | 衍生模型继承非商用限制 | 输出权益受非商用条款约束 | 须保留非商用许可声明 | 不得作为商用默认模型 | **严禁设为默认；仅允许用户在明确标注「非商用」前提下自行导入** |
-| **`Lightricks/LTX-2`**（音视频生成） | Apache 2.0（辅助代码） | **LTX-2 Community License**（非 Apache 2.0） | **有条件允许**：年营收 **低于 USD 10,000,000** 免版税商用；超出须商业授权 | 以官方最新 LICENSE 核验为准 | 衍生与分发须继承社区许可 | 允许但继承条款 | 以官方条款为准 | 须遵守社区许可声明 | 存在营收门槛 | **不设为全球无条件默认；可作用户知情可选候选（待复核）** |
+| 模型与具体版本 | 官方 Model Card & LICENSE 来源 | 1. 源码许可 | 2. 权重许可 | 3. 商业使用权限 | 4. 地域限制 | 5. 权重再分发 | 6. 修改与衍生 | 7. 输出成片权益 | 8. 产品集成与署名 | 9. 第三方服务与授权义务 | Canvloom 准入结论 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **`Qwen/Qwen4-35B-A3B`**（2026-12-04 发布） | `https://huggingface.co/Qwen/Qwen4-35B-A3B`（LICENSE：Apache 2.0） | Apache 2.0 | **Apache 2.0** | 允许（免费商用） | 无地域排除 | 允许（保留 LICENSE/NOTICE） | 允许微调与量化衍生 | 用户可自由商用（遵守适用法律） | 按 Apache 2.0 保留声明，无强制 UI 品牌水印 | 允许第三方集成部署，无营收上限 | **全球默认推荐候选（中高档硬件本地 LLM/VLM）** |
+| **轻量级 Apache 2.0 LLM 候选**（如 `Qwen/Qwen2.5-7B-Instruct` / 后续经核验的 7B–14B Apache 2.0 模型） | 以具体锁定版本官方 Hugging Face Model Card & `LICENSE` 为准（L1 实施前逐一冻结） | Apache 2.0 | **Apache 2.0** | 允许（免费商用） | 无地域排除 | 允许 | 允许 | 用户可自由商用 | 按 Apache 2.0 保留声明 | 无营收上限 | **入门/中端硬件与模板参数化默认候选（缓解 Qwen4 硬件门槛）** |
+| **`Qwen4-Max`**（2026-11-16 发布） | 阿里云 / QwenCloud 官方托管 API 文档 | 闭源专有 | **无开放权重** | 依云端服务条款 | 依云服务条款 | 禁止 | 不可本地修改 | 依云 API 条款 | 依云 API 条款 | 仅能 BYOK 云端接入 | **仅云端 API 模式，不纳入本地目录** |
+| **`MiniMaxAI/MiniMax-H3`** & **`MiniMaxAI/MiniMax-H3-Image`**（H3-Base 开放权重） | `https://huggingface.co/MiniMaxAI/MiniMax-H3`、`https://huggingface.co/MiniMaxAI/MiniMax-H3-Image`（MiniMax H3 Community License） | 配套脚本以各官仓 `LICENSE` 逐仓复核（待复核） | **MiniMax H3 Community License**（非 OSI 开源） | **有条件允许**：仅限适用地域内且年总营收 **低于 USD 20,000,000** 免版税商用；超出须书面企业授权 | **明确排除地域**：默认适用地域排除 **美国、欧盟、英国、韩国**（排除地区须另行书面授权） | 有条件允许：须附带 `NOTICE` 与下游许可传导，**禁止**以无管理 API 聚合/推理即服务/模型市场提供 | 允许在适用地域与条款内衍生；**严禁**利用输出训练或蒸馏竞品基础模型 | 官方不主张原始输出所有权，但输出使用仍受地域与禁止条款约束 | 商业产品集成须在界面显著标注 `"MiniMax H3"` 等品牌署名 | 第三方托管与下游再授权受严格限制；Canvloom **不得**代用户授权、托管或再分发权重；用户自连服务仍须自行合规 | **禁止设为全球默认；禁止打包分发；仅限适用地域用户自行确认许可后可选接入（待法律顾问复审）** |
+| **`Wan-AI/Wan2.2-TI2V-5B`** / **`Wan2.2-T2V-A14B`** / **`Wan2.2-I2V-A14B`** / **`Wan2.1-FLF2V-14B`** | `https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B` 等官仓（LICENSE：Apache 2.0） | Apache 2.0 | **Apache 2.0** | 允许（免费商用） | 无地域排除 | 允许（保留 LICENSE/NOTICE） | 允许微调、量化与衍生 | 用户可自由商用 | 按 Apache 2.0 保留声明 | 无营收上限 | **全球默认本地视频模型首要候选** |
+| **`Qwen/Qwen-Image`**（v1 明确版本） | `https://huggingface.co/Qwen/Qwen-Image`（LICENSE：Apache 2.0；**注意**：`Qwen-Image-2.1` 等后续迭代转为自定义许可，不纳入默认白名单） | Apache 2.0 | **Apache 2.0**（仅限 v1 核验版本） | 允许（免费商用） | 无地域排除 | 允许 | 允许 | 用户可自由商用 | 按 Apache 2.0 保留声明 | 无营收上限 | **全球默认本地图像模型首要候选（须锁定 Apache 2.0 版本）** |
+| **`black-forest-labs/FLUX.1-schnell`** | `https://huggingface.co/black-forest-labs/FLUX.1-schnell`（LICENSE：Apache 2.0） | Apache 2.0 | **Apache 2.0** | 允许（免费商用） | 无地域排除 | 允许 | 允许 | 用户可自由商用 | 按 Apache 2.0 保留声明 | 无营收上限 | **全球默认本地快速生图候选** |
+| **`black-forest-labs/FLUX.1-dev`** | `https://huggingface.co/black-forest-labs/FLUX.1-dev`（`LICENSE.md`：FLUX.1 [dev] Non-Commercial License） | Apache 2.0（参考代码） | **FLUX.1 [dev] Non-Commercial License** | **模型权重与托管服务默认禁止商用**（需另购 BFL 商业许可） | 无特殊地域排除 | 禁止无授权商业再分发 | 衍生模型继承非商用限制 | **严格区分**：官方许可允许个人/科研/商业使用**生成结果（Outputs）**，但**严禁**将输出用于训练、微调或蒸馏竞品模型（须遵守 AUP） | 须保留非商用许可声明 | 不得作为商用产品默认模型或托管商业 API | **严禁设为默认；仅允许用户明确知晓「模型权重非商用、生成结果按官方条款受限商用」后自行导入** |
+| **`Lightricks/LTX-2`** | `https://huggingface.co/Lightricks` 官方模型卡与 `LTX-2 Community License`（待实施前逐版本锁定 URL） | Apache 2.0（辅助代码） | **LTX-2 Community License**（非 Apache 2.0） | **有条件允许**：年营收 **低于 USD 10,000,000** 免版税商用；超出须商业授权 | 以官方最新 LICENSE 核验为准 | 衍生与分发继承社区许可 | 允许但继承条款 | 以官方条款为准 | 须遵守社区许可声明 | 存在营收门槛 | **不设为全球无条件默认；仅作用户知情可选候选（待复核）** |
 
 ### 5.2 面向全球开源用户的强制治理政策
 
-1. **全球默认推荐白名单（Permissive-First）**：Canvloom 内置“推荐安装目录”中，仅允许 **Apache 2.0 / MIT** 等无地域排斥、无营收上限、允许商用的模型作为默认推荐项（例如 `Qwen4-35B-A3B` + `Qwen-Image` / `FLUX.1-schnell` + `Wan2.2`）。
-2. **受限社区许可模型的合规接入边界**：对于 `MiniMax-H3`、`LTX-2`、`FLUX.1-dev` 等非宽容许可模型：
+1. **全球默认推荐白名单（Permissive-First）**：Canvloom 内置“推荐安装目录”中，仅允许 **Apache 2.0 / MIT** 等无地域排斥、无营收上限、允许商用的模型作为默认推荐项（例如轻量级 Apache 2.0 LLM、`Qwen/Qwen4-35B-A3B`、`Qwen/Qwen-Image (v1)`、`FLUX.1-schnell`、`Wan2.2`）。
+2. **受限社区许可模型的合规接入边界**：对于 `MiniMax-H3`、`LTX-2`、`FLUX.1-dev`、`Qwen-Image-2.1` 等非宽容许可模型：
    - Canvloom 仓库与发行包**永不内置或镜像分发其权重**；
    - 不将其设为任何区域的默认模型；
-   - 仅提供通用的 ComfyUI/Diffusers 适配协议与清晰的许可摘要卡片，由用户在下载或连接前阅读官方原文链接、自行确认自身所在法域与营收规模合规并勾选确认；
+   - 即使用户自行提供外部推理服务地址，Canvloom 仍须展示许可摘要提示，提醒用户**自行提供端点不免除模型许可义务**；
    - **严禁**在代码中内置代理、地区伪装或绕过许可核验的逻辑。
-3. **待法律顾问与维护者确认事项**：
-   - `MiniMax-H3` 在排除地域外用户使用 Canvloom 开源前端时，界面是否需要按模型粒度动态展示 `"MiniMax H3"` 署名标签；
-   - `ComfyUI`（GPL-3.0）通过本地独立进程 + HTTP/WebSocket 通信与 Canvloom（MIT）交互的聚合（Aggregate）法律边界确认（与 Q7 Blender GPL-3.0 外部进程边界保持一致）；
-   - 衍生量化权重（如社区 GGUF/FP8）的二次来源可信度与官方 SHA-256 清单维护责任。
+3. **四层许可独立核算与待法律顾问确认事项**：
+   - 任何新接入均须分别记录：① 引擎源码许可；② 模型权重许可；③ 工作流模板许可；④ 第三方节点许可（默认禁用未审第三方节点）；
+   - 待法律顾问与维护者确认：`MiniMax-H3` 适用地域用户界面署名规范、`ComfyUI`（GPL-3.0）独立进程 HTTP/WS 交互的聚合边界，以及社区量化权重的二次来源信任链。
 
 ---
 
@@ -226,9 +230,9 @@ flowchart TB
 | `Stop(ctx)` | 优雅终止托管推理进程，超时后强制清理子进程树 | 确保显存与文件句柄完整释放 | 支持优雅停止与超时回收 | **严格禁止停止外部进程** |
 | `HealthCheck(ctx)` | 检查进程存活、API 响应延迟、已注册/已加载模型列表与可用显存 | 非计费只读探针，超时 3–5 秒 | 进程 + HTTP 双重探针 | Origin-Scoped 只读 HTTP 探针 |
 | `LoadModel(ctx, modelRef, opts)` | 预热或加载指定模型（含上下文长度、量化与 GPU 层数） | 加载前先检查模型是否已在实例中就绪（避免重复加载），再向 `localsched` 申请显存租约 | 触发引擎加载或带参启动 | 优先复用已加载实例；仅在显式调用且服务支持时按需触发 |
-| `UnloadModel(ctx, modelRef)` | 显式从 GPU 显存卸载指定或全部模型 | 顺序多模型切换的核心原语；在共享外部服务上须采用非破坏性协作策略，不得粗暴中断他方任务 | 强制卸载并轮询确认显存回落 | 仅在无外部并发任务冲突且服务支持时礼貌请求释放 |
-| `SubmitJob(ctx, job)` | 提交推理任务（Chat/Vision 流式、图像/视频异步工作流） | 绑定 `context.Context` 超时与幂等任务 ID | 经受控协议提交 | 经 Origin-Scoped 客户端提交 |
-| `CancelJob(ctx, jobID)` | 中断 Canvloom 自身提交的推理或删除对应挂起任务 | 仅取消归属于 Canvloom 的 `prompt_id`/请求，严禁误删共享服务中其他应用的队列任务 | 立即中断并回收显存租约 | 精准取消本任务 ID 并更新本地状态为 `canceled` |
+| `UnloadModel(ctx, modelRef)` | 显式从 GPU 显存卸载指定或全部模型 | **P0-01 红线**：仅允许对具有独占管理权的 `canvloom_managed` 实例执行全局显存释放（如 ComfyUI `POST /free`）或通过引擎原生接口卸载（如 Ollama 原生 `/api/generate` `keep_alive: 0`，而非 `/v1/chat/completions`）；**严禁**将外部共享服务队列暂时空闲视为获得独占管理权 | 经原生能力核验后卸载并确认显存回落 | **默认严格禁止全局卸载与全局 `/free`**（返回不支持/跳过） |
+| `SubmitJob(ctx, job)` | 提交推理任务（Chat/Vision 流式、图像/视频异步工作流） | 绑定 `context.Context` 超时、幂等请求 ID、上游任务 ID 与归属标记；本地超时或断连**不等于**上游推理已结束或显存已释放，须进入 `unknown` 态核实，禁止盲目重提 | 经受控协议提交 | 经 Origin-Scoped 客户端提交 |
+| `CancelJob(ctx, jobID)` | 中断 Canvloom 自身提交的推理或删除对应挂起任务 | **P0-01 红线**：定向取消必须通过引擎能力与版本验证，并严格绑定 Canvloom 自身任务 ID；**不支持定向取消的引擎仅允许停止本地等待或进入 `cancel_requested` / `unknown`，严禁谎报上游已取消，严禁对 `external_managed` 共享服务调用全局中断或自动重启** | 支持定向取消或独占实例安全中断 | 仅在能力核验支持定向取消时按自身任务 ID 取消；否则仅停本地等待并记 `cancel_requested` / `unknown` |
 | `Update(ctx, spec)` | 升级托管引擎至新白名单版本并保留回滚快照 | 仅在空闲时执行，升级失败自动回滚旧版本 | 原子替换 + 回滚支持 | **严格禁止升级外部环境** |
 | `Uninstall(ctx)` | 卸载 Canvloom 托管目录下的引擎（可选是否保留权重目录） | **严禁删除托管目录以外的任何用户文件**（继承 `ErrCannotUninstallExternal`） | 仅清理 `<dataDir>/extensions/` | **严格禁止卸载或删除外部文件** |
 
@@ -240,7 +244,8 @@ flowchart TB
 
 | 字段组 | 关键字段 | 说明与约束 |
 | --- | --- | --- |
-| **身份与版本** | `id`、`display_name`、`provider_model_id`、`model_family`、`weight_version` | 精确区分如 `Qwen4-35B-A3B` 与不同量化修订版，禁止模糊型号名 |
+| **身份、实例与部署节点** | `id`、`display_name`、`provider_model_id`、`model_family`、`weight_version`、`runtime_instance_id`、`deployment_node_id` | 严格区分**模型版本**、**运行实例**与**部署节点**，禁止模糊型号名 |
+| **多文件依赖清单** | `artifact_manifest_json`（主权重、`text_encoder`、`vae`、`lora`、`mmproj`、`workflow_template_version`） | 完整声明图像/视频与多模态模型的复合文件依赖；若外部服务不具备权重校验或资源上报能力，如实标记 `checksum_verified = unverified` / `resource_usage = unknown` |
 | **模态与能力** | `modality`（`text/image/audio/video`）、`capabilities_json`（`vision`、`json_schema`、`tool_call`、`i2v`、`flf2v`、`native_audio`） | 供 `ModePolicy` 与 `router.Engine` 精确判断能力降级，不盲目下发不支持的参数 |
 | **运行与量化** | `execution_scope`（`cloud/local/remote_self_hosted`）、`engine_compat`（`ollama/llama_cpp/vllm/sglang/mlx/comfyui/diffusers`）、`quantization`（如 `Q4_K_M`、`FP8`、`INT8`、`BF16`） | 决定调度器如何匹配引擎与估算显存需求 |
 | **硬件与存储** | `weight_size_bytes`、`disk_required_bytes`、`vram_tier_label`、`hardware_spec_source`（`official_recommended` / `theoretical_estimate` / `canvloom_measured`） | **强制区分规格来源**，严禁把理论估算写成实测兼容承诺 |
@@ -252,55 +257,45 @@ flowchart TB
 
 ## 9. 硬件与资源调度
 
-### 9.1 硬件能力检测（`internal/hardware`）
+### 9.1 硬件能力检测与分级适配（`internal/hardware`）
 
-硬件检测在**实际执行推理的宿主机/服务端节点**运行，通过只读系统调用/探针采集以下指标并脱敏展示（不泄露用户名或无关系统序列号）：
+硬件检测在**实际执行推理的宿主机/服务端节点**运行（外部服务无权上报时如实标记 `unknown`），通过只读探针采集 CPU、GPU、独立显存、统一/共享内存、系统内存、磁盘与加速后端（CUDA / ROCm / Vulkan / Metal / CPU-only）。
 
-- **CPU 与系统内存**：架构（`amd64` / `arm64`）、物理/逻辑核心数、总系统内存与当前可用内存（用于 CPU 卸载与 PLE/T5 文本编码器常驻估算）。
-- **GPU 与显存**：GPU 厂商与型号、独立显存（Dedicated VRAM）总量与可用量、统一/共享内存（Apple Silicon Unified Memory / 集成显卡共享内存）。
-- **加速后端与驱动**：NVIDIA CUDA（`nvidia-smi` / NVML 只读探测）、AMD ROCm / Vulkan、Apple Metal（macOS `arm64`）、CPU-only 降级路径。
-- **存储空间**：当前模型存储目录所在分区的可用磁盘空间与读写类型提示（SSD 对 `Qwen4` N-gram 卸载与大型视频权重加载至关重要）。
+**硬件分级与轻量化模型适配（P1-01）**：保留 `Qwen/Qwen4-35B-A3B` 作为中高档硬件的重点候选，**绝不将其作为最低硬件档位或必装模型**；明确区分模型权重磁盘体积、量化位宽、上下文窗口（KV Cache 占用）与实际峰值显存需求，在 L6 实测前**不承诺 16～24 GB GPU 可稳定运行全部目标模型**：
+
+| 硬件档位（参考分类，均待 L6 实测标定） | 典型设备特征 | 推荐能力与模型路径 | 规格来源标注 |
+| --- | --- | --- | --- |
+| **入门档（CPU / 8–12 GB VRAM）** | 无独显、集成显卡或 8–12 GB 入门独显 + 16–32 GB RAM | 轻量级 Apache 2.0 语言模型（如 3B–8B 量化版，CPU/GPU 混合推理）驱动**模板参数化创作**与基础脚本策划；不强行本地跑大型视频模型 | `theoretical_estimate`（待实测） |
+| **中端档（16–24 GB VRAM / 32 GB 统一内存）** | 消费级主流独显或 32 GB Apple Silicon | 7B–14B 轻量模型或量化生图模型（`Qwen-Image v1` / `FLUX.1-schnell`）；`Qwen4-35B-A3B`（低位宽量化 + RAM/SSD 卸载）与 `Wan2.2`（FP8 + CPU 卸载）仅作为**探索性高负载候选**，以 L6 实测结果为准，不作提前兼容承诺 | `theoretical_estimate`（待实测） |
+| **高配/服务器档（48 GB+ VRAM / 64 GB+ 统一内存 / 独立 GPU 服务器）** | 工作站多卡、专业卡、高内存 Apple Silicon 或远程 GPU 服务器 | 较完整支持 `Qwen4-35B-A3B` 更高量化/上下文与 `Wan2.2` / 合规视频生成及多任务高并发（vLLM / SGLang / ComfyUI） | `official_recommended` / `theoretical_estimate`（待实测） |
 
 > **诚实标注与发现边界铁律**：
-> 1. 硬件兼容性标签必须严格区分三态——**① 官方推荐配置**（引用模型卡原文）、**② 理论估算配置**（按参数量与量化位宽推算）、**③ 实际实测配置**（仅限在 L6 完成真实运行与峰值采集后标注）。未经实测的 GPU 最低要求严禁写成产品兼容承诺。
-> 2. **严禁未经授权的局域网扫描**：硬件与环境自动发现仅限在明确指定的实际执行设备（本机回环或标准受信任目录）运行；局域网与远程自托管推理服务必须由用户手动配置地址并显式授权，绝不执行广播探测、端口扫描或无授权内网嗅探。
+> 1. 硬件兼容性标签必须严格区分三态——**① 官方推荐配置**（引用模型卡原文）、**② 理论估算配置**（按参数量、量化与 KV Cache 推算）、**③ 实际实测配置**（仅限在 L6 完成真实运行与峰值采集后标注）。
+> 2. **严禁未经授权的局域网扫描**：硬件与环境自动发现仅限明确指定的实际执行设备；局域网与远程推理服务地址必须由用户手动配置并显式授权。
 
-### 9.2 资源调度与多模型顺序生命周期（`internal/localsched`）
+### 9.2 资源调度与共享/独占引擎分流边界（`internal/localsched`）
 
-针对消费级单卡（如 16 GB～24 GB VRAM）**无法同时常驻 `Qwen4-35B-A3B` 与 `Wan2.2` / `MiniMax-H3` 视频模型**的核心痛点，调度器采用**“显存租约 + 阶段间顺序切换（Sequential Phase Handoff）”**设计：
+优先复用既有 `internal/scheduler` 与扩展治理能力，不建设平行重复的调度体系。针对单卡显存有限且存在**外部共享服务（`external_managed`）**与**独占托管服务（`canvloom_managed`）**两类截然不同的资源管理权限，调度器必须显式分流：
 
 ```mermaid
-sequenceDiagram
-    participant Orch as 编排器 / 画布工作流
-    participant Sched as 显存调度器 (localsched)
-    participant LLM as 本地 LLM (Ollama / llama.cpp)
-    participant Media as 本地图像/视频引擎 (ComfyUI)
+flowchart TB
+    Orch["编排器 / 画布工作流请求"] --> Gate{"判断目标引擎归属<br/>(ownership)"}
 
-    Orch->>Sched: 1. 申请阶段 A 租约 (Qwen4 脚本/分镜/MotionSpec)
-    Sched->>Media: 检查并确保视频模型已卸载 (POST /free)
-    Sched->>LLM: 加载 Qwen4 并执行结构化推理
-    LLM-->>Orch: 返回脚本、分镜与镜头提示词
-    Orch->>Sched: 2. 释放阶段 A 租约
-    Sched->>LLM: 显式卸载显存 (keep_alive=0 / 释放槽位) + 验证 VRAM 回落
+    Gate -- "canvloom_managed<br/>(独占托管实例)" --> Excl["独占显存租约锁 (localsched)<br/>1. 阶段 A: 加载 LLM 执行策划<br/>2. 经原生 API 显式卸载 (如 Ollama /api/generate keep_alive=0)<br/>3. 阶段 B: 提交受审 ComfyUI 任务<br/>4. 阶段结束或闲置后允许调用独占实例 POST /free"]
 
-    Orch->>Sched: 3. 申请阶段 B 租约 (Wan2.2 / 合规视频模型)
-    Sched->>Media: 提交受审 ComfyUI 工作流生成镜头
-    Media-->>Orch: WebSocket 推送进度并输出视频资产
-    Orch->>Sched: 4. 释放阶段 B 租约 (空闲超时后 POST /free)
+    Gate -- "external_managed<br/>(外部共享服务)" --> Shared["共享服务非破坏性协作模式<br/>1. 仅只读查询队列/健康状态 (队列空闲 != 独占权)<br/>2. 直接按 Canvloom 任务 ID 提交并追踪状态<br/>3. 严禁全局 POST /free、全局卸载、全局中断与自动重启<br/>4. 本地超时/断连/不支持定向取消 -> 记 cancel_requested / unknown<br/>5. 遇到外部负载 OOM 或资源未知 -> 如实回报并等待用户决策"]
 ```
 
-核心调度策略：
+核心调度与安全恢复策略：
 
-1. **单卡互斥与多卡并行**：单 GPU 环境默认执行**严格互斥显存租约（`maxConcurrentHeavyModels = 1`）**，防止 LLM 与视频扩散模型并发争抢显存导致 OOM；多 GPU 或独立远程服务器环境允许按设备槽位配置更高并发。
-2. **混合任务队列与优先级**：统一调度推理任务与权重下载任务——默认允许权重下载与轻量任务并行，但在磁盘 I/O 或内存紧张时可自动限速；用户交互式任务优先级高于后台批量任务。
-3. **运行超时与 OOM 检测恢复**：
-   - 每个任务绑定硬超时（按模型类型分级配置，如文本 3 分钟、图像 5 分钟、视频 15–30 分钟）；
-   - 检测到 CUDA OOM / Metal 内存不足 / 进程异常退出（Exit Code 非 0）时，立即释放租约、触发引擎显存清理（`POST /free` 或重启托管进程）、标记任务 `failed`（错误码 `local_runtime_oom`）并向用户提供可执行降级建议（降低分辨率/帧数、切换低量化版本或释放其他占用程序），**严禁静默无限重试或自动切付费云端**。
-4. **闲置自动释放与异常清理**：模型空闲超过可配置阈值（默认 5 分钟）自动触发 `UnloadModel` 释放 GPU 显存；用户取消任务或 Canvloom 进程优雅退出时，确保中断 Canvloom 自身提交的上游推理并清理临时输入文件。
-5. **多应用共享同一推理服务的并发调度与资源冲突处理**：
-   - 支持 Canvloom 与其他本地/局域网应用共享同一个 Ollama、llama.cpp、vLLM 或 ComfyUI 服务实例，不要求独占端口或独占进程；
-   - **队列与显存冲突感知**：提交前通过引擎只读状态接口（如 ComfyUI `/queue`、Ollama `/api/ps`）感知外部并发负载；当共享服务正忙或显存被其他应用占用时，进入可观测排队等待或向用户提示并发冲突原因，而非盲目抢占；
-   - **非破坏性协作边界**：对 `external_managed` 共享服务，**严禁**执行无差别全局中断、强杀进程或在他方任务运行中强制清空全局模型缓存；取消任务严格按 Canvloom 自身 `prompt_id`/请求句柄定向操作；若显存持续不足导致共享 OOM，清晰回报外部负载冲突并等待用户决策。
+1. **严格权限分流（P0-01 核心红线）**：
+   - `external_managed` 外部共享服务**默认禁止**全局显存释放（如 ComfyUI `POST /free`）、全局模型卸载、全局中断（`POST /api/interrupt`）、自动重启及任何破坏性管理；**绝不将观察到队列暂时空闲视为获得独占管理权**；
+   - 全局显存释放与强制卸载**仅允许**对具有独占管理权的 `canvloom_managed` 实例执行，且必须通过引擎原生能力核验（禁止向 OpenAI 兼容 `/v1/chat/completions` 发送无效的 `keep_alive` 并假定生效）。
+2. **定向取消与诚实状态机**：
+   - 仅在经版本与能力核验确认目标引擎支持按 Canvloom 自身任务 ID 定向取消时才触发上游取消；
+   - 对不支持定向取消的引擎，仅允许停止本地等待或进入 `cancel_requested` / `unknown`，**绝不谎报上游已取消**；
+   - **本地超时、网络断开不等于上游推理结束或显存已释放**，重连后须主动查询上游任务状态再做状态收敛。
+3. **单卡独占顺序调度与混合队列**：仅在 `canvloom_managed` 单卡独占环境下执行严格互斥显存租约（`maxConcurrentHeavyModels = 1`）与阶段间显式卸载；外部共享服务遇到并发拥堵或外部负载导致的 OOM 时，清晰向用户回报「共享服务繁忙 / 未知资源占用 / OOM 冲突」并提供降级建议，**严禁静默重提或自动切付费云端**。
 
 ---
 
@@ -372,7 +367,8 @@ flowchart LR
 2. **严禁挂载 Docker Socket（`/var/run/docker.sock`）** 到 Canvloom 容器；
 3. **严禁将整个宿主机文件系统（如 `/`、`C:\`、用户家目录全量）挂载共享给 Canvloom 容器**；
 4. **严禁为了访问 `host.docker.internal` 或局域网服务而全局关闭 SSRF 防护或全局开启 `allowPrivate=true`**（必须使用 `NewSafeOriginScopedAssetClient` 精确 `scheme + host:port` 授权白名单）；
-5. 绝不假设浏览器所在设备拥有后端服务器的 GPU 资源，也不假设远程部署的 Canvloom 可直接调用用户个人电脑上的本地程序。
+5. **跨设备与云端回连边界（P1-06）**：绝不假设浏览器所在设备拥有后端服务器的 GPU 资源，也不假设远程云端部署的 Canvloom 可直接调用用户个人电脑上的本地程序；若用户需要将云端 Canvloom 连接至个人电脑 GPU 服务，必须由用户自行建立受控网络连接（如私密 VPN / 内网隧道，或未来独立立项的可选受控 Runtime Worker——Worker 仅登记为后续候选，不在首期开发）。
+6. **禁止自动暴露公网端口**：Canvloom 严禁自动将本地推理服务监听地址改为 `0.0.0.0` 或自动配置公网端口映射；任何局域网/跨机访问必须由用户手动配置防火墙与授权白名单。
 
 ---
 
@@ -420,158 +416,172 @@ flowchart TB
 
 ## 13. 多模型创作流程
 
-### 13.1 三种创作运行模式（与 Fast/Standard/Pro 预算档位正交）
+### 13.1 三种创作运行模式与本地真实性分级（P0-02，与 Fast/Standard/Pro 正交）
 
-| 运行模式 | 模型调用边界 | 失败与降级行为 | 费用与网络边界 |
+> **核心真实性声明**：**不能仅凭 `localhost`、局域网地址或 `runtimeKind` 单独证明推理完全在本地执行**。例如，本地运行的 Ollama 若配置了 `OLLAMA_API_KEY` 或云端模型标签仍可能路由至云端；本地运行的 ComfyUI 若工作流包含 **Partner Nodes（API Nodes）** 仍可能调用外部付费商业 API。因此，Canvloom 必须严格区分 **「Canvloom 自身零云端调用」** 与 **「完整推理链路零外部商业调用」**，并引入三态执行真实性分级（具体字段命名可在实施时按既有路由与模型契约微调）：
+> - **`verified_local`（已验证本地推理）**：已核验由本地权重执行且完整链路无外部商业推理调用（例如托管或受控离线实例、未配置云端路由凭据、ComfyUI 启用 `--disable-api-nodes` 且仅运行白名单本地核心节点）。
+> - **`self_hosted_unverified`（自托管未验证）**：指向用户自建的本机、局域网或远程推理端点，Canvloom 自身未直接调用商业云端 API，但上游引擎内部是否转发云端或调用外部节点**无法由 Canvloom 完整验证**。
+> - **`cloud`（云端调用）**：经 BYOK 明确调用商业云端模型 API。
+>
+> **诚实表述红线**：当仅达到 `self_hosted_unverified`、无法验证完整推理链路时，**严禁在界面、报告或文档中宣称“完全离线”“隐私绝对保障”或“实际费用绝对为零”**。
+
+| 运行模式 | 模型调用边界 | 失败与降级行为 | 真实性分级与费用/网络边界 |
 | --- | --- | --- | --- |
-| **完全本地模式 (`local_only`)** | 全部推理任务强制仅路由至用户本机或明确授权的自托管推理服务；**物理禁止**任何商业云端 API 调用 | 缺失模型或显存不足时明确中止并提示安装/降级方案，**严禁静默切换至云端付费模型** | 创作阶段可审计验证 **0 商业 API 调用**；明确区分「模型安装阶段的网络下载」与「创作阶段的纯本地推理」 |
-| **云端 API 模式 (`cloud_api`)** | 100% 保持现有 BYOK 架构与体验，用户自主配置任意供应商、Base URL、API Key 与协议 | 沿用现有 `router.Engine` 与重试/预算治理 | 不强制依赖 `api-zeno` 或任何特定商业供应商 |
-| **混合创作模式 (`hybrid`)** | 按创作环节分别指派本地模型或云端模型（例如：本地 `Qwen4` 策划分镜 + 本地 `Qwen-Image`/`Wan2.2` 生图生视频 + 可选云端 `Gemini` 审片 + Canvloom Runtime 程序化排版与动效 + FFmpeg 导出） | 本地环节失败时**严禁自动回退为云端付费调用**，须由用户显式确认切换 | 在执行前与执行报告中显式拆分「本地 0 API 费用环节」与「云端付费授权环节」，继续执行既有预算硬上限 |
+| **完全本地模式 (`local_only`)** | 严格阻止云端模型、已知商业/付费 API 节点（含 ComfyUI Partner Nodes 与 Ollama 云端模型标签）及未经授权的在线推理回退；仅路由至本地或用户明确授权的自托管端点 | 缺失模型或显存不足时明确中止并提示安装/降级方案，**严禁静默切换至云端付费模型** | 严格区分 `verified_local` 与 `self_hosted_unverified`；审计报告同时记录「Canvloom 侧商业 API 调用 = 0」与「完整链路验证状态」，并明确区分安装期网络下载与创作期推理网络边界 |
+| **云端 API 模式 (`cloud_api`)** | 100% 保持现有 BYOK 架构与体验，用户自主配置任意供应商、Base URL、API Key 与协议 | 沿用现有 `router.Engine` 与重试/预算治理 | 标记为 `cloud`；不强制依赖 `api-zeno` 或任何特定商业供应商 |
+| **混合创作模式 (`hybrid`)** | 按创作环节分别指派本地/自托管模型或云端模型（例如：本地模型策划/生图/生视频 + 可选云端模型审片 + Canvloom Runtime 程序化排版与动效 + FFmpeg 导出） | 本地环节失败时**严禁自动回退为云端付费调用**，须由用户显式确认切换 | 在执行前与执行报告中逐环节标注 `verified_local` / `self_hosted_unverified` / `cloud` 及对应付费预算授权，继续执行既有预算硬上限 |
 
 > **正交原则**：`local_only / cloud_api / hybrid` 决定**推理执行位置与计费边界**；既有 `Fast / Standard / Pro` 决定**创作深度、规划/审片轮次与 Token/调用预算档位**。二者在数据结构与界面中严格独立，不得混为一谈。
 
-### 13.2 两个最小真实垂直切片
+### 13.2 两个最小真实垂直切片与视频可编辑能力边界（P1-05）
 
-#### 切片 A：完全本地 AI 动效创作（L1 验证核心）
+#### 切片 A：完全本地 AI 动效创作（L1 前置验证核心）
 
-`自然语言需求` → `本地语言模型 (Qwen4-35B-A3B via Ollama / llama.cpp)` → `结构化 Creative Brief / MotionSpec` → `程序化 GSAP/Three.js 动效或模板参数化` → `Canvloom 沙盒 Runtime 技术验证` → `FFmpeg 确定性导出 MP4`
+`自然语言需求` → `一种成熟的用户已有本地语言模型服务（如 Ollama / llama.cpp，支持轻量模型或 Qwen4）` → `结构化 Creative Brief / MotionSpec 或模板参数化` → `程序化 GSAP/Three.js 动效` → `Canvloom 沙盒 Runtime 技术验证` → `FFmpeg 确定性导出 MP4`
 
-- **目标**：证明零商业 API 调用下，本地语言模型即可真实驱动 Canvloom 生成**可编辑**动效作品并完成 MP4 导出，记录真实生成耗时、Token 速度、语法通过率与可编辑对象保留率。
+- **目标**：以最小工程代价率先证明用户价值——在 Canvloom 侧零商业 API 调用下，连接用户已有本地推理服务即可真实产出**可编辑**动效作品并导出 MP4。
 
 #### 切片 B：完全本地多模态视频创作（L5 验证核心）
 
-`自然语言需求` → `Qwen4（外部创作 Agent）规划剧本、分镜、镜头提示词与排版结构` → `释放 LLM 显存` → `合规本地图像/视频模型（默认 Wan2.2 + Qwen-Image/FLUX.1-schnell；或在许可允许地域由用户自选 MiniMax-H3）生成分镜素材` → `落盘 Canvloom 资产服务（SHA-256 + 治理）` → `Canvloom Runtime 程序化文字排版、图形叠加与对象级动效编排` → `FFmpeg 音视频合成导出`
+`自然语言需求` → `本地语言模型（外部创作 Agent）规划剧本、分镜、镜头提示词与排版结构` → `合规本地图像/视频模型（默认 Wan2.2 + Qwen-Image v1/FLUX.1-schnell；或在许可允许地域由用户自选 MiniMax-H3）生成分镜素材` → `落盘 Canvloom 资产服务（SHA-256 + 治理）` → `Canvloom Runtime 程序化文字排版、图形叠加与对象级动效编排` → `FFmpeg 音视频合成导出`
 
-- **核心技术边界澄清**：`Qwen4` 在切片 B 中严格担任**外部创作导演/编排 Agent**（负责拆解叙事、撰写分镜与优化提示词），而 `MiniMax-H3`、`Wan2.2` 等扩散模型在推理时仍必须使用其**自身配套的内部文本编码器与 VAE**；严禁错误假设可以用 `Qwen4` 直接替换视频模型内部组件。
-- **拒绝不可编辑幻灯片**：绝不将所有本地生成镜头简单拼接成不可编辑的扁平视频流；作品必须完整保留**用户可编辑文字、可控程序化动效、对象 ID 与生命周期、单镜头素材替换、版本历史、局部修改与 Undo，以及确定性 Runtime 预览与导出**。
+- **核心技术边界澄清**：`Qwen4`（或轻量本地 LLM）在切片 B 中严格担任**外部创作导演/编排 Agent**，而 `MiniMax-H3`、`Wan2.2` 等扩散模型在推理时仍必须使用其**自身配套的内部文本编码器与 VAE**；严禁错误假设可以用外部 LLM 直接替换视频模型内部组件。
+- **视频可编辑能力诚实边界（P1-05）**：必须严格区分 **原生 AI 生成视频片段** 与 **程序化对象**：
+  - **原生 AI 视频片段**：支持非破坏性时间裁剪、单镜头替换、时间轴编排、转场衔接与外部程序化图层叠加；**严禁宣称其内部像素或视频画面主体天然具备对象级编辑能力**。
+  - **程序化对象（文字、SVG、Canvas、Three.js 场景与模板槽位）**：继续完整保留既有对象 ID 与生命周期、属性级局部修改（Local Patch）、图层顺序调整、版本历史与无损 Undo 能力，以及确定性 Runtime 预览与导出。
 
 ---
 
-## 14. 预算、安全与隐私治理
+## 14. 预算、安全、异步任务与隐私治理
 
 Local AI Runtime 必须在不削弱任何既有安全机制（Strict CSP、`sandbox="allow-scripts"`、SSRF 防护、AES-256-GCM 凭据加密、资产 fail-closed 治理）的前提下建设：
 
-1. **本地服务认证与网络访问边界**：
-   - Canvloom 托管的本地推理进程默认**仅绑定 `127.0.0.1`**，不暴露至 `0.0.0.0`；
-   - 访问受控管理接口（安装、配置存储目录、启停进程、配置私有地址白名单）严格继承 `authorizeBlenderAdmin`（P0-26）宿主管理员门禁：需宿主环境变量开启 + `X-Canvloom-Admin-Token` 或强制 Loopback 来源校验；
-   - 连接局域网/远程自建推理服务时支持 Bearer Token 并经 `internal/credential` AES-256-GCM 加密存储，绝不明文落盘或写入日志。
-2. **细粒度 SSRF 防护与零无授权局域网扫描（严禁全局放宽）**：
+1. **本地服务认证、反向代理鉴权与网络访问边界（P1-06）**：
+   - Canvloom 托管的本地推理进程默认**仅绑定 `127.0.0.1`**，严禁自动暴露公网端口或修改系统防火墙；
+   - 授权端点管理、安装、目录配置与进程启停等高权限接口严格继承 `authorizeBlenderAdmin`（P0-26）宿主管理员门禁；**在反向代理部署场景下，禁止仅信任易伪造的 `X-Forwarded-For` 判断 Loopback，必须强制要求 `X-Canvloom-Admin-Token` 常量时间校验**；
+   - 连接局域网/远程自建推理服务时支持 Bearer Token 并经 `internal/credential` AES-256-GCM 加密隔离存储，跨 Origin 重定向自动剥离敏感凭据头，绝不明文落盘或写入日志。
+2. **细粒度 SSRF、HTTP/WebSocket Origin、DNS 重绑定与零无授权扫描（P1-06）**：
    - 严禁为了支持 Ollama/llama.cpp/vLLM/ComfyUI 等本地推理服务而全局放开 `allowPrivate=true` 或削弱现有 SSRF/CSP/沙盒机制；
-   - 复用 `internal/protocol/safenet.go` 的 `NewSafeOriginScopedAssetClient` 机制，仅对用户/宿主明确登记并校验通过的推理服务精确 `scheme + host:port` 放行私有/回环连接；
-   - 云元数据地址（`169.254.169.254`、IPv6 Link-Local 等）与跨 Origin 重定向始终无条件阻断；
-   - **禁止未经授权的局域网扫描**：硬件与环境自动发现严格限定于实际执行设备本机，局域网/远程推理服务地址只能由用户手动配置。
-3. **资源归属隔离与外部资产删除保护**：
-   - 后端 API 与存储层硬强制区分 `external_managed` 与 `canvloom_managed`；对 `external_managed` 服务与权重默认拒绝进程停止、环境升级、目录迁移、卸载及文件删除操作；删除 Canvloom 模型配置绝不联动删除外部权重文件。
-3. **进程生命周期与权限隔离**：
+   - 复用 `internal/protocol/safenet.go` 的 `NewSafeOriginScopedAssetClient` 机制，对 HTTP 与 WebSocket 连接同时实施**精确 `scheme + host:port` Origin 约束、重定向每跳复验与拨号期解析 IP 校验（防 DNS 重绑定）**；
+   - 云元数据地址（`169.254.169.254`、IPv6 Link-Local 等）、Docker 特权容器、Docker Socket 挂载与无授权局域网扫描始终无条件禁止。
+3. **资源归属隔离与外部资产删除保护（P0-01）**：
+   - 后端 API 与存储层硬强制区分 `external_managed` 与 `canvloom_managed`；对 `external_managed` 服务与权重默认拒绝进程停止、全局 `/free`、全局中断、自动重启、环境升级、目录迁移、卸载及文件删除操作；删除 Canvloom 模型配置绝不联动删除外部权重文件。
+4. **进程生命周期与权限隔离**：
    - 托管进程以当前非特权用户运行，清理无关敏感环境变量（如代理、主密钥、API Key），限定单任务日志与输出缓冲区上限，并记录清晰的信任边界声明（外部宿主子进程，非 OS 级沙盒）。
-4. **模型权重与自定义节点供应链安全**：
+5. **模型权重与自定义节点供应链安全**：
    - 仅支持白名单官方源 + **SHA-256 强校验**；
    - 优先强制采用安全权重格式（`.gguf`、`.safetensors`），**默认禁止加载未经安全审查的 `.ckpt` / `.pkl` / `.pt`（防止 Python pickle 反序列化任意代码执行）**；
    - ComfyUI 接入仅允许调用 Canvloom 审核签名的**内置核心节点工作流模板**，禁止自动安装或执行未经审计的第三方自定义节点（Custom Nodes），禁止向 ComfyUI 注入任意 Python 代码或 Shell 命令。
-5. **路径穿越、解码与资源上限**：
-   - 所有模型目录、缓存清理与资产导入严格执行 `filepath.Clean` + `EvalSymlinks` + `isWithinDir` 根目录 Containment 校验；
-   - 本地生成的图片、视频与音频回传 Canvloom 后，同样经过 `asset.InspectImageBytes`（防解压炸弹）、`ffprobe` 媒体格式与分辨率/时长硬上限校验；
-   - 强制配置 GPU 显存上限、并发上限、单任务超时与临时目录自动清理机制；多项目/多用户场景下按项目与任务隔离临时工作目录与资产引用。
-6. **隐私与零商业 API 审计边界**：
-   - 完全本地模式下，用户提示词、参考图片、视频与音频仅在本机或用户明确授权的自托管节点流转，不发送至任何第三方商业 API；
-   - 每次运行生成结构化审计记录（`executionScope`、`localCalls`、`cloudCalls`、`confirmedApiCostUsd`、`unknownCostCalls`），支持在 UI 与报告中一键核验「本次创作商业 API 调用 = 0」。
+6. **异步任务持久化、幂等恢复与多项目/多用户隔离（P1-04）**：
+   - 直接复用 `internal/scheduler` SQLite 持久化状态机，持久化记录**上游任务 ID、任务归属（`projectId`/`ownerId`）、请求幂等键**；
+   - **断连与未知态治理**：提交超时或断连进入 `unknown` 态，严禁盲目重复提交；WebSocket 断连后自动回退为主动查询上游状态（如 `/queue`、`/history`）完成状态与产物恢复；
+   - **受控素材传输与隔离**：远程/本地推理服务的素材上传与产物下载强制执行文件大小上限、MIME 嗅探、像素解码防解压炸弹（`asset.InspectImageBytes`）与 `ffprobe` 媒体硬上限校验；所有路径执行 `filepath.Clean` + `EvalSymlinks` + 根目录 Containment 防穿越；按项目与用户分配**独立任务临时目录**与事务级 `asset_refs` 归属隔离，任务结束或异常退出时自动清理临时目录。
+7. **隐私与本地真实性审计边界（P0-02）**：
+   - 每次运行在 `internal/usage` 生成结构化审计记录，明确标注 `executionAuthenticity`（`verified_local` / `self_hosted_unverified` / `cloud`）、Canvloom 侧云端调用次数、已确认 API 费用与未知费用；
+   - 仅当完整链路核验为 `verified_local` 时才允许标记「已验证本地零商业 API 调用」；`self_hosted_unverified` 严禁宣称完全离线、隐私绝对保障或实际费用为零。
 
 ---
 
 ## 15. L0～L6 正式任务与验收门禁
 
-> **诚实验收纪律**：严禁将“模型 API 连通”“Mock 测试通过”或“单次视频生成成功”表述为成熟产品能力。以下每个阶段均须在获得维护者明确授权后独立立项实施，并在结项时分别报告工程验收、能力激活、质量表现与资源/成本实测结果。
+> **诚实验收与分阶段授权纪律**：
+> 1. **L0 规划验收与 L1 实施授权彻底分离**：L0 路线图复审通过并合入文档，**绝不代表 L1 已获得实施授权**；当前专项状态继续保持 **`规划完成 / 待实施授权`**，不改变现有研发专项优先级。
+> 2. **最小用户价值前置（P1-03）**：保留 L0～L6 正式阶段编号，但遵循「先在 L1/L2 验证最小真实用户价值，再在 L3/L4 建设完整管理中心与高级资源调度」原则，不要求首期实现全部引擎安装器、全平台适配和高级生命周期管理。
+> 3. 严禁将“模型 API 连通”“Mock 测试通过”或“单次视频生成成功”表述为成熟产品能力。
 
-### L0：架构审计与成熟开源生态选型（当前规划基线，待顾问复审）
+### L0：架构审计与成熟开源生态选型（规划完成 / 待实施授权）
 
-- **任务编号**：`L0-01`（源码审计与复用边界）、`L0-02`（开源生态与许可矩阵核验）、`L0-03`（系统架构、生命周期契约与部署拓扑定稿）、`L0-04`（正式路线图与索引归档）。
+- **任务编号**：`L0-01`（源码审计与复用边界）、`L0-02`（开源生态与九维度许可矩阵核验）、`L0-03`（共享/独占边界、真实性分级与四类部署拓扑定稿）、`L0-04`（正式路线图与索引归档）。
 - **前置依赖**：`main` 基线（Q8 实验性工程结项，PR #51）。
-- **验收条件**：完成本路线图文档、通过 `check_public_repo_hygiene.py` 与 `check_version_consistency.py` 零告警校验、经独立技术顾问复审确认架构与许可边界无重大遗漏。
-- **风险与退出条件**：风险为模型许可条款变动；退出条件为维护者批准本路线图并明确授权启动 L1。
+- **验收条件**：完成本路线图文档与顾问复审整改、通过 `check_public_repo_hygiene.py` / `check_version_consistency.py` / `test_motion_q0.py` 与五项 GitHub Actions CI 全绿。
+- **退出条件**：独立技术顾问复审通过并由维护者批准合并文档 PR；**合并 L0 文档不自动触发 L1 实施**，启动 L1 需维护者另行明确授权。
 
-### L1：本地语言及视觉模型接入（最小垂直切片 A）
+### L1：本地语言及视觉模型接入（最小垂直切片 A · 前置价值验证）
 
-- **任务编号**：`L1-01`（`openai.chat` 补齐 `response_format` JSON Schema 与多模态兼容）、`L1-02`（Origin-Scoped 本地/局域网/远程私有推理白名单客户端与 Provider `runtimeKind` / `ownership=external_managed` 扩展，严禁全局放宽 SSRF）、`L1-03`（`router.Engine` 运行模式门禁与 `local_only` 零云端回退测试）、`L1-04`（连接用户已部署 Ollama / `llama.cpp` / vLLM 服务、通过服务 API 拉取已注册模型与能力信息、支持手动配置本地/局域网/远程地址且禁止无授权局域网扫描）、`L1-05`（切片 A 端到端闭环：本地 LLM → MotionSpec → Runtime → FFmpeg MP4 零商业 API 实测）。
-- **前置依赖**：L0 复审通过并获维护者实施授权。
-- **验收条件**：① 通过本地 Mock 与真实已部署 Ollama/`llama.cpp`/vLLM（如 `Qwen4-35B-A3B` 量化版）的连接、服务 API 模型/能力/健康状态拉取、流式输出、结构化 JSON、视觉输入、超时、取消与断连恢复测试；② 验证 **Docker 部署 Canvloom 连接宿主机推理服务**（Windows/macOS `host.docker.internal` 与 Linux `host-gateway`）、**同 Docker 网络独立推理容器**及**局域网/远程自托管服务**的标准 HTTP API 连通性，且不要求向 Canvloom 容器复制权重或 CUDA/PyTorch 环境；③ `local_only` 模式下网络拦截测试确认 0 商业 API 出站，且 SSRF 回归测试证明未全局放开 `allowPrivate`、未启用 `privileged` 或挂载 Docker Socket，非授权私有/云元数据地址仍被阻断；④ 不重复启动已运行的同类推理服务，Canvloom 重启不停止外部推理服务；⑤ 现有云端 BYOK 测试 100% 回归通过。
-- **风险与可延期项**：低量化本地模型结构化 JSON 失败率高（通过 GBNF/JSON Schema 与现有 `tech-repair` 缓解）；vLLM/SGLang/MLX 深度生命周期控制可延至 L3/L4（L1 仅支持 OpenAI 兼容外部连接）。
+- **任务编号**：`L1-01`（`openai.chat` 补齐 `response_format` JSON Schema 与多模态兼容）、`L1-02`（Origin-Scoped 本地/局域网/远程白名单客户端、DNS 重绑定与重定向防护、反向代理 Admin Token 校验及 Provider `ownership=external_managed` 扩展）、`L1-03`（`router.Engine` 运行模式门禁与 `verified_local` / `self_hosted_unverified` / `cloud` 真实性分级，阻止 `local_only` 云端回退与已知云端模型标签）、`L1-04`（优先验证**一种**成熟的用户已有推理服务如 Ollama 或 `llama.cpp`：服务 API 拉取已注册模型与能力、手动配置四类部署拓扑地址且禁止无授权局域网扫描）、`L1-05`（切片 A 端到端闭环：支持轻量级 Apache 2.0 模型或 Qwen4 完成真实本地动效生成/模板参数化与 FFmpeg MP4 导出）。
+- **前置依赖**：L0 文档合入且获得维护者明确的 L1 实施授权。
+- **验收条件**：① 优先基于一种成熟用户已有推理服务（不要求首期建设安装器）完成服务 API 模型/能力/健康状态拉取、流式输出、结构化 JSON、视觉输入、超时、取消与断连恢复测试，并产出真实可编辑动效 MP4；② 验证 **Docker 部署 Canvloom 连接宿主机**（`host.docker.internal` / Linux `host-gateway`）、**同 Docker 网络独立容器**及**局域网/远程自托管服务**的标准 HTTP API 连通性，不要求向容器复制权重或 CUDA/PyTorch，Canvloom 重启不停止外部服务；③ 严格执行 `verified_local` 与 `self_hosted_unverified` 区分，未验证完整链路时不宣称完全离线或实际零费用；④ SSRF/安全回归证明未全局放开 `allowPrivate`、未启用 `privileged`/Docker Socket、反向代理下强制 Admin Token 校验、外部共享服务零破坏性管理；⑤ 现有云端 BYOK 测试 100% 回归通过。
+- **风险与可延期项**：多引擎安装器、全平台打包与高级生命周期管理明确延期至 L3/L4；vLLM/SGLang/MLX 在 L1 仅作 OpenAI 兼容外部连接。
 
-### L2：本地图像与视频生成接入
+### L2：本地图像与视频生成接入（最小多模态素材闭环 · 前置价值验证）
 
-- **任务编号**：`L2-01`（`internal/protocol/adapters/comfyui` 受控白名单工作流适配器）、`L2-02`（接入 `internal/imagegen` 实现本地文生图/图生图/重绘与资产治理）、`L2-03`（接入 `internal/scheduler` 实现本地文生视频/图生视频/首尾帧/多参考异步队列、WebSocket 进度与 `/api/interrupt` 取消）、`L2-04`（`ffprobe` 校验同步音视频输出与 OOM 报错/显存释放闭环）。
-- **前置依赖**：L1 工程验收通过。
-- **验收条件**：① 不引入任何 ComfyUI GPL 源码与第三方未审 Custom Nodes；② 真实 ComfyUI 节点完成文生图（如 `Qwen-Image`/`FLUX.1-schnell`）与视频生成（如 `Wan2.2`，含可选合规 `MiniMax-H3` 适配验证），产物经 `asset_governance` 入库并可被画布与 Motion Studio 引用；③ 取消任务与 OOM 场景不残留僵尸任务。
-- **风险与可延期项**：不同 ComfyUI 版本核心节点字段变更（通过工作流 Schema 版本锁定与兼容探测缓解）；Diffusers 独立服务适配器可延期至 L2 之后按需补齐。
+- **任务编号**：`L2-01`（`internal/protocol/adapters/comfyui` 受控白名单核心节点工作流适配器，默认禁用 Partner Nodes 并记录多文件依赖清单）、`L2-02`（接入 `internal/imagegen` 优先验证**一种**合规图像模型如 `Qwen-Image v1` 或 `FLUX.1-schnell`，经正式 `internal/asset` 治理入库）、`L2-03`（复用 `internal/scheduler` SQLite 持久化调度接入**一种**合规视频模型如 `Wan2.2`，含上游任务 ID/归属、请求幂等、未知状态核实、WebSocket 断连主动查询恢复、受控上传下载上限与独立任务目录隔离）、`L2-04`（定向取消能力核验——不支持定向取消时仅停本地等待并记 `cancel_requested`/`unknown`，严禁对外部共享 ComfyUI 调用全局 `/api/interrupt` 或 `/free`；完成资产进入画布并做简单组合 FFmpeg 导出）。
+- **前置依赖**：L1 工程验收通过并获维护者 L2 授权。
+- **验收条件**：① 零 ComfyUI GPL 源码复制、零未审第三方 Custom Nodes、阻断 ComfyUI Partner Nodes 云端调用；② 一种合规图像模型 + 一种合规视频模型真实生成产物经 `asset_governance` 入库并可在画布中完成简单组合与 FFmpeg 导出；③ 共享服务竞态与取消回归证明：不支持定向取消时不谎报上游已取消、不误伤其他应用任务、WebSocket 断连后可通过主动查询恢复状态与产物；④ 多项目/多用户任务目录隔离与外部未知资源占用如实标记 `unknown`。
+- **风险与可延期项**：不要求在 L2 建设 ComfyUI 自动安装器或多模型管理面板；Diffusers 独立后端延后按需评估。
 
-### L3：本地模型及运行环境管理中心
+### L3：本地模型及运行环境管理中心（在 L1/L2 证明价值后建设）
 
-- **任务编号**：`L3-01`（抽象通用 `internal/localruntime` 扩展框架，硬区分 `external_managed` 与 `canvloom_managed`，优先复用已有 Python/CUDA/ComfyUI/Blender 兼容环境并统一纳入既有 Blender 扩展）、`L3-02`（SQLite 迁移扩展 `models` 表本地元数据、`ownership`、`storage_mode=referenced_in_place` 与许可确认记录）、`L3-03`（检测、导入与原位引用已有权重目录实现零重复下载/零强制复制 + 可断点续传与 SHA-256 校验按需下载器 + 格式/版本不兼容与额外下载确认提示）、`L3-04`（仅针对 `canvloom_managed` 资源的启停/更新/回滚/卸载与自定义存储目录，强制拦截针对 `external_managed` 的停止/升级/迁移/卸载/删除请求）、`L3-05`（前端统一「模型与扩展中心」UI，完整提供「连接已有服务」「导入已有模型」「按需安装新模型」三种接入方式，并通过双语/WCAG AA 验收）。
-- **前置依赖**：L1、L2 验收通过。
-- **验收条件**：① 已有兼容运行环境与兼容权重目录被优先原位复用，自动化验证 **0 重复下载、0 强制文件复制**；② Docker 部署下可直接管理并连接宿主机（`host.docker.internal` / `host-gateway`）、同网独立推理容器与远程服务，无需向 Canvloom 容器复制宿主机权重/ComfyUI/CUDA，且 Canvloom 容器重启或升级绝不停止外部推理服务；③ 尝试对 `external_managed` 服务/权重执行停止、升级、迁移、卸载或删除时后端 fail-closed 拒绝，删除 Canvloom 模型配置后外部权重文件字节级完好；④ 格式/版本不兼容或需额外下载时完整展示原因与资源需求并阻塞等待用户确认；⑤ 严格执行 P0-26 宿主管理员门禁（Docker/远程默认禁用在线安装）、SHA-256 篡改拦截与受限许可确认门禁；⑥ 默认前端界面 0 内部研发术语泄漏，浅/深色对比度达标。
-- **风险与可延期项**：跨平台安装器维护成本高（首期优先复用已有环境与受控单二进制引擎托管，复杂 Python/CUDA 环境不自动静默安装）。
+- **任务编号**：`L3-01`（抽象通用 `internal/localruntime` 扩展框架，硬区分 `external_managed` 与 `canvloom_managed`，优先复用已有 Python/CUDA/ComfyUI/Blender 兼容环境并统一纳入既有 Blender 扩展）、`L3-02`（SQLite 迁移扩展 `models` 表本地元数据、实例与节点区分、多文件依赖清单、`ownership`、`storage_mode=referenced_in_place` 与许可确认记录）、`L3-03`（检测、导入与原位引用已有权重目录实现零重复下载/零强制复制 + 可断点续传与 SHA-256 校验按需下载器 + 格式/版本不兼容与额外下载确认提示）、`L3-04`（仅针对 `canvloom_managed` 资源的启停/更新/回滚/卸载与自定义存储目录，强制拦截针对 `external_managed` 的停止/升级/迁移/卸载/删除/全局释放请求）、`L3-05`（前端统一「模型与扩展中心」UI，完整提供「连接已有服务」「导入已有模型」「按需安装新模型」三种接入方式，并通过双语/WCAG AA 验收）。
+- **前置依赖**：L1、L2 验收通过并获维护者 L3 授权。
+- **验收条件**：① 已有兼容运行环境与兼容权重目录被优先原位复用，自动化验证 **0 重复下载、0 强制文件复制**；② Docker 部署下可直接管理并连接宿主机（`host.docker.internal` / `host-gateway`）、同网独立推理容器与远程服务，无需向 Canvloom 容器复制宿主机权重/ComfyUI/CUDA，且 Canvloom 容器重启或升级绝不停止外部推理服务；③ 尝试对 `external_managed` 服务/权重执行停止、升级、迁移、卸载、删除或全局释放时后端 fail-closed 拒绝，删除 Canvloom 模型配置后外部权重文件字节级完好；④ 格式/版本不兼容或需额外下载时完整展示原因与资源需求并阻塞等待用户确认；⑤ 严格执行 P0-26 宿主管理员门禁（Docker/远程默认禁用在线安装、反向代理强制 Token）、SHA-256 篡改拦截与受限许可确认门禁；⑥ 默认前端界面 0 内部研发术语泄漏，浅/深色对比度达标。
+- **风险与可延期项**：跨平台安装器维护成本高（优先复用已有环境与受控单二进制托管，复杂 Python/CUDA 环境不自动静默安装）。
 
 ### L4：硬件感知与多模型资源调度
 
-- **任务编号**：`L4-01`（`internal/hardware` 跨平台 CPU/GPU/VRAM/RAM/磁盘探测、实际执行设备标注、三态规格标签与禁止无授权局域网扫描门禁）、`L4-02`（`internal/localsched` 显存租约锁、同类引擎/模型实例防重复启动与防重复加载、阶段间 `UnloadModel` 切换与闲置自动释放）、`L4-03`（多应用共享同一推理服务的并发队列感知、非破坏性资源冲突处理、下载与推理混合队列优先级、超时与 OOM 自动恢复）、`L4-04`（单卡 16–24 GB VRAM 顺序运行 LLM → 视频模型及共享服务并发冲突压力测试）。
-- **前置依赖**：L2、L3 验收通过。
-- **验收条件**：① 硬件与环境自动发现严格区分 **Canvloom 容器资源**、**宿主机资源** 与 **远程推理服务器资源**，Docker 容器内绝不将容器 cgroup/无 GPU 状态冒充为宿主机真实硬件配置，且网络抓包/单测确认零无授权局域网扫描；② 相同引擎/模型已就绪时不重复启动进程、不重复加载实例；③ 多应用共享同一 Ollama/ComfyUI 服务时，并发冲突可观测排队或明确提示，取消与释放操作绝不误杀或清空外部应用正在执行的任务；④ 单卡环境下连续顺序切换“本地 LLM → 卸载 → 本地视频模型”零 OOM 崩溃；⑤ 异常中断后租约与临时文件 100% 回收。
-- **风险与可延期项**：AMD ROCm / 跨平台显存实时读数差异（优先保证 NVIDIA CUDA + Apple Metal + CPU-only，ROCm 显存读数可降级为保守租约模式）。
+- **任务编号**：`L4-01`（`internal/hardware` 跨平台探测、严格区分容器/宿主机/远程资源、硬件三档分级与三态规格标签、禁止无授权局域网扫描门禁）、`L4-02`（复用 `internal/scheduler` 扩展显存租约锁，严格分流 `canvloom_managed` 独占卸载与 `external_managed` 共享非破坏协作，防止同类引擎/模型重复启动与重复加载）、`L4-03`（共享服务并发竞态、未知资源占用上报、取消后状态核实、本地超时/断连非释放语义与下载/推理混合队列）、`L4-04`（受控硬件压力测试：独占单卡顺序切换与共享服务多客户端并发隔离验证）。
+- **前置依赖**：L2、L3 验收通过并获维护者 L4 授权。
+- **验收条件**：① 严格区分 **Canvloom 容器资源**、**宿主机资源** 与 **远程推理服务器资源**，Docker 容器内绝不冒充宿主机硬件，外部服务不支持上报时如实标记 `unknown`，零无授权局域网扫描；② 相同引擎/模型已就绪时不重复启动进程、不重复加载实例；③ 共享服务竞态测试通过：队列暂时空闲不触发独占接管，严禁对 `external_managed` 执行全局 `/free`/卸载/中断/自动重启，其他应用正在运行的任务 100% 不受影响；④ 取消后状态核实与本地超时/断连恢复正确，不支持定向取消时如实停留在 `cancel_requested`/`unknown`；⑤ 独占托管实例在实测硬件档位下顺序切换与异常租约回收通过。
+- **风险与可延期项**：AMD ROCm / 跨平台显存实时读数差异（优先保证 NVIDIA CUDA + Apple Metal + CPU-only，其余如实标记 `unknown` 或保守策略）。
 
 ### L5：完全本地与混合创作闭环（垂直切片 B）
 
-- **任务编号**：`L5-01`（无限画布 DAG 与 Motion Studio 接入「完全本地 / 云端 / 混合」三模式与分环节模型指派）、`L5-02`（切片 B 端到端闭环：Qwen4 策划分镜 → 本地图像/视频镜头 → 资产入库 → 可编辑程序化排版与动效 → FFmpeg 导出）、`L5-03`（混合模式预算授权与零静默费用回退验证）、`L5-04`（可编辑性回归：文字编辑、镜头替换、Local Patch 与 Undo 完整保留）。
-- **前置依赖**：L1～L4 全部验收通过。
-- **验收条件**：① 切片 B 在完全本地模式下端到端产出可编辑作品与有声/无声 MP4，审计确认 0 商业 API 调用；② 混合模式下本地环节失败绝不自动触发付费云端调用；③ 所有生成作品支持对象级局部修改、图层替换与无损 Undo。
+- **任务编号**：`L5-01`（无限画布 DAG 与 Motion Studio 接入「完全本地 / 云端 / 混合」三模式、三态真实性标识与分环节模型指派）、`L5-02`（切片 B 端到端闭环：外部创作 Agent 策划分镜 → 合规本地图像/视频镜头 → 资产入库 → 程序化排版与动效叠加 → FFmpeg 导出）、`L5-03`（混合模式预算授权与零静默费用回退验证）、`L5-04`（可编辑能力边界回归：明确验证原生 AI 视频片段与程序化对象两类能力）。
+- **前置依赖**：L1～L4 全部验收通过并获维护者 L5 授权。
+- **验收条件**：① 切片 B 端到端产出作品与 MP4，严格区分 `verified_local` 与 `self_hosted_unverified` 审计口径；② 混合模式下本地环节失败绝不自动触发付费云端调用；③ **视频可编辑能力诚实验收（P1-05）**：原生 AI 视频片段支持非破坏性时间裁剪、镜头替换、时间轴编排及外部图层叠加（**不宣称其内部像素或主体具备对象级编辑能力**）；程序化文字、SVG、Canvas、Three.js 等对象继续完整保留对象级编辑、Local Patch 与无损 Undo 能力。
 
 ### L6：真实质量评测、部署兼容性与发行验收
 
-- **任务编号**：`L6-01`（受控对照实验与独立人工盲评验收）、`L6-02`（性能与资源基准：首载耗时、切换耗时、推理速度、峰值 VRAM/RAM/磁盘）、`L6-03`（跨平台与四类部署拓扑兼容验证：单机本地、Docker + 宿主机 GPU [`host.docker.internal` / Linux `host-gateway`]、同 Docker 网络独立推理容器、局域网与远程自托管 GPU 服务器；验证轻量镜像零 GPU 膨胀、非 `privileged`、无 Docker Socket、无宿主机全盘挂载与重启不终止外部服务）、`L6-04`（故障与保护专项演练：已有环境复用、零重复下载、共享服务并发冲突、外部资产删除保护、容器/宿主机/远程资源区分准确性、无 GPU/显存不足/服务断连/权重损坏、零无授权局域网扫描与零付费链路审计）、`L6-05`（既有云端 BYOK 用户全量回归、SSRF/安全渗透、防火墙与访问控制及许可证最终验收）。
+- **任务编号**：`L6-01`（小批量优先的受控对照实验与独立人工盲评验收）、`L6-02`（性能与资源实测基准：任务耗时、实际推理设备、模型版本、冷启动耗时、切换耗时、峰值 VRAM/RAM/磁盘、失败率与取消恢复率）、`L6-03`（跨平台与四类部署拓扑兼容验证：单机本地、Docker + 宿主机 GPU [`host.docker.internal` / Linux `host-gateway`]、同 Docker 网络独立推理容器、局域网与远程自托管 GPU 服务器；验证轻量镜像零 GPU 膨胀、非 `privileged`、无 Docker Socket、无宿主机全盘挂载、云端回连需用户自建 VPN/受控网络与重启不终止外部服务）、`L6-04`（故障与保护专项演练：已有环境复用、零重复下载、共享服务竞态与他方任务零影响、未知资源占用与取消后状态核实、外部资产删除保护、容器/宿主机/远程资源区分、无 GPU/显存不足/断连恢复、零无授权局域网扫描与本地真实性审计）、`L6-05`（既有云端 BYOK 用户全量回归、SSRF/DNS 重绑定/HTTP-WS Origin/反向代理鉴权渗透与四层许可证最终验收）。
 - **前置依赖**：L5 验收通过且获得维护者评测授权（如含云端对照组则须另行获得付费预算书面授权）。
-- **验收条件**：完成第 16 节全部量化、专项保护测试与盲评记录，五项 GitHub Actions CI 全绿，安全与许可清单零未决阻塞项，维护者与独立技术顾问共同签署阶段结论。
+- **验收条件**：完成第 16 节全部量化、专项保护测试与盲评记录，**严格分离五项独立结论（工程验收、实际能力激活、艺术质量、资源消耗、本地零商业 API 费用）**，五项 GitHub Actions CI 全绿，安全与许可清单零未决阻塞项，维护者与独立技术顾问共同签署阶段结论。
 
 ---
 
 ## 16. 真实评测方案
 
-### 16.1 受控评测条件矩阵
+### 16.1 分阶段小批量受控评测策略
 
-在 L6 阶段（以及 L1/L5 阶段性验证）按统一测试任务集设置以下六组对照条件（如涉及商业云端对照组，必须按 T5-D 12 项字段先取得维护者书面预算授权）：
+**优先进行小批量真实验证，不要求首轮即跑完全部六组对照实验**。按「先验证最小核心链路（如小批量 G1/G2 本地基线与硬件实测），再按维护者授权决定是否扩展云端对照与多组消融」的节奏推进（凡涉及商业云端对照组，必须按 T5-D 12 项字段先取得维护者书面预算授权）：
 
-1. **条件 G1（纯本地程序化动效）**：本地语言模型（如 `Qwen4-35B-A3B`）+ Canvloom 程序化动效/模板。
-2. **条件 G2（纯本地多模态成片）**：本地语言模型 + 合规本地图像/视频模型（如 `Wan2.2` + `Qwen-Image`，及适用地域可选 `MiniMax-H3`）+ 程序化排版与导出。
-3. **条件 G3（纯云端对照）**：相同任务下使用商业云端模型（BYOK）。
-4. **条件 G4（本地 + 云端混合）**：例如本地模型生成草图/分镜/素材 + 云端模型策划或审片。
-5. **条件 G5（硬件与量化消融）**：不同显存规格（如 16 GB / 24 GB / 48 GB+ / Apple Silicon 统一内存）与量化级别（`Q4_K_M` / `FP8` / `INT8`）对照。
-6. **条件 G6（降级与边界压力）**：无 GPU、显存不足与推理服务中途中断场景的恢复行为验证。
+1. **条件 G1（纯本地程序化动效 · 首轮优先小批量）**：本地语言模型（轻量模型及/或 `Qwen4-35B-A3B`）+ Canvloom 程序化动效/模板。
+2. **条件 G2（纯本地多模态成片 · 首轮优先小批量）**：本地语言模型 + 合规本地图像/视频模型（如 `Wan2.2` + `Qwen-Image v1`，及适用地域可选 `MiniMax-H3`）+ 程序化排版与导出。
+3. **条件 G3（纯云端对照 · 按需授权）**：相同任务下使用商业云端模型（BYOK）。
+4. **条件 G4（本地 + 云端混合 · 按需授权）**：例如本地模型生成草图/分镜/素材 + 云端模型策划或审片。
+5. **条件 G5（硬件档位与量化消融）**：覆盖入门/中端/高配三档硬件与不同量化级别对照，产出真实实测硬件推荐表。
+6. **条件 G6（降级与边界压力）**：无 GPU、显存不足、共享服务并发冲突与推理服务中途断连恢复验证。
 
-### 16.2 必采指标体系
+### 16.2 必采指标体系与五维度独立结论
 
 | 维度 | 具体指标 | 采集口径 |
 | --- | --- | --- |
-| **艺术与产品效果** | 视觉质量、动效质量、叙事表达、指令遵循、对象可编辑性、成片完整性 | 1–5 分人工盲评 + 自动化对象探针/FFprobe 校验 |
-| **时间与性能** | 总生成耗时、模型首次加载耗时、阶段间模型切换/卸载耗时、Tokens/s 或秒/帧 | 服务端权威计时器记录 |
-| **硬件与存储资源** | 峰值独立显存（VRAM）、峰值系统内存（RAM）、磁盘权重与临时缓存峰值 | 推理宿主周期采样 |
-| **成本与审计** | 商业 API 调用次数、本地推理调用次数、已确认 API 费用、未知费用（`unknown`） | `internal/usage` 权威账本，未知费用严禁填 `0` |
-| **工程稳定性** | 任务失败率、OOM 触发率、取消响应时间、异常后显存回收率 | 自动化压力日志统计 |
+| **艺术与产品效果** | 视觉质量、动效质量、叙事表达、指令遵循、对象可编辑性（严格区分程序化对象与原生视频片段）、成片完整性 | 1–5 分人工盲评 + 自动化对象探针/FFprobe 校验 |
+| **时间与性能** | 任务总耗时、模型冷启动耗时、阶段间切换耗时、Tokens/s 或秒/帧、实际推理设备与具体模型版本 | 服务端权威计时器与运行时元数据记录 |
+| **硬件与存储资源** | 峰值独立显存（VRAM）、峰值系统内存（RAM）、磁盘权重与临时缓存峰值（无法采集时如实记 `unknown`） | 实际推理宿主采样或服务端上报 |
+| **成本与真实性审计** | `executionAuthenticity`（`verified_local` / `self_hosted_unverified` / `cloud`）、商业 API 调用次数、本地调用次数、已确认 API 费用、未知费用（`unknown`） | `internal/usage` 权威账本，未知费用严禁填 `0` |
+| **工程稳定性** | 任务失败率、OOM 触发率、取消响应与取消后状态核实率、断连恢复率、共享服务他方任务零影响率 | 自动化压力与竞态日志统计 |
+
+**五项独立验收结论（严禁混为一谈）**：每轮评测报告必须分别出具：① **工程验收**；② **实际能力激活**；③ **艺术质量**；④ **资源消耗（硬件/耗时/显存/磁盘）**；⑤ **本地零商业 API 费用与链路真实性状态**。
 
 ### 16.3 人工盲评与审片工作台纪律
 
-严格复用 Canvloom 既有独立本地浏览器盲评工作台 **`scripts/motion_review_workbench.py`**（按需扩展本地资源指标展示，绝不重复建设互不兼容系统）：
+严格复用 Canvloom 既有独立本地浏览器盲评工作台 **`scripts/motion_review_workbench.py`**（按需扩展本地设备/耗时/真实性元数据展示，绝不重复建设互不兼容系统）：
 
 - 必备能力：按实验任务分组切换、多视频并排同步播放/暂停/进度 Seek、原始样稿与关键帧对照、逐维度交互评分、文字评语、本地独立 JSON 自动持久化、一键「复制评分汇总」、独立「导出评分 JSON」下载按钮。
 - 盲评纪律：完成全部打分前禁止暴露纯本地/纯云端/混合组别与模型身份；导出 JSON 包含 `schemaVersion`、`batchId`、匿名样本 ID、各维度评分、评语、完成状态、ISO-8601 UTC 时间戳及 MP4 SHA-256。
 - 证据保护：每次评测使用独立批次目录，**严禁覆盖或改写 Q0～Q8 历史冻结视频、评分 JSON 与 SHA-256 索引**。
 
-### 16.4 已有环境复用、零重复下载、共享服务与外部资产删除保护测试规划
+### 16.4 已有环境复用、零重复下载、共享服务竞态与外部资产删除保护测试规划
 
-在 L1、L3、L4 与 L6 自动化及实机验收中，必须纳入以下四类专项工程回归测试（全部可零付费执行）：
+在 L1、L2、L3、L4 与 L6 自动化及实机验收中，必须纳入以下五类专项工程回归测试（全部可零付费执行）：
 
 | 测试专项 | 核心测试场景 | 必过断言（Pass Criteria） |
 | --- | --- | --- |
 | **1. 已有环境复用测试** | 本机已安装兼容 Ollama / `llama.cpp` / ComfyUI / Python / CUDA / Blender 时执行检测与任务提交 | 直接复用现有环境与服务实例；进程数无冗余新增；不触发任何系统组件静默安装；不兼容版本时显式给出原因与需求并等待确认 |
 | **2. 零重复下载与原位引用测试** | 指向已有兼容 `.gguf` / `.safetensors` 权重目录导入并注册模型 | 磁盘占用增量近似 `0`（不复制原始权重文件）；网络下载请求为 `0`；`storage_mode = referenced_in_place` 与原文件 SHA-256 校验通过 |
-| **3. 共享服务并发与冲突测试** | 模拟另一外部客户端与 Canvloom 同时向同一 Ollama / ComfyUI 实例提交队列任务并触发 Canvloom 侧取消或释放 | Canvloom 感知队列忙状态并按序排队或清晰报错；取消操作仅中断 Canvloom 自身任务 ID，**外部客户端任务正常完成不受影响** |
-| **4. 外部资产删除保护与安全边界测试** | ① 删除 Canvloom 中的 `external_managed` 模型配置；② 尝试调用 Stop/Update/Uninstall/Delete 操作外部服务或权重；③ 校验非授权私有地址与局域网扫描 | ① 外部模型权重文件与目录字节级完好未变动；② 针对 `external_managed` 的破坏性管理请求全部返回 `403/409` 拒绝；③ 未全局放开 `allowPrivate`，非授权私有/云元数据 IP 被 SSRF 拦截，且零无授权局域网扫描流量 |
+| **3. 共享服务竞态与取消核实测试** | 模拟外部应用与 Canvloom 同时向 `external_managed` Ollama / ComfyUI 提交任务，并触发队列短暂空闲、Canvloom 取消、超时与 WebSocket 断连 | ① 队列暂时空闲不触发全局 `/free` 或全局卸载；② 严禁对外部共享服务下发全局 `/api/interrupt` 或自动重启，**外部应用任务 100% 正常完成不受影响**；③ 不支持定向取消时停留在 `cancel_requested`/`unknown` 且不谎报已取消；④ WS 断连后主动查询恢复状态与产物 |
+| **4. 外部资产删除保护与真实性边界测试** | ① 删除 `external_managed` 模型配置；② 对外部服务/权重发起 Stop/Update/Uninstall/Delete；③ 在 `local_only` 下传入云端模型、ComfyUI Partner Nodes 或 Ollama 云端标签 | ① 外部权重文件字节级完好；② 破坏性管理请求全部返回 `403/409`；③ `local_only` 阻止已知云端路由，无法核验上游时如实标为 `self_hosted_unverified` 且不宣称完全离线/零费用 |
+| **5. 跨拓扑与网络安全边界测试** | Docker 跨宿主机/同网容器/远程连接、反向代理鉴权、DNS 重绑定、跨 Origin 重定向与未授权私有 IP / 局域网扫描校验 | ① 容器内不冒充宿主机硬件；② 非 `privileged`、无 Docker Socket、无全盘挂载；③ 反向代理下强制 Admin Token；④ 未全局放开 `allowPrivate`，非授权私有/云元数据 IP 被 SSRF 阻断，零无授权局域网扫描 |
 
 ---
 
@@ -579,16 +589,17 @@ Local AI Runtime 必须在不削弱任何既有安全机制（Strict CSP、`sand
 
 | 风险类别 | 具体风险描述 | 缓解策略 |
 | --- | --- | --- |
-| **许可证合规风险** | `MiniMax-H3` 等社区许可存在地域排除与营收阈值，误设默认或打包权重将导致开源项目法律风险 | 严格执行 Permissive-First 默认白名单（Apache 2.0/MIT）；受限模型永不打包、永不设默认、须用户显式确认 |
-| **GPL 传染边界风险** | `ComfyUI` 采用 GPL-3.0，若直接嵌入或耦合源码将与 Canvloom MIT 核心冲突 | 严格遵循外部独立进程 + HTTP/WebSocket API 隔离（同 Blender 边界），不复制 GPL 源码进仓库 |
-| **硬件门槛与 OOM 风险** | `Qwen4-35B-A3B` 含 20B+ N-gram 表，视频模型权重庞大，消费级单卡极易 OOM 或速度过慢 | 实施阶段间顺序加载与显式显存卸载（`keep_alive: 0` + `POST /free`），保守默认上下文与分辨率，诚实标注规格来源 |
-| **本地模型指令遵循下降** | 低位宽量化模型输出合法 JSON/MotionSpec 稳定性低于顶级云端模型 | 启用 GBNF/JSON Schema 强约束，结合既有模板优先填槽与 `tech-repair` 闭环，L6 诚实记录真实差距 |
+| **许可证合规风险** | `MiniMax-H3`、`LTX-2`、`FLUX.1-dev`、`Qwen-Image-2.1` 等存在地域、营收或权重非商用限制，误设默认或打包权重将导致法律风险 | 严格执行 Permissive-First 默认白名单（Apache 2.0/MIT）；固定具体版本与官方 LICENSE 链接；受限模型永不打包、永不设默认；明确自连服务不免除许可义务 |
+| **GPL 传染与节点许可风险** | `ComfyUI` 核心为 GPL-3.0，且第三方 Custom Nodes 许可各异、Partner Nodes 可能触发付费云端调用 | 严格遵循外部独立进程 + HTTP/WS 隔离，不复制 GPL 源码；独立核算引擎/权重/工作流/节点四层许可；默认禁用第三方未审节点与 Partner Nodes |
+| **共享服务误杀与竞态风险** | 误将共享外部服务当成独占实例执行全局 `/free`、全局中断或卸载，破坏用户其他应用任务 | 硬性分流 `external_managed` 与 `canvloom_managed` 权限；禁止对共享服务执行全局破坏性操作；不支持定向取消时诚实标记 `cancel_requested`/`unknown` |
+| **本地真实性误报风险** | 仅凭 `localhost` 或自托管地址宣称完全离线与零费用，忽视 Ollama 云端路由或 ComfyUI Partner Nodes | 强制区分 `verified_local` / `self_hosted_unverified` / `cloud`，无法验证完整链路时严禁宣称完全离线或绝对零费用 |
+| **硬件门槛与 OOM 风险** | `Qwen4-35B-A3B` 含 20.5B N-gram 表，视频模型权重庞大，消费级单卡极易 OOM 或速度过慢 | 实施三档硬件分级与轻量级 Apache 2.0 模型支持，不把 Qwen4 作为最低必装档位；严格区分官方规格、理论估算与实测数据 |
 | **供应链与代码执行风险** | 恶意模型文件（`.pkl`/`.ckpt`）或第三方 ComfyUI 自定义节点可能导致宿主机任意代码执行 | 默认仅接受 `.gguf`/`.safetensors` + SHA-256 校验；仅允许 Canvloom 审核的内置核心节点工作流 |
-| **部署拓扑错配风险** | Docker 容器或远程服务器用户误以为能直接调用本地浏览器端显卡 | 清晰区分三种拓扑并在 UI 明确标注“检测目标”，容器/生产环境默认禁用浏览器在线安装 |
+| **四类部署拓扑错配与安全风险** | Docker 容器或远程服务器用户误将容器状态当成宿主机硬件，或在反向代理/跨机连接中放宽 SSRF/特权容器 | 清晰区分**四类部署拓扑**与容器/宿主机/远程三类资源；严禁 `privileged`、Docker Socket、全盘挂载、自动暴露公网端口与全局关闭 SSRF；反向代理强制 Admin Token |
 
 **后续扩展方向（L6 验收之后独立评估）**：
 
-- 面向云端部署用户的可选轻量级 **Local Runtime Worker / 桌面伴随程序** 必要性与安全论证；
+- 面向云端部署连接个人电脑 GPU 用户的可选轻量级 **Local Runtime Worker / 桌面伴随程序** 必要性与安全论证（仅登记为后续候选，不在首期开发）；
 - 多 GPU / 分布式自托管推理集群路由与负载均衡；
 - 为未来音频专项（用户自托管外部音频 API）与高级 AI 三维专项（用户自托管外部 3D 生成服务）提供统一的本地推理接入契约（不违背各自专项既有红线）。
 
@@ -600,17 +611,17 @@ Local AI Runtime 必须在不削弱任何既有安全机制（Strict CSP、`sand
 2. **保留既有研发顺序与全部专项边界**：
    - 保留当前主线：**模板优先 AI 动效工作室（含 T8-A 模板基座整改）** 与 **T5 模型路由与素材优先质量演进**；
    - 保留后续规划：**M9 Style DNA 2.0** → **Motion Audio & Sound Design 独立音频专项** → **Advanced AI 3D Production 高级 AI 三维制作专项**；
-   - 本轮仅完成新专项登记与架构规划，**不擅自改变既有研发优先级、阶段编号或 `VERSION = 0.5.0` 版本计划**。
+   - 本轮仅完成新专项规划收尾，**不擅自改变既有研发优先级、阶段编号或 `VERSION = 0.5.0` 版本计划**。
 3. **与其他专项的协同红线**：
    - **音频专项**：继续坚持「精选授权本地音频库 + Audio Director + MotionSpec 事件级音效 + FFmpeg 混音 + BYOK 外部音频 API」架构，**不借 Local AI Runtime 默认内置大型 AI 音乐生成模型**；
    - **高级三维专项**：继续坚持「Three.js 实时编排 + 外部可选 Blender GLB」边界，未来可复用 Local AI Runtime 统一扩展治理中心管理外部工具与自托管服务。
-4. **建议推进节奏**：建议在当前模板优先主线稳定后，由维护者择机优先授权 **L1（本地语言/视觉模型最小接入闭环）** 验证核心复用价值，再结合实测反馈决定是否依次推进 L2～L6。
+4. **建议推进节奏**：建议在当前模板优先主线稳定后，由维护者择机优先授权 **L1（连接一种成熟用户已有推理服务完成最小本地动效与导出闭环）** 验证核心用户价值，再结合实测反馈决定是否依次推进 L2～L6。
 
 ---
 
 ## 19. 参考资料与官方来源索引
 
-> 调研日期：2026-12-31。实际实施前须重新核验各上游仓库最新提交、版本与 `LICENSE` 文件原文。
+> 核验日期：2026-12-31。实际实施前须重新核验各上游仓库最新提交、具体版本与 `LICENSE` 文件原文。
 
 1. **Canvloom 仓库内部权威文档与源码**：
    - `docs/roadmap/Canvloom_Product_Development_Roadmap.md`
@@ -620,31 +631,31 @@ Local AI Runtime 必须在不削弱任何既有安全机制（Strict CSP、`sand
    - `docs/roadmap/Canvloom_Advanced_AI_3D_Production_Roadmap.md`
    - `docs/motion-quality/Q8-final-closeout-report.md`
    - `internal/provider/service.go`、`internal/model/service.go`、`internal/router/router.go`、`internal/protocol/safenet.go`、`internal/scheduler/scheduler.go`、`internal/imagegen/service.go`、`internal/asset/governance.go`、`internal/motion/blender/worker.go`、`internal/motion/blender/install.go`、`internal/api/extensions.go`
-2. **模型官方来源与许可证**：
-   - Qwen4 开源权重：`Qwen/Qwen4-35B-A3B`（Hugging Face，Apache 2.0，2026-12-04 发布）；`Qwen4-Max`（闭源托管 API，无开放权重）
-   - MiniMax H3：`MiniMaxAI/MiniMax-H3` & `MiniMaxAI/MiniMax-H3-Image`（Hugging Face / GitHub，MiniMax H3 Community License，含适用地域排除与 USD 20,000,000 营收条款）
-   - Wan 系列：`Wan-AI/Wan2.2` & `Wan-AI/Wan2.1`（Hugging Face / GitHub，Apache 2.0）
-   - 开源图像模型：`Qwen/Qwen-Image`（Apache 2.0）、`black-forest-labs/FLUX.1-schnell`（Apache 2.0）、`black-forest-labs/FLUX.1-dev`（非商用许可）
-   - 备选音视频模型：`Lightricks/LTX-2`（LTX-2 Community License，USD 10,000,000 营收条款）
-3. **开源推理引擎官方仓库**：
-   - `ggml-org/llama.cpp`（MIT）
-   - `ollama/ollama`（MIT）
-   - `vllm-project/vllm`（Apache 2.0）
-   - `sgl-project/sglang`（Apache 2.0）
-   - `ml-explore/mlx` & `mlx-vlm`（MIT）
-   - `Comfy-Org/ComfyUI`（GPL-3.0）及 `Comfy-Org/MiniMax-H3`、`ComfyUI_examples`
-   - `huggingface/diffusers`（Apache 2.0）
+2. **模型官方 Model Card 与 LICENSE 来源**：
+   - Qwen4 开源权重：`https://huggingface.co/Qwen/Qwen4-35B-A3B`（Apache 2.0，2026-12-04 发布）；`Qwen4-Max`（闭源托管 API，无开放权重）
+   - MiniMax H3：`https://huggingface.co/MiniMaxAI/MiniMax-H3` 与 `https://huggingface.co/MiniMaxAI/MiniMax-H3-Image`（MiniMax H3 Community License，含美/欧/英/韩排除地域与 USD 20,000,000 营收条款）
+   - Wan 系列：`https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B`、`Wan-AI/Wan2.2-T2V-A14B`、`Wan-AI/Wan2.2-I2V-A14B`、`Wan-AI/Wan2.1-FLF2V-14B`（Apache 2.0）
+   - 开源图像模型：`https://huggingface.co/Qwen/Qwen-Image`（v1 Apache 2.0，区分 `Qwen-Image-2.1` 自定义许可）、`https://huggingface.co/black-forest-labs/FLUX.1-schnell`（Apache 2.0）、`https://huggingface.co/black-forest-labs/FLUX.1-dev`（FLUX.1 [dev] Non-Commercial License：模型权重非商用、生成结果按条款受限商用）
+   - 备选音视频模型：`https://huggingface.co/Lightricks`（LTX-2 Community License，USD 10,000,000 营收条款，待具体版本锁定）
+3. **开源推理引擎官方仓库与关键能力核验依据**：
+   - `https://github.com/ggml-org/llama.cpp`（MIT）
+   - `https://github.com/ollama/ollama`（MIT；核验原生 `/api/generate` `keep_alive` 与 OpenAI `/v1/chat/completions` 能力差异，以及云端模型/凭据路由边界）
+   - `https://github.com/vllm-project/vllm`（Apache 2.0）
+   - `https://github.com/sgl-project/sglang`（Apache 2.0）
+   - `https://github.com/ml-explore/mlx`（MIT）
+   - `https://github.com/Comfy-Org/ComfyUI`（GPL-3.0；核验原生 `/api/interrupt` 与 `/free` 全局语义、Comfy API v2 定向取消及 Partner Nodes `--disable-api-nodes` 参数）
+   - `https://github.com/huggingface/diffusers`（Apache 2.0）
 
 ---
 
 ## 20. 当前状态及实施授权边界
 
-- **当前专项状态**：**已批准规划 / 待授权实施**
-- **本轮交付范围**：仅包含本正式路线图文档及相关产品路线图/状态/交接索引的最小化更新，在独立 Git Worktree 分支 `docs/local-ai-runtime-roadmap` 上交付简体中文 Draft PR。
+- **当前专项状态**：**规划完成 / 待实施授权**（L0 规划验收与 L1 实施授权彻底分离；合并本规划文档不代表 L1 已授权，亦不改变现有研发专项优先级）。
+- **本轮交付范围**：仅包含本正式路线图文档及相关产品路线图/状态/交接索引的最小化更新，在独立 Git Worktree 分支 `docs/local-ai-runtime-roadmap` 上通过 Draft PR #53 交付。
 - **本轮合规核验**：
   - 零生产功能代码改动；
   - 零新增大型依赖或推理引擎安装；
   - 零模型权重下载；
   - 零商业/付费模型 API 调用；
   - 根目录 `VERSION`（`0.5.0`）、默认策略（`Static Compatibility`）、`motion-m8-quality-baseline`（`95592a3403943779755f6af807ec2935e3f146df`）与全部历史冻结评测证据保持原样未动。
-- **后续启动门槛**：在独立技术顾问完成复审、且维护者下达明确的 L1（或指定子阶段）实施授权前，**严禁**提前启动生产代码开发、修改默认策略、升版或发起付费模型评测。
+- **后续启动门槛**：在独立技术顾问完成最终复审并由维护者明确授权合并本规划文档前，PR #53 保持 Draft 状态；在维护者另行下达明确的 L1 实施授权前，**严禁**提前启动生产代码开发、修改默认策略、升版或发起付费模型评测。
