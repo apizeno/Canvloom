@@ -53,6 +53,10 @@ FORBIDDEN_UI_TERMS = [
     "ENGINEERING_ONLY",
     "license_unknown",
     "Static Compatibility",
+    "当前已选",
+    "使用此风格",
+    "产品展示",
+    "工作流演示",
 ]
 
 RESPONSIVE_VIEWPORTS = [
@@ -228,28 +232,100 @@ def main() -> int:
 
             card_info = card.evaluate(
                 """(el) => {
-                    const img = el.querySelector('img');
+                    const swatch = el.children[0];
                     return {
                         text: el.innerText || '',
-                        hasImg: Boolean(img),
-                        imgSrc: img ? (img.getAttribute('src') || '') : '',
-                        imgComplete: img ? img.complete : false,
-                        imgW: img ? img.naturalWidth : 0,
-                        imgH: img ? img.naturalHeight : 0,
+                        swatchBg: swatch ? getComputedStyle(swatch).backgroundImage : '',
+                        nestedButtons: el.querySelectorAll('button').length,
                     };
                 }"""
             )
-            assert card_info["hasImg"] and "card-product-show-current.png" in card_info["imgSrc"], card_info
-            assert card_info["imgComplete"] and card_info["imgW"] > 0 and card_info["imgH"] > 0, card_info
+            assert card_info["swatchBg"] and "gradient" in card_info["swatchBg"], card_info
+            assert card_info["nestedButtons"] == 0, f"Card must not contain nested buttons: {card_info}"
             assert "卡片动效产品秀" in card_info["text"], card_info["text"]
             assert "33s · 16:9" in card_info["text"], card_info["text"]
-            assert "产品展示" in card_info["text"] and "工作流演示" in card_info["text"], card_info["text"]
-            assert "使用此风格" in card_info["text"], card_info["text"]
+
+            # Visual & computed-style consistency comparison against sibling Style DNA cards
+            def inspect_card_styles(preset_id: str) -> dict:
+                return page.evaluate(
+                    """(pid) => {
+                        const card = document.querySelector(`[data-testid="motion-style-preset-card"][data-preset-id="${pid}"]`);
+                        if (!card) return null;
+                        const cr = card.getBoundingClientRect();
+                        const cs = getComputedStyle(card);
+                        const thumb = card.children[0];
+                        const body = card.children[1];
+                        const title = body ? body.children[0] : null;
+                        const meta = body ? body.children[1] : null;
+                        const tr = thumb.getBoundingClientRect();
+                        const tir = title.getBoundingClientRect();
+                        const bcs = getComputedStyle(body);
+                        const tics = getComputedStyle(title);
+                        const mcs = getComputedStyle(meta);
+                        return {
+                            id: pid,
+                            selected: card.getAttribute('data-selected') === 'true',
+                            className: card.className,
+                            width: Math.round(cr.width * 10) / 10,
+                            height: Math.round(cr.height * 10) / 10,
+                            thumbWidth: Math.round(tr.width * 10) / 10,
+                            thumbHeight: Math.round(tr.height * 10) / 10,
+                            thumbRatio: tr.height > 0 ? Math.round((tr.width / tr.height) * 100) / 100 : 0,
+                            borderTopWidth: cs.borderTopWidth,
+                            borderTopStyle: cs.borderTopStyle,
+                            borderRadius: cs.borderRadius,
+                            bodyPadding: bcs.padding,
+                            titleFontSize: tics.fontSize,
+                            titleRelTop: Math.round((tir.top - cr.top) * 10) / 10,
+                            metaFontSize: mcs.fontSize,
+                            metaColor: mcs.color,
+                            bodyChildCount: body.children.length,
+                            textLines: (card.innerText || '').trim().split(/\\n+/).map(s => s.trim()).filter(Boolean),
+                        };
+                    }""",
+                    preset_id,
+                )
+
+            screenshots_dir = Path("data/motion-quality/q8-card-product-show-preview-20261231/screenshots")
+            screenshots_dir.mkdir(parents=True, exist_ok=True)
+            style_section = page.locator('[data-testid="motion-style-presets-section"]')
+
+            # Capture unselected state & after-fix grid
+            style_section.screenshot(path=str(screenshots_dir / "after_style_dna_grid.png"))
+            card.screenshot(path=str(screenshots_dir / "card_product_show_unselected.png"))
+
+            ref_card_ids = ["ink-knowledge", "black-gold-corp", "3d-product-explainer"]
+            unselected_cps = inspect_card_styles("card-product-show")
+            ref_styles = {rid: inspect_card_styles(rid) for rid in ref_card_ids}
+            # Compare against unselected siblings (ink-knowledge, black-gold-corp) for exact className too
+            for rid, rs in ref_styles.items():
+                assert rs is not None, f"Missing reference card {rid}"
+                assert abs(unselected_cps["width"] - rs["width"]) <= 1.5, f"Width mismatch vs {rid}: {unselected_cps} vs {rs}"
+                assert abs(unselected_cps["height"] - rs["height"]) <= 1.5, f"Height mismatch vs {rid}: {unselected_cps} vs {rs}"
+                assert abs(unselected_cps["thumbRatio"] - rs["thumbRatio"]) <= 0.1, f"Thumb ratio mismatch vs {rid}"
+                assert unselected_cps["titleFontSize"] == rs["titleFontSize"], f"Title fontSize mismatch vs {rid}"
+                assert abs(unselected_cps["titleRelTop"] - rs["titleRelTop"]) <= 1.5, f"Title top mismatch vs {rid}"
+                assert unselected_cps["metaFontSize"] == rs["metaFontSize"], f"Meta fontSize mismatch vs {rid}"
+                assert unselected_cps["metaColor"] == rs["metaColor"], f"Meta color mismatch vs {rid}"
+                assert unselected_cps["borderTopWidth"] == rs["borderTopWidth"], f"Border width mismatch vs {rid}"
+                assert unselected_cps["borderTopStyle"] == rs["borderTopStyle"], f"Border style mismatch vs {rid}"
+                assert unselected_cps["borderRadius"] == rs["borderRadius"], f"Border radius mismatch vs {rid}"
+                assert unselected_cps["bodyPadding"] == rs["bodyPadding"], f"Body padding mismatch vs {rid}"
+                assert unselected_cps["bodyChildCount"] == rs["bodyChildCount"] == 2, f"Body child count mismatch vs {rid}"
+                assert len(unselected_cps["textLines"]) == 2, f"Expected exactly 2 text lines, got {unselected_cps['textLines']}"
+                if not rs["selected"]:
+                    assert unselected_cps["className"] == rs["className"], f"Special card class detected vs {rid}"
 
             # Click the existing card-product-show card
             preview_active = True
             card.click()
             page.wait_for_timeout(900)
+            card.screenshot(path=str(screenshots_dir / "card_product_show_selected.png"))
+
+            selected_cps = inspect_card_styles("card-product-show")
+            assert abs(selected_cps["width"] - unselected_cps["width"]) <= 1.0, "Selection changed card width"
+            assert abs(selected_cps["height"] - unselected_cps["height"]) <= 1.0, "Selection changed card height"
+            assert selected_cps["bodyChildCount"] == 2 and len(selected_cps["textLines"]) == 2, "Selection altered card structure"
 
             assert any("card-product-show-current.html" in u for u in loaded_urls), (
                 "card-product-show-current.html was not requested on card selection"

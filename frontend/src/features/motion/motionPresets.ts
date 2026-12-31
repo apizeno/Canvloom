@@ -38,10 +38,6 @@ export interface MotionPreset {
   accent: string
   bgPreview: string
   thumbnailUrl?: string
-  tagsZh?: string[]
-  tagsEn?: string[]
-  source?: 'bundled_m8' | 'user_provided_html'
-  isFrozenHistoricalExample?: boolean
   badgeZh?: string
   badgeEn?: string
   defaultDuration: number
@@ -58,13 +54,9 @@ export const MOTION_PRESETS: MotionPreset[] = [
     descEn: 'Glassmorphism UI cards, floating callouts & spring physics',
     promptZh: '把我的 App 核心卖点做成一组极简高级的动态卡片产品秀，带指标标注和弹性进场',
     promptEn: 'Turn my product features into a sleek glassmorphic UI card showcase with spring animations',
-    accent: '#3b82f6',
-    bgPreview: 'linear-gradient(135deg, #e0ecff 0%, #f5f7fb 50%, #dbeafe 100%)',
+    accent: '#5b6dff',
+    bgPreview: 'linear-gradient(135deg, #0d1020 0%, #242e66 55%, #c8566b 82%, #ffb36b 100%)',
     thumbnailUrl: '/motion/examples/thumbnails/card-product-show-current.png',
-    tagsZh: ['产品展示', '工作流演示'],
-    tagsEn: ['Product', 'Workflow'],
-    source: 'user_provided_html',
-    isFrozenHistoricalExample: false,
     badgeZh: '热门',
     badgeEn: 'Hot',
     defaultDuration: 33,
