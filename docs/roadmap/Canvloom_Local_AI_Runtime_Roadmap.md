@@ -322,9 +322,15 @@ sequenceDiagram
 
 ---
 
-## 11. 部署拓扑
+## 11. 部署拓扑与 Docker 跨环境协作架构
 
-Canvloom 必须继续保持极简轻量化核心发行包（`deploy/Dockerfile` 当前仅基于 `alpine:3.21` 打包 Go 单二进制、静态前端与 `ffmpeg`）。普通云端 API 用户零额外资源开销。
+Canvloom 必须继续保持极简轻量化核心发行包（`deploy/Dockerfile` 当前仅基于 `alpine:3.21` 打包 Go 单二进制、静态前端与 `ffmpeg`），**不强制引入任何 GPU 推理环境**。普通云端 API 用户零额外资源开销。
+
+**跨部署协作核心原则**：
+- **标准 HTTP API 优先**：优先通过用户明确授权的标准 HTTP/WebSocket API（Ollama / `llama.cpp` / vLLM / SGLang / ComfyUI）完成模型列表、模型能力、健康状态、可获取资源信息查询与推理任务提交。
+- **不复制、不重装宿主机环境**：Docker 部署 Canvloom 时，**绝不要求**将宿主机已有的模型权重、CUDA、PyTorch、ComfyUI、Blender 等环境复制或重新安装至 Canvloom 容器内。
+- **外部服务独立生命周期**：宿主机、同网独立容器及远程推理服务均保持完全独立的生命周期，**Canvloom 容器重启、重建或升级绝不得擅自停止用户原有推理服务**。
+- **可选受控 Runtime Worker 边界**：只有在未来确实需要跨容器实现宿主机进程启停管理、宿主机本地文件直接导入或宿主机细粒度硬件监控时，才独立研究可选的受控 **Runtime Worker**（非默认组件，不在本轮及 L1～L5 强制范围）。
 
 ```mermaid
 flowchart LR
@@ -333,26 +339,40 @@ flowchart LR
         S1 --> R1["本机 Ollama / llama.cpp / ComfyUI<br/>(同一台 GPU 设备)"]
     end
 
-    subgraph T2["拓扑二：Docker + 宿主机/局域网 GPU"]
-        B2["浏览器"] --> S2["Canvloom Alpine 容器<br/>(无 CUDA/PyTorch)"]
-        S2 -- "Origin-Scoped 白名单" --> R2["宿主机或局域网 GPU 服务<br/>(host.docker.internal / LAN IP)"]
+    subgraph T2["拓扑二：Docker + 宿主机 GPU 服务"]
+        B2["浏览器"] --> S2["Canvloom 轻量 Alpine 容器<br/>(无 CUDA/PyTorch/权重)"]
+        S2 -- "Win/macOS: host.docker.internal<br/>Linux: host-gateway" --> R2["宿主机原生推理服务<br/>(独立生命周期)"]
     end
 
-    subgraph T3["拓扑三：远程自建 GPU 推理服务器"]
-        B3["浏览器"] --> S3["Canvloom 服务端 / 本地端"]
-        S3 -- "HTTPS + Bearer Token" --> R3["用户自建独立 GPU 集群<br/>(vLLM / SGLang / ComfyUI)"]
+    subgraph T3["拓扑三：同 Docker 网络独立推理容器"]
+        B3["浏览器"] --> S3["Canvloom 轻量 Alpine 容器"]
+        S3 -- "Docker 内部网络服务名<br/>(如 http://ollama:11434)" --> R3["独立 GPU 推理容器<br/>(Ollama / vLLM / ComfyUI)"]
+    end
+
+    subgraph T4["拓扑四：局域网 / 自托管远程 GPU 服务器"]
+        B4["浏览器"] --> S4["Canvloom 容器或本地端"]
+        S4 -- "HTTPS / 受控内网 + Bearer Token" --> R4["局域网或远程 GPU 集群<br/>(独立运维)"]
     end
 ```
 
-### 11.1 三种拓扑的硬件检测与边界声明
+### 11.1 四类跨部署拓扑、资源区分与网络/安全边界
 
-| 部署拓扑 | 硬件检测执行位置 | 在线安装托管支持 | 网络与认证边界 |
-| --- | --- | --- | --- |
-| **1. 单机本地部署**（Canvloom 与推理引擎同机） | 运行 Canvloom Go 进程的本机（`127.0.0.1`） | 经宿主管理员开关 + 用户显式确认后可支持受控按需安装 | 仅绑定 `127.0.0.1`，推理服务默认仅监听回环地址 |
-| **2. Docker 部署连接宿主机/局域网 GPU** | 通过远程推理服务健康接口探测目标 GPU 节点（**非**轻量 Alpine 容器自身） | 容器内默认**禁用**浏览器触发的在线安装（继承 `DetectDeploymentInfo`） | 需通过宿主环境变量或管理员显式将宿主机/局域网推理地址加入 Origin-Scoped 白名单 |
-| **3. 连接用户自建远程 GPU 推理服务器** | 仅展示远程推理服务主动上报的节点能力与模型列表，不探测浏览器端设备 | **禁用**在线安装（由服务器管理员独立运维） | 强制 HTTPS（或受控内网隧道）+ 加密存储的 Bearer Token 鉴权 |
+| 部署拓扑 | 接入与寻址机制 | 资源归属与硬件检测口径 | 在线托管安装支持 | 网络、监听、认证与防火墙设计 |
+| --- | --- | --- | --- | --- |
+| **1. 单机本地部署**（Canvloom 与引擎同机） | 本机 `127.0.0.1` 回环地址 | 检测本机真实 CPU/GPU/VRAM/RAM/磁盘（标注为**宿主机资源**） | 经宿主管理员开关 + 用户确认后可受控按需安装 | 仅监听 `127.0.0.1`，不对外暴露端口 |
+| **2. Docker 部署 + 宿主机原生推理引擎** | **Windows / macOS Docker Desktop**：使用 `host.docker.internal`；**Linux Docker**：在 Compose 中显式配置 `extra_hosts: ["host.docker.internal:host-gateway"]` | **严格区分「Canvloom 容器资源」与「宿主机资源」**：严禁将 Alpine 容器内读到的 cgroup/无 GPU 信息冒充宿主机真实硬件；宿主机模型与可获取资源信息通过授权服务 API 查询 | 容器内默认**禁用**浏览器在线安装（`DetectDeploymentInfo` 返回 `docker_container`） | 宿主机推理服务须明确监听范围（如仅限 Docker 网桥或受控接口，不盲目暴露公网）；宿主机防火墙放行容器网段至目标端口；Canvloom 侧通过 Origin-Scoped 白名单精确放行授权地址 |
+| **3. 同一 Docker 网络内独立推理服务容器** | 同一自定义 Docker Bridge 网络内的容器服务名（如 `http://ollama:11434`、`http://comfyui:8188`） | 区分「Canvloom 容器资源」与「独立推理容器上报的模型/状态信息」 | 容器内默认**禁用**浏览器在线安装 | 推理容器无需向宿主机公网映射端口，仅在内部 Docker 网络互通；Canvloom 侧经 Origin-Scoped 白名单与可选 Token 鉴权 |
+| **4. 局域网及用户自托管远程 GPU 服务器** | 用户手动配置的局域网 IP/域名或远程 HTTPS 地址（禁止无授权局域网扫描） | 明确标注为**远程推理服务器资源**，仅通过授权服务 API 获取模型列表、能力、健康状态及服务端主动上报的资源信息 | **禁用**在线安装（由远程服务器管理员独立运维） | 强制优先 HTTPS（或受控 VPN/内网隧道）+ `internal/credential` 加密存储 Bearer Token；结合服务端防火墙与访问控制列表限制来源 IP |
 
-> **关键认知边界**：绝不假设浏览器所在终端拥有 Canvloom 后端服务器的 GPU 资源，也绝不假设远程云端部署的 Canvloom 能够直接调用用户个人电脑上的本地程序。若未来存在“云端 Canvloom 前端 + 用户本机显卡”的强需求，需单独论证轻量级**本地 Runtime Worker / 桌面伴随程序**的安全性与维护成本，作为 L6 之后的独立候选方案，**不在本轮或 L0～L5 强制范围**。
+### 11.2 Docker 跨部署强制安全红线
+
+为连接宿主机或独立推理服务，**绝对禁止**以下高危容器放权做法：
+
+1. **严禁默认启用 `privileged: true` 特权容器**；
+2. **严禁挂载 Docker Socket（`/var/run/docker.sock`）** 到 Canvloom 容器；
+3. **严禁将整个宿主机文件系统（如 `/`、`C:\`、用户家目录全量）挂载共享给 Canvloom 容器**；
+4. **严禁为了访问 `host.docker.internal` 或局域网服务而全局关闭 SSRF 防护或全局开启 `allowPrivate=true`**（必须使用 `NewSafeOriginScopedAssetClient` 精确 `scheme + host:port` 授权白名单）；
+5. 绝不假设浏览器所在设备拥有后端服务器的 GPU 资源，也不假设远程部署的 Canvloom 可直接调用用户个人电脑上的本地程序。
 
 ---
 
@@ -473,7 +493,7 @@ Local AI Runtime 必须在不削弱任何既有安全机制（Strict CSP、`sand
 
 - **任务编号**：`L1-01`（`openai.chat` 补齐 `response_format` JSON Schema 与多模态兼容）、`L1-02`（Origin-Scoped 本地/局域网/远程私有推理白名单客户端与 Provider `runtimeKind` / `ownership=external_managed` 扩展，严禁全局放宽 SSRF）、`L1-03`（`router.Engine` 运行模式门禁与 `local_only` 零云端回退测试）、`L1-04`（连接用户已部署 Ollama / `llama.cpp` / vLLM 服务、通过服务 API 拉取已注册模型与能力信息、支持手动配置本地/局域网/远程地址且禁止无授权局域网扫描）、`L1-05`（切片 A 端到端闭环：本地 LLM → MotionSpec → Runtime → FFmpeg MP4 零商业 API 实测）。
 - **前置依赖**：L0 复审通过并获维护者实施授权。
-- **验收条件**：① 通过本地 Mock 与真实已部署 Ollama/`llama.cpp`/vLLM（如 `Qwen4-35B-A3B` 量化版）的连接、服务 API 模型/能力拉取、流式输出、结构化 JSON、视觉输入、超时、取消与断连恢复测试；② `local_only` 模式下网络拦截测试确认 0 商业 API 出站，且 SSRF 回归测试证明未全局放开 `allowPrivate`、非授权私有/云元数据地址仍被阻断；③ 不重复启动已运行的同类推理服务；④ 现有云端 BYOK 测试 100% 回归通过。
+- **验收条件**：① 通过本地 Mock 与真实已部署 Ollama/`llama.cpp`/vLLM（如 `Qwen4-35B-A3B` 量化版）的连接、服务 API 模型/能力/健康状态拉取、流式输出、结构化 JSON、视觉输入、超时、取消与断连恢复测试；② 验证 **Docker 部署 Canvloom 连接宿主机推理服务**（Windows/macOS `host.docker.internal` 与 Linux `host-gateway`）、**同 Docker 网络独立推理容器**及**局域网/远程自托管服务**的标准 HTTP API 连通性，且不要求向 Canvloom 容器复制权重或 CUDA/PyTorch 环境；③ `local_only` 模式下网络拦截测试确认 0 商业 API 出站，且 SSRF 回归测试证明未全局放开 `allowPrivate`、未启用 `privileged` 或挂载 Docker Socket，非授权私有/云元数据地址仍被阻断；④ 不重复启动已运行的同类推理服务，Canvloom 重启不停止外部推理服务；⑤ 现有云端 BYOK 测试 100% 回归通过。
 - **风险与可延期项**：低量化本地模型结构化 JSON 失败率高（通过 GBNF/JSON Schema 与现有 `tech-repair` 缓解）；vLLM/SGLang/MLX 深度生命周期控制可延至 L3/L4（L1 仅支持 OpenAI 兼容外部连接）。
 
 ### L2：本地图像与视频生成接入
@@ -487,14 +507,14 @@ Local AI Runtime 必须在不削弱任何既有安全机制（Strict CSP、`sand
 
 - **任务编号**：`L3-01`（抽象通用 `internal/localruntime` 扩展框架，硬区分 `external_managed` 与 `canvloom_managed`，优先复用已有 Python/CUDA/ComfyUI/Blender 兼容环境并统一纳入既有 Blender 扩展）、`L3-02`（SQLite 迁移扩展 `models` 表本地元数据、`ownership`、`storage_mode=referenced_in_place` 与许可确认记录）、`L3-03`（检测、导入与原位引用已有权重目录实现零重复下载/零强制复制 + 可断点续传与 SHA-256 校验按需下载器 + 格式/版本不兼容与额外下载确认提示）、`L3-04`（仅针对 `canvloom_managed` 资源的启停/更新/回滚/卸载与自定义存储目录，强制拦截针对 `external_managed` 的停止/升级/迁移/卸载/删除请求）、`L3-05`（前端统一「模型与扩展中心」UI，完整提供「连接已有服务」「导入已有模型」「按需安装新模型」三种接入方式，并通过双语/WCAG AA 验收）。
 - **前置依赖**：L1、L2 验收通过。
-- **验收条件**：① 已有兼容运行环境与兼容权重目录被优先原位复用，自动化验证 **0 重复下载、0 强制文件复制**；② 尝试对 `external_managed` 服务/权重执行停止、升级、迁移、卸载或删除时后端 fail-closed 拒绝，删除 Canvloom 模型配置后外部权重文件字节级完好；③ 格式/版本不兼容或需额外下载时完整展示原因与资源需求并阻塞等待用户确认；④ 严格执行 P0-26 宿主管理员门禁、SHA-256 篡改拦截与受限许可确认门禁；⑤ 默认前端界面 0 内部研发术语泄漏，浅/深色对比度达标。
+- **验收条件**：① 已有兼容运行环境与兼容权重目录被优先原位复用，自动化验证 **0 重复下载、0 强制文件复制**；② Docker 部署下可直接管理并连接宿主机（`host.docker.internal` / `host-gateway`）、同网独立推理容器与远程服务，无需向 Canvloom 容器复制宿主机权重/ComfyUI/CUDA，且 Canvloom 容器重启或升级绝不停止外部推理服务；③ 尝试对 `external_managed` 服务/权重执行停止、升级、迁移、卸载或删除时后端 fail-closed 拒绝，删除 Canvloom 模型配置后外部权重文件字节级完好；④ 格式/版本不兼容或需额外下载时完整展示原因与资源需求并阻塞等待用户确认；⑤ 严格执行 P0-26 宿主管理员门禁（Docker/远程默认禁用在线安装）、SHA-256 篡改拦截与受限许可确认门禁；⑥ 默认前端界面 0 内部研发术语泄漏，浅/深色对比度达标。
 - **风险与可延期项**：跨平台安装器维护成本高（首期优先复用已有环境与受控单二进制引擎托管，复杂 Python/CUDA 环境不自动静默安装）。
 
 ### L4：硬件感知与多模型资源调度
 
 - **任务编号**：`L4-01`（`internal/hardware` 跨平台 CPU/GPU/VRAM/RAM/磁盘探测、实际执行设备标注、三态规格标签与禁止无授权局域网扫描门禁）、`L4-02`（`internal/localsched` 显存租约锁、同类引擎/模型实例防重复启动与防重复加载、阶段间 `UnloadModel` 切换与闲置自动释放）、`L4-03`（多应用共享同一推理服务的并发队列感知、非破坏性资源冲突处理、下载与推理混合队列优先级、超时与 OOM 自动恢复）、`L4-04`（单卡 16–24 GB VRAM 顺序运行 LLM → 视频模型及共享服务并发冲突压力测试）。
 - **前置依赖**：L2、L3 验收通过。
-- **验收条件**：① 硬件与环境自动发现明确标注实际执行设备且网络抓包/单测确认零无授权局域网扫描；② 相同引擎/模型已就绪时不重复启动进程、不重复加载实例；③ 多应用共享同一 Ollama/ComfyUI 服务时，并发冲突可观测排队或明确提示，取消与释放操作绝不误杀或清空外部应用正在执行的任务；④ 单卡环境下连续顺序切换“本地 LLM → 卸载 → 本地视频模型”零 OOM 崩溃；⑤ 异常中断后租约与临时文件 100% 回收。
+- **验收条件**：① 硬件与环境自动发现严格区分 **Canvloom 容器资源**、**宿主机资源** 与 **远程推理服务器资源**，Docker 容器内绝不将容器 cgroup/无 GPU 状态冒充为宿主机真实硬件配置，且网络抓包/单测确认零无授权局域网扫描；② 相同引擎/模型已就绪时不重复启动进程、不重复加载实例；③ 多应用共享同一 Ollama/ComfyUI 服务时，并发冲突可观测排队或明确提示，取消与释放操作绝不误杀或清空外部应用正在执行的任务；④ 单卡环境下连续顺序切换“本地 LLM → 卸载 → 本地视频模型”零 OOM 崩溃；⑤ 异常中断后租约与临时文件 100% 回收。
 - **风险与可延期项**：AMD ROCm / 跨平台显存实时读数差异（优先保证 NVIDIA CUDA + Apple Metal + CPU-only，ROCm 显存读数可降级为保守租约模式）。
 
 ### L5：完全本地与混合创作闭环（垂直切片 B）
@@ -505,7 +525,7 @@ Local AI Runtime 必须在不削弱任何既有安全机制（Strict CSP、`sand
 
 ### L6：真实质量评测、部署兼容性与发行验收
 
-- **任务编号**：`L6-01`（受控对照实验与独立人工盲评验收）、`L6-02`（性能与资源基准：首载耗时、切换耗时、推理速度、峰值 VRAM/RAM/磁盘）、`L6-03`（跨平台与三种部署拓扑兼容验证：本地、Docker+宿主机 GPU、远程 GPU 服务器）、`L6-04`（故障与保护专项演练：已有环境复用、零重复下载、共享服务并发冲突、外部资产删除保护、无 GPU/显存不足/服务断连/权重损坏、零无授权局域网扫描与零付费链路审计）、`L6-05`（既有云端 BYOK 用户全量回归、SSRF/安全渗透与许可证最终验收）。
+- **任务编号**：`L6-01`（受控对照实验与独立人工盲评验收）、`L6-02`（性能与资源基准：首载耗时、切换耗时、推理速度、峰值 VRAM/RAM/磁盘）、`L6-03`（跨平台与四类部署拓扑兼容验证：单机本地、Docker + 宿主机 GPU [`host.docker.internal` / Linux `host-gateway`]、同 Docker 网络独立推理容器、局域网与远程自托管 GPU 服务器；验证轻量镜像零 GPU 膨胀、非 `privileged`、无 Docker Socket、无宿主机全盘挂载与重启不终止外部服务）、`L6-04`（故障与保护专项演练：已有环境复用、零重复下载、共享服务并发冲突、外部资产删除保护、容器/宿主机/远程资源区分准确性、无 GPU/显存不足/服务断连/权重损坏、零无授权局域网扫描与零付费链路审计）、`L6-05`（既有云端 BYOK 用户全量回归、SSRF/安全渗透、防火墙与访问控制及许可证最终验收）。
 - **前置依赖**：L5 验收通过且获得维护者评测授权（如含云端对照组则须另行获得付费预算书面授权）。
 - **验收条件**：完成第 16 节全部量化、专项保护测试与盲评记录，五项 GitHub Actions CI 全绿，安全与许可清单零未决阻塞项，维护者与独立技术顾问共同签署阶段结论。
 
