@@ -519,10 +519,17 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"status": motionagent.RunStatusFailed, "error": "candidate revision not found"})
 		return
 	}
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	if action == "" {
+		action = "verify"
+	}
+
 	// P0 State-Machine Guard: ONLY the current active pending_runtime_verification candidate
-	// may transition. Stale, duplicate, already-verified, rejected, or failed candidates are
-	// strictly rejected with 409 Conflict so they can never mutate SelectedRevisionID.
-	if cand.RevisionID != run.ActiveRevisionID || cand.VerificationState != "pending_runtime_verification" {
+	// may transition (plus allowing explicit user accept_unverified after an initial instance
+	// runtime_verification_failed so draft recovery remains available). Stale, duplicate,
+	// already-verified, rejected, or rolled-back candidates are strictly rejected with 409 Conflict.
+	allowAcceptAfterInitialFail := action == "accept_unverified" && cand.ParentID == "" && cand.VerificationState == "runtime_verification_failed"
+	if cand.RevisionID != run.ActiveRevisionID || (cand.VerificationState != "pending_runtime_verification" && !allowAcceptAfterInitialFail) {
 		c.JSON(http.StatusConflict, gin.H{
 			"status":             motionagent.RunStatusFailed,
 			"error":              fmt.Sprintf("revision %s is not the active pending_runtime_verification candidate (active=%s, state=%s)", cand.RevisionID, run.ActiveRevisionID, cand.VerificationState),
@@ -546,37 +553,41 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		return
 	}
 
-	action := strings.ToLower(strings.TrimSpace(body.Action))
-	if action == "" {
-		action = "verify"
-	}
-
-	restoreParent := func(finalState, reason string) *motionagent.CandidateRevision {
+	restoreParent := func(finalState, reason string) (*motionagent.CandidateRevision, bool) {
 		cand.RenderStatus = "render_failed"
 		cand.RuntimeVerified = false
 		cand.Eligible = false
-		cand.VerificationState = finalState
 		cand.VerificationNote = reason
-		run.RolledBack = true
 		var restored *motionagent.CandidateRevision
 		if parent := run.FindRevision(cand.ParentID); parent != nil {
 			restored = parent
-		} else if sel := run.SelectedRevision(); sel != nil {
+		} else if sel := run.SelectedRevision(); sel != nil && sel.RevisionID != cand.RevisionID {
 			restored = sel
 		}
 		if restored != nil {
+			cand.VerificationState = finalState
+			run.RolledBack = true
 			run.SelectedRevisionID = restored.RevisionID
 			run.ActiveRevisionID = restored.RevisionID
 			if restored.Spec != nil {
 				run.Spec = restored.Spec
 			}
 			run.ObjectBindingReport = critic.AuditHTMLObjectBindings(restored.HTML, restored.Spec)
+			run.SelectionReason = reason
+			return restored, true
 		}
+		// Initial instance (no parent revision to roll back to): mark failed honestly while keeping draft inspectable.
+		if finalState == "verification_failed_rolled_back" {
+			cand.VerificationState = "runtime_verification_failed"
+		} else {
+			cand.VerificationState = finalState
+		}
+		run.RolledBack = false
 		run.SelectionReason = reason
-		return restored
+		return cand, false
 	}
 
-	buildRestoredPayload := func(restored *motionagent.CandidateRevision, reason string, failReasons []string) gin.H {
+	buildRestoredPayload := func(restored *motionagent.CandidateRevision, rolledBack bool, reason string, failReasons []string) gin.H {
 		rep := run.BuildRunReportLocked()
 		payload := gin.H{
 			"runId":                    run.RunID,
@@ -591,7 +602,7 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			"verificationNote":         reason,
 			"selectedRevisionId":       run.SelectedRevisionID,
 			"activeRevisionId":         run.ActiveRevisionID,
-			"rolledBack":               true,
+			"rolledBack":               rolledBack,
 			"reason":                   reason,
 			"objectBindingReport":      run.ObjectBindingReport,
 			"runReport":                rep,
@@ -624,8 +635,8 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 
 	switch action {
 	case "reject":
-		restored := restoreParent("user_rejected_rolled_back", "candidate patch rejected by user; rolled back to parent revision")
-		c.JSON(http.StatusOK, buildRestoredPayload(restored, cand.VerificationNote, nil))
+		restored, rolledBack := restoreParent("user_rejected_rolled_back", "candidate patch rejected by user; rolled back to parent revision")
+		c.JSON(http.StatusOK, buildRestoredPayload(restored, rolledBack, cand.VerificationNote, nil))
 		return
 
 	case "accept_unverified":
@@ -1014,9 +1025,13 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		}
 
 		if len(failReasons) > 0 {
-			reason := "runtime patch verification failed (" + strings.Join(failReasons, "; ") + "); rolled back to parent revision"
-			restored := restoreParent("verification_failed_rolled_back", reason)
-			payload := buildRestoredPayload(restored, reason, failReasons)
+			reason := "runtime verification failed (" + strings.Join(failReasons, "; ") + ")"
+			restored, rolledBack := restoreParent("verification_failed_rolled_back", reason)
+			if rolledBack {
+				reason += "; rolled back to parent revision"
+				cand.VerificationNote = reason
+			}
+			payload := buildRestoredPayload(restored, rolledBack, reason, failReasons)
 			payload["technicalExecutionPassed"] = !techFail
 			payload["visualSafetyPassed"] = !visualSafetyFail
 			payload["visualEffectObserved"] = "not_evaluated"
@@ -1163,7 +1178,14 @@ func (h *Handlers) RollbackMotionRun(c *gin.Context) {
 			return false
 		}
 		switch rev.VerificationState {
-		case "pending_runtime_verification", "verification_failed_rolled_back", "user_rejected_rolled_back", "runtime_verified_pending_visual":
+		case "verification_failed_rolled_back", "user_rejected_rolled_back", "runtime_verification_failed", "runtime_verified_pending_visual":
+			return false
+		case "pending_runtime_verification":
+			// Allow safely rolling back to the initial deterministic template baseline draft (rev-000)
+			// while preserving its truthful runtimeVerified=false / pending_runtime_verification state.
+			if rev.ParentID == "" && rev.EditMode == "template_instantiate" && rev.Technical.Passed && rev.RenderStatus != "render_failed" {
+				return true
+			}
 			return false
 		}
 		if rev.Source == "quality_loop_local" || rev.Source == "quality_loop_full" {

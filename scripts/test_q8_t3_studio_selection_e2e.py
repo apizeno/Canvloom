@@ -145,8 +145,15 @@ def main() -> int:
                 motion_tab.click()
                 page.wait_for_selector('[data-testid="motion-entry-template"]', timeout=15000)
 
-                # 2. Switch to experimental Template entry
+                # 1b. Enter seaside birthday prompt in Free Create prompt box (shared prompt state) before switching to Template entry
+                prompt_box = page.locator("textarea").first
+                prompt_box.wait_for(state="visible", timeout=10000)
+                prompt_box.fill("制作一张海边日落生日明信片祝福短片")
+
+                # 2. Switch to experimental Template entry & select Experimental/More category
                 page.click('[data-testid="motion-entry-template"]')
+                page.wait_for_selector('[data-testid="motion-tpl-cat-experimental"]', timeout=10000)
+                page.click('[data-testid="motion-tpl-cat-experimental"]')
                 page.wait_for_selector('[data-testid="motion-t3-select-by-prompt"]', timeout=10000)
 
                 # 2b. Upload a real governed birthday photo via the independent birthday photo file input
@@ -164,9 +171,7 @@ def main() -> int:
                     timeout=10000,
                 )
 
-                # 3. Enter seaside birthday intent & trigger deterministic /templates/select -> /templates/instantiate
-                prompt_box = page.locator("textarea").first
-                prompt_box.fill("制作一张海边日落生日明信片祝福短片")
+                # 3. Trigger deterministic /templates/select -> /templates/instantiate using shared prompt
                 page.click('[data-testid="motion-t3-select-by-prompt"]')
                 page.wait_for_selector('[data-testid="motion-t3-selection-status"]', timeout=10000)
                 page.wait_for_timeout(400)
@@ -201,9 +206,11 @@ def main() -> int:
                 slot_after_switch = page.locator('[data-testid="motion-t3-birthday-photo-slot"]').inner_text()
                 assert "birthday_sunset_photo.png" not in slot_after_switch, f"birthday photo must be cleared after template switch: {slot_after_switch}"
 
-                # 5. Verify HTML, MotionSpec, templateVersion, and sandbox probe + frame capture
+                # 5. Verify HTML, MotionSpec, templateVersion, truthful runtime state (T8-A02), and sandbox probe + frame capture
                 assert last_inst_body.get("strictCspEnabled") is True
-                assert last_inst_body.get("templateVersion") == "1.0.0-t1"
+                assert last_inst_body.get("templateVersion") == new_events[0]["res"]["templateVersion"] and last_inst_body.get("templateVersion")
+                assert last_inst_body.get("runtimeVerified") is False
+                assert last_inst_body.get("verificationState") == "pending_runtime_verification"
                 assert last_inst_body.get("spec") is not None
                 assert isinstance(last_inst_body.get("assetManifest"), list)
 

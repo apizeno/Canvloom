@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -45,23 +46,42 @@ func (h *Handlers) SelectMotionTemplate(c *gin.Context) {
 	// Verify any bound /api/v1/assets/<id> image assets against authoritative SQLite governance.
 	ctx := c.Request.Context()
 	for slotID, rawURL := range sel.AssetBindings {
-		if assetID, ok := extractTemplateLocalAssetID(rawURL); ok {
-			if _, vErr := h.verifyTemplateImageAssetGovernance(ctx, slotID, assetID); vErr != nil {
-				delete(sel.AssetBindings, slotID)
-				delete(sel.RenderParams.AssetSlots, slotID)
-				sel.FallbackUsed = true
-				sel.ValidationIssues = append(sel.ValidationIssues, templates.TemplateValidationIssue{
-					Code:     "asset_governance_rejected",
-					Field:    "assetBindings." + slotID,
-					Severity: "error",
-					Message:  vErr.Error(),
-					Action:   "rejected",
-				})
-				if req.StrictMode {
-					sel.Accepted = false
-				}
+		assetID, ok := extractTemplateLocalAssetID(rawURL)
+		if !ok {
+			delete(sel.AssetBindings, slotID)
+			delete(sel.RenderParams.AssetSlots, slotID)
+			sel.FallbackUsed = true
+			sel.ValidationIssues = append(sel.ValidationIssues, templates.TemplateValidationIssue{
+				Code:     "asset_governance_rejected",
+				Field:    "assetBindings." + slotID,
+				Severity: "error",
+				Message:  fmt.Sprintf("asset binding %q is not a valid governed /api/v1/assets/<id>/content path", rawURL),
+				Action:   "rejected",
+			})
+			if req.StrictMode {
+				sel.Accepted = false
 			}
+			continue
 		}
+		ev, vErr := h.verifyTemplateImageAssetGovernance(ctx, slotID, assetID)
+		if vErr != nil {
+			delete(sel.AssetBindings, slotID)
+			delete(sel.RenderParams.AssetSlots, slotID)
+			sel.FallbackUsed = true
+			sel.ValidationIssues = append(sel.ValidationIssues, templates.TemplateValidationIssue{
+				Code:     "asset_governance_rejected",
+				Field:    "assetBindings." + slotID,
+				Severity: "error",
+				Message:  vErr.Error(),
+				Action:   "rejected",
+			})
+			if req.StrictMode {
+				sel.Accepted = false
+			}
+			continue
+		}
+		sel.AssetBindings[slotID] = ev.URL
+		sel.RenderParams.AssetSlots[slotID] = ev.URL
 	}
 
 	status := http.StatusOK
@@ -85,6 +105,34 @@ func extractTemplateLocalAssetID(rawURL string) (string, bool) {
 	return rest, true
 }
 
+func isPublicRedistributionImageLicense(lic string) bool {
+	switch strings.ToLower(strings.TrimSpace(lic)) {
+	case "mit", "cc0-1.0", "cc0", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc", "public_domain", "original_generated":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTemplateImageLicenseAuthorized(lic string) bool {
+	trimmed := strings.TrimSpace(lic)
+	if trimmed == "" {
+		return false
+	}
+	low := strings.ToLower(trimmed)
+	switch low {
+	case "unknown", "license_unknown", "unverified", "user_unverified", "none", "n/a":
+		return false
+	}
+	if strings.Contains(low, "synthetic_test_fixture") || strings.Contains(low, "not_commercial") || strings.Contains(low, "unknown") {
+		return false
+	}
+	// Explicitly distinguish public-redistribution licenses from user private-use licenses
+	// (user_private_use / user_owned / user_uploaded / user_confirmed_at_upload) while allowing both
+	// for local user creation without ever promoting unknown licenses.
+	return true
+}
+
 func (h *Handlers) verifyTemplateImageAssetGovernance(ctx context.Context, slotID, assetID string) (*templates.VerifiedAssetEvidence, error) {
 	if h.assets == nil {
 		return nil, errors.New("asset service unavailable")
@@ -106,19 +154,59 @@ func (h *Handlers) verifyTemplateImageAssetGovernance(ctx context.Context, slotI
 	if gov.UsageClass != asset.UsageProductionAsset || !gov.Verified {
 		return nil, fmt.Errorf("asset %q governance not authorized (usageClass=%q verified=%t)", assetID, gov.UsageClass, gov.Verified)
 	}
+	lic := strings.TrimSpace(gov.License)
+	if !isTemplateImageLicenseAuthorized(lic) {
+		return nil, fmt.Errorf("asset %q has empty, unknown, or unverified license %q", assetID, lic)
+	}
+	combinedMeta := strings.ToLower(lic + " " + gov.OriginKind + " " + gov.ProvenanceJSON)
+	if strings.Contains(combinedMeta, "synthetic_test_fixture") {
+		return nil, fmt.Errorf("asset %q is marked synthetic_test_fixture and forbidden in production template slot %q", assetID, slotID)
+	}
+
+	declaredMime := strings.ToLower(strings.TrimSpace(strings.Split(meta.MimeType, ";")[0]))
+	switch declaredMime {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+	default:
+		return nil, fmt.Errorf("asset %q mimeType %q is not an allowed production raster image type", assetID, meta.MimeType)
+	}
+	insp, inspErr := asset.InspectImageBytes(data, declaredMime)
+	if inspErr != nil || !insp.IsStaticRaster {
+		return nil, fmt.Errorf("asset %q failed raster image content verification: %v", assetID, inspErr)
+	}
+	if !strings.EqualFold(declaredMime, insp.MimeType) {
+		return nil, fmt.Errorf("asset %q MIME mismatch: database declares %q but content is %q", assetID, declaredMime, insp.MimeType)
+	}
+
+	dbSHA := strings.TrimSpace(meta.SHA256)
+	if dbSHA == "" {
+		return nil, fmt.Errorf("asset %q has empty SHA-256 in database", assetID)
+	}
 	sum := sha256.Sum256(data)
 	actualSHA := hex.EncodeToString(sum[:])
-	if strings.TrimSpace(meta.SHA256) != "" && !strings.EqualFold(meta.SHA256, actualSHA) {
-		return nil, fmt.Errorf("asset %q SHA-256 mismatch", assetID)
+	if !strings.EqualFold(dbSHA, actualSHA) {
+		return nil, fmt.Errorf("asset %q SHA-256 mismatch (disk %s != db %s)", assetID, actualSHA, dbSHA)
 	}
+	if strings.TrimSpace(gov.ProvenanceJSON) != "" {
+		var prov struct {
+			SHA256 string `json:"sha256"`
+		}
+		if json.Unmarshal([]byte(gov.ProvenanceJSON), &prov) == nil && strings.TrimSpace(prov.SHA256) != "" {
+			if !strings.EqualFold(strings.TrimSpace(prov.SHA256), actualSHA) {
+				return nil, fmt.Errorf("asset %q provenance SHA-256 mismatch", assetID)
+			}
+		}
+	}
+
 	return &templates.VerifiedAssetEvidence{
-		AssetID:    meta.ID,
-		URL:        fmt.Sprintf("/api/v1/assets/%s/content", meta.ID),
-		MimeType:   meta.MimeType,
-		SHA256:     actualSHA,
-		UsageClass: gov.UsageClass,
-		OriginKind: gov.OriginKind,
-		Verified:   gov.Verified,
+		AssetID:                   meta.ID,
+		URL:                       fmt.Sprintf("/api/v1/assets/%s/content", meta.ID),
+		MimeType:                  insp.MimeType,
+		SHA256:                    actualSHA,
+		UsageClass:                gov.UsageClass,
+		OriginKind:                gov.OriginKind,
+		License:                   lic,
+		PublicRedistributionAllow: isPublicRedistributionImageLicense(lic),
+		Verified:                  gov.Verified,
 	}, nil
 }
 
@@ -160,12 +248,13 @@ func (h *Handlers) InstantiateMotionTemplate(c *gin.Context) {
 	}
 
 	res, err := templates.DefaultRegistry().ResolveTemplateInstance(body.TemplateID, templates.RenderParams{
-		AspectRatio: body.AspectRatio,
-		Seed:        body.Seed,
-		Palette:     body.Palette,
-		TextSlots:   body.TextSlots,
-		Keywords:    body.Keywords,
-		AssetSlots:  body.AssetSlots,
+		AspectRatio:           body.AspectRatio,
+		Seed:                  body.Seed,
+		Palette:               body.Palette,
+		TextSlots:             body.TextSlots,
+		Keywords:              body.Keywords,
+		AssetSlots:            body.AssetSlots,
+		StrictAssetGovernance: body.StrictAssetGovernance,
 	}, verifier)
 	if strictAssetErr != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
@@ -180,6 +269,8 @@ func (h *Handlers) InstantiateMotionTemplate(c *gin.Context) {
 			status := http.StatusBadRequest
 			if te.Code == "unknown_template" {
 				status = http.StatusNotFound
+			} else if te.Code == "asset_governance_rejected" {
+				status = http.StatusUnprocessableEntity
 			}
 			c.JSON(status, gin.H{"code": te.Code, "field": te.Field, "error": te.Error()})
 			return
@@ -210,9 +301,10 @@ func (h *Handlers) InstantiateMotionTemplate(c *gin.Context) {
 		SpecSHA256:        specSHA,
 		AssetManifest:     res.AuthorizedAssets,
 		Technical:         tech,
-		RenderStatus:      "succeeded",
-		RuntimeVerified:   true,
-		VerificationState: "runtime_verified",
+		RenderStatus:      "not_rendered",
+		RuntimeVerified:   false,
+		VerificationState: "pending_runtime_verification",
+		VerificationNote:  "template spec and static technical checks passed; awaiting real browser runtime verification",
 		Eligible:          tech.Passed,
 	}
 
@@ -265,28 +357,37 @@ func (h *Handlers) InstantiateMotionTemplate(c *gin.Context) {
 	run.Unlock()
 
 	c.JSON(http.StatusOK, gin.H{
-		"runId":               runID,
-		"revisionId":          "rev-000",
-		"templateId":          res.TemplateID,
-		"templateVersion":     res.TemplateVer,
-		"aspectRatio":         res.AspectRatio,
-		"width":               res.Width,
-		"height":              res.Height,
-		"seed":                res.Seed,
-		"strictCspEnabled":    res.StrictCSPEnabled,
-		"html":                res.HTML,
-		"htmlSha256":          res.HTMLSHA256,
-		"spec":                res.Spec,
-		"specSha256":          specSHA,
-		"audioPlan":           res.AudioPlan,
-		"assetManifest":       res.AssetManifest,
-		"authorizedAssets":    res.AuthorizedAssets,
-		"resolvedParams":      res.ResolvedParams,
-		"degradedReasons":     res.DegradedReasons,
-		"fallbackUsed":        res.FallbackUsed,
-		"technicalReport":     tech,
-		"objectBindingReport": bindingRep,
-		"runReport":           rep,
-		"modelCalls":          0,
+		"runId":                       runID,
+		"revisionId":                  "rev-000",
+		"templateId":                  res.TemplateID,
+		"templateVersion":             res.TemplateVer,
+		"aspectRatio":                 res.AspectRatio,
+		"width":                       res.Width,
+		"height":                      res.Height,
+		"seed":                        res.Seed,
+		"strictCspEnabled":            res.StrictCSPEnabled,
+		"html":                        res.HTML,
+		"htmlSha256":                  res.HTMLSHA256,
+		"spec":                        res.Spec,
+		"specSha256":                  specSHA,
+		"audioPlan":                   res.AudioPlan,
+		"assetManifest":               res.AssetManifest,
+		"authorizedAssets":            res.AuthorizedAssets,
+		"resolvedParams":              res.ResolvedParams,
+		"degradedReasons":             res.DegradedReasons,
+		"fallbackUsed":                res.FallbackUsed,
+		"templateSpecPassed":          true,
+		"instanceGenerated":           true,
+		"technicalCheckPassed":        tech.Passed,
+		"renderStatus":                rev0.RenderStatus,
+		"runtimeVerified":             false,
+		"verificationState":           rev0.VerificationState,
+		"requiresRuntimeVerification": true,
+		"artisticQualityStatus":       "not_evaluated",
+		"commercialUsabilityStatus":   "not_evaluated",
+		"technicalReport":             tech,
+		"objectBindingReport":         bindingRep,
+		"runReport":                   rep,
+		"modelCalls":                  0,
 	})
 }

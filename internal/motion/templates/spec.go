@@ -140,11 +140,11 @@ type ObjectGraphNode struct {
 
 // TransitionEdge declares causal object-state handoff between two shots.
 type TransitionEdge struct {
-	FromShotID        string   `json:"fromShotId"`
-	ToShotID          string   `json:"toShotId"`
+	FromShotID         string   `json:"fromShotId"`
+	ToShotID           string   `json:"toShotId"`
 	CarryOverObjectIDs []string `json:"carryOverObjectIds"`
-	TransitionType    string   `json:"transitionType"`
-	OverlapSec        float64  `json:"overlapSec"`
+	TransitionType     string   `json:"transitionType"`
+	OverlapSec         float64  `json:"overlapSec"`
 }
 
 // TemplatePatch declares a structured Local Patch against a template's editable slots with Undo support.
@@ -206,24 +206,27 @@ type TemplateSpec struct {
 
 // RenderParams carries user/form parameters for deterministic template instantiation (0 LLM calls).
 type RenderParams struct {
-	AspectRatio string            `json:"aspectRatio,omitempty"` // 16:9 | 9:16
-	Seed        int               `json:"seed,omitempty"`
-	Palette     string            `json:"palette,omitempty"`
-	TextSlots   map[string]string `json:"textSlots,omitempty"`
-	Keywords    []string          `json:"keywords,omitempty"`
-	AssetSlots  map[string]string `json:"assetSlots,omitempty"` // optional local/data URL for logo or photo
+	AspectRatio           string            `json:"aspectRatio,omitempty"` // 16:9 | 9:16
+	Seed                  int               `json:"seed,omitempty"`
+	Palette               string            `json:"palette,omitempty"`
+	TextSlots             map[string]string `json:"textSlots,omitempty"`
+	Keywords              []string          `json:"keywords,omitempty"`
+	AssetSlots            map[string]string `json:"assetSlots,omitempty"` // governed local /api/v1/assets/<id>/content URLs only
+	StrictAssetGovernance bool              `json:"strictAssetGovernance,omitempty"`
 }
 
 // VerifiedAssetEvidence is returned by the authoritative backend asset service when
 // a template asset slot (/api/v1/assets/<id>) passes all fail-closed governance checks.
 type VerifiedAssetEvidence struct {
-	AssetID    string `json:"assetId"`
-	URL        string `json:"url"`
-	MimeType   string `json:"mimeType"`
-	SHA256     string `json:"sha256"`
-	UsageClass string `json:"usageClass"`
-	OriginKind string `json:"originKind"`
-	Verified   bool   `json:"verified"`
+	AssetID                   string `json:"assetId"`
+	URL                       string `json:"url"`
+	MimeType                  string `json:"mimeType"`
+	SHA256                    string `json:"sha256"`
+	UsageClass                string `json:"usageClass"`
+	OriginKind                string `json:"originKind"`
+	License                   string `json:"license"`
+	PublicRedistributionAllow bool   `json:"publicRedistributionAllowed"`
+	Verified                  bool   `json:"verified"`
 }
 
 // AssetGovernanceVerifier verifies a local asset ID against authoritative backend storage & governance.
@@ -300,9 +303,12 @@ func sanitizeLocalAssetURL(raw string) string {
 	if s == "" {
 		return ""
 	}
-	low := strings.ToLower(s)
-	// Strict CSP & zero-external-network boundary: only allow relative local API paths or inline data:image/*
-	if strings.HasPrefix(low, "/api/v1/assets/") || strings.HasPrefix(low, "data:image/png;base64,") || strings.HasPrefix(low, "data:image/jpeg;base64,") || strings.HasPrefix(low, "data:image/svg+xml;base64,") {
+	// T8-A01: Strict fail-closed boundary — user-supplied template asset slots MUST reference
+	// an authoritative governed local asset path (/api/v1/assets/<id>[/content]).
+	// Arbitrary inline data:image/* Base64 payloads are strictly forbidden here so they can never
+	// bypass SQLite asset governance. Built-in audited SVG/procedural fallbacks are rendered directly
+	// by templates when optional asset slots are omitted.
+	if _, ok := extractLocalAssetID(s); ok {
 		return s
 	}
 	return ""

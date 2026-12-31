@@ -1694,6 +1694,15 @@ export interface MotionTemplateInstantiateResponse {
   authorizedAssets?: MotionAssetManifestEntry[]
   degradedReasons?: string[]
   fallbackUsed?: boolean
+  templateSpecPassed?: boolean
+  instanceGenerated?: boolean
+  technicalCheckPassed?: boolean
+  renderStatus?: string
+  runtimeVerified?: boolean
+  verificationState?: string
+  requiresRuntimeVerification?: boolean
+  artisticQualityStatus?: string
+  commercialUsabilityStatus?: string
   objectBindingReport?: MotionObjectBindingReport
   runReport?: MotionResult['runReport']
   modelCalls: number

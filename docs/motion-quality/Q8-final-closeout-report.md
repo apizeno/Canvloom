@@ -92,10 +92,10 @@
 | **Q8-M4 受控真实评测** | `PASS`（归档与诊断） | `NOT_ACHIEVED`（4/8 成片、`1.85/5`、商用 `0/4`） | `docs/motion-quality/Q8-M4-live-evaluation-report.md`、`Q8-live-baseline-index.json` |
 | **T1～T3 模板优先工程** | `PASS`（0 付费） | `N/A`（工程阶段） | `docs/roadmap/Canvloom_Template_First_AI_Motion_Studio_Roadmap.md` |
 | **Q8-T4 受控真实评测** | `PASS` | 整体 `3.63/5`（Gemini `4.04/5` 商用 `4/5`，GPT `2.60/5` 商用 `0/2`，真三维 EOF 未成片） | `docs/motion-quality/Q8-T4-live-evaluation-report.md`、`Q8-T4-live-baseline-index.json` |
-| **T5 双模板视觉重制** | `PASS`（工程） | `FAIL / NOT_ACHIEVED`（`2.75/5`，商用 `0/7`） | `docs/motion-quality/Q8-T5-dual-template-remake-report.md` |
+| **T5 双模板视觉重制** | `PASS`（工程） | `FAIL / NOT_ACHIEVED`（`2.75/5`，商用 `0/7`） | `docs/motion-quality/Q8-T5-dual-template-remake-acceptance-report.md` |
 | **T6-A 跨年三套创意分镜** | `PASS` | 静态创意分镜已完成，未证明动效可实现 | `docs/motion-quality/Q8-T6A-newyear-creative-storyboards-plan.md` |
-| **T6-B0 三套 5 秒高潮原型** | `PASS`（工程） | `FAIL / NOT_ACHIEVED`（`1.61/5`，视觉冲击 `1/5`） | `docs/motion-quality/Q8-T6B0-climax-prototypes-report.md` |
-| **T7 跨年模块化预制模板** | `PASS`（0 付费） | `NOT_RUN / PENDING_REVIEW` | `docs/motion-quality/Q8-T7-newyear-modular-template-acceptance-report.md` |
+| **T6-B0 三套 5 秒高潮原型** | `PASS`（工程） | `FAIL / NOT_ACHIEVED`（`1.61/5`，视觉冲击 `1/5`） | `docs/motion-quality/Q8-T6B0-climax-prototypes-acceptance-report.md` |
+| **T7 跨年模块化预制模板（v3.0 历史 / v3.1 当前）** | `PASS`（0 付费） | `NOT_RUN / PENDING_REVIEW` | `docs/motion-quality/Q8-T7-newyear-modular-template-acceptance-report.md`（v3.0 历史）、`docs/motion-quality/Q8-T7-reference-rebuild-v31-report.md`（v3.1 当前） |
 | **双用户 HTML 模板适配** | `PASS`（Christmas 含 `license_unknown` 限制） | 交互与参数编辑 `PASS`，对象级编辑 `PARTIAL`，艺术质量 `NOT_PROVEN` | `docs/motion-quality/Q8-user-html-templates-adapter-report.md` |
 | **双用户模板 MIT 音频链路** | `PASS`（治理由/混音/门禁） | `AUDIO_QUALITY_FAIL / ENGINEERING_ONLY`（人工实听 `2/5`） | `docs/motion-quality/Q8-user-templates-licensed-audio-report.md` |
 | **Motion Studio IA 重构 & Style DNA 更新** | `PASS`（0 付费） | UI 工程验收 `PASS`（不代表视频艺术质量提升） | `docs/motion-quality/Q8-motion-studio-ia-refactor-report.md` |

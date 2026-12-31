@@ -49,7 +49,7 @@ def http_json(url: str, payload: dict | None = None) -> dict:
 def main() -> None:
     assert (DIST_DIR / "index.html").exists(), f"frontend/dist not built: {DIST_DIR}"
     tmp_dir = Path(tempfile.mkdtemp(prefix="canvloom-ms-user-tpl-e2e-"))
-    bin_path = tmp_dir / "canvloom-server.exe"
+    bin_path = tmp_dir / ("canvloom-server.exe" if os.name == "nt" else "canvloom-server")
     subprocess.run(["go", "build", "-o", str(bin_path), "./cmd/server"], cwd=str(REPO_ROOT), check=True)
 
     port = free_port()

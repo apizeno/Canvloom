@@ -643,6 +643,13 @@ func (h *Handlers) UploadAsset(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	// Mark direct user uploads with explicit private-use license boundary (distinct from unknown/public-redistribution).
+	if gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID); gErr == nil && gov != nil {
+		if gov.OriginKind == asset.OriginUserUpload && strings.EqualFold(strings.TrimSpace(gov.License), "unknown") {
+			gov.License = "user_private_use"
+			_ = h.assets.SetGovernance(c.Request.Context(), *gov)
+		}
+	}
 	c.JSON(http.StatusCreated, a)
 }
 

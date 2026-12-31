@@ -17,7 +17,9 @@
 | **Motion Agent 2.5 前期阶段** | `Q0`～`Q6`（PR #40～#49 已合并） | **已完成并归档** | `main` 基线 `7560980f7b7cc2c2eeadae9f18a20797f9b9403f`，所有冻结 SHA-256 索引完整保留 |
 | **Motion Agent 2.5 · Q7** | `Q7`（PR #50 已 Squash Merge 至 `main` `483447d9`） | **已完成实验性工程结项并归档** | 合并后 `main` CI Run `51753723959` 五项全绿；总体艺术质量 `NOT_PROVEN`、C3 真实自主 GLB `NOT_VERIFIED`、原 M7 费用 `unknown` 永久保留 |
 | **Motion Agent 2.5 · Q8** | `Q8`（PR #51 已 Squash Merge 至 `main`） | **已完成实验性工程结项并归档** | 详见 `docs/motion-quality/Q8-final-closeout-report.md`：工程整合、隐私门禁、零付费诊断、T1～T3、双用户 HTML 模板适配、MIT 音频治理链路、Motion Studio IA 重构与 Style DNA 展示更新均工程 `PASS` 并合入 `main`；艺术质量与商业可用性诚实冻结为 `Q8.4=NOT_ACHIEVED`、`artisticQuality=NOT_PROVEN`、`commercialUsability=FAIL`、T5/T6-B0 `FAIL`、音频 `AUDIO_QUALITY_FAIL / ENGINEERING_ONLY (2/5)`、C3 真实自主 GLB `NOT_VERIFIED`、T7 人工评审 `NOT_RUN`、`VERSION=0.5.0` |
-| **模板优先 AI 动效工作室** | `T1`～`T7`（工程基座已随 PR #51 合入；后续规划待授权） | **T1～T3/双用户模板工程已合入；T5/T6-B0 盲评冻结 `FAIL`；T7 待人工审片** | 详见 `Canvloom_Template_First_AI_Motion_Studio_Roadmap.md` 与 `docs/motion-quality/Q8-final-closeout-report.md`；不擅自进入 T8 |
+| **模板优先 AI 动效工作室（历史阶段）** | `T1`～`T7`（工程基座已随 PR #51 合入） | **T1～T3/双用户模板工程已合入；T5/T6-B0 盲评冻结 `FAIL`；T7 v3.1 待人工审片** | 详见 `Canvloom_Template_First_AI_Motion_Studio_Roadmap.md`、`Q8-T7-newyear-modular-template-acceptance-report.md`（v3.0 历史）与 `Q8-T7-reference-rebuild-v31-report.md`（v3.1 当前） |
+| **模板生产基座整改与准入** | `T8-A`（本次已批准新任务编号） | **正在执行 / 验收中（`antigravity/motion-t8a-template-readiness`）** | 修复生产资产治理（P0）、运行时状态真实性（P1）、0.15s 导出门槛一致性（P1）、模板关键链路 CI 覆盖（P1）、T7 v3.1 盘点与审片准备、文档同步（P2）；详见 `docs/motion-quality/T8-A-template-production-readiness-report.md` |
+| **精品模板生产体系与真实 AI 参数化** | 待独立技术顾问复审后定编 | **规划待授权（T8-A 验收后推进）** | 先行建立精品模板逐级生产流程与受验证特效组件库，再接入真实 AI 参数化，保留自由创作与专业创作能力 |
 | **Style DNA 2.0** | `M9`（原规划归属 `v0.6.0`） | **已批准规划（待授权实施）** | 与模板优先工作室协同演进的风格基因协议与工作台探索体验专项（见本文第 4 节） |
 | **Motion Audio & Sound Design** | 独立音频专项（暂不强行指定 `Q9`/`Q10`/`M10` 编号） | **已批准规划（待授权实施）** | 详见 `Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md`，与模板优先路线图中的 BGM/SFX/音画同步/淡入淡出/FFmpeg 混音对齐 |
 | **Advanced AI 3D Production** | 高级 AI 三维制作专项（暂不强行指定编号） | **研究与立项规划（待授权实施）** | 详见 `Canvloom_Advanced_AI_3D_Production_Roadmap.md`（Three.js 实时编排 + Blender 可选外部建模） |
@@ -28,21 +30,23 @@
 
 ## 2. 维护者确立的后续研发顺序
 
-原则上严格按以下五步依次推进（**工程维护、安全修复与必要性能优化贯穿所有阶段**）：
+经维护者确认（2026-12-31 Q8 结项后战略校准），以**精品模板生产体系为重要主线，保留自由创作及专业创作能力，以真实作品质量而非架构复杂度作为核心研发目标**，后续研发按以下六步依次推进（**工程维护、安全修复与必要性能优化贯穿所有阶段**）：
 
 ```mermaid
 flowchart LR
-    S1["1. Q7 正式验收与结项<br/>(当前范围冻结收敛)"] --> S2["2. Q8 完整能力整合<br/>质量回归与发布验收"]
-    S2 --> S3["3. M9: Style DNA 2.0<br/>(原规划 v0.6.0)"]
-    S3 --> S4["4. Motion Audio &amp;<br/>Sound Design 专项"]
-    S4 --> S5["5. Advanced AI 3D<br/>Production 专项"]
+    S1["1. T8-A 模板生产基座整改<br/>与精品模板生产准入"] --> S2["2. 精品模板生产体系<br/>(待授权)"]
+    S2 --> S3["3. 真实 AI 参数化<br/>(待授权)"]
+    S3 --> S4["4. M9: Style DNA 2.0<br/>(待授权)"]
+    S4 --> S5["5. Motion Audio &amp;<br/>Sound Design 专项"]
+    S5 --> S6["6. Advanced AI 3D<br/>Production 专项"]
 ```
 
-1. **Q7 正式验收及结项**：完成维护者对 M7 真实评测成片的人工盲评与独立技术顾问最终代码复审，仅处理必要安全/正确性/生产闭环阻塞项，不再新增子里程碑。
-2. **Q8（Motion Agent 2.5 完整能力整合、真实质量回归与发布验收）**：整合 Q0～Q7 既有能力，消除重复规划与无效调用，统一 Fast/Standard/Pro 与三大创作入口，完成受控消融与发布门槛验收。
-3. **M9（Style DNA 2.0）**：在底层动效质量经 Q8 验证稳定后，建设多维度 Style DNA 协议、风格注册表、精品 Motion Recipes 生态与可扩展层叠卡片探索交互。
-4. **Motion Audio & Sound Design 独立音频专项**：以零额外模型成本的精选授权音频库与 Audio Director 起步，支持事件级音效绑定、可控音轨编辑与确定性有声 MP4 导出，并复用现有 BYOK 协议按需接入外部音乐/音效/TTS API。
-5. **Advanced AI 3D Production 高级 AI 三维制作专项**：在 Q7 最小三维闭环（Three.js + 外部可选 Blender GLB）之上，独立开展文本/图像到可分解三维网格、参数化工业建模与成熟开源三维生态复用研究。
+1. **T8-A（模板生产基座整改与精品模板生产准入，当前已授权）**：修复 Q8 结项后源码审查发现的生产资产治理、运行时状态真实性、0.15s 导出门槛一致性及 CI 覆盖问题，盘点 T7 v3.1 成果并完成审片准备。
+2. **精品模板生产体系（待授权）**：建立视觉设计 → 核心镜头原型 → 成片 → 参数化 → 人工验收的逐级生产流程与受验证特效组件库，避免 PPT 轮播感。
+3. **真实 AI 参数化（待授权）**：在精品模板确定性基座之上接入真实 AI 意图理解、模板推荐、结构化填槽与受控局部修改。
+4. **M9（Style DNA 2.0，待授权）**：建设多维度 Style DNA 协议、风格注册表、精品 Motion Recipes 生态与可扩展层叠卡片探索交互。
+5. **Motion Audio & Sound Design 独立音频专项（待授权）**：以零额外模型成本的精选授权音频库与 Audio Director 起步，支持事件级音效绑定、可控音轨编辑与确定性有声 MP4 导出，并复用现有 BYOK 协议按需接入外部音乐/音效/TTS API。
+6. **Advanced AI 3D Production 高级 AI 三维制作专项（待授权）**：在 Q7 最小三维闭环（Three.js + 外部可选 Blender GLB）之上，独立开展文本/图像到可分解三维网格、参数化工业建模与成熟开源三维生态复用研究。
 
 ---
 

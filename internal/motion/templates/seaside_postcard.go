@@ -787,8 +787,8 @@ func RenderSeasideBirthdayPostcard(p RenderParams) *RenderResult {
   });
   renderFrame(0);
 
-  if (window.CanvloomMotion && typeof window.CanvloomMotion.register === 'function') {
-    window.CanvloomMotion.register(tl, { duration: DURATION, fps: 24 });
+  if (window.CanvloomMotion && typeof window.CanvloomMotion.registerTimeline === 'function') {
+    window.CanvloomMotion.registerTimeline(tl, DURATION);
   }
   window.addEventListener('message', (ev) => {
     if (ev.data && ev.data.type === 'canvloom-seek' && typeof ev.data.timeSec === 'number') {

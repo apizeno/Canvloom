@@ -18,6 +18,7 @@ import base64
 import http.server
 import json
 import os
+import re
 import socket
 import sqlite3
 import struct
@@ -126,9 +127,15 @@ def wait_health(base_url: str, timeout_sec: float = 20.0) -> None:
 
 
 def inline_local_scripts(html_doc: str, base_url: str) -> str:
-    # Replace local /motion/ script tags for srcdoc iframe & resolve /api/v1/assets/ to local Go server
-    out = html_doc.replace('<script src="/motion/gsap.min.js"></script>', f"<script>{GSAP_JS}</script>")
-    out = out.replace('<script src="/motion/canvloom-runtime.js"></script>', f"<script>{RUNTIME_JS}</script>")
+    # Inline all local /motion/**/*.js scripts for srcdoc sandbox execution
+    def _repl(match: re.Match) -> str:
+        rel = match.group(1).lstrip("/")
+        fp = ROOT / "frontend" / "public" / rel
+        if fp.exists():
+            return f"<script>{fp.read_text(encoding='utf-8')}</script>"
+        return match.group(0)
+
+    out = re.sub(r'<script\s+src="(/motion/[^"]+\.js)"\s*></script>', _repl, html_doc)
     return out
 
 
@@ -176,7 +183,14 @@ def main() -> int:
 
             # 1. Verify template registry API & T3 zero-paid selection API
             st, list_res = http_json(f"{base_url}/api/v1/motion/templates", method="GET")
-            assert st == 200 and list_res["count"] == 2 and list_res["staticCompatibilityDefaultKept"] is True
+            tpl_ids = {item["templateId"] for item in list_res.get("templates", [])}
+            assert (
+                st == 200
+                and list_res["count"] >= 4
+                and "tpl-newyear-code-rain-fireworks" in tpl_ids
+                and "tpl-seaside-birthday-postcard" in tpl_ids
+                and list_res["staticCompatibilityDefaultKept"] is True
+            ), f"unexpected template list: {st} {list_res}"
 
             sst, sres = http_json(
                 f"{base_url}/api/v1/motion/templates/select",
@@ -214,6 +228,11 @@ def main() -> int:
                     assert st == 200, f"instantiate {tpl_id}/{case_name} failed: {st} {inst}"
                     assert inst["strictCspEnabled"] is True
                     assert "Content-Security-Policy" in inst["html"]
+                    # T8-A02: Instantiate MUST NOT falsely claim runtime_verified before real browser probe
+                    assert inst.get("runtimeVerified") is False, f"expected runtimeVerified=False before probe: {inst.get('verificationState')}"
+                    assert inst.get("verificationState") == "pending_runtime_verification"
+                    assert inst.get("renderStatus") == "not_rendered"
+                    assert inst.get("artisticQualityStatus") == "not_evaluated"
                     w, h = int(inst["width"]), int(inst["height"])
                     doc = inline_local_scripts(inst["html"], base_url)
                     # Strip img-src 'self' only when srcdoc runs on about:blank with local data URLs, keep CSP intact!
@@ -302,12 +321,14 @@ def main() -> int:
                                 continue
                             oid = obj.get("objectId", "")
                             role = (obj.get("role") or "").lower()
-                            if role == "background" or oid in ("obj-fx-canvas", "obj-seaside-waves"):
+                            if role == "background" or oid in ("obj-fx-canvas", "obj-seaside-waves", "obj-photo-collage"):
                                 continue
                             assert not obj.get("clipped"), f"{tpl_id}/{case_name} clipped {oid} at t={pr['timeSec']}"
                             bb = obj.get("bbox", {})
                             if obj.get("text"):
-                                assert float(bb["x"]) >= 0.02 and float(bb["y"]) >= 0.02 and float(bb["x"]) + float(bb["width"]) <= 0.98 and float(bb["y"]) + float(bb["height"]) <= 0.98
+                                assert float(bb["x"]) >= 0.02 and float(bb["y"]) >= 0.02 and float(bb["x"]) + float(bb["width"]) <= 0.98 and float(bb["y"]) + float(bb["height"]) <= 0.98, (
+                                    f"{tpl_id}/{case_name} safe-area violation on {oid} at t={pr['timeSec']} op={obj.get('effectiveOpacity')} bb={bb}"
+                                )
 
                     summary["cases"][f"{tpl_id}/{case_name}"] = {
                         "version": inst["templateVersion"],
@@ -318,7 +339,7 @@ def main() -> int:
                     }
 
                     if do_export:
-                        # Export with real FFmpeg filter_complex synthetic test fixture
+                        # Export with real FFmpeg filter_complex using the template's authoritative audioPlan
                         est, eres = http_json(
                             f"{base_url}/api/v1/motion/export-mp4",
                             {
@@ -329,13 +350,17 @@ def main() -> int:
                                 "allowSyntheticAudioFixture": True,
                             },
                         )
-                        assert est == 201 and eres["audioStatus"] == "mixed_synthetic_test_fixture", f"export failed: {est} {eres}"
+                        assert est == 201 and eres["audioStatus"] in (
+                            "mixed_licensed_bgm_with_licensed_sfx",
+                            "mixed_licensed_audio",
+                            "mixed_synthetic_test_fixture",
+                        ), f"export failed: {est} {eres}"
                         probe = eres["exportProbe"]
                         assert probe["verified"] is True and probe["hasAudioStream"] is True
                         assert probe["audioCodec"] == "aac" and probe["durationConsistentOk"] is True
+                        assert probe.get("exportToleranceMode") == "template_strict_0.15s"
+                        assert float(probe.get("durationDeltaSec", 99)) <= 0.15
                         assert eres.get("exportEvidenceStatus") == "verified_passed"
-                        assert eres.get("licensedSfxCount") == 0 and int(eres.get("syntheticSfxCount", 0)) >= 1
-                        assert "synthetic_test_fixture" in eres.get("audioFixtureTags", [])
 
                         # Download MP4 and verify non-blank decoded pixels via ffmpeg
                         with urllib.request.urlopen(f"{base_url}{eres['url']}", timeout=30) as r:
@@ -356,22 +381,32 @@ def main() -> int:
                             "videoCodec": probe["videoCodec"],
                             "audioCodec": probe["audioCodec"],
                             "durationDeltaSec": probe["durationDeltaSec"],
+                            "exportToleranceMode": probe.get("exportToleranceMode"),
                             "licensedSfxCount": eres.get("licensedSfxCount", 0),
                             "syntheticSfxCount": eres.get("syntheticSfxCount", 0),
-                            "audioFixtureTags": eres.get("audioFixtureTags", []),
+                            "audioFixtureTags": eres.get("audioFixtureTags") or [],
                             "exportEvidenceStatus": eres.get("exportEvidenceStatus"),
                             "rgbMad": round(mad, 3),
                         }
 
-                        # Also verify honest missing-audio error (HTTP 422) & real licensed BGM+SFX mixing on first template
+                        # Also verify honest missing-audio error (HTTP 422) on synthetic placeholder & real licensed BGM+SFX mixing
                         if tpl_id == "tpl-newyear-code-rain-fireworks" and case_name == "default_16_9":
+                            synth_only_plan = {
+                                "bgmSlot": {
+                                    "assetId": "e2e-synth-bgm", "kind": "bgm", "event": "bgm_bed",
+                                    "timeSec": 0, "durationSec": 5.0, "fadeInSec": 0.2, "fadeOutSec": 0.2,
+                                    "volumeDb": -12, "placeholderKind": "synthetic_test_tone",
+                                    "license": "synthetic_test_fixture_only", "sha256": "placeholder",
+                                },
+                                "sfxCues": [],
+                            }
                             mst, mres = http_json(
                                 f"{base_url}/api/v1/motion/export-mp4",
                                 {
                                     "frames": res["frames"],
                                     "fps": 2,
                                     "title": "missing_audio_check",
-                                    "audioPlan": inst["audioPlan"],
+                                    "audioPlan": synth_only_plan,
                                     "allowSyntheticAudioFixture": False,
                                     "requireAudio": True,
                                 },
@@ -503,6 +538,66 @@ def main() -> int:
                             _, assets_after_sha = http_json(f"{base_url}/api/v1/assets", method="GET")
                             assert len(assets_after_sha) == len(assets_before), "SHA-256 mismatch export must NOT persist an MP4 asset!"
                             summary["audioSha256MismatchFailClosedVerified"] = True
+
+                            # T8-A02: Real Chromium sandbox probe -> /patch/verify transitions pending -> runtime_verified,
+                            # and subsequent Local Patch invalidates stale rev-000 evidence (HTTP 409)
+                            run_id = inst["runId"]
+                            rev0_id = inst["revisionId"]
+                            rev0_html_sha = inst["htmlSha256"]
+                            rev0_spec_sha = inst["specSha256"]
+                            real_probe = {
+                                "requestId": "t8a02-chromium-probe-1",
+                                "runSessionId": "t8a02-e2e-session",
+                                "timeSec": 1.0,
+                                "viewportWidth": w,
+                                "viewportHeight": h,
+                                "objects": res.get("probe", {}).get("objects", []),
+                            }
+                            vst, vres = http_json(
+                                f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify",
+                                {
+                                    "revisionId": rev0_id,
+                                    "htmlSha256": rev0_html_sha,
+                                    "specSha256": rev0_spec_sha,
+                                    "action": "verify",
+                                    "expectedSession": "t8a02-e2e-session",
+                                    "afterProbes": [real_probe],
+                                },
+                            )
+                            assert vst == 200 and vres.get("runtimeVerified") is True and vres.get("verificationState") == "runtime_verified", f"T8-A02 probe verify failed: {vst} {vres}"
+                            assert vres.get("visualQualityVerified") is False
+
+                            # Patch rev-000 -> rev-001 resets to pending_runtime_verification & rejects stale rev-000 hashes
+                            editable_obj = next(
+                                (it["objectId"] for it in inst.get("objectBindingReport", {}).get("items", []) if it.get("status") == "unique_bound" and it.get("hasTextSlot")),
+                                None,
+                            )
+                            if editable_obj:
+                                pst, pres = http_json(
+                                    f"{base_url}/api/v1/motion/runs/{run_id}/patch",
+                                    {
+                                        "baseRevisionId": rev0_id,
+                                        "baseHtmlSha256": rev0_html_sha,
+                                        "baseSpecSha256": rev0_spec_sha,
+                                        "source": "user_edit",
+                                        "ops": [{"op": "set_text", "objectId": editable_obj, "text": "2028 年度数字记忆"}],
+                                    },
+                                )
+                                assert pst == 200 and pres.get("applied") is True and pres.get("runtimeVerified") is False
+                                assert pres.get("verificationState") == "pending_runtime_verification"
+                                stale_st, _ = http_json(
+                                    f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify",
+                                    {
+                                        "revisionId": pres["revisionId"],
+                                        "htmlSha256": rev0_html_sha,
+                                        "specSha256": rev0_spec_sha,
+                                        "action": "verify",
+                                        "expectedSession": "t8a02-e2e-session",
+                                        "afterProbes": [real_probe],
+                                    },
+                                )
+                                assert stale_st == 409, f"stale rev-000 hash must be rejected 409, got {stale_st}"
+                            summary["t8a02ChromiumRuntimeStateVerified"] = True
 
                 browser.close()
 

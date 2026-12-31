@@ -81,7 +81,7 @@ func TestT7NewYearModularTemplateSpecShotsGraphAndPatchUndo(t *testing.T) {
 		ParticleDensity:     strPtr("1.25"),
 		ParticleSpeed:       strPtr("1.15"),
 		VisualIntensity:     strPtr("1.20"),
-		LogoURL:             strPtr(sampleTinyPNGDataURL),
+		LogoURL:             strPtr("/api/v1/assets/ast-governed-logo/content"),
 	}
 	patched, undoSnap, err := ApplyTemplatePatch(ts, base, patch)
 	if err != nil {

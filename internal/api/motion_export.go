@@ -23,6 +23,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const (
+	// TemplateAudioVideoDurationToleranceSec enforces the Template-First Roadmap Section 7.1 gate (<= 0.15s).
+	TemplateAudioVideoDurationToleranceSec = 0.15
+	// LegacySingleAudioDurationToleranceSec preserves backwards compatibility for legacy free-form
+	// single-track audio/TTS exports (-shortest) without silently weakening template acceptance gates.
+	LegacySingleAudioDurationToleranceSec = 0.35
+)
+
 // ExportProbeSummary records verified ffprobe stream facts for exported MP4 artifacts.
 type ExportProbeSummary struct {
 	ExportEvidenceStatus  string   `json:"exportEvidenceStatus"` // verified_passed | verified_failed | evidence_unavailable
@@ -36,6 +44,8 @@ type ExportProbeSummary struct {
 	AudioCodec            string   `json:"audioCodec,omitempty"`
 	AudioDurationSec      float64  `json:"audioDurationSec,omitempty"`
 	DurationDeltaSec      float64  `json:"durationDeltaSec"`
+	DurationToleranceSec  float64  `json:"durationToleranceSec,omitempty"`
+	ExportToleranceMode   string   `json:"exportToleranceMode,omitempty"` // template_strict_0.15s | legacy_single_audio_0.35s | silent_video
 	DurationConsistentOK  bool     `json:"durationConsistentOk"`
 }
 
@@ -65,13 +75,32 @@ func runRealFFprobe(ctx context.Context, outPath string) ([]byte, error) {
 	return cmd.Output()
 }
 
-// EvaluateExportProbeGate deterministically evaluates raw ffprobe JSON output and enforces
-// fail-closed gating when strict verification is required (audioPlan or requireAudio).
+// EvaluateExportProbeGate deterministically evaluates raw ffprobe JSON output using the strict
+// template audio/video duration tolerance (<= 0.15s) by default.
 func EvaluateExportProbeGate(
 	probeOut []byte,
 	probeErr error,
 	expectAudio bool,
 	expectedAudioCodec string,
+) (ExportProbeSummary, *exportGateFailure) {
+	mode := "silent_video"
+	tol := 0.0
+	if expectAudio {
+		mode = "template_strict_0.15s"
+		tol = TemplateAudioVideoDurationToleranceSec
+	}
+	return EvaluateExportProbeGateWithTolerance(probeOut, probeErr, expectAudio, expectedAudioCodec, tol, mode)
+}
+
+// EvaluateExportProbeGateWithTolerance deterministically evaluates raw ffprobe JSON output and enforces
+// fail-closed gating against the explicit duration tolerance contract for the selected export mode.
+func EvaluateExportProbeGateWithTolerance(
+	probeOut []byte,
+	probeErr error,
+	expectAudio bool,
+	expectedAudioCodec string,
+	maxDurationDeltaSec float64,
+	toleranceMode string,
 ) (ExportProbeSummary, *exportGateFailure) {
 	if probeErr != nil {
 		code := "ffprobe_execution_failed"
@@ -190,19 +219,28 @@ func EvaluateExportProbeGate(
 				MissingEvidenceFields: []string{"audioDurationSec"},
 			}
 		}
+		if maxDurationDeltaSec <= 0 {
+			maxDurationDeltaSec = TemplateAudioVideoDurationToleranceSec
+		}
+		if strings.TrimSpace(toleranceMode) == "" {
+			toleranceMode = "template_strict_0.15s"
+		}
+		sum.DurationToleranceSec = maxDurationDeltaSec
+		sum.ExportToleranceMode = toleranceMode
 		sum.DurationDeltaSec = math.Round(math.Abs(sum.VideoDurationSec-sum.AudioDurationSec)*1000) / 1000
-		sum.DurationConsistentOK = sum.DurationDeltaSec <= 0.35
+		sum.DurationConsistentOK = sum.DurationDeltaSec <= maxDurationDeltaSec
 		if !sum.DurationConsistentOK {
 			sum.ExportEvidenceStatus = "verified_failed"
 			sum.Verified = false
 			return sum, &exportGateFailure{
 				Code:                 "audio_video_duration_mismatch",
 				ExportEvidenceStatus: "verified_failed",
-				DegradedReason:       fmt.Sprintf("audio/video duration delta %.3fs exceeds 0.35s tolerance", sum.DurationDeltaSec),
+				DegradedReason:       fmt.Sprintf("audio/video duration delta %.3fs exceeds %.2fs tolerance (%s)", sum.DurationDeltaSec, maxDurationDeltaSec, toleranceMode),
 				DurationDeltaSec:     sum.DurationDeltaSec,
 			}
 		}
 	} else {
+		sum.ExportToleranceMode = "silent_video"
 		sum.DurationConsistentOK = true
 	}
 
@@ -911,8 +949,19 @@ func (h *Handlers) ExportMotionMP4(c *gin.Context) {
 	// Authoritative FFprobe verification BEFORE saving the MP4.
 	strictProbeGate := body.AudioPlan != nil || body.RequireAudio || hasAudio
 	expectAudio := hasAudio || body.RequireAudio
+	toleranceMode := "silent_video"
+	toleranceSec := 0.0
+	if expectAudio {
+		if body.AudioPlan != nil || body.RequireAudio {
+			toleranceMode = "template_strict_0.15s"
+			toleranceSec = TemplateAudioVideoDurationToleranceSec
+		} else {
+			toleranceMode = "legacy_single_audio_0.35s"
+			toleranceSec = LegacySingleAudioDurationToleranceSec
+		}
+	}
 	probeOut, probeErr := ffprobeRunnerFn(ctx, outPath)
-	probeSummary, gateFail := EvaluateExportProbeGate(probeOut, probeErr, expectAudio, "aac")
+	probeSummary, gateFail := EvaluateExportProbeGateWithTolerance(probeOut, probeErr, expectAudio, "aac", toleranceSec, toleranceMode)
 
 	if strictProbeGate && (gateFail != nil || probeSummary.ExportEvidenceStatus != "verified_passed") {
 		fail := gateFail
