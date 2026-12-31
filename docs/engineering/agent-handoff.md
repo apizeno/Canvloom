@@ -2,7 +2,7 @@
 
 ## 交接对象
 
-本文面向 Antigravity、Codex 和其他 AI 编程工具。当前已合并 `main` 基线为 `483447d94f1366b0f562b9320a51356c3ba63eba`（已合并至 PR #50 Q7 结项，合并后 `main` CI Run `51753723959` 五项全绿，本地与远端 Q7 分支已清理），产品版本为 `0.5.0`。当前 Q8 整合研发分支为 `antigravity/motion-q8-integration`（Draft PR #51，已完成 Q8-M1~M3、T1~T4、T5 双模板视觉重制与人工盲评正式冻结 [`1bd81b0c0f3a8f7cfaaf2a4217c508532ada6266`，CI Run `52497015063` 五项全绿，结论 `FAIL / NOT_ACHIEVED`]、公开仓库隐私治理门禁、审片工作台全局导出/保存修复，以及 T6-A 跨年代码雨与烟花三套创意分镜专项交付，保持 `DRAFT` 等待维护者从方案 A/B/C/混合/否决中拍板及独立技术顾问复审）。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
+本文面向 Antigravity、Codex 和其他 AI 编程工具。当前已合并 `main` 基线为 `483447d94f1366b0f562b9320a51356c3ba63eba`（已合并至 PR #50 Q7 结项，合并后 `main` CI Run `51753723959` 五项全绿，本地与远端 Q7 分支已清理），产品版本为 `0.5.0`。当前 Q8 整合研发分支为 `antigravity/motion-q8-integration`（Draft PR #51，已完成 Q8-M1~M3、T1~T4、T5 冻结 [`FAIL / NOT_ACHIEVED`]、T6-A 分镜、T6-B0 冻结 [`1.61/5 FAIL`]、双用户 HTML 模板独立忠实适配与 MotionStudio 接入、程序化音频听感冻结 [`AUDIO_QUALITY_FAIL / ENGINEERING_ONLY`]，以及 **Motion Studio 左侧边栏与三大创作分栏信息架构零付费重构** [`docs/motion-quality/Q8-motion-studio-ia-refactor-report.md`]；保持 `OPEN / DRAFT`、`VERSION=0.5.0`、`Static Compatibility` 默认策略，等待独立技术复审）。完整交接入口见 `docs/engineering/Canvloom_Antigravity_Development_Handoff.md`。
 
 ## 先读文件
 

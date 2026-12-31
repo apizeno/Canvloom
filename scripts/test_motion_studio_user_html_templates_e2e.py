@@ -105,7 +105,7 @@ def main() -> None:
                 assert token in sr_txt, f"Star Rain card missing {token}: {sr_txt}"
 
             xm_txt = xm_card.inner_text()
-            for token in ("代码信笺圣诞贺卡", "节日贺卡", "22 秒", "16:9", "24fps", "代码信笺", "粒子圣诞树", "互动贺卡", "license_unknown", "回退字体", "CONFIGURED_WITH_LICENSED_AUDIO"):
+            for token in ("代码信笺圣诞贺卡", "节日贺卡", "22 秒", "16:9", "24fps", "代码信笺", "粒子圣诞树", "互动贺卡", "license_unknown", "回退字体", "AUDIO_QUALITY_FAIL / ENGINEERING_ONLY"):
                 assert token in xm_txt, f"Christmas card missing {token}: {xm_txt}"
 
             # 3. Select & Instantiate Star Rain New Year (16:9)
@@ -116,7 +116,7 @@ def main() -> None:
 
             status_txt = page.locator("[data-testid='motion-user-tpl-status']").inner_text()
             assert "tpl-star-rain-newyear" in status_txt and "v1.0.0-adapter" in status_txt, status_txt
-            assert "CONFIGURED_WITH_LICENSED_AUDIO" in status_txt, status_txt
+            assert "AUDIO_QUALITY_FAIL / ENGINEERING_ONLY" in status_txt, status_txt
             assert "实验性入口" in status_txt, status_txt
             assert len(select_calls) >= 1 and len(inst_calls) >= 1, (len(select_calls), len(inst_calls))
             assert select_calls[-1]["preferredTemplateId"] == "tpl-star-rain-newyear", select_calls[-1]
@@ -169,7 +169,7 @@ def main() -> None:
 
             xm_status = page.locator("[data-testid='motion-user-tpl-status']").inner_text()
             assert "tpl-christmas-code-letter" in xm_status and "9:16" in xm_status, xm_status
-            assert "仅字体受限" in xm_status and "使用回退字体" in xm_status and "CONFIGURED_WITH_LICENSED_AUDIO" in xm_status, xm_status
+            assert "license_unknown" in xm_status and "使用回退字体" in xm_status and "AUDIO_QUALITY_FAIL / ENGINEERING_ONLY" in xm_status, xm_status
             assert "greeting1" not in json.dumps(select_calls[-1]), f"Star Rain leaked into Christmas: {select_calls[-1]}"
 
             # Local Patch Christmas recipient -> Undo

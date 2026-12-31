@@ -244,14 +244,14 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-semibold text-[var(--cv-text)]">
           {locale === 'en'
-            ? 'Experimental User HTML Templates (Faithful Adapters)'
-            : '实验性成品 HTML 模板入口（独立忠实适配）'}
+            ? 'User HTML Templates (Faithful Independent Adapters)'
+            : '用户模板（独立忠实适配 · 实验性入口）'}
         </span>
         <span
           data-testid="motion-user-tpl-experimental-badge"
-          className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[9px] font-semibold text-amber-400"
+          className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[9px] font-semibold text-amber-500"
         >
-          {locale === 'en' ? 'Experimental Entry' : '实验性入口'}
+          {locale === 'en' ? 'User Template · Experimental' : '用户模板 · 实验性入口'}
         </span>
       </div>
 
@@ -290,25 +290,34 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
                   >
                     {isSelected
                       ? locale === 'en'
-                        ? 'Selected'
-                        : '已选中'
+                        ? 'Editing'
+                        : '编辑中'
                       : locale === 'en'
-                        ? 'Select'
-                        : '选择模板'}
+                        ? 'Configure'
+                        : '填写字段'}
                   </button>
                   <button
                     type="button"
                     disabled={isBusy}
                     data-testid={`motion-user-tpl-instantiate-${meta.templateId}`}
                     onClick={() => void runInstantiateOrPatch(meta.templateId, false)}
-                    className="rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 py-0.5 text-[9px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
+                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-0.5 text-[9px] font-semibold text-[var(--cv-accent-fg)] hover:opacity-90 disabled:opacity-50"
                   >
-                    {isBusy ? '...' : locale === 'en' ? 'Instantiate' : '实例化预览'}
+                    {isBusy ? '...' : locale === 'en' ? 'Use Template' : '使用此模板'}
                   </button>
                 </div>
               </div>
 
               <div className="flex flex-wrap gap-1">
+                <span className="rounded bg-[var(--cv-accent-soft)] px-1.5 py-0.5 text-[8.5px] font-medium text-[var(--cv-accent-text)]">
+                  {locale === 'en' ? 'User Template' : '用户模板'}
+                </span>
+                <span className="rounded bg-[var(--cv-card)] px-1.5 py-0.5 text-[8.5px] text-[var(--cv-text-muted)]">
+                  {locale === 'en' ? 'Params: Full · Objects: Partial' : '参数编辑: 支持 · 对象编辑: 部分'}
+                </span>
+                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[8.5px] font-medium text-amber-500">
+                  {locale === 'en' ? 'Audio: ENGINEERING_ONLY' : '音频: 仅工程验证(非商业配乐)'}
+                </span>
                 {(locale === 'en' ? meta.tagsEn : meta.tagsZh).map((tag) => (
                   <span
                     key={tag}
@@ -435,7 +444,7 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
             </label>
             <label className="col-span-2 space-y-0.5">
               <span className="text-[9px] text-[var(--cv-text-muted)]">
-                正式音频资产（默认 MIT 原创配乐，可切换受治理音频）
+                受治理音频资产（留空则用工程测试音轨 · 非正式商业配乐）
               </span>
               <input
                 type="text"
@@ -562,7 +571,7 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
             </label>
             <label className="col-span-2 space-y-0.5">
               <span className="text-[9px] text-[var(--cv-text-muted)]">
-                正式音频资产（默认 MIT 原创配乐，可切换受治理音频）
+                受治理音频资产（留空则用工程测试音轨 · 非正式商业配乐）
               </span>
               <input
                 type="text"
@@ -615,24 +624,31 @@ export const UserHtmlTemplatesPanel: FC<UserHtmlTemplatesPanelProps> = ({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span data-testid="status-tpl-audio" className="font-semibold text-emerald-400">
+            <span
+              data-testid="status-tpl-audio"
+              className={`font-semibold ${
+                statusSummary.audioStatus === 'governed_audio_bound'
+                  ? 'text-emerald-500'
+                  : 'text-amber-500'
+              }`}
+            >
               {statusSummary.audioStatus === 'governed_audio_bound'
                 ? locale === 'en'
-                  ? 'Audio: Governed Asset Bound (CONFIGURED_WITH_LICENSED_AUDIO)'
-                  : '音频状态：已挂载受治理音频 (CONFIGURED_WITH_LICENSED_AUDIO)'
+                  ? 'Audio: Governed Asset Bound (governed_audio_bound)'
+                  : '音频状态：已绑定受治理音频 (governed_audio_bound)'
                 : locale === 'en'
-                  ? 'Audio: MIT Licensed Audio (CONFIGURED_WITH_LICENSED_AUDIO)'
-                  : '音频状态：已配置 MIT 正式音频 (CONFIGURED_WITH_LICENSED_AUDIO)'}
+                  ? 'Audio: AUDIO_QUALITY_FAIL / ENGINEERING_ONLY (Not Commercial Music)'
+                  : '音频状态：AUDIO_QUALITY_FAIL / ENGINEERING_ONLY（非正式商业配乐）'}
             </span>
             <span>·</span>
             <span data-testid="status-tpl-license">
               {statusSummary.hasLicenseLimitation
                 ? locale === 'en'
-                  ? 'Font License Limitation: YES (original OTF license_unknown excluded; audio MIT)'
-                  : '许可证限制：仅字体受限（原 OTF license_unknown 已排除；音频为 MIT 正式授权）'
+                  ? 'License Limitation: YES (original OTF/MP3 license_unknown excluded)'
+                  : '许可证限制：存在（原始 OTF/MP3 为 license_unknown 已排除）'
                 : locale === 'en'
-                  ? 'License Limitation: None (MIT)'
-                  : '许可证限制：无（MIT 正式授权）'}
+                  ? 'License Limitation: None (MIT adapter)'
+                  : '许可证限制：无（MIT 适配）'}
             </span>
             <span>·</span>
             <span data-testid="status-tpl-font">

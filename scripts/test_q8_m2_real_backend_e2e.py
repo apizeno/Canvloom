@@ -296,8 +296,9 @@ def main() -> int:
                     break
             page.locator('[data-testid="motion-toolbar"]').wait_for(state="visible", timeout=15000)
 
-            # Set model to gpt-4o (vision-capable) via model popover
-            page.locator('[data-testid="motion-entry-pro"]').click()
+            # Open collapsed Advanced Settings drawer to access Q7 experimental controls
+            page.locator('[data-testid="motion-advanced-settings-toggle"]').click()
+            page.locator('[data-testid="q7-experimental-panel"] summary').click()
             page.locator('[data-testid="q7-styleframe-toggle"]').wait_for(state="visible", timeout=10000)
 
             # --- Scenario 1: Upload verified reference_only styleframe via real Studio UI & generate (0 image calls) ---
@@ -319,7 +320,7 @@ def main() -> int:
 
             # Switch to Standard tier & generate with real Go backend
             page.locator("textarea").first.fill("Minimalist luxury product launch")
-            page.locator('[data-testid="motion-settings-panel"] button').last.click()
+            page.locator('[data-testid="motion-primary-generate-btn"]').click()
             page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=20000)
             page.wait_for_timeout(150)
 
@@ -341,7 +342,7 @@ def main() -> int:
             prod_row = next((a for a in list_data2.get("assets", []) if a["fileName"] == "product.png"), None)
             assert prod_row and prod_row.get("usageClass") == "production_asset", f"expected production_asset: {prod_row}"
 
-            page.locator('[data-testid="motion-settings-panel"] button').last.click()
+            page.locator('[data-testid="motion-primary-generate-btn"]').click()
             page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=20000)
             page.wait_for_timeout(150)
             page.wait_for_timeout(800)
@@ -374,7 +375,7 @@ def main() -> int:
             page.locator('[data-testid="q7-image-model-input"]').fill("byok-img-real-e2e-v1")
             page.locator('[data-testid="q7-authorize-image-gen-toggle"]').check()
             page.locator('[data-testid="q7-max-image-calls-select"]').select_option("1")
-            page.locator('[data-testid="motion-settings-panel"] button').last.click()
+            page.locator('[data-testid="motion-primary-generate-btn"]').click()
             page.locator('[data-testid="motion-status-cost-value"]').wait_for(state="visible", timeout=20000)
             page.wait_for_timeout(150)
 

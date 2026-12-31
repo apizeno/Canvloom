@@ -8,7 +8,6 @@ import {
   Clock,
   Cpu,
   ImageUp,
-  Layers,
   Link2,
   Loader2,
   Palette,
@@ -92,6 +91,19 @@ import { MotionPlayer } from './MotionPlayer'
 import { Q6DirectorPanel } from './Q6DirectorPanel'
 import { BlenderExtensionPanel } from './BlenderExtensionPanel'
 import { UserHtmlTemplatesPanel } from './UserHtmlTemplatesPanel'
+import {
+  computeWorkflowStage,
+  getSidebarVisibility,
+  useMotionStudioStore,
+} from './motionStudioStore'
+import { MotionModeTabs } from './ia/MotionModeTabs'
+import { ProjectHeader } from './ia/ProjectHeader'
+import { AssetSection } from './ia/AssetSection'
+import { AudioStatusSection } from './ia/AudioStatusSection'
+import { AdvancedSettingsDrawer } from './ia/AdvancedSettingsDrawer'
+import { StyleSection } from './ia/StyleSection'
+import { ProfessionalSidebar } from './ia/ProfessionalSidebar'
+import { TemplateCategoryTabs } from './ia/TemplateCategoryTabs'
 import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
@@ -161,8 +173,30 @@ export function MotionStudio({
   const railRef = useRef<HTMLElement>(null)
   const workspaceRef = useRef<HTMLDivElement>(null)
   const [workspaceWidth, setWorkspaceWidth] = useState(1440)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [narrowDrawerOpen, setNarrowDrawerOpen] = useState(false)
+  const {
+    entryMode,
+    sidebarWidth,
+    sidebarCollapsed,
+    narrowDrawerOpen,
+    advancedDrawerOpen,
+    assetSectionOpen,
+    stylePickerExpanded,
+    templateCategory,
+    lastSavedAt,
+    hasUnsavedChanges,
+    setEntryMode,
+    setSidebarWidth,
+    setSidebarCollapsed,
+    setNarrowDrawerOpen,
+    setAdvancedDrawerOpen,
+    toggleAdvancedDrawer,
+    toggleAssetSection,
+    setStylePickerExpanded,
+    setTemplateCategory,
+    markSaved,
+    markDirty,
+  } = useMotionStudioStore()
+  const resizingRef = useRef(false)
 
   useEffect(() => {
     const el = workspaceRef.current
@@ -188,7 +222,28 @@ export function MotionStudio({
     if (workspaceTier !== 'narrow' && narrowDrawerOpen) {
       setNarrowDrawerOpen(false)
     }
-  }, [workspaceTier, narrowDrawerOpen])
+    if (workspaceTier === 'narrow' && advancedDrawerOpen) {
+      setAdvancedDrawerOpen(false)
+    }
+  }, [workspaceTier, narrowDrawerOpen, advancedDrawerOpen, setNarrowDrawerOpen, setAdvancedDrawerOpen])
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!resizingRef.current) return
+      const rect = workspaceRef.current?.getBoundingClientRect()
+      const leftOffset = rect ? rect.left : 0
+      setSidebarWidth(e.clientX - leftOffset)
+    }
+    const onUp = () => {
+      resizingRef.current = false
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [setSidebarWidth])
 
   useEffect(() => {
     if (!narrowDrawerOpen) return
@@ -295,7 +350,6 @@ export function MotionStudio({
 
   // AI generated / refined HTML state
   const [motionMode, setMotionMode] = useState<MotionMode>('standard')
-  const [entryMode, setEntryMode] = useState<MotionEntryMode>('free')
   const [autoStyle, setAutoStyle] = useState(true)
   const [motionRecipes, setMotionRecipes] = useState<MotionRecipeSummary[]>([])
   const [t2Templates, setT2Templates] = useState<MotionTemplateSpec[]>([])
@@ -1558,6 +1612,220 @@ export function MotionStudio({
   const isNarrowWorkspace = workspaceTier === 'narrow'
   const showSidebarPanel = isNarrowWorkspace ? narrowDrawerOpen : !sidebarCollapsed
 
+  // Restore lightweight project snapshot on mount so refresh preserves state
+  const snapshotRestoredRef = useRef(false)
+  useEffect(() => {
+    if (snapshotRestoredRef.current) return
+    snapshotRestoredRef.current = true
+    try {
+      const raw = window.localStorage.getItem('canvloom.motion.projectSnapshot.v1')
+      if (!raw) return
+      const snap = JSON.parse(raw) as {
+        entryMode?: MotionEntryMode
+        activeT2TemplateId?: string | null
+        title?: string
+        subtitle?: string
+        aspectRatio?: MotionAspectRatio
+        durationSec?: number
+        aiVersion?: number
+        lastSavedAt?: string | null
+      }
+      if (snap.entryMode === 'free' || snap.entryMode === 'template' || snap.entryMode === 'pro') {
+        setEntryMode(snap.entryMode)
+      }
+      if (typeof snap.activeT2TemplateId === 'string') {
+        setActiveT2TemplateId(snap.activeT2TemplateId)
+      }
+      if (snap.title || snap.aspectRatio || snap.durationSec) {
+        setScene((prev) => ({
+          ...prev,
+          title: snap.title || prev.title,
+          subtitle: snap.subtitle ?? prev.subtitle,
+          aspectRatio: snap.aspectRatio || prev.aspectRatio,
+          durationSec: snap.durationSec || prev.durationSec,
+        }))
+      }
+      if (typeof snap.aiVersion === 'number' && snap.aiVersion > 0) {
+        setAiVersion(snap.aiVersion)
+      }
+      if (snap.lastSavedAt) {
+        markSaved(snap.lastSavedAt)
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+  }, [setEntryMode, markSaved])
+
+  const persistProjectSnapshot = useCallback(
+    (overrides?: { savedAt?: string; version?: number; templateId?: string | null; mode?: MotionEntryMode }) => {
+      try {
+        const savedAt = overrides?.savedAt ?? lastSavedAt ?? new Date().toISOString()
+        window.localStorage.setItem(
+          'canvloom.motion.projectSnapshot.v1',
+          JSON.stringify({
+            entryMode: overrides?.mode ?? entryMode,
+            activeT2TemplateId: overrides?.templateId !== undefined ? overrides.templateId : activeT2TemplateId,
+            title: scene.title,
+            subtitle: scene.subtitle,
+            aspectRatio: scene.aspectRatio,
+            durationSec: scene.durationSec,
+            aiVersion: overrides?.version ?? aiVersion,
+            lastSavedAt: savedAt,
+          }),
+        )
+      } catch {
+        // Ignore quota errors
+      }
+    },
+    [entryMode, activeT2TemplateId, scene.title, scene.subtitle, scene.aspectRatio, scene.durationSec, aiVersion, lastSavedAt],
+  )
+
+  useEffect(() => {
+    persistProjectSnapshot()
+  }, [persistProjectSnapshot])
+
+  const handleSaveVersion = useCallback(() => {
+    const nowIso = new Date().toISOString()
+    const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+    const label =
+      activeT2TemplateId
+        ? `${activeT2TemplateId} · ${locale === 'zh' ? '手动保存' : 'Saved'} v${nextVer}`
+        : `${scene.title || 'Motion'} · v${nextVer}`
+    setVersionHistory((prev) => [
+      ...prev,
+      {
+        version: nextVer,
+        label,
+        html: activeHtml,
+        spec: aiSpec,
+        model: aiModelUsed,
+        assetManifest: getActiveAssetManifest(prev, aiVersion),
+      },
+    ])
+    setAiVersion(nextVer)
+    markSaved(nowIso)
+    persistProjectSnapshot({ savedAt: nowIso, version: nextVer })
+  }, [versionHistory, activeT2TemplateId, locale, scene.title, activeHtml, aiSpec, aiModelUsed, aiVersion, markSaved, persistProjectSnapshot])
+
+  const handleUndoVersion = useCallback(() => {
+    if (versionHistory.length <= 1) return
+    const nextHistory = versionHistory.slice(0, -1)
+    const prevItem = nextHistory[nextHistory.length - 1]
+    setVersionHistory(nextHistory)
+    if (prevItem) {
+      setAiHtml(prevItem.html)
+      setAiSpec(prevItem.spec)
+      setAiVersion(prevItem.version)
+      setAiModelUsed(prevItem.model)
+      markDirty()
+    }
+  }, [versionHistory, markDirty])
+
+  const handleExportMp4 = useCallback(() => {
+    if (exporting) return
+    setExporting(true)
+    setExportProgress(2)
+    setExportErr(null)
+    setExportedResult(null)
+    void exportMotionVideo({
+      html: activeHtml,
+      durationSec: scene.durationSec,
+      aspectRatio: scene.aspectRatio,
+      title: scene.title,
+      fps: activeFps,
+      audioAssetId: selectedAudioId || undefined,
+      audioPlan: !selectedAudioId && activeAudioPlan ? activeAudioPlan : undefined,
+      profile: exportProfile,
+      assetManifest: !aiHtml
+        ? []
+        : getActiveAssetManifest(versionHistory, aiVersion),
+      legacyLogoUrl: logoAsset?.url ?? null,
+      onProgress: (pct) => setExportProgress(pct),
+    })
+      .then((res) => {
+        setExportedResult(res)
+        if (res.asset) {
+          void queryClient.invalidateQueries({ queryKey: ['assets'] })
+        }
+      })
+      .catch((err) => {
+        setExportErr((err as Error).message)
+      })
+      .finally(() => {
+        setExporting(false)
+      })
+  }, [
+    exporting,
+    activeHtml,
+    scene.durationSec,
+    scene.aspectRatio,
+    scene.title,
+    activeFps,
+    selectedAudioId,
+    activeAudioPlan,
+    exportProfile,
+    aiHtml,
+    versionHistory,
+    aiVersion,
+    logoAsset,
+    queryClient,
+  ])
+
+  const handleProApplyLocalEdit = useCallback(
+    (instruction: string, targetObjectId: string | null) => {
+      if (instruction && aiHtml && canUseRealAI) {
+        setRefineInput(instruction)
+        void handleRefine()
+        return
+      }
+      const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+      const patchLabel = instruction
+        ? `Local Patch (${targetObjectId || 'scene'}): ${instruction.slice(0, 28)}`
+        : locale === 'zh'
+          ? `局部属性修改 (${targetObjectId || 'scene'})`
+          : `Local Property Edit (${targetObjectId || 'scene'})`
+      const updatedTitle = instruction && !aiHtml ? instruction : scene.title
+      if (instruction && !aiHtml) {
+        setScene((prev) => ({ ...prev, title: updatedTitle }))
+      }
+      setVersionHistory((prev) => [
+        ...prev,
+        {
+          version: nextVer,
+          label: patchLabel,
+          html: activeHtml,
+          spec: aiSpec,
+          model: aiModelUsed,
+          assetManifest: getActiveAssetManifest(prev, aiVersion),
+        },
+      ])
+      setAiVersion(nextVer)
+      markDirty()
+    },
+    [aiHtml, canUseRealAI, versionHistory, locale, scene.title, activeHtml, aiSpec, aiModelUsed, aiVersion, markDirty],
+  )
+
+  const sidebarVisibility = getSidebarVisibility(entryMode, advancedDrawerOpen)
+  const workflowStage = computeWorkflowStage({
+    entryMode,
+    hasContentInput: Boolean(prompt.trim() || activeT2TemplateId),
+    hasGeneratedOrInstantiated: Boolean(aiHtml || aiVersion > 0),
+    isExportingOrExported: Boolean(exporting || exportedResult),
+  })
+  const projectSourceLabel = activeT2TemplateId
+    ? activeT2TemplateId
+    : entryMode === 'template'
+      ? locale === 'zh'
+        ? '模板创作'
+        : 'Template'
+      : aiHtml
+        ? locale === 'zh'
+          ? '自由创作 (AI)'
+          : 'Free Create (AI)'
+        : locale === 'zh'
+          ? `视觉风格 · ${activePreset.nameZh}`
+          : `Style · ${activePreset.nameEn}`
+
   return (
     <div
       ref={workspaceRef}
@@ -1580,6 +1848,11 @@ export function MotionStudio({
         data-testid="motion-settings-panel"
         data-panel-open={showSidebarPanel ? 'true' : 'false'}
         aria-hidden={!showSidebarPanel}
+        style={
+          !isNarrowWorkspace && showSidebarPanel
+            ? { width: `${sidebarWidth}px` }
+            : undefined
+        }
         className={
           isNarrowWorkspace
             ? `absolute inset-y-0 left-0 z-30 flex h-full w-[min(340px,88vw)] flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)] shadow-2xl transition-transform duration-200 ${
@@ -1588,9 +1861,7 @@ export function MotionStudio({
                   : '-translate-x-full pointer-events-none'
               }`
             : showSidebarPanel
-              ? `flex h-full min-h-0 shrink-0 flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)] ${
-                  workspaceTier === 'wide' ? 'w-[348px]' : 'w-[300px]'
-                }`
+              ? 'relative flex h-full min-h-0 shrink-0 flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)]'
               : 'hidden'
         }
       >
@@ -1666,46 +1937,97 @@ export function MotionStudio({
         {/* Scrollable Inspector Controls */}
         <div
           data-testid="motion-settings-scroll"
-          className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3.5 py-2.5"
+          className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 py-2.5"
         >
-          {/* 0. Unified Three Creation Entrypoints (Q8-16: Free / Template / Pro) */}
-          <div
-            data-testid="motion-entry-switcher"
-            className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-0.5"
-          >
-            {(
-              [
-                { id: 'free', label: t('motion.entryFree') },
-                { id: 'template', label: t('motion.entryTemplate') },
-                { id: 'pro', label: t('motion.entryPro') },
-              ] as { id: MotionEntryMode; label: string }[]
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                data-testid={`motion-entry-${item.id}`}
-                data-active={entryMode === item.id ? 'true' : 'false'}
-                onClick={() => {
-                  if (item.id !== entryMode) {
-                    // Q8-P0-01: Switching entrypoint invalidates prior paid image authorization.
-                    revokeImageAuth()
-                  }
-                  setEntryMode(item.id)
-                  setQ7PanelOpen(item.id === 'pro')
-                }}
-                className={`rounded-lg py-1 text-[10px] font-semibold transition ${
-                  entryMode === item.id
-                    ? 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] shadow-xs'
-                    : 'text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+          {/* 0. Unified Three Creation Workflow Tabs: Free / Template / Pro */}
+          <MotionModeTabs
+            entryMode={entryMode}
+            locale={locale === 'en' ? 'en' : 'zh'}
+            onSwitchMode={(nextMode) => {
+              if (nextMode !== entryMode) {
+                // Q8-P0-01: Switching entrypoint invalidates prior paid image authorization.
+                revokeImageAuth()
+              }
+              setEntryMode(nextMode)
+            }}
+          />
 
-          {/* Template Entry: Curated Motion Recipes Selector (Q8-16) */}
+          {/* 4.1 Current Project Area + Workflow Stage Indicator */}
+          <ProjectHeader
+            locale={locale === 'en' ? 'en' : 'zh'}
+            projectTitle={scene.title}
+            sourceLabel={projectSourceLabel}
+            versionNumber={aiVersion}
+            hasUnsavedChanges={hasUnsavedChanges}
+            lastSavedAt={lastSavedAt}
+            workflowStage={workflowStage}
+          />
+
+          {/* Template Entry: Category Filter Tabs & Official Honest Empty State */}
           {entryMode === 'template' && (
+            <div className="space-y-2">
+              <TemplateCategoryTabs
+                locale={locale === 'en' ? 'en' : 'zh'}
+                value={templateCategory}
+                onChange={setTemplateCategory}
+              />
+              {templateCategory === 'official' && (
+                <div
+                  data-testid="motion-official-templates-empty"
+                  className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px] leading-relaxed text-[var(--cv-text-muted)]"
+                >
+                  {locale === 'zh'
+                    ? '当前尚无通过人工视觉盲评与正式商业音频验收的官方精品模板。可切换“用户模板”体验独立忠实适配模板，或查看“实验性模板”。'
+                    : 'No official flagship templates have passed human artistic blind review and commercial audio verification yet. Switch to User HTML or Experimental templates below.'}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Pro Entry: Edit-first Workspace Sidebar */}
+          {entryMode === 'pro' && (
+            <ProfessionalSidebar
+              locale={locale === 'en' ? 'en' : 'zh'}
+              spec={aiSpec}
+              hasAiOrTemplateHtml={Boolean(aiHtml)}
+              activeTemplateId={activeT2TemplateId}
+              sceneTitle={scene.title}
+              sceneSubtitle={scene.subtitle}
+              sceneAccent={scene.accent}
+              accentSwatches={ACCENT_SWATCHES}
+              selectedObjectId={q6SelectedObjectId}
+              versionHistory={versionHistory}
+              activeVersion={aiVersion}
+              exporting={exporting}
+              onReturnToCreate={() => {
+                setEntryMode(activeT2TemplateId ? 'template' : 'free')
+              }}
+              onSelectObjectId={(id) => setQ6SelectedObjectId(id)}
+              onSeekToSec={(sec) => setQ6ExternalSeekSec(sec)}
+              onUpdateSceneProps={(patch) => {
+                setScene((prev) => ({
+                  ...prev,
+                  ...(patch.title !== undefined ? { title: patch.title } : {}),
+                  ...(patch.subtitle !== undefined ? { subtitle: patch.subtitle } : {}),
+                  ...(patch.accent !== undefined ? { accent: patch.accent } : {}),
+                }))
+                markDirty()
+              }}
+              onApplyLocalEdit={handleProApplyLocalEdit}
+              onUndoVersion={handleUndoVersion}
+              onSelectVersion={(ver) => {
+                setAiHtml(ver.html)
+                setAiSpec(ver.spec)
+                setAiVersion(ver.version)
+                setAiModelUsed(ver.model)
+              }}
+              onSaveVersion={handleSaveVersion}
+              onExportMp4={handleExportMp4}
+            />
+          )}
+
+          {/* Legacy Compatible Recipes (Template mode -> Legacy tab; also reachable in All below User Templates) */}
+          {entryMode === 'template' && templateCategory === 'legacy' && (
             <div
               data-testid="motion-recipes-panel"
               className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px]"
@@ -1759,8 +2081,8 @@ export function MotionStudio({
             </div>
           )}
 
-          {/* Opt-In Experimental T2/T3 Deterministic Templates (0 Model Calls; /templates/select -> /templates/instantiate) */}
-          {entryMode === 'template' && t2Templates.length > 0 && (
+          {/* Opt-In Experimental T2/T3 Deterministic Templates (shown only under Experimental filter) */}
+          {entryMode === 'template' && templateCategory === 'experimental' && t2Templates.length > 0 && (
             <div
               data-testid="motion-t2-templates-panel"
               className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px]"
@@ -2114,8 +2436,11 @@ export function MotionStudio({
             </div>
           )}
 
-          {/* 1. Director Prompt + Logo Slot (Local / HTTPS / Base64 / Ctrl+V) */}
-          <div className="relative space-y-2">
+          {/* 1. Free Create Task Area (Prompt-first: ONLY in Free mode) */}
+          {sidebarVisibility.showPromptEditor && (
+            <div data-testid="motion-free-create-sidebar" className="space-y-2.5">
+              {/* Director Prompt + Logo Slot (Local / HTTPS / Base64 / Ctrl+V) */}
+              <div className="relative space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-semibold text-[var(--cv-text)]">
                 {t('motion.directorPrompt')}
@@ -2675,6 +3000,80 @@ export function MotionStudio({
             </div>
           </div>
 
+              {/* Primary CTA right below Free Create form (no long scrolling!) */}
+              <div className="flex items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  data-testid="motion-primary-generate-btn"
+                  disabled={generating}
+                  onClick={() => void handleGenerate()}
+                  className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--cv-accent)] text-xs font-semibold text-[var(--cv-accent-fg)] shadow-sm transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
+                >
+                  {generating ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>{t('motion.generating')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 className="h-3.5 w-3.5" />
+                      <span>{locale === 'zh' ? '生成动效' : 'Generate Motion'}</span>
+                    </>
+                  )}
+                </button>
+                {generating && (
+                  <button
+                    type="button"
+                    onClick={() => genAbortRef.current?.abort()}
+                    className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-3 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-rose-500/50 hover:text-rose-500"
+                  >
+                    {t('motion.cancelGenerate')}
+                  </button>
+                )}
+              </div>
+
+              {/* Compact Visual Style Section (current + 3 recommended, with View All) */}
+              <StyleSection
+                locale={locale === 'en' ? 'en' : 'zh'}
+                presets={visiblePresets}
+                selectedPresetId={selectedPresetId}
+                category={category}
+                categories={categories}
+                autoStyle={autoStyle}
+                expanded={stylePickerExpanded}
+                onToggleAutoStyle={() => setAutoStyle((v) => !v)}
+                onSelectCategory={(cat) => setCategory(cat)}
+                onSelectPreset={(preset) => {
+                  selectPreset(preset)
+                  markDirty()
+                }}
+                onToggleExpanded={() => setStylePickerExpanded(!stylePickerExpanded)}
+                autoStyleLabel={t('motion.autoStyleLabel')}
+                autoStyleHint={t('motion.autoStyleHint')}
+                sectionTitle={locale === 'zh' ? '推荐风格（视觉基因）' : 'Recommended Styles'}
+              />
+
+              {/* Subtle secondary shortcut to Templates (never duplicates full template cards in Free mode) */}
+              <button
+                type="button"
+                data-testid="motion-free-goto-templates-btn"
+                onClick={() => {
+                  revokeImageAuth()
+                  setEntryMode('template')
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)]/60 px-2.5 py-1.5 text-[10px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-accent-text)]"
+              >
+                <span>
+                  {locale === 'zh' ? '想套用现成镜头结构？从模板开始' : 'Start from a structured template'}
+                </span>
+                <span>→</span>
+              </button>
+            </div>
+          )}
+
+          {/* 4.6 Advanced Settings: Q4/Q5/Q6-Director/Audit/Refine (default COLLAPSED) */}
+          {advancedDrawerOpen && (
+            <div data-testid="motion-advanced-experimental-blocks" className="space-y-2.5">
           {/* 2.52 Real Stage, ModePolicy & Budget Status Card (Q8-03, Q8-04) */}
           {(generating || critiquing || lastModePolicy || aiStages.length > 0) && (
             <div
@@ -3956,92 +4355,12 @@ export function MotionStudio({
             </div>
           </div>
 
-          {/* 4. Style Presets (Compact 2-Col Studio Swatches + Q8-05 Auto Style) */}
-          <div data-testid="motion-style-presets-section" className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1 text-[11px] font-semibold text-[var(--cv-text)]">
-                <Layers className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
-                <span>{t('motion.stylePresets')}</span>
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  data-testid="motion-auto-style-toggle"
-                  data-active={autoStyle ? 'true' : 'false'}
-                  title={t('motion.autoStyleHint')}
-                  onClick={() => setAutoStyle((v) => !v)}
-                  className={`rounded-md border px-1.5 py-0.5 text-[9px] font-medium transition ${
-                    autoStyle
-                      ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
-                      : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
-                  }`}
-                >
-                  {t('motion.autoStyleLabel')}
-                </button>
-                <span className="font-mono text-[10px] text-[var(--cv-text-muted)]">
-                  {visiblePresets.length}
-                </span>
-              </div>
+          {/* End of Q4/Q5/Q6-Director/Audit/Refine advanced blocks */}
             </div>
+          )}
 
-            <div className="flex flex-wrap gap-1">
-              {categories.map((cat) => (
-                <button
-                  key={cat.key}
-                  type="button"
-                  data-testid={`motion-style-cat-${cat.key}`}
-                  onClick={() => setCategory(cat.key)}
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
-                    category === cat.key
-                      ? 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)]'
-                      : 'bg-[var(--cv-well)] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-
-            <div
-              data-testid="motion-style-presets-grid"
-              className="grid grid-cols-2 gap-1.5"
-            >
-              {visiblePresets.map((preset) => {
-                const selected = selectedPresetId === preset.id
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-testid="motion-style-preset-card"
-                    data-preset-id={preset.id}
-                    data-selected={selected ? 'true' : 'false'}
-                    onClick={() => selectPreset(preset)}
-                    className={`group flex min-w-0 flex-col overflow-hidden rounded-xl border text-left transition ${
-                      selected
-                        ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)]'
-                        : 'border-[var(--cv-border)] bg-[var(--cv-well)] hover:border-[var(--cv-text-muted)]'
-                    }`}
-                  >
-                    <div
-                      style={{ background: preset.bgPreview }}
-                      className="h-9 w-full border-b border-black/10"
-                    />
-                    <div className="px-2 py-1.5">
-                      <div className="truncate text-[11px] font-semibold text-[var(--cv-text)]">
-                        {locale === 'zh' ? preset.nameZh : preset.nameEn}
-                      </div>
-                      <div className="mt-0.5 truncate text-[9px] text-[var(--cv-text-muted)]">
-                        {preset.defaultDuration}s · {preset.defaultRatio}
-                      </div>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* 4.5 Featured Productized Birthday Template Card (Visible in default MotionStudio below Style DNA; 0 Paid Calls) */}
-          {(entryMode === 'free' || entryMode === 'template') && (() => {
+          {/* 4.5 Experimental Birthday Template Card (ONLY in Template mode under Experimental / All) */}
+          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'experimental') && (() => {
             const bStatus = computeBirthdayStatusSummary(
               {
                 ...birthdayForm,
@@ -4427,8 +4746,8 @@ export function MotionStudio({
             )
           })()}
 
-          {/* 4.6 Featured Productized New Year Code-Rain & Fireworks Card (20s · 24fps · 0 Paid Calls) */}
-          {(entryMode === 'free' || entryMode === 'template') && (() => {
+          {/* 4.6 Experimental New Year Code-Rain & Fireworks Card (ONLY in Template mode under Experimental / All) */}
+          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'experimental') && (() => {
             const nyBusy = loadingT2TemplateId === 'tpl-newyear-code-rain-fireworks'
             const applyNewYearTemplate = async (nextForm?: NewYearTemplateFormState) => {
               const eff = nextForm ?? newYearForm
@@ -4629,7 +4948,7 @@ export function MotionStudio({
           })()}
 
           {/* 4.7 Experimental User HTML Templates Entry: tpl-star-rain-newyear & tpl-christmas-code-letter */}
-          {entryMode === 'template' && (
+          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'user') && (
             <UserHtmlTemplatesPanel
               locale={locale === 'en' ? 'en' : 'zh'}
               activeTemplateId={activeT2TemplateId}
@@ -4725,68 +5044,44 @@ export function MotionStudio({
             />
           )}
 
-          {/* 5. Live Stage Properties (Instant Edit when using Preset) */}
-          {!aiHtml && (
-            <div className="space-y-2.5 border-t border-[var(--cv-border)] pt-3">
-              <span className="text-[11px] font-semibold text-[var(--cv-text)]">
-                {t('motion.liveProps')}
-              </span>
+          {/* 4.3 Unified Asset Section (default collapsed) */}
+          <AssetSection
+            locale={locale === 'en' ? 'en' : 'zh'}
+            open={assetSectionOpen}
+            onToggle={toggleAssetSection}
+            activeTemplateId={activeT2TemplateId}
+            logoAsset={logoAsset}
+            onClearLogo={() => setLogoAsset(null)}
+            onUploadLogoClick={() => logoInputRef.current?.click()}
+            birthdayPhotoAsset={birthdayPhotoAsset}
+            onClearBirthdayPhoto={() => setBirthdayPhotoAsset(null)}
+            onUploadBirthdayPhotoClick={() => birthdayPhotoInputRef.current?.click()}
+            audioAssets={audioAssets}
+            selectedAudioId={selectedAudioId}
+            onSelectAudioId={(id) => {
+              setSelectedAudioId(id)
+              markDirty()
+            }}
+          />
 
-              <div>
-                <label className="mb-1 block text-[10px] font-medium text-[var(--cv-text-muted)]">
-                  {t('motion.editHeadline')}
-                </label>
-                <input
-                  type="text"
-                  value={scene.title}
-                  onChange={(e) =>
-                    setScene((prev) => ({ ...prev, title: e.target.value }))
-                  }
-                  className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-                />
-              </div>
+          {/* 4.5 Honest Audio Status Section (never labels programmatic audio as commercial music) */}
+          <AudioStatusSection
+            locale={locale === 'en' ? 'en' : 'zh'}
+            selectedAudioId={selectedAudioId}
+            activeAudioPlan={activeAudioPlan}
+            activeTemplateId={activeT2TemplateId}
+            durationSec={scene.durationSec}
+          />
 
-              <div>
-                <label className="mb-1 block text-[10px] font-medium text-[var(--cv-text-muted)]">
-                  {t('motion.editSubtitle')}
-                </label>
-                <input
-                  type="text"
-                  value={scene.subtitle}
-                  onChange={(e) =>
-                    setScene((prev) => ({ ...prev, subtitle: e.target.value }))
-                  }
-                  className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                  <Palette className="h-3 w-3" />
-                  <span>{t('motion.editAccent')}</span>
-                </label>
-                <div className="flex items-center gap-2">
-                  {ACCENT_SWATCHES.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() =>
-                        setScene((prev) => ({ ...prev, accent: hex }))
-                      }
-                      style={{ backgroundColor: hex }}
-                      className={`h-5 w-5 rounded-full transition ${
-                        scene.accent === hex
-                          ? 'scale-110 ring-2 ring-[var(--cv-text)] ring-offset-2 ring-offset-[var(--cv-card)]'
-                          : 'opacity-80 hover:opacity-100'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches (placed below Style DNA to preserve 1080p zero-scroll layout) */}
+          {/* 4.6 Advanced Settings Drawer (default COLLAPSED: Q6/Q7/Three.js/Blender/CSP/Protocol) */}
+          <AdvancedSettingsDrawer
+            locale={locale === 'en' ? 'en' : 'zh'}
+            open={advancedDrawerOpen}
+            onToggle={toggleAdvancedDrawer}
+            providerCount={enabledProviders.length}
+            activeModelLabel={modelButtonLabel}
+          >
+          {/* Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches */}
           <details
             data-testid="q6-experimental-panel"
             className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
@@ -5184,40 +5479,23 @@ export function MotionStudio({
               <BlenderExtensionPanel />
             </div>
           </details>
+          </AdvancedSettingsDrawer>
         </div>
 
-        {/* Sticky Bottom CTA + Cancel */}
-        <div className="flex shrink-0 items-center gap-1.5 border-t border-[var(--cv-border)] p-3">
-          <button
-            type="button"
-            disabled={generating}
-            onClick={() => void handleGenerate()}
-            className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--cv-accent)] text-xs font-semibold text-[var(--cv-accent-fg)] shadow-sm transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
-          >
-            {generating ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>{t('motion.generating')}</span>
-              </>
-            ) : (
-              <>
-                <Wand2 className="h-3.5 w-3.5" />
-                <span>
-                  {canUseRealAI ? t('motion.aiGenerate') : t('motion.generate')}
-                </span>
-              </>
-            )}
-          </button>
-          {generating && (
-            <button
-              type="button"
-              onClick={() => genAbortRef.current?.abort()}
-              className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-3 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-rose-500/50 hover:text-rose-500"
-            >
-              {t('motion.cancelGenerate')}
-            </button>
-          )}
-        </div>
+        {/* Desktop Sidebar Drag Resizer */}
+        {!isNarrowWorkspace && showSidebarPanel && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={locale === 'zh' ? '调整左侧边栏宽度' : 'Resize left sidebar'}
+            data-testid="motion-sidebar-resizer"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              resizingRef.current = true
+            }}
+            className="absolute inset-y-0 right-0 z-20 w-1 cursor-col-resize bg-transparent transition hover:bg-[var(--cv-accent)]/40"
+          />
+        )}
       </aside>
 
       {/* Right: Live 60fps Dot-Grid Stage + Precision Timeline Dock */}
@@ -5261,12 +5539,20 @@ export function MotionStudio({
         aspectRatio={scene.aspectRatio}
         title={scene.title}
         sourceKind={aiHtml ? 'ai' : 'preset'}
-        presetLabel={
-          aiVersion > 0
-            ? `${t('motion.aiBadge')} v${aiVersion}${aiModelUsed ? ` · ${aiModelUsed}` : ''}`
+        saveStatusLabel={
+          hasUnsavedChanges
+            ? locale === 'zh'
+              ? '未保存'
+              : 'Unsaved'
             : locale === 'zh'
-              ? activePreset.nameZh
-              : activePreset.nameEn
+              ? '已同步'
+              : 'Synced'
+        }
+        canUndo={versionHistory.length > 1}
+        onUndo={handleUndoVersion}
+        presetLabel={
+          scene.title ||
+          (locale === 'zh' ? activePreset.nameZh : activePreset.nameEn)
         }
         audioAssets={audioAssets}
         selectedAudioId={selectedAudioId}
@@ -5333,40 +5619,7 @@ export function MotionStudio({
               setExportErr((err as Error).message)
             })
         }}
-        onExportMp4={() => {
-          if (exporting) return
-          setExporting(true)
-          setExportProgress(2)
-          setExportErr(null)
-          setExportedResult(null)
-          void exportMotionVideo({
-            html: activeHtml,
-            durationSec: scene.durationSec,
-            aspectRatio: scene.aspectRatio,
-            title: scene.title,
-            fps: activeFps,
-            audioAssetId: selectedAudioId || undefined,
-            audioPlan: !selectedAudioId && activeAudioPlan ? activeAudioPlan : undefined,
-            profile: exportProfile,
-            assetManifest: !aiHtml
-              ? []
-              : getActiveAssetManifest(versionHistory, aiVersion),
-            legacyLogoUrl: logoAsset?.url ?? null,
-            onProgress: (pct) => setExportProgress(pct),
-          })
-            .then((res) => {
-              setExportedResult(res)
-              if (res.asset) {
-                void queryClient.invalidateQueries({ queryKey: ['assets'] })
-              }
-            })
-            .catch((err) => {
-              setExportErr((err as Error).message)
-            })
-            .finally(() => {
-              setExporting(false)
-            })
-        }}
+        onExportMp4={handleExportMp4}
         onSendToCanvas={() =>
           onSendToCanvas({
             label: scene.title || (locale === 'zh' ? activePreset.nameZh : activePreset.nameEn),

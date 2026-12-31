@@ -55,8 +55,9 @@ export interface UserTemplateStatusSummary {
   aspectRatio: '16:9' | '9:16'
   durationSec: number
   fps: number
-  audioStatus: 'configured_with_licensed_audio' | 'governed_audio_bound'
+  audioStatus: 'audio_quality_fail_engineering_only' | 'governed_audio_bound'
   usesSilencePlaceholder: false
+  isCommercialMusic: false
   hasLicenseLimitation: boolean
   usesFallbackFont: boolean
   isExperimentalEntry: true
@@ -97,9 +98,9 @@ export const CHRISTMAS_CARD_META: UserTemplateCardMeta = {
   hasLicenseLimitation: true,
   usesFallbackFont: true,
   licenseLimitationNoteZh:
-    '字体许可证提示：原始内嵌 OTF 字体为 license_unknown 已排除（当前使用回退字体）；原未授权 MP3 已替换为 Canvloom 原创 MIT 正式音频（CONFIGURED_WITH_LICENSED_AUDIO）。',
+    '字体许可证提示：原始内嵌 OTF 字体为 license_unknown 已排除（当前使用回退字体）；原未授权 MP3 已排除，当前内置 MIT 程序化音频状态为 AUDIO_QUALITY_FAIL / ENGINEERING_ONLY（非正式商业配乐）。',
   licenseLimitationNoteEn:
-    'Font license notice: original embedded OTF font is license_unknown and excluded (fallback font used); original unverified MP3 replaced with Canvloom original MIT licensed audio (CONFIGURED_WITH_LICENSED_AUDIO).',
+    'Font license notice: original embedded OTF font is license_unknown and excluded (fallback font used); original unverified MP3 excluded; built-in programmatic MIT audio is AUDIO_QUALITY_FAIL / ENGINEERING_ONLY (NOT formal commercial music).',
 }
 
 export const DEFAULT_CHRISTMAS_CODE_LINES = [
@@ -277,8 +278,9 @@ export function computeUserTemplateStatus(
       aspectRatio: starRain.aspectRatio,
       durationSec: Number(starRain.duration) || 16.05,
       fps: Number(starRain.fps) || 60,
-      audioStatus: hasCustomAudio ? 'governed_audio_bound' : 'configured_with_licensed_audio',
+      audioStatus: hasCustomAudio ? 'governed_audio_bound' : 'audio_quality_fail_engineering_only',
       usesSilencePlaceholder: false,
+      isCommercialMusic: false,
       hasLicenseLimitation: false,
       usesFallbackFont: false,
       isExperimentalEntry: true,
@@ -294,8 +296,9 @@ export function computeUserTemplateStatus(
     aspectRatio: christmas.aspectRatio,
     durationSec: 22,
     fps: 24,
-    audioStatus: hasCustomAudio ? 'governed_audio_bound' : 'configured_with_licensed_audio',
+    audioStatus: hasCustomAudio ? 'governed_audio_bound' : 'audio_quality_fail_engineering_only',
     usesSilencePlaceholder: false,
+    isCommercialMusic: false,
     hasLicenseLimitation: true,
     usesFallbackFont: true,
     isExperimentalEntry: true,

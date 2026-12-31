@@ -101,6 +101,14 @@ def main():
                     break
             page.locator('[data-testid="motion-toolbar"]').wait_for(state="visible", timeout=15000)
 
+            # Under the IA refactor, Q7 & Blender controls are hidden by default inside Advanced Settings
+            assert page.locator('[data-testid="q7-experimental-panel"]').count() == 0, (
+                "Q7 experimental panel must be collapsed inside Advanced Settings by default"
+            )
+            adv_toggle = page.locator('[data-testid="motion-advanced-settings-toggle"]')
+            adv_toggle.scroll_into_view_if_needed()
+            adv_toggle.click()
+
             q7_details = page.locator('[data-testid="q7-experimental-panel"]')
             q7_details.scroll_into_view_if_needed()
             q7_details.wait_for(state="visible", timeout=15000)
