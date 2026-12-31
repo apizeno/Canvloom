@@ -1168,6 +1168,12 @@ func formatProfileBlock(p StyleProfile) string {
 	return strings.TrimSpace(b.String())
 }
 
+// FormatRecipeGuidance formats a trusted MotionRecipe into concise prompt guidance
+// while keeping user intent overriding template defaults (Q8-P0-04).
+func FormatRecipeGuidance(rec MotionRecipe) string {
+	return formatRecipeBlock(rec)
+}
+
 func formatRecipeBlock(rec MotionRecipe) string {
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("### Lightweight Motion Recipe Guidance [%s v%s] (User Requirements Always Override)\n", rec.ID, rec.Version))

@@ -1,0 +1,148 @@
+{
+  "schemaVersion": "1.0",
+  "templateId": "tpl-christmas-code-letter",
+  "durationSec": 22.0,
+  "license": "MIT",
+  "commercialUseAllowed": true,
+  "openSourceRedistributionAllowed": true,
+  "generatedAtUtc": "2026-12-31T05:23:08.745031Z",
+  "events": [
+    {
+      "timeSec": 0.0,
+      "event": "gentle_piano_intro",
+      "track": "bgm.wav"
+    },
+    {
+      "timeSec": 2.0,
+      "event": "star_drop_impact",
+      "track": "star_drop.wav"
+    },
+    {
+      "timeSec": 2.05,
+      "event": "water_ripple",
+      "track": "ripple.wav"
+    },
+    {
+      "timeSec": 3.55,
+      "event": "tree_particles_rise",
+      "track": "bgm.wav"
+    },
+    {
+      "timeSec": 7.0,
+      "event": "treetop_heart_lit",
+      "track": "bgm.wav"
+    },
+    {
+      "timeSec": 9.4,
+      "event": "first_wishes_appear",
+      "track": "bgm.wav"
+    },
+    {
+      "timeSec": 13.4,
+      "event": "letter_pause",
+      "track": "bgm.wav"
+    },
+    {
+      "timeSec": 15.3,
+      "event": "gift_appear",
+      "track": "gift_open.wav"
+    },
+    {
+      "timeSec": 17.0,
+      "event": "gift_open",
+      "track": "gift_open.wav"
+    },
+    {
+      "timeSec": 19.1,
+      "event": "merry_christmas_particles",
+      "track": "gift_open.wav"
+    },
+    {
+      "timeSec": 21.0,
+      "event": "piano_bells_fade_out",
+      "track": "bgm.wav"
+    }
+  ],
+  "tracks": [
+    {
+      "fileName": "bgm.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 22.0,
+      "bytes": 4224044,
+      "meanVolumeDb": -19.3,
+      "maxVolumeDb": -3.9,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "3184dbbec2bf94deb1e4a319780de0a86b022486dfc1f0af03c5b9390bc0d363"
+    },
+    {
+      "fileName": "bgm_candidate_b.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 22.0,
+      "bytes": 4224044,
+      "meanVolumeDb": -18.0,
+      "maxVolumeDb": -5.0,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "911820461649c405f43b5bae04237377c766c3d3494149cb91887d697bf14fd6"
+    },
+    {
+      "fileName": "star_drop.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 1.4,
+      "bytes": 268844,
+      "meanVolumeDb": -18.6,
+      "maxVolumeDb": -5.4,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "5bcd2fae5b5e65f94e2d196a4ca69896655f15e3831ef15e07ece8f7c2cb5aac"
+    },
+    {
+      "fileName": "ripple.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 1.6,
+      "bytes": 307244,
+      "meanVolumeDb": -19.5,
+      "maxVolumeDb": -5.9,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "f428ee94de273e1b5282cda8c2d982fff3e986ba40b0ff586b69938272c30b4f"
+    },
+    {
+      "fileName": "gift_open.wav",
+      "mimeType": "audio/wav",
+      "codec": "pcm_s16le",
+      "sampleRate": 48000,
+      "channels": 2,
+      "durationSec": 1.8,
+      "bytes": 345644,
+      "meanVolumeDb": -18.7,
+      "maxVolumeDb": -4.5,
+      "license": "MIT",
+      "commercialUseAllowed": true,
+      "openSourceRedistributionAllowed": true,
+      "source": "Canvloom Original Programmatic Composition (scripts/generate_user_template_audio.py)",
+      "sha256": "eb63fe12b5580641c2cdc7ec110fef67723e79406d8de5390861dc0bfb003c10"
+    }
+  ]
+}

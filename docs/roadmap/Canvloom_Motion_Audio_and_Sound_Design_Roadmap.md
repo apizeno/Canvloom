@@ -95,3 +95,13 @@
    - **实验组 3**：自动配乐 + MotionSpec 事件级音效版本（BGM + Event SFX）；
    - **可选组 4**：叠加旁白与 Auto-Ducking 或 BYOK AI 音乐版本。
 2. **复用独立盲评工作台**：支持多版本同步播放、音频切换、响度一致性校验（如 LUFS 指标）、音画同步精度检查、交互评分与独立 JSON 持久化，绝不覆盖历史视觉评测分数。
+
+---
+
+## T1 模板音频锚点与占位溯源进展（零付费原型）
+
+在模板优先工作室 **T1 阶段**（`internal/motion/templates`），两个首批精品模板已按本路线图规范建立确定性事件级音频锚点与 `License` / `SHA256` 溯源字段（T1 仅使用合成测试音/静音占位，**未下载任何未知许可证外部音频**）：
+
+- `tpl-newyear-code-rain-fireworks`：1 轨 BGM 占位（`fadeIn=0.6s`、`fadeOut=1.2s`）+ 8 个确定性 SFX 锚点（`code_rain_in`、`countdown_3/2/1`、`code_launch`、`firework_burst_1/2`、`closing_chime`）。
+- `tpl-seaside-birthday-postcard`：1 轨 BGM 占位（`fadeIn=0.8s`、`fadeOut=1.2s`）+ 4 个确定性 SFX 锚点（`ocean_waves_bed`、`postcard_flip`、`photo_card_drop`、`postmark_stamp`）。
+- 4 组 MP4（两模板各 16:9 与 9:16）已在 `scripts/test_q8_t1_templates_e2e.py` 中通过真实 `ffmpeg` 合成测试音 AAC 封装与 `ffprobe` 双流验证；**T2 阶段**进一步在 `internal/api/motion_export.go` 实现了 `audioPlan` 校验、真实 BGM 与真实 SFX 资产统一 fail-closed 治理（存在性、治理记录、`production_asset`、`verified=true`、有效许可证、`audio/*` MIME、SHA-256）、真实 SFX 经 `adelay` + `volume` + 可选 `afade` + `amix` + `alimiter` 接入 FFmpeg `filter_complex` 混音、未显式 `allowSyntheticAudioFixture=true` 时严禁隐式生成合成 SFX（缺失音频返回 `422 audio_missing` 或降级跳过）、精确音频状态与轨道计数（`mixed_licensed_bgm_with_licensed_sfx` / `mixed_licensed_bgm_with_synthetic_sfx` / `mixed_licensed_audio` / `mixed_synthetic_test_fixture`），以及落盘前 `ffprobe` fail-closed 门禁（合成测试音显式标记 `synthetic_test_fixture`、`not_commercial_audio`、`not_licensed_bgm`、`not_final_sound_design`）。真实精选授权商业音乐/SFX 素材库仍待后续许可审查与授权后接入。

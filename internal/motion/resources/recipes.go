@@ -261,6 +261,22 @@ func builtinRecipes() []MotionRecipe {
 	}
 }
 
+// GetRecipe looks up a trusted built-in recipe by exact ID (case-insensitive trimmed).
+func (r *Registry) GetRecipe(id string) (MotionRecipe, bool) {
+	want := strings.ToLower(strings.TrimSpace(id))
+	if want == "" {
+		return MotionRecipe{}, false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, rec := range r.recipes {
+		if strings.ToLower(strings.TrimSpace(rec.ID)) == want {
+			return rec, true
+		}
+	}
+	return MotionRecipe{}, false
+}
+
 // RouteRecipe selects the best matching lightweight MotionRecipe for the given
 // workType and available tools. Never fabricates a match when workType is unknown
 // or general; explicitly records tool/capability gaps when unmet.

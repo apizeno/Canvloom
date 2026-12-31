@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-cv-design-width="960" data-cv-design-height="540">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none';" />
+<title>T6-B0 Prototype B · Midnight Awakening (5s Climax)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 960px; height: 540px; overflow: hidden; background: #040711; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
+  #stage { position: relative; width: 960px; height: 540px; overflow: hidden; background: #040711; }
+  #cv-canvas { position: absolute; inset: 0; width: 960px; height: 540px; display: block; }
+  .probe-layer { position: absolute; inset: 0; pointer-events: none; }
+  .probe-obj { position: absolute; }
+</style>
+</head>
+<body>
+<div id="stage" data-cv-stage="true" data-cv-scene="scene_city_climax">
+  <canvas id="cv-canvas" width="960" height="540"></canvas>
+  <div class="probe-layer">
+    <div class="probe-obj" data-cv-obj="background" data-cv-role="background" style="left:0;top:0;width:960px;height:540px;"></div>
+    <div class="probe-obj" data-cv-obj="cameraOrViewport" style="left:24px;top:24px;width:912px;height:492px;"></div>
+    <div class="probe-obj" data-cv-obj="particleSystem" style="left:60px;top:70px;width:840px;height:380px;"></div>
+    <div class="probe-obj" data-cv-obj="countdown" style="left:415px;top:145px;width:130px;height:130px;"></div>
+    <div class="probe-obj" data-cv-obj="lightBurst" style="left:290px;top:40px;width:380px;height:320px;"></div>
+    <div class="probe-obj" data-cv-obj="fireworkEmitter" style="left:80px;top:40px;width:800px;height:330px;"></div>
+    <div class="probe-obj" data-cv-obj="yearText" style="left:250px;top:85px;width:460px;height:120px;"></div>
+    <div class="probe-obj" data-cv-obj="audioCue" style="left:24px;top:508px;width:240px;height:16px;"></div>
+  </div>
+</div>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const W = 960, H = 540, CX = W / 2, HORIZON_Y = 368, DURATION = 5.0;
+  const SEED = 202702;
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOutCubic = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  const easeInCubic = t => Math.pow(clamp(t, 0, 1), 3);
+  const easeInOutCubic = t => {
+    t = clamp(t, 0, 1);
+    return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  };
+
+  const canvas = document.getElementById('cv-canvas');
+  const ctx = canvas.getContext('2d');
+  const rand = mulberry32(SEED);
+
+  // Sample drone formation targets for "2027" above the skyline
+  function sampleDroneTargets(text) {
+    const off = document.createElement('canvas');
+    off.width = W; off.height = 240;
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#000';
+    octx.fillRect(0, 0, W, 240);
+    octx.fillStyle = '#fff';
+    octx.font = '900 112px "Segoe UI", "Arial Black", sans-serif';
+    octx.textAlign = 'center';
+    octx.textBaseline = 'middle';
+    octx.fillText(text, CX, 128);
+    const img = octx.getImageData(0, 0, W, 240).data;
+    const pts = [];
+    for (let y = 50; y < 200; y += 5) {
+      for (let x = 220; x < 740; x += 5) {
+        if (img[(y * W + x) * 4] > 140) pts.push({ x, y: y + 18 });
+      }
+    }
+    for (let i = pts.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = pts[i]; pts[i] = pts[j]; pts[j] = tmp;
+    }
+    return pts;
+  }
+  const droneTargets = sampleDroneTargets('2027');
+
+  // 3 depth layers of procedural skyscrapers (zero static images!)
+  const buildings = [];
+  // Back skyline layer (depth 0)
+  for (let x = -80; x < W + 100; x += 34) {
+    const bw = 24 + Math.floor(rand() * 24);
+    const bh = 60 + Math.floor(rand() * 115);
+    buildings.push({ x, w: bw, h: bh, layer: 0, distCenter: Math.abs(x + bw / 2 - CX), hue: rand() > 0.5 ? '#38bdf8' : '#818cf8', windows: [] });
+  }
+  // Mid skyscraper layer (depth 1)
+  for (let x = -60; x < W + 80; x += 48) {
+    if (Math.abs(x + 24 - CX) < 42) continue; // reserve center for landmark spire
+    const bw = 34 + Math.floor(rand() * 28);
+    const bh = 105 + Math.floor(rand() * 155);
+    const cols = Math.max(2, Math.floor((bw - 8) / 7));
+    const rows = Math.max(5, Math.floor((bh - 14) / 9));
+    const windows = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (rand() < 0.72) {
+          windows.push({
+            rx: 5 + c * 7,
+            ry: 8 + r * 9,
+            warm: rand() > 0.36,
+            initialOn: rand() < 0.07,
+            igniteOffset: rand() * 0.35
+          });
+        }
+      }
+    }
+    buildings.push({ x, w: bw, h: bh, layer: 1, distCenter: Math.abs(x + bw / 2 - CX), hue: rand() > 0.45 ? '#fbbf24' : '#38bdf8', windows });
+  }
+  // Central Landmark Spire (hero building)
+  const spire = { x: CX - 26, w: 52, h: 252 };
+
+  // Street energy streams flowing inward from edges toward the landmark spire (0.8–2.5s)
+  const streetStreams = Array.from({ length: 48 }, (_, i) => ({
+    side: i % 2 === 0 ? -1 : 1,
+    speed: 0.45 + rand() * 0.55,
+    offset: rand(),
+    laneY: HORIZON_Y - 2 - rand() * 14,
+    color: i % 3 === 0 ? '#38bdf8' : '#fbbf24',
+    len: 18 + rand() * 34
+  }));
+
+  // 7 Multi-layer parabolic city fireworks (each synchronized with wet-ground reflection!)
+  const fireworks = [
+    { cx: CX, cy: 118, t0: 3.00, color: '#fde047', sec: '#f43f5e', count: 84, radius: 145 },
+    { cx: 265, cy: 145, t0: 3.16, color: '#38bdf8', sec: '#ffffff', count: 68, radius: 118 },
+    { cx: 695, cy: 142, t0: 3.22, color: '#fb7185', sec: '#fde047', count: 68, radius: 118 },
+    { cx: 145, cy: 182, t0: 3.44, color: '#a78bfa', sec: '#67e8f9', count: 56, radius: 96 },
+    { cx: 815, cy: 178, t0: 3.52, color: '#fbbf24', sec: '#f97316', count: 56, radius: 96 },
+    { cx: 365, cy: 105, t0: 3.74, color: '#2dd4bf', sec: '#ffffff', count: 60, radius: 105 },
+    { cx: 595, cy: 108, t0: 3.82, color: '#f472b6', sec: '#fde047', count: 60, radius: 105 }
+  ].map(fw => ({
+    ...fw,
+    sparks: Array.from({ length: fw.count }, (_, idx) => {
+      const a = (idx / fw.count) * Math.PI * 2 + (rand() - 0.5) * 0.14;
+      const spd = fw.radius * (0.45 + rand() * 0.65);
+      return { a, spd, sz: 1.3 + rand() * 1.9, inner: idx % 3 === 0 };
+    })
+  }));
+
+  // 360 Autonomous Drones rising from the city skyline into "2027" formation (3.1–4.5s)
+  const drones = Array.from({ length: 360 }, (_, i) => {
+    const tgt = droneTargets[i % droneTargets.length];
+    return {
+      sx: 120 + rand() * 720,
+      sy: HORIZON_Y - 10 - rand() * 70,
+      tx: tgt.x + (rand() - 0.5) * 1.8,
+      ty: tgt.y + (rand() - 0.5) * 1.8,
+      delay: rand() * 0.25,
+      phase: rand() * Math.PI * 2,
+      col: i % 4 === 0 ? '#67e8f9' : '#fde047'
+    };
+  });
+
+  // Subtle rain streaks
+  const raindrops = Array.from({ length: 90 }, () => ({
+    x: rand() * W, y: rand() * HORIZON_Y, len: 10 + rand() * 16, spd: 320 + rand() * 220
+  }));
+
+  const probeEls = {
+    camera: document.querySelector('[data-cv-obj="cameraOrViewport"]'),
+    particles: document.querySelector('[data-cv-obj="particleSystem"]'),
+    countdown: document.querySelector('[data-cv-obj="countdown"]'),
+    burst: document.querySelector('[data-cv-obj="lightBurst"]'),
+    firework: document.querySelector('[data-cv-obj="fireworkEmitter"]'),
+    yearText: document.querySelector('[data-cv-obj="yearText"]'),
+    audioCue: document.querySelector('[data-cv-obj="audioCue"]')
+  };
+
+  function updateProbes(t, camScale) {
+    if (probeEls.camera) probeEls.camera.setAttribute('data-cv-state', `dollyScale=${camScale.toFixed(3)}`);
+    if (probeEls.particles) probeEls.particles.setAttribute('data-cv-state', `drones=${drones.length};streams=${streetStreams.length}`);
+    if (probeEls.countdown) {
+      probeEls.countdown.style.opacity = (t >= 2.25 && t < 3.0) ? '1' : '0.02';
+      probeEls.countdown.setAttribute('data-cv-state', t >= 2.25 && t < 3.0 ? 'spire_countdown' : 'idle');
+    }
+    if (probeEls.burst) {
+      probeEls.burst.style.opacity = (t >= 2.85 && t < 4.0) ? '1' : '0.02';
+      probeEls.burst.setAttribute('data-cv-state', t >= 3.0 ? 'skyline_ignition' : 'charging');
+    }
+    if (probeEls.firework) {
+      probeEls.firework.style.opacity = t >= 3.0 ? '1' : '0.02';
+      probeEls.firework.setAttribute('data-cv-state', t >= 3.0 ? 'city_fireworks_reflected' : 'armed');
+    }
+    if (probeEls.yearText) {
+      probeEls.yearText.style.opacity = t >= 3.3 ? '1' : '0.02';
+      probeEls.yearText.setAttribute('data-cv-state', t >= 3.3 ? 'drone_formation_2027' : 'hidden');
+    }
+    if (probeEls.audioCue) {
+      const cue = t < 0.8 ? 'rain_city_ambient' : t < 2.4 ? 'lights_ignite_riser' : t < 3.0 ? 'spire_countdown_breath' : t < 4.2 ? 'city_festival_drop' : 'harbor_coda';
+      probeEls.audioCue.setAttribute('data-cv-state', cue);
+    }
+  }
+
+  function renderFrame(rawT) {
+    const t = clamp(Number(rawT) || 0, 0, DURATION);
+
+    // Real camera dolly-in toward landmark spire (0–3.0s) -> dramatic wide pullback at climax (3.0–5.0s)
+    let camScale = 1.0, camOffsetY = 0, shakeX = 0, shakeY = 0;
+    if (t < 2.4) {
+      const u = easeInOutCubic(t / 2.4);
+      camScale = lerp(1.06, 1.24, u);
+      camOffsetY = lerp(10, 26, u);
+    } else if (t < 3.0) {
+      const u = easeOutCubic((t - 2.4) / 0.5);
+      camScale = lerp(1.24, 1.30, u);
+      camOffsetY = lerp(26, 36, u);
+    } else {
+      const u = easeOutCubic((t - 3.0) / 1.45);
+      camScale = lerp(1.30, 0.94, u);
+      camOffsetY = lerp(36, -6, u);
+      const sh = Math.max(0, 1 - (t - 3.0) / 0.45) * 7;
+      shakeX = Math.sin(t * 78) * sh;
+      shakeY = Math.cos(t * 64) * sh;
+    }
+
+    updateProbes(t, camScale);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#040711';
+    ctx.fillRect(0, 0, W, H);
+    // Sky gradient brightens dynamically when city ignites & fireworks burst
+    const climaxGlow = t >= 3.0 ? clamp((t - 3.0) / 0.4, 0, 1) * (1 - clamp((t - 4.3) / 1.0, 0, 0.4)) : 0;
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, HORIZON_Y);
+    skyGrad.addColorStop(0, '#030612');
+    skyGrad.addColorStop(0.55, `rgb(${Math.round(8 + 26 * climaxGlow)}, ${Math.round(14 + 22 * climaxGlow)}, ${Math.round(34 + 34 * climaxGlow)})`);
+    skyGrad.addColorStop(1, `rgb(${Math.round(14 + 44 * climaxGlow)}, ${Math.round(22 + 30 * climaxGlow)}, ${Math.round(48 + 24 * climaxGlow)})`);
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, HORIZON_Y);
+
+    // Apply real camera transform anchored near horizon center
+    ctx.translate(CX + shakeX, HORIZON_Y - 40 + shakeY);
+    ctx.scale(camScale, camScale);
+    ctx.translate(-CX, -(HORIZON_Y - 40) + camOffsetY);
+
+    // Volumetric searchlights sweeping from bay toward spire (1.1–4.8s)
+    if (t > 1.0) {
+      const slA = clamp((t - 1.0) / 0.8, 0, 1) * (t > 4.4 ? clamp(1 - (t - 4.4) / 0.6, 0.25, 1) : 1);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const bases = [130, 260, 380, 580, 700, 830];
+      bases.forEach((bx, idx) => {
+        const converge = clamp((t - 1.2) / 1.5, 0, 1);
+        const sweep = Math.sin(t * 1.4 + idx) * (1 - converge) * 140;
+        const tx = lerp(bx + sweep, CX, converge * 0.72);
+        const beamG = ctx.createLinearGradient(bx, HORIZON_Y, tx, 20);
+        beamG.addColorStop(0, `rgba(103, 232, 249, ${0.26 * slA})`);
+        beamG.addColorStop(0.7, `rgba(56, 189, 248, ${0.08 * slA})`);
+        beamG.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = beamG;
+        ctx.beginPath();
+        ctx.moveTo(bx - 6, HORIZON_Y);
+        ctx.lineTo(bx + 6, HORIZON_Y);
+        ctx.lineTo(tx + 34, 10);
+        ctx.lineTo(tx - 34, 10);
+        ctx.closePath();
+        ctx.fill();
+      });
+      ctx.restore();
+    }
+
+    // Helper to draw skyline (used for both real city and flipped wet-waterfront reflection!)
+    function drawSkylineAndFireworks(isReflection) {
+      // Layer 0 & 1 buildings with progressive wave ignition from edges toward center spire (0.8–2.5s)
+      const waveDist = t < 0.8 ? 9999 : lerp(540, 0, easeInOutCubic((t - 0.8) / 1.6));
+      for (const b of buildings) {
+        const bx = b.x, by = HORIZON_Y - b.h;
+        ctx.fillStyle = b.layer === 0 ? '#070c1b' : '#0b1224';
+        ctx.fillRect(bx, by, b.w, b.h);
+        // Illuminated rim & facade strips ignite as wave reaches building
+        const litProgress = clamp((b.distCenter - waveDist + 110) / 130, 0, 1);
+        if (b.layer === 1 && litProgress > 0.05) {
+          ctx.strokeStyle = b.hue;
+          ctx.globalAlpha = litProgress * (isReflection ? 0.35 : 0.65);
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(bx + 0.5, by + 0.5, b.w - 1, b.h - 1);
+          ctx.globalAlpha = 1;
+        }
+        // Windows ignite progressively bottom-to-top
+        for (const win of b.windows) {
+          const wLit = win.initialOn ? 0.65 : clamp(litProgress * 1.4 - win.igniteOffset - (1 - win.ry / b.h) * 0.45, 0, 1);
+          if (wLit <= 0.04) continue;
+          ctx.fillStyle = win.warm
+            ? `rgba(253, 224, 71, ${wLit * (isReflection ? 0.55 : 0.92)})`
+            : `rgba(103, 232, 249, ${wLit * (isReflection ? 0.5 : 0.88)})`;
+          ctx.fillRect(bx + win.rx, by + win.ry, 4, 5);
+        }
+      }
+
+      // Central Landmark Spire
+      const spireIgnite = clamp((t - 1.7) / 0.8, 0, 1);
+      const sg = ctx.createLinearGradient(spire.x, HORIZON_Y - spire.h, spire.x + spire.w, HORIZON_Y);
+      sg.addColorStop(0, spireIgnite > 0.3 ? '#1e3a5f' : '#0d1528');
+      sg.addColorStop(1, '#091020');
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.moveTo(spire.x, HORIZON_Y);
+      ctx.lineTo(spire.x + 8, HORIZON_Y - spire.h + 44);
+      ctx.lineTo(CX, HORIZON_Y - spire.h - 28);
+      ctx.lineTo(spire.x + spire.w - 8, HORIZON_Y - spire.h + 44);
+      ctx.lineTo(spire.x + spire.w, HORIZON_Y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Spire energy ribs & vertical midnight beam
+      if (spireIgnite > 0.05) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = `rgba(103, 232, 249, ${0.85 * spireIgnite})`;
+        ctx.lineWidth = 2;
+        for (let y = HORIZON_Y - 12; y > HORIZON_Y - spire.h + 40; y -= 14) {
+          const frac = (HORIZON_Y - y) / spire.h;
+          if (frac > spireIgnite * 1.15) continue;
+          const halfW = lerp(22, 10, frac);
+          ctx.beginPath();
+          ctx.moveTo(CX - halfW, y);
+          ctx.lineTo(CX + halfW, y);
+          ctx.stroke();
+        }
+        // Vertical sky beam charging 2.3–3.25s
+        if (t >= 2.3 && t < 3.4) {
+          const beamU = t < 2.88 ? easeOutCubic((t - 2.3) / 0.58) : (t < 3.0 ? 0.35 : (1 - (t - 3.0) / 0.4));
+          const bw = lerp(4, 24, beamU);
+          const bg = ctx.createLinearGradient(CX - bw, 0, CX + bw, 0);
+          bg.addColorStop(0, 'rgba(56,189,248,0)');
+          bg.addColorStop(0.5, `rgba(255,255,255,${0.95 * beamU})`);
+          bg.addColorStop(1, 'rgba(56,189,248,0)');
+          ctx.fillStyle = bg;
+          ctx.fillRect(CX - bw, 0, bw * 2, HORIZON_Y - spire.h - 20);
+        }
+        ctx.restore();
+      }
+
+      // Street light streams racing into center spire (0.8–2.9s)
+      if (t >= 0.7 && t < 3.0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        const stAlpha = clamp((t - 0.7) / 0.4, 0, 1) * (t > 2.75 ? clamp(1 - (t - 2.75) / 0.25, 0, 1) : 1);
+        for (const st of streetStreams) {
+          const prog = (st.offset + (t - 0.7) * st.speed) % 1;
+          const sx = st.side < 0 ? lerp(-40, CX - 10, prog) : lerp(W + 40, CX + 10, prog);
+          ctx.strokeStyle = st.color;
+          ctx.globalAlpha = stAlpha * 0.85;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(sx, st.laneY);
+          ctx.lineTo(sx - st.side * st.len, st.laneY);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Multi-layer Fireworks (3.0–5.0s) — rendered in BOTH sky and wet-waterfront reflection!
+      if (t >= 3.0) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (const fw of fireworks) {
+          if (t < fw.t0 || t > fw.t0 + 1.85) continue;
+          const u = (t - fw.t0) / 1.85;
+          const exp = easeOutCubic(Math.min(1, u * 1.35));
+          const fade = clamp(1 - Math.max(0, u - 0.25) / 0.75, 0, 1);
+          // Initial flash halo
+          if (u < 0.22) {
+            const ha = (1 - u / 0.22) * (isReflection ? 0.55 : 0.85);
+            const hg = ctx.createRadialGradient(fw.cx, fw.cy, 2, fw.cx, fw.cy, fw.radius * 0.9);
+            hg.addColorStop(0, `rgba(255,255,255,${ha})`);
+            hg.addColorStop(0.4, fw.color + '88');
+            hg.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = hg;
+            ctx.beginPath();
+            ctx.arc(fw.cx, fw.cy, fw.radius * 0.9, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          for (const sp of fw.sparks) {
+            const rNow = sp.spd * exp * (sp.inner ? 0.55 : 1.0);
+            const rPrev = sp.spd * Math.max(0, exp - 0.17) * (sp.inner ? 0.55 : 1.0);
+            const grav = u * u * 54;
+            const gravPrev = Math.max(0, u - 0.1) * Math.max(0, u - 0.1) * 54;
+            const px = fw.cx + Math.cos(sp.a) * rNow;
+            const py = fw.cy + Math.sin(sp.a) * rNow + grav;
+            const tx = fw.cx + Math.cos(sp.a) * rPrev;
+            const ty = fw.cy + Math.sin(sp.a) * rPrev + gravPrev;
+            ctx.strokeStyle = sp.inner ? fw.sec : fw.color;
+            ctx.globalAlpha = fade * (isReflection ? 0.55 : 0.88);
+            ctx.lineWidth = sp.sz;
+            ctx.beginPath();
+            ctx.moveTo(tx, ty);
+            ctx.lineTo(px, py);
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.globalAlpha = fade * (isReflection ? 0.45 : 0.95);
+            ctx.beginPath();
+            ctx.arc(px, py, sp.sz * 0.75, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // Draw real city + fireworks above horizon
+    drawSkylineAndFireworks(false);
+
+    // Draw Drone Swarm rising from city into "2027" formation (3.08–5.0s)
+    if (t >= 3.08) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const d of drones) {
+        const u = clamp((t - 3.08 - d.delay) / 0.95, 0, 1);
+        const m = easeInOutCubic(u);
+        const x = lerp(d.sx, d.tx, m) + Math.sin(t * 5 + d.phase) * (1 - m) * 18;
+        const y = lerp(d.sy, d.ty, m) - Math.sin(m * Math.PI) * 28;
+        ctx.fillStyle = m > 0.7 ? '#ffffff' : d.col;
+        ctx.globalAlpha = clamp(u * 2.2, 0.15, 0.98);
+        ctx.beginPath();
+        ctx.arc(x, y, lerp(1.5, 2.3, m), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Spire Countdown 3 -> 2 -> 1 (2.25–2.90s)
+    if (t >= 2.25 && t < 2.90) {
+      const idx = t < 2.46 ? 3 : (t < 2.68 ? 2 : 1);
+      const lt = (t - (idx === 3 ? 2.25 : idx === 2 ? 2.46 : 2.68)) / 0.22;
+      ctx.save();
+      ctx.font = '900 108px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 24;
+      ctx.fillStyle = `rgba(255,255,255,${clamp(1.2 - lt, 0.2, 1)})`;
+      ctx.fillText(String(idx), CX, 195);
+      ctx.restore();
+    }
+
+    // Wet waterfront / rain-slicked road reflection (y = HORIZON_Y .. H)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(-200, HORIZON_Y, W + 400, 260);
+    ctx.clip();
+    const waterBg = ctx.createLinearGradient(0, HORIZON_Y, 0, H + 60);
+    waterBg.addColorStop(0, '#071022');
+    waterBg.addColorStop(1, '#02040a');
+    ctx.fillStyle = waterBg;
+    ctx.fillRect(-200, HORIZON_Y, W + 400, 260);
+
+    // Vertically mirrored city + live fireworks anchored flush at HORIZON_Y!
+    ctx.save();
+    ctx.translate(0, HORIZON_Y * (1 + 0.58));
+    ctx.scale(1, -0.58);
+    ctx.globalAlpha = 0.72;
+    drawSkylineAndFireworks(true);
+    ctx.restore();
+
+    // Animated horizontal wet-ripple scanlines over reflection
+    for (let y = HORIZON_Y + 4; y < H + 40; y += 6) {
+      const wave = Math.sin(y * 0.28 + t * 8.5) * 0.5 + 0.5;
+      ctx.fillStyle = `rgba(4, 8, 18, ${0.18 + 0.22 * wave})`;
+      ctx.fillRect(-200, y, W + 400, 2.5);
+    }
+    ctx.restore();
+
+    // Subtle waterfront glowing railing divider
+    ctx.fillStyle = `rgba(251, 191, 36, ${0.3 + 0.5 * clamp((t - 0.8) / 1.5, 0, 1)})`;
+    ctx.fillRect(-200, HORIZON_Y - 1, W + 400, 2);
+
+    // Rain streaks fading out as fireworks ignite the sky
+    const rainA = clamp(1 - (t - 2.6) / 1.2, 0.08, 0.35);
+    ctx.strokeStyle = `rgba(148, 210, 255, ${rainA})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const r of raindrops) {
+      const ry = (r.y + t * r.spd) % HORIZON_Y;
+      ctx.moveTo(r.x, ry);
+      ctx.lineTo(r.x - 3, ry + r.len);
+    }
+    ctx.stroke();
+
+    // Coda subtitle with subtle dark readability pill (4.3–5.0s)
+    if (t >= 4.3) {
+      const cu = easeOutCubic((t - 4.3) / 0.55);
+      const sy = 212 + (1 - cu) * 10;
+      ctx.fillStyle = `rgba(4, 8, 18, ${0.62 * cu})`;
+      ctx.fillRect(CX - 185, sy - 16, 370, 30);
+      ctx.font = '600 17px "Segoe UI", "PingFang SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(254, 243, 199, ${0.95 * cu})`;
+      ctx.shadowColor = '#fbbf24';
+      ctx.shadowBlur = 12;
+      ctx.fillText('MIDNIGHT AWAKENING · 全城共庆新年', CX, sy + 5);
+      ctx.shadowBlur = 0;
+    }
+
+    ctx.restore();
+  }
+
+  let curT = 0, playing = false, rafId = 0, lastTs = 0;
+  function tick(ts) {
+    if (!playing) return;
+    if (!lastTs) lastTs = ts;
+    curT = (curT + (ts - lastTs) / 1000) % DURATION;
+    lastTs = ts;
+    renderFrame(curT);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  window.__canvloomMotion = {
+    durationSec: DURATION,
+    seed: SEED,
+    seek(t) { curT = clamp(Number(t) || 0, 0, DURATION); renderFrame(curT); },
+    play() { if (playing) return; playing = true; lastTs = 0; rafId = requestAnimationFrame(tick); },
+    pause() { playing = false; if (rafId) cancelAnimationFrame(rafId); },
+    getState() { return { timeSec: curT, playing, durationSec: DURATION }; },
+    dispose() { this.pause(); }
+  };
+
+  renderFrame(0);
+})();
+</script>
+</body>
+</html>

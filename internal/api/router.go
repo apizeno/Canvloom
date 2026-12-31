@@ -165,6 +165,9 @@ func NewRouter(
 
 		// Canvloom Motion (AI Programmatic Motion Graphics)
 		v1.GET("/motion/capabilities", h.MotionCapabilities)
+		v1.GET("/motion/templates", h.ListMotionTemplates)
+		v1.POST("/motion/templates/select", h.SelectMotionTemplate)
+		v1.POST("/motion/templates/instantiate", h.InstantiateMotionTemplate)
 		v1.GET("/motion/skills", h.ListMotionSkills)
 		v1.GET("/motion/resources", h.ListMotionResources)
 		v1.GET("/motion/knowledge/candidates", h.ListMotionKnowledgeCandidates)
@@ -173,6 +176,7 @@ func NewRouter(
 		v1.PUT("/motion/knowledge/candidates/:id/status", h.SetMotionKnowledgeCandidateStatus)
 		v1.POST("/motion/knowledge/candidates/:id/rollback", h.RollbackMotionKnowledgeCandidate)
 		v1.POST("/motion/generate", h.GenerateMotion)
+		v1.POST("/motion/styleframes/upload", h.UploadMotionStyleframe)
 		v1.POST("/motion/refine", h.RefineMotion)
 		v1.POST("/motion/critique", h.CritiqueMotion)
 		v1.POST("/motion/integrity-check", h.CheckMotionIntegrity)

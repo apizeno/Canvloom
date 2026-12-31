@@ -1,0 +1,299 @@
+{
+  "schemaVersion": "1.0",
+  "batchId": "q8-t4-live-pending",
+  "status": "PREPARED_NOT_EXECUTED",
+  "paidModelCallsExecuted": 0,
+  "imageCallsExecuted": 0,
+  "externalProviderRequestsExecuted": 0,
+  "sourceCommitBaseline": "405608f00b9433260736e8b522e3c4194bcea203",
+  "productVersion": "0.5.0",
+  "defaultStrategy": "Static Compatibility",
+  "historicalConclusionsPreserved": {
+    "Q8.4": "NOT_ACHIEVED",
+    "artisticQuality": "NOT_PROVEN",
+    "commercialUsability": "FAIL",
+    "q8M4ValidRate": "4/8",
+    "q8M4BlindMean": 1.85,
+    "q8M4CommercialRate": "0/4"
+  },
+  "unifiedRenderParams": {
+    "aspectRatio": "16:9",
+    "durationSec": 8,
+    "fps": 24,
+    "width": 960,
+    "height": 540,
+    "language": "zh"
+  },
+  "budgetCaps": {
+    "maxTextCalls": 18,
+    "maxImageCalls": 0,
+    "extraAuthorizedImageCallPolicy": "requires_separate_written_authorization_logged_as_+1",
+    "costUsd": "unknown",
+    "neverFillZeroForUnknownCost": true
+  },
+  "providerVerificationReadOnly": {
+    "networkCallsSent": 0,
+    "primaryTextModel": {
+      "modelId": "gemini-4-neon",
+      "registeredId": "<redacted-model-id>",
+      "providerId": "<redacted-provider-id>",
+      "channelId": "<redacted-channel-id>",
+      "protocol": "gemini.generate",
+      "timeoutMs": 360000,
+      "priceInputPer1M": "unknown",
+      "priceOutputPer1M": "unknown",
+      "accountBudgetCap": "unknown_upstream_configured"
+    },
+    "secondaryTextModel": {
+      "modelId": "gpt-6.2-sol",
+      "registeredId": "<redacted-model-id>",
+      "providerId": "<redacted-provider-id>",
+      "secondaryProviderId": "<redacted-provider-id>",
+      "protocol": "openai.responses",
+      "fallbackProtocol": "openai.chat",
+      "timeoutMs": 360000,
+      "priceInputPer1M": "unknown",
+      "priceOutputPer1M": "unknown",
+      "accountBudgetCap": "unknown_upstream_configured"
+    },
+    "imageModelDisabledInT4": {
+      "modelId": "gpt-image-2",
+      "registeredId": "<redacted-model-id>",
+      "protocol": "openai.images.generate",
+      "maxCalls": 0
+    }
+  },
+  "stopConditions": [
+    "text_calls_reached_18",
+    "unauthorized_image_call_detected",
+    "untrackable_budget_or_token_ledger",
+    "consecutive_mp4_export_failures_gte_2",
+    "valid_mp4_rate_below_50_percent_after_4_samples",
+    "provider_protocol_incompatibility",
+    "blind_workbench_anonymity_breach",
+    "production_security_or_csp_regression",
+    "template_governance_or_asset_auth_bypass"
+  ],
+  "blindWorkbench": {
+    "launcher": "scripts/motion_review_workbench.py",
+    "tabId": "tab-q8t4",
+    "independentRatingsPathTemplate": "data/motion-quality/<batchId>/q8-t4-blind-scores.json",
+    "hidesBeforeCompletion": [
+      "experimentGroup",
+      "controlOrTreatment",
+      "modelId",
+      "providerId",
+      "templateActivationState"
+    ]
+  },
+  "samples": [
+    {
+      "sampleId": "T4-G1-01",
+      "anonymousId": "T4-C01",
+      "blindSet": "Set-1",
+      "group": "G1_input_ablation",
+      "variant": "text_only_template_baseline",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "maxTextCalls": 2,
+      "maxImageCalls": 0,
+      "seed": 20270401,
+      "ledger": {
+        "localAttempts": 0,
+        "providerReceived": 0,
+        "modelInferences": 0,
+        "tokensInput": null,
+        "tokensOutput": null,
+        "tokensTotal": null,
+        "actualCostUsd": "unknown"
+      },
+      "artifacts": {
+        "videoSha256": null,
+        "keyframeSha256s": []
+      },
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "T4-G1-02",
+      "anonymousId": "T4-C02",
+      "blindSet": "Set-1",
+      "group": "G1_input_ablation",
+      "variant": "explicit_recipe_template",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "maxTextCalls": 2,
+      "maxImageCalls": 0,
+      "seed": 20270402,
+      "ledger": {
+        "localAttempts": 0,
+        "providerReceived": 0,
+        "modelInferences": 0,
+        "tokensInput": null,
+        "tokensOutput": null,
+        "tokensTotal": null,
+        "actualCostUsd": "unknown"
+      },
+      "artifacts": {
+        "videoSha256": null,
+        "keyframeSha256s": []
+      },
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "T4-G1-03",
+      "anonymousId": "T4-C03",
+      "blindSet": "Set-1",
+      "group": "G1_input_ablation",
+      "variant": "pro_with_frozen_reference_only_styleframe",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "maxTextCalls": 2,
+      "maxImageCalls": 0,
+      "seed": 20270403,
+      "ledger": {
+        "localAttempts": 0,
+        "providerReceived": 0,
+        "modelInferences": 0,
+        "tokensInput": null,
+        "tokensOutput": null,
+        "tokensTotal": null,
+        "actualCostUsd": "unknown"
+      },
+      "artifacts": {
+        "videoSha256": null,
+        "keyframeSha256s": []
+      },
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "T4-G2-01",
+      "anonymousId": "T4-C04",
+      "blindSet": "Set-2",
+      "group": "G2_true_3d_reverify",
+      "variant": "2d_template_baseline",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "maxTextCalls": 2,
+      "maxImageCalls": 0,
+      "seed": 20270404,
+      "ledger": {
+        "localAttempts": 0,
+        "providerReceived": 0,
+        "modelInferences": 0,
+        "tokensInput": null,
+        "tokensOutput": null,
+        "tokensTotal": null,
+        "actualCostUsd": "unknown"
+      },
+      "artifacts": {
+        "videoSha256": null,
+        "keyframeSha256s": []
+      },
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "T4-G2-02",
+      "anonymousId": "T4-C05",
+      "blindSet": "Set-2",
+      "group": "G2_true_3d_reverify",
+      "variant": "threejs_with_real_blender_glb",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "maxTextCalls": 2,
+      "maxImageCalls": 0,
+      "seed": 20270405,
+      "ledger": {
+        "localAttempts": 0,
+        "providerReceived": 0,
+        "modelInferences": 0,
+        "tokensInput": null,
+        "tokensOutput": null,
+        "tokensTotal": null,
+        "actualCostUsd": "unknown"
+      },
+      "artifacts": {
+        "videoSha256": null,
+        "keyframeSha256s": []
+      },
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "T4-G3-01",
+      "anonymousId": "T4-C06",
+      "blindSet": "Set-3",
+      "group": "G3_quality_loop_reverify",
+      "variant": "standard_max_1_targeted_repair",
+      "modelId": "gemini-4-neon",
+      "protocol": "gemini.generate",
+      "maxTextCalls": 4,
+      "maxImageCalls": 0,
+      "seed": 20270406,
+      "ledger": {
+        "localAttempts": 0,
+        "providerReceived": 0,
+        "modelInferences": 0,
+        "tokensInput": null,
+        "tokensOutput": null,
+        "tokensTotal": null,
+        "actualCostUsd": "unknown"
+      },
+      "artifacts": {
+        "videoSha256": null,
+        "keyframeSha256s": []
+      },
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "T4-G4-01",
+      "anonymousId": "T4-C07",
+      "blindSet": "Set-4",
+      "group": "G4_cross_protocol_control",
+      "variant": "secondary_protocol_baseline",
+      "modelId": "gpt-6.2-sol",
+      "protocol": "openai.responses",
+      "maxTextCalls": 2,
+      "maxImageCalls": 0,
+      "seed": 20270407,
+      "ledger": {
+        "localAttempts": 0,
+        "providerReceived": 0,
+        "modelInferences": 0,
+        "tokensInput": null,
+        "tokensOutput": null,
+        "tokensTotal": null,
+        "actualCostUsd": "unknown"
+      },
+      "artifacts": {
+        "videoSha256": null,
+        "keyframeSha256s": []
+      },
+      "status": "NOT_RUN"
+    },
+    {
+      "sampleId": "T4-G4-02",
+      "anonymousId": "T4-C08",
+      "blindSet": "Set-4",
+      "group": "G4_cross_protocol_control",
+      "variant": "secondary_protocol_explicit_recipe_template",
+      "modelId": "gpt-6.2-sol",
+      "protocol": "openai.responses",
+      "maxTextCalls": 2,
+      "maxImageCalls": 0,
+      "seed": 20270408,
+      "ledger": {
+        "localAttempts": 0,
+        "providerReceived": 0,
+        "modelInferences": 0,
+        "tokensInput": null,
+        "tokensOutput": null,
+        "tokensTotal": null,
+        "actualCostUsd": "unknown"
+      },
+      "artifacts": {
+        "videoSha256": null,
+        "keyframeSha256s": []
+      },
+      "status": "NOT_RUN"
+    }
+  ]
+}

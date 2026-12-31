@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-cv-design-width="960" data-cv-design-height="540">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'none';" />
+<title>T6-B0 Prototype C · Archive of Tomorrow (5s Climax)</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 960px; height: 540px; overflow: hidden; background: #080710; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", serif; }
+  #stage { position: relative; width: 960px; height: 540px; overflow: hidden; background: #080710; }
+  #cv-canvas { position: absolute; inset: 0; width: 960px; height: 540px; display: block; }
+  .probe-layer { position: absolute; inset: 0; pointer-events: none; }
+  .probe-obj { position: absolute; }
+</style>
+</head>
+<body>
+<div id="stage" data-cv-stage="true" data-cv-scene="scene_archive_climax">
+  <canvas id="cv-canvas" width="960" height="540"></canvas>
+  <div class="probe-layer">
+    <div class="probe-obj" data-cv-obj="background" data-cv-role="background" style="left:0;top:0;width:960px;height:540px;"></div>
+    <div class="probe-obj" data-cv-obj="cameraOrViewport" style="left:24px;top:24px;width:912px;height:492px;"></div>
+    <div class="probe-obj" data-cv-obj="particleSystem" style="left:80px;top:50px;width:800px;height:430px;"></div>
+    <div class="probe-obj" data-cv-obj="countdown" style="left:395px;top:185px;width:170px;height:170px;"></div>
+    <div class="probe-obj" data-cv-obj="lightBurst" style="left:280px;top:70px;width:400px;height:400px;"></div>
+    <div class="probe-obj" data-cv-obj="fireworkEmitter" style="left:100px;top:40px;width:760px;height:360px;"></div>
+    <div class="probe-obj" data-cv-obj="yearText" style="left:230px;top:145px;width:500px;height:150px;"></div>
+    <div class="probe-obj" data-cv-obj="audioCue" style="left:24px;top:508px;width:240px;height:16px;"></div>
+  </div>
+</div>
+<script src="/motion/canvloom-runtime.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  const W = 960, H = 540, CX = W / 2, CY = H / 2, LAKE_Y = 396, DURATION = 5.0;
+  const SEED = 202703;
+
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0; a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const easeOutCubic = t => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  const easeInCubic = t => Math.pow(clamp(t, 0, 1), 3);
+  const easeInOutQuint = t => {
+    t = clamp(t, 0, 1);
+    return t < 0.5 ? 16 * t * t * t * t * t : 1 - Math.pow(-2 * t + 2, 5) / 2;
+  };
+
+  const canvas = document.getElementById('cv-canvas');
+  const ctx = canvas.getContext('2d');
+  const rand = mulberry32(SEED);
+
+  // Sample target points for serif "2027" formed by shards bursting out of the Time Gate
+  function sampleYearTargets(text) {
+    const off = document.createElement('canvas');
+    off.width = W; off.height = H;
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#000';
+    octx.fillRect(0, 0, W, H);
+    octx.fillStyle = '#fff';
+    octx.font = 'italic 900 154px Georgia, "Times New Roman", serif';
+    octx.textAlign = 'center';
+    octx.textBaseline = 'middle';
+    octx.fillText(text, CX, 215);
+    const img = octx.getImageData(0, 0, W, H).data;
+    const pts = [];
+    for (let y = 115; y < 315; y += 5) {
+      for (let x = 180; x < 780; x += 5) {
+        if (img[(y * W + x) * 4] > 140) pts.push({ x, y });
+      }
+    }
+    for (let i = pts.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      const tmp = pts[i]; pts[i] = pts[j]; pts[j] = tmp;
+    }
+    return pts;
+  }
+  const yearTargets = sampleYearTargets('2027');
+
+  // 54 Glass Memory Archive Plates across 3 Z-depth layers (0=far, 1=mid, 2=near)
+  const TAGS = ['2026.01', 'SPRING', '06.18', 'DREAM', '2026.09', 'HOPE', '12.31', 'MEMORIES', '★ 2026', 'LIGHT'];
+  const memoryCards = Array.from({ length: 54 }, (_, i) => {
+    const depth = i % 3; // 0 far, 1 mid, 2 near
+    const angle = rand() * Math.PI * 2;
+    const radius = (depth === 0 ? 150 : depth === 1 ? 260 : 370) + rand() * 110;
+    return {
+      depth,
+      angle,
+      radius,
+      driftSpeed: (depth === 0 ? 0.14 : depth === 1 ? 0.28 : 0.46) * (i % 2 === 0 ? 1 : -1),
+      w: depth === 0 ? 34 : depth === 1 ? 52 : 70,
+      h: depth === 0 ? 22 : depth === 1 ? 34 : 46,
+      rot0: (rand() - 0.5) * 0.65,
+      tag: TAGS[i % TAGS.length],
+      tint: i % 3 === 0 ? '#fde68a' : (i % 3 === 1 ? '#fda4af' : '#bae6fd'),
+      suckDelay: rand() * 0.35,
+      exitAngle: rand() * Math.PI * 2,
+      exitSpeed: 140 + rand() * 260
+    };
+  });
+
+  // 640 Golden Memory Shards that swirl into the Time Gate and burst out the other side to form willow fireworks + "2027"
+  const SHARD_COUNT = 920;
+  const shards = Array.from({ length: SHARD_COUNT }, (_, i) => {
+    const tgt = yearTargets[i % yearTargets.length];
+    return {
+      a0: rand() * Math.PI * 2,
+      r0: 140 + rand() * 380,
+      spin: (1.2 + rand() * 2.1) * (i % 2 === 0 ? 1 : -1),
+      burstA: rand() * Math.PI * 2,
+      burstSpd: 90 + rand() * 290,
+      tx: tgt.x + (rand() - 0.5) * 1.8,
+      ty: tgt.y + (rand() - 0.5) * 1.8,
+      isYear: i < 740,
+      col: i % 4 === 0 ? '#fda4af' : (i % 3 === 0 ? '#ffffff' : '#fcd34d'),
+      sz: 1.3 + rand() * 2.2,
+      phase: rand() * Math.PI * 2
+    };
+  });
+
+  // Floral Willow-Gold Fireworks erupting on the other side of the Time Gate (3.08–5.0s)
+  const floralBursts = [
+    { cx: 245, cy: 130, t0: 3.08, col: '#fda4af', core: '#fef08a', petals: 14, r: 108 },
+    { cx: 715, cy: 125, t0: 3.16, col: '#fcd34d', core: '#ffffff', petals: 16, r: 114 },
+    { cx: 480, cy: 92, t0: 3.24, col: '#f9a8d4', core: '#fde047', petals: 18, r: 126 },
+    { cx: 140, cy: 205, t0: 3.45, col: '#93c5fd', core: '#fef9c3', petals: 12, r: 82 },
+    { cx: 820, cy: 198, t0: 3.52, col: '#fbbf24', core: '#fda4af', petals: 12, r: 82 }
+  ];
+
+  // Warm floating lanterns rising softly in the mirror-lake coda (3.4–5.0s)
+  const lanterns = Array.from({ length: 28 }, (_, i) => ({
+    x: 60 + rand() * 840,
+    y0: LAKE_Y - 12 - rand() * 90,
+    rise: 28 + rand() * 48,
+    sz: 3.5 + rand() * 4.5,
+    phase: rand() * Math.PI * 2
+  }));
+
+  const probeEls = {
+    camera: document.querySelector('[data-cv-obj="cameraOrViewport"]'),
+    particles: document.querySelector('[data-cv-obj="particleSystem"]'),
+    countdown: document.querySelector('[data-cv-obj="countdown"]'),
+    burst: document.querySelector('[data-cv-obj="lightBurst"]'),
+    firework: document.querySelector('[data-cv-obj="fireworkEmitter"]'),
+    yearText: document.querySelector('[data-cv-obj="yearText"]'),
+    audioCue: document.querySelector('[data-cv-obj="audioCue"]')
+  };
+
+  function updateProbes(t, camZoom) {
+    if (probeEls.camera) probeEls.camera.setAttribute('data-cv-state', `gateTransitZoom=${camZoom.toFixed(3)}`);
+    if (probeEls.particles) probeEls.particles.setAttribute('data-cv-state', `cards=${memoryCards.length};shards=${SHARD_COUNT}`);
+    if (probeEls.countdown) {
+      probeEls.countdown.style.opacity = (t >= 2.3 && t < 3.0) ? '1' : '0.02';
+      probeEls.countdown.setAttribute('data-cv-state', t >= 2.65 && t < 3.0 ? 'breathless_pause' : (t >= 2.3 ? 'clock_lock' : 'idle'));
+    }
+    if (probeEls.burst) {
+      probeEls.burst.style.opacity = (t >= 2.95 && t < 3.9) ? '1' : '0.02';
+      probeEls.burst.setAttribute('data-cv-state', t >= 3.0 ? 'gate_portal_burst' : 'charging');
+    }
+    if (probeEls.firework) {
+      probeEls.firework.style.opacity = t >= 3.05 ? '1' : '0.02';
+      probeEls.firework.setAttribute('data-cv-state', t >= 3.05 ? 'willow_floral_fireworks' : 'armed');
+    }
+    if (probeEls.yearText) {
+      probeEls.yearText.style.opacity = t >= 3.5 ? '1' : '0.02';
+      probeEls.yearText.setAttribute('data-cv-state', t >= 3.5 ? 'shards_forming_2027' : 'hidden');
+    }
+    if (probeEls.audioCue) {
+      const cue = t < 0.8 ? 'piano_clock_tick' : t < 2.4 ? 'gate_vortex_strings' : t < 3.0 ? 'clock_chime_breath' : t < 4.2 ? 'symphonic_floral_drop' : 'lake_lantern_coda';
+      probeEls.audioCue.setAttribute('data-cv-state', cue);
+    }
+  }
+
+  function drawBrassTimeGate(t, gateScale, gateAlpha) {
+    if (gateAlpha <= 0.01) return;
+    ctx.save();
+    ctx.translate(CX, CY);
+    ctx.scale(gateScale, gateScale);
+    ctx.globalAlpha = gateAlpha;
+
+    // Outer & inner counter-rotating brass astrolabe rings
+    const rings = [
+      { r: 172, w: 6, rot: t * 0.45, col: '#b45309', hi: '#fde68a' },
+      { r: 142, w: 4, rot: -t * 0.72, col: '#d97706', hi: '#fef3c7' },
+      { r: 108, w: 3, rot: t * 1.15, col: '#f59e0b', hi: '#ffffff' }
+    ];
+    for (const rg of rings) {
+      ctx.save();
+      ctx.rotate(rg.rot);
+      ctx.strokeStyle = rg.col;
+      ctx.lineWidth = rg.w;
+      ctx.beginPath();
+      ctx.arc(0, 0, rg.r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Engraved clock/astrolabe ticks
+      ctx.strokeStyle = rg.hi;
+      ctx.lineWidth = 1.6;
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * (rg.r - 10), Math.sin(a) * (rg.r - 10));
+        ctx.lineTo(Math.cos(a) * (rg.r + 6), Math.sin(a) * (rg.r + 6));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Mechanical iris aperture blades closing to a glowing pinhole during 2.4–3.0s pause
+    const closeU = t < 2.2 ? 0 : (t < 2.75 ? easeOutCubic((t - 2.2) / 0.55) : (t < 3.0 ? 1.0 : Math.max(0, 1 - (t - 3.0) / 0.3)));
+    const apertureR = lerp(96, 18, closeU);
+    const portalG = ctx.createRadialGradient(0, 0, 2, 0, 0, apertureR * 1.45);
+    portalG.addColorStop(0, `rgba(255, 251, 235, ${0.7 + 0.3 * closeU})`);
+    portalG.addColorStop(0.45, `rgba(251, 191, 36, ${0.42 + 0.35 * closeU})`);
+    portalG.addColorStop(1, 'rgba(180, 83, 9, 0)');
+    ctx.fillStyle = portalG;
+    ctx.beginPath();
+    ctx.arc(0, 0, apertureR * 1.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Clock hands sweeping to XII (12 o'clock) by t=2.75s
+    const handU = clamp(t / 2.72, 0, 1);
+    const minAngle = lerp(-Math.PI * 0.9, -Math.PI / 2, easeOutCubic(handU));
+    const hrAngle = lerp(-Math.PI * 0.58, -Math.PI / 2, easeOutCubic(handU));
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(hrAngle) * 58, Math.sin(hrAngle) * 58); ctx.stroke();
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(minAngle) * 86, Math.sin(minAngle) * 86); ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function renderFrame(rawT) {
+    const t = clamp(Number(rawT) || 0, 0, DURATION);
+
+    // Camera glides into the Time Gate (0–3.0s), then bursts through into the open twilight mirror lake (3.0–5.0s)
+    let camZoom = 1.0;
+    if (t < 2.65) {
+      camZoom = lerp(0.95, 1.28, easeInCubic(t / 2.65));
+    } else if (t < 3.0) {
+      // Deliberate breathless pause right before the gate explodes
+      camZoom = lerp(1.28, 1.31, (t - 2.65) / 0.35);
+    } else if (t < 3.7) {
+      camZoom = lerp(1.31, 0.98, easeOutCubic((t - 3.0) / 0.7));
+    } else {
+      camZoom = lerp(0.98, 1.02, (t - 3.7) / 1.3);
+    }
+
+    updateProbes(t, camZoom);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#080710';
+    ctx.fillRect(0, 0, W, H);
+
+    // World A (t < 3.0): Dark warm-indigo Archive Vault -> World B (t >= 3.0): Twilight Mirror-Lake Sky!
+    const worldBlend = t < 2.95 ? 0 : easeOutCubic((t - 2.95) / 0.45);
+    const bgG = ctx.createLinearGradient(0, 0, 0, H);
+    if (worldBlend < 0.01) {
+      bgG.addColorStop(0, '#090713');
+      bgG.addColorStop(0.55, '#130e1f');
+      bgG.addColorStop(1, '#07050c');
+    } else {
+      bgG.addColorStop(0, '#0b1026');
+      bgG.addColorStop(0.55, '#1c1836');
+      bgG.addColorStop(0.75, '#3b2441');
+      bgG.addColorStop(1, '#090d1c');
+    }
+    ctx.fillStyle = bgG;
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.translate(CX, CY);
+    ctx.scale(camZoom, camZoom);
+    ctx.translate(-CX, -CY);
+
+    // World B: Distant mountain silhouettes & calm Mirror Lake appear AFTER passing through the Time Gate (t >= 3.0)
+    if (worldBlend > 0.02) {
+      ctx.save();
+      ctx.globalAlpha = worldBlend;
+      // Warm twilight glow on horizon
+      const hg = ctx.createRadialGradient(CX, LAKE_Y, 10, CX, LAKE_Y, 440);
+      hg.addColorStop(0, 'rgba(253, 186, 116, 0.36)');
+      hg.addColorStop(0.45, 'rgba(244, 114, 182, 0.16)');
+      hg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = hg;
+      ctx.fillRect(0, 180, W, 240);
+
+      // Mountain ridge silhouette
+      ctx.fillStyle = '#0e1328';
+      ctx.beginPath();
+      ctx.moveTo(-60, LAKE_Y);
+      ctx.lineTo(110, LAKE_Y - 46);
+      ctx.lineTo(260, LAKE_Y - 22);
+      ctx.lineTo(420, LAKE_Y - 52);
+      ctx.lineTo(590, LAKE_Y - 26);
+      ctx.lineTo(770, LAKE_Y - 58);
+      ctx.lineTo(W + 60, LAKE_Y - 18);
+      ctx.lineTo(W + 60, LAKE_Y);
+      ctx.closePath();
+      ctx.fill();
+
+      // Mirror Lake surface
+      const lg = ctx.createLinearGradient(0, LAKE_Y, 0, H);
+      lg.addColorStop(0, '#181a38');
+      lg.addColorStop(1, '#070a18');
+      ctx.fillStyle = lg;
+      ctx.fillRect(-60, LAKE_Y, W + 120, H - LAKE_Y + 60);
+      ctx.restore();
+    }
+
+    // Brass Time Gate: visible & growing 0.2–3.0s, then expands past camera during 3.0–3.38s spatial transition!
+    if (t < 3.4) {
+      const gateAppear = clamp(t / 0.6, 0, 1);
+      const gateScale = t < 3.0 ? lerp(0.75, 1.08, easeOutCubic(t / 2.7)) : lerp(1.08, 3.6, easeInCubic((t - 3.0) / 0.4));
+      const gateAlpha = t < 3.0 ? gateAppear : clamp(1 - (t - 3.0) / 0.35, 0, 1);
+      drawBrassTimeGate(t, gateScale, gateAlpha);
+    }
+
+    // 54 Depth-layered Glass Memory Archive Plates: drift (0–0.8s) -> sucked into Time Gate (0.8–2.7s) -> burst out as light petals (3.0–3.7s)
+    if (t < 3.85) {
+      for (const c of memoryCards) {
+        let x, y, sc = 1, alpha = 1, rot = c.rot0 + t * c.driftSpeed;
+        if (t < 0.8) {
+          const a = c.angle + t * c.driftSpeed;
+          x = CX + Math.cos(a) * c.radius;
+          y = CY + Math.sin(a) * c.radius * 0.68;
+          alpha = (c.depth === 0 ? 0.45 : c.depth === 1 ? 0.72 : 0.92) * clamp(t / 0.45 + 0.25, 0, 1);
+        } else if (t < 2.85) {
+          const u = clamp((t - 0.8 - c.suckDelay) / 1.65, 0, 1);
+          const pull = easeInCubic(u);
+          const a = c.angle + 0.8 * c.driftSpeed + pull * 3.8 * (c.driftSpeed >= 0 ? 1 : -1);
+          const rad = lerp(c.radius, 8, pull);
+          x = CX + Math.cos(a) * rad;
+          y = CY + Math.sin(a) * rad * 0.74;
+          sc = lerp(1.0, 0.16, pull);
+          alpha = lerp(c.depth === 2 ? 0.95 : 0.7, 0.1, pull);
+        } else if (t < 3.0) {
+          // Inside the gate during breathless pause
+          continue;
+        } else {
+          // Burst outward from the other side of the gate!
+          const u = clamp((t - 3.0) / 0.85, 0, 1);
+          const exp = easeOutCubic(u);
+          x = CX + Math.cos(c.exitAngle) * c.exitSpeed * exp;
+          y = CY + Math.sin(c.exitAngle) * c.exitSpeed * exp * 0.72;
+          sc = lerp(0.2, 0.78, exp) * (1 - u * 0.5);
+          alpha = (1 - u) * 0.88;
+        }
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(rot);
+        ctx.scale(sc, sc);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = 'rgba(255, 248, 225, 0.12)';
+        ctx.strokeStyle = c.tint;
+        ctx.lineWidth = c.depth === 2 ? 1.8 : 1.1;
+        ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+        ctx.strokeRect(-c.w / 2, -c.h / 2, c.w, c.h);
+        ctx.fillStyle = c.tint;
+        ctx.font = `600 ${c.depth === 2 ? 11 : 9}px Georgia, serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(c.tag, 0, 0);
+        ctx.restore();
+      }
+    }
+
+    // Countdown 3 -> 2 -> 1 inside Time Gate (2.25–2.68s) followed by crisp breathless pause (2.68–3.00s)
+    if (t >= 2.25 && t < 2.72) {
+      const idx = t < 2.41 ? 3 : (t < 2.57 ? 2 : 1);
+      ctx.save();
+      ctx.font = '900 94px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.shadowColor = '#fbbf24';
+      ctx.shadowBlur = 22;
+      ctx.fillStyle = 'rgba(255, 251, 235, 0.96)';
+      ctx.fillText(String(idx), CX, CY);
+      ctx.restore();
+    }
+
+    // 640 Golden Shards: sucked into gate -> burst out -> form calligraphic "2027"
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < SHARD_COUNT; i++) {
+      const s = shards[i];
+      let x, y, alpha = 0.85, sz = s.sz, col = s.col;
+      if (t < 2.75) {
+        const u = clamp(t / 2.65, 0, 1);
+        const pull = easeInCubic(u);
+        const a = s.a0 + t * s.spin * (0.6 + pull * 2.2);
+        const rad = lerp(s.r0, 10, pull);
+        x = CX + Math.cos(a) * rad;
+        y = CY + Math.sin(a) * rad * 0.72;
+        alpha = lerp(0.55, 0.95, pull);
+      } else if (t < 3.0) {
+        // Compressed glowing halo during breathless pause
+        const a = s.a0 + 5.0 * s.spin + (t - 2.75) * 0.8;
+        x = CX + Math.cos(a) * (10 + (i % 8));
+        y = CY + Math.sin(a) * (10 + (i % 8));
+        col = '#ffffff';
+        sz = s.sz * 1.1;
+      } else if (t < 3.6) {
+        // Burst outward from gate portal
+        const u = (t - 3.0) / 0.6;
+        const exp = easeOutCubic(u);
+        x = CX + Math.cos(s.burstA) * s.burstSpd * exp;
+        y = CY + Math.sin(s.burstA) * s.burstSpd * exp * 0.78;
+        sz = s.sz * lerp(1.8, 1.15, u);
+      } else {
+        // Shards physically converge into calligraphic "2027"
+        const u = clamp((t - 3.6) / 0.85, 0, 1);
+        const lock = easeInOutQuint(u);
+        const bx = CX + Math.cos(s.burstA) * s.burstSpd;
+        const by = CY + Math.sin(s.burstA) * s.burstSpd * 0.78;
+        if (s.isYear) {
+          x = lerp(bx, s.tx, lock) + Math.sin(t * 4 + s.phase) * (1 - lock) * 16;
+          y = lerp(by, s.ty, lock) + Math.cos(t * 4 + s.phase) * (lock * 0.7);
+          col = lock > 0.6 ? (i % 4 === 0 ? '#ffffff' : '#fde68a') : s.col;
+          sz = lerp(s.sz, 2.25, lock);
+        } else {
+          // Remaining shards drift down like willow-gold embers toward mirror lake
+          const post = t - 3.6;
+          x = bx + Math.sin(t * 2 + s.phase) * 14;
+          y = by + post * 48;
+          alpha = clamp(1 - post / 1.5, 0.15, 0.8);
+        }
+      }
+      ctx.fillStyle = col;
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.arc(x, y, sz, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Floral Willow-Gold Fireworks + Mirror Lake Reflections (t >= 3.08s)
+    if (t >= 3.08) {
+      for (const fb of floralBursts) {
+        if (t < fb.t0 || t > fb.t0 + 1.85) continue;
+        const u = (t - fb.t0) / 1.85;
+        const exp = easeOutCubic(Math.min(1, u * 1.4));
+        const fade = clamp(1 - Math.max(0, u - 0.3) / 0.7, 0, 1);
+        for (let p = 0; p < fb.petals; p++) {
+          const a = (p / fb.petals) * Math.PI * 2;
+          const rNow = fb.r * exp;
+          const rTail = fb.r * Math.max(0, exp - 0.38);
+          const droop = u * u * 36;
+          const px = fb.cx + Math.cos(a) * rNow;
+          const py = fb.cy + Math.sin(a) * rNow + droop;
+          const tx = fb.cx + Math.cos(a) * rTail;
+          const ty = fb.cy + Math.sin(a) * rTail + droop * 0.4;
+          ctx.strokeStyle = fb.col;
+          ctx.globalAlpha = fade * 0.82;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(px, py); ctx.stroke();
+          ctx.fillStyle = fb.core;
+          ctx.globalAlpha = fade;
+          ctx.beginPath(); ctx.arc(px, py, 2.3, 0, Math.PI * 2); ctx.fill();
+
+          // Mirror lake reflection beneath LAKE_Y
+          const ry = LAKE_Y + (LAKE_Y - py) * 0.42;
+          if (ry > LAKE_Y && ry < H + 30) {
+            ctx.fillStyle = fb.col;
+            ctx.globalAlpha = fade * 0.34;
+            ctx.beginPath(); ctx.ellipse(px, ry, 5, 1.8, 0, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+    }
+
+    // Floating sky lanterns + water shimmer (t >= 3.35s)
+    if (t >= 3.35) {
+      const lu = clamp((t - 3.35) / 0.6, 0, 1);
+      for (const ln of lanterns) {
+        const y = ln.y0 - (t - 3.35) * ln.rise * 0.45;
+        const x = ln.x + Math.sin(t * 2.2 + ln.phase) * 8;
+        ctx.fillStyle = '#fde68a';
+        ctx.globalAlpha = lu * 0.85;
+        ctx.beginPath();
+        ctx.ellipse(x, y, ln.sz * 0.72, ln.sz, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Reflection on mirror lake
+        const ry = LAKE_Y + (LAKE_Y - y) * 0.35;
+        if (ry > LAKE_Y && ry < H + 20) {
+          ctx.globalAlpha = lu * 0.28;
+          ctx.beginPath(); ctx.ellipse(x, ry, ln.sz * 1.4, 1.6, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
+
+    // Portal Light Burst flash at t = 3.0s
+    if (t >= 2.98 && t < 3.55) {
+      const fu = (t - 2.98) / 0.57;
+      const fa = Math.max(0, 1 - fu);
+      const fg = ctx.createRadialGradient(CX, CY, 4, CX, CY, 520 * easeOutCubic(fu + 0.12));
+      fg.addColorStop(0, `rgba(255, 253, 240, ${0.96 * fa})`);
+      fg.addColorStop(0.32, `rgba(253, 224, 71, ${0.65 * fa})`);
+      fg.addColorStop(0.68, `rgba(244, 114, 182, ${0.28 * fa})`);
+      fg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = fg;
+      ctx.globalAlpha = 1;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Coda subtitle beneath shard-formed "2027" (4.3–5.0s)
+    if (t >= 4.3) {
+      const cu = easeOutCubic((t - 4.3) / 0.55);
+      ctx.globalAlpha = 1;
+      ctx.font = '600 18px Georgia, "PingFang SC", serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = `rgba(254, 243, 199, ${0.92 * cu})`;
+      ctx.shadowColor = '#f59e0b';
+      ctx.shadowBlur = 12;
+      ctx.fillText('ARCHIVE OF TOMORROW · 记忆绽放新岁', CX, 316 + (1 - cu) * 12);
+      ctx.shadowBlur = 0;
+    }
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  let curT = 0, playing = false, rafId = 0, lastTs = 0;
+  function tick(ts) {
+    if (!playing) return;
+    if (!lastTs) lastTs = ts;
+    curT = (curT + (ts - lastTs) / 1000) % DURATION;
+    lastTs = ts;
+    renderFrame(curT);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  window.__canvloomMotion = {
+    durationSec: DURATION,
+    seed: SEED,
+    seek(t) { curT = clamp(Number(t) || 0, 0, DURATION); renderFrame(curT); },
+    play() { if (playing) return; playing = true; lastTs = 0; rafId = requestAnimationFrame(tick); },
+    pause() { playing = false; if (rafId) cancelAnimationFrame(rafId); },
+    getState() { return { timeSec: curT, playing, durationSec: DURATION }; },
+    dispose() { this.pause(); }
+  };
+
+  renderFrame(0);
+})();
+</script>
+</body>
+</html>

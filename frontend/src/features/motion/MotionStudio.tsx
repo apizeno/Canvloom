@@ -8,7 +8,6 @@ import {
   Clock,
   Cpu,
   ImageUp,
-  Layers,
   Link2,
   Loader2,
   Palette,
@@ -40,28 +39,39 @@ import {
   selectMotionConceptApi,
   submitStyleframeRenderApi,
   uploadAsset,
+  uploadMotionStyleframeApi,
   verifyMotionPatchRunApi,
   type AssetItem,
   type MotionCreativeBrief,
   type MotionCreativeExploration,
   type MotionCritiqueResult,
   type MotionDesignRunResponse,
+  instantiateMotionTemplateApi,
+  listMotionTemplatesApi,
+  selectMotionTemplateApi,
+  type MotionTemplateSelectionResponse,
+  type MotionEntryMode,
   type MotionFrozenArtDirection,
   type MotionMode,
+  type MotionModePolicy,
   type MotionNarrativeOverride,
   type MotionObjectBindingReport,
   type MotionPatchOp,
+  type MotionRecipeSummary,
+  type MotionResult,
   type MotionSamplingPlan,
   type MotionSceneObject,
   type MotionSpec,
   type MotionStageTrace,
   type MotionStyleframeArtifact,
+  type MotionTemplateSpec,
   type MotionVisualReference,
   type Provider,
   type RegisteredModel,
   type RouteMode,
 } from '../../api/client'
 import { useI18nStore, useT } from '../../i18n'
+import { useThemeStore } from '../../theme'
 import {
   appendEditedVersion,
   getActiveAssetManifest,
@@ -80,8 +90,41 @@ import { runMotionQualityLoop, runZeroPaidIntegrityCheck } from './qualityLoop'
 import { MotionPlayer } from './MotionPlayer'
 import { Q6DirectorPanel } from './Q6DirectorPanel'
 import { BlenderExtensionPanel } from './BlenderExtensionPanel'
+import { UserHtmlTemplatesPanel } from './UserHtmlTemplatesPanel'
+import {
+  computeWorkflowStage,
+  getFriendlyTemplateName,
+  getSidebarVisibility,
+  useMotionStudioStore,
+} from './motionStudioStore'
+import { MotionModeTabs } from './ia/MotionModeTabs'
+import { ProjectHeader } from './ia/ProjectHeader'
+import { AssetSection } from './ia/AssetSection'
+import { AudioStatusSection } from './ia/AudioStatusSection'
+import { AdvancedSettingsDrawer } from './ia/AdvancedSettingsDrawer'
+import { StyleSection } from './ia/StyleSection'
+import { ProfessionalSidebar } from './ia/ProfessionalSidebar'
+import { TemplateCategoryTabs } from './ia/TemplateCategoryTabs'
 import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
+import {
+  buildBirthdaySelectRequest,
+  buildNewYearSelectRequest,
+  computeBirthdayStatusSummary,
+  createDefaultBirthdayTemplateForm,
+  createDefaultNewYearTemplateForm,
+  resetBirthdayTemplateOnSwitch,
+  type BirthdayTemplateFormState,
+  type NewYearTemplateFormState,
+} from './birthdayTemplateState'
+import {
+  buildInstantiatePayloadFromSelection,
+  buildPromptSelectionAssetBindings,
+  buildTemplateAssetSlots,
+  buildTemplateFallbackStatus,
+  validateTemplateClientParams,
+  type TemplateFallbackStatus,
+} from './templateSlotMapping'
 import {
   buildDemoMotionHtml,
   MOTION_ASPECT_RATIOS,
@@ -127,11 +170,36 @@ export function MotionStudio({
   const locale = useI18nStore((s) => s.locale)
   const queryClient = useQueryClient()
   const logoInputRef = useRef<HTMLInputElement>(null)
+  const birthdayPhotoInputRef = useRef<HTMLInputElement>(null)
+  const audioInputRef = useRef<HTMLInputElement>(null)
   const railRef = useRef<HTMLElement>(null)
   const workspaceRef = useRef<HTMLDivElement>(null)
   const [workspaceWidth, setWorkspaceWidth] = useState(1440)
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [narrowDrawerOpen, setNarrowDrawerOpen] = useState(false)
+  const {
+    entryMode,
+    sidebarWidth,
+    sidebarCollapsed,
+    narrowDrawerOpen,
+    advancedDrawerOpen,
+    assetSectionOpen,
+    stylePickerExpanded,
+    templateCategory,
+    lastSavedAt,
+    hasUnsavedChanges,
+    setEntryMode,
+    setSidebarWidth,
+    setSidebarCollapsed,
+    setNarrowDrawerOpen,
+    setAdvancedDrawerOpen,
+    toggleAdvancedDrawer,
+    setAssetSectionOpen,
+    toggleAssetSection,
+    setStylePickerExpanded,
+    setTemplateCategory,
+    markSaved,
+    markDirty,
+  } = useMotionStudioStore()
+  const resizingRef = useRef(false)
 
   useEffect(() => {
     const el = workspaceRef.current
@@ -157,7 +225,28 @@ export function MotionStudio({
     if (workspaceTier !== 'narrow' && narrowDrawerOpen) {
       setNarrowDrawerOpen(false)
     }
-  }, [workspaceTier, narrowDrawerOpen])
+    if (workspaceTier === 'narrow' && advancedDrawerOpen) {
+      setAdvancedDrawerOpen(false)
+    }
+  }, [workspaceTier, narrowDrawerOpen, advancedDrawerOpen, setNarrowDrawerOpen, setAdvancedDrawerOpen])
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!resizingRef.current) return
+      const rect = workspaceRef.current?.getBoundingClientRect()
+      const leftOffset = rect ? rect.left : 0
+      setSidebarWidth(e.clientX - leftOffset)
+    }
+    const onUp = () => {
+      resizingRef.current = false
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [setSidebarWidth])
 
   useEffect(() => {
     if (!narrowDrawerOpen) return
@@ -172,10 +261,23 @@ export function MotionStudio({
     queryKey: ['assets'],
     queryFn: listAssets,
   })
+  const theme = useThemeStore((s) => s.theme)
   const audioAssets = (assetsQuery.data ?? []).filter((a) =>
     a.mimeType.startsWith('audio/'),
   )
+  const imageAssets = (assetsQuery.data ?? []).filter((a) =>
+    a.mimeType.startsWith('image/'),
+  )
+  const verifiedStyleframeAssets = imageAssets.filter(
+    (a) => a.usageClass === 'reference_only' && a.verified === true,
+  )
+  const eligibleProductionAssets = imageAssets.filter(
+    (a) => a.usageClass !== 'reference_only',
+  )
+  const q7StyleframeFileRef = useRef<HTMLInputElement>(null)
+  const q7ProdAssetFileRef = useRef<HTMLInputElement>(null)
   const [selectedAudioId, setSelectedAudioId] = useState('')
+  const [uploadingAudio, setUploadingAudio] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportProgress, setExportProgress] = useState(0)
   const [exportProfile, setExportProfile] =
@@ -217,6 +319,18 @@ export function MotionStudio({
   const textRegisteredModels = models
     .filter((m) => m.enabled && m.modality === 'text')
     .sort((a, b) => a.priority - b.priority)
+  const imageRegisteredModels = models
+    .filter((m) => m.enabled && m.modality === 'image')
+    .sort((a, b) => a.priority - b.priority)
+  const imageCapableProviders = enabledProviders.filter((p) =>
+    p.channels.some(
+      (ch) =>
+        ch.enabled &&
+        (ch.protocolType === 'openai.images.generate' ||
+          ch.protocolType === 'fal.queue' ||
+          ch.protocolType === 'gemini.generate'),
+    ),
+  )
 
   const [routeMode, setRouteMode] = useState<RouteMode>(() =>
     textRegisteredModels.length > 0 ? 'auto' : 'manual',
@@ -240,6 +354,38 @@ export function MotionStudio({
 
   // AI generated / refined HTML state
   const [motionMode, setMotionMode] = useState<MotionMode>('standard')
+  const [autoStyle, setAutoStyle] = useState(true)
+  const [motionRecipes, setMotionRecipes] = useState<MotionRecipeSummary[]>([])
+  const [t2Templates, setT2Templates] = useState<MotionTemplateSpec[]>([])
+  const [loadingT2TemplateId, setLoadingT2TemplateId] = useState<string | null>(null)
+  const [activeT2TemplateId, setActiveT2TemplateId] = useState<string | null>(null)
+  const [birthdayPhotoAsset, setBirthdayPhotoAsset] = useState<AssetItem | null>(null)
+  const [uploadingBirthdayPhoto, setUploadingBirthdayPhoto] = useState(false)
+  const [t2TemplateNotice, setT2TemplateNotice] = useState<string | null>(null)
+  const [t2FallbackActive, setT2FallbackActive] = useState(false)
+  const [t3SelectionSummary, setT3SelectionSummary] = useState<TemplateFallbackStatus | null>(null)
+  const [t3LastSelection, setT3LastSelection] = useState<MotionTemplateSelectionResponse | null>(null)
+  const [birthdayFormOpen, setBirthdayFormOpen] = useState(false)
+  const [birthdayAdvancedOpen, setBirthdayAdvancedOpen] = useState(false)
+  const [birthdayForm, setBirthdayForm] = useState<BirthdayTemplateFormState>(() =>
+    createDefaultBirthdayTemplateForm(),
+  )
+  const [birthdayExtraPhotos, setBirthdayExtraPhotos] = useState<AssetItem[]>([])
+  const [birthdayDegradedReasons, setBirthdayDegradedReasons] = useState<string[]>([])
+  const birthdayFeaturedPhotoRef = useRef<HTMLInputElement>(null)
+  const [newYearFormOpen, setNewYearFormOpen] = useState(false)
+  const [newYearAdvancedOpen, setNewYearAdvancedOpen] = useState(false)
+  const [newYearForm, setNewYearForm] = useState<NewYearTemplateFormState>(() =>
+    createDefaultNewYearTemplateForm(),
+  )
+  // P0-03: Authoritative active audioPlan & fps synced on every template instantiation
+  const [activeAudioPlan, setActiveAudioPlan] = useState<Record<string, unknown> | null>(null)
+  const [activeFps, setActiveFps] = useState<number>(24)
+  const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null)
+  const [autoFilledRecipePrompt, setAutoFilledRecipePrompt] = useState<string | null>(null)
+  const [lastModePolicy, setLastModePolicy] = useState<MotionModePolicy | null>(null)
+  const [lastRunReport, setLastRunReport] = useState<MotionResult['runReport']>(null)
+  const [lastQ7Report, setLastQ7Report] = useState<MotionResult['q7Report']>(null)
   const [aiHtml, setAiHtml] = useState<string | null>(null)
   const [aiSpec, setAiSpec] = useState<MotionSpec | null>(null)
   const [aiSkillRefs, setAiSkillRefs] = useState<string[]>([])
@@ -276,9 +422,82 @@ export function MotionStudio({
   const [enableLocalPatchEdit, setEnableLocalPatchEdit] = useState(false)
   const [enableQualityLoopV2, setEnableQualityLoopV2] = useState(false)
   // Q7 progressive experimental opt-in flags (all default false -> Static Compatibility)
+  const [q7PanelOpen, setQ7PanelOpen] = useState(false)
   const [enableNativeStyleframe, setEnableNativeStyleframe] = useState(false)
   const [enableMultimodalAssets, setEnableMultimodalAssets] = useState(false)
   const [enableThreeHybrid, setEnableThreeHybrid] = useState(false)
+  const [selectedStyleframeAssetId, setSelectedStyleframeAssetId] = useState('')
+  const [selectedProductionAssetIds, setSelectedProductionAssetIds] = useState<string[]>([])
+  const [authorizeImageGeneration, setAuthorizeImageGeneration] = useState(false)
+  const [maxImageCalls, setMaxImageCalls] = useState(1)
+  const [imageRouteMode, setImageRouteMode] = useState<RouteMode>(() =>
+    imageRegisteredModels.length > 0 ? 'auto' : 'manual',
+  )
+  const [imageProviderId, setImageProviderId] = useState('')
+  const [imageChannelId, setImageChannelId] = useState('')
+  const [imageModel, setImageModel] = useState('')
+  const [uploadingQ7Asset, setUploadingQ7Asset] = useState(false)
+
+  const revokeImageAuth = useCallback(() => {
+    setAuthorizeImageGeneration(false)
+    setMaxImageCalls(1)
+  }, [])
+
+  const activeImageProvider =
+    imageCapableProviders.find((p) => p.id === imageProviderId) ??
+    imageCapableProviders[0]
+
+  const activeImageChannels = useMemo(
+    () =>
+      (activeImageProvider?.channels ?? []).filter(
+        (ch) =>
+          ch.enabled &&
+          (ch.protocolType === 'openai.images.generate' ||
+            ch.protocolType === 'fal.queue' ||
+            ch.protocolType === 'gemini.generate'),
+      ),
+    [activeImageProvider],
+  )
+
+  const activeImageChannel =
+    activeImageChannels.find((ch) => ch.id === imageChannelId) ??
+    activeImageChannels[0]
+
+  useEffect(() => {
+    if (!activeImageProvider) return
+    setImageProviderId((cur) => cur || activeImageProvider.id)
+  }, [activeImageProvider])
+
+  useEffect(() => {
+    if (!activeImageChannel) {
+      setImageChannelId('')
+      return
+    }
+    setImageChannelId((cur) =>
+      activeImageChannels.some((ch) => ch.id === cur) ? cur : activeImageChannel.id,
+    )
+  }, [activeImageChannel, activeImageChannels])
+
+  useEffect(() => {
+    if (imageRouteMode !== 'manual' || !activeImageProvider) return
+    const matchingRegistered = imageRegisteredModels.find(
+      (m) =>
+        m.providerId === activeImageProvider.id &&
+        (!activeImageChannel || m.channelId === activeImageChannel.id),
+    )
+    if (matchingRegistered) {
+      setImageModel((cur) => cur || matchingRegistered.providerModelId)
+    }
+  }, [imageRouteMode, activeImageProvider, activeImageChannel, imageRegisteredModels])
+
+  const resolveImageChannelId = () => activeImageChannel?.id
+
+  const hasImageRouteConfigured =
+    (imageRouteMode === 'auto' && imageRegisteredModels.length > 0) ||
+    (imageRouteMode === 'manual' &&
+      Boolean(activeImageProvider) &&
+      Boolean(activeImageChannel) &&
+      Boolean(imageModel.trim()))
   const [q6BindingReport, setQ6BindingReport] =
     useState<MotionObjectBindingReport | null>(null)
   const [q6ActiveRun, setQ6ActiveRun] = useState<{
@@ -358,7 +577,17 @@ export function MotionStudio({
     let active = true
     listMotionResourcesApi()
       .then((data) => {
-        if (active) setQ5VisualRefs(data.visualReferences ?? [])
+        if (active) {
+          setQ5VisualRefs(data.visualReferences ?? [])
+          setMotionRecipes(data.recipes ?? [])
+        }
+      })
+      .catch(() => {})
+    void listMotionTemplatesApi()
+      .then((res) => {
+        if (active) {
+          setT2Templates(res.templates ?? [])
+        }
       })
       .catch(() => {})
     return () => {
@@ -530,7 +759,36 @@ export function MotionStudio({
     }
   }
 
+  const handleUploadQ7Image = async (
+    file: File | undefined,
+    target: 'styleframe' | 'production',
+  ) => {
+    if (!file) return
+    setUploadingQ7Asset(true)
+    setMotionErr(null)
+    try {
+      const uploaded =
+        target === 'styleframe'
+          ? await uploadMotionStyleframeApi(file)
+          : await uploadAsset(file)
+      void queryClient.invalidateQueries({ queryKey: ['assets'] })
+      revokeImageAuth()
+      if (target === 'styleframe') {
+        setSelectedStyleframeAssetId(uploaded.id)
+      } else {
+        setSelectedProductionAssetIds((prev) =>
+          prev.includes(uploaded.id) ? prev : [...prev, uploaded.id],
+        )
+      }
+    } catch (err) {
+      setMotionErr((err as Error).message)
+    } finally {
+      setUploadingQ7Asset(false)
+    }
+  }
+
   const selectPreset = (preset: MotionPreset) => {
+    setAutoStyle(false)
     setSelectedPresetId(preset.id)
     setAiHtml(null)
     setBundledHtml(null)
@@ -620,6 +878,16 @@ export function MotionStudio({
       setQ4Brief(designRes.creativeBrief ?? null)
       setQ4Styleframes(designRes.styleframes ?? [])
       setQ4FrozenArt(designRes.frozenArtDirection ?? null)
+      if (designRes.runReport) {
+        const rr = designRes.runReport as Record<string, unknown>
+        setLastRunReport(rr)
+        if (rr.modePolicy) {
+          setLastModePolicy(rr.modePolicy as MotionModePolicy)
+        }
+        if (rr.q7Report) {
+          setLastQ7Report(rr.q7Report as Record<string, unknown>)
+        }
+      }
       if (designRes.spec) setAiSpec(designRes.spec)
 
       if (designRes.nextAction === 'select_concept') {
@@ -688,6 +956,9 @@ export function MotionStudio({
       )
       setQ4Phase('implemented')
       setQ4FrozenArt(implRes.frozenArtDirection ?? null)
+      setLastModePolicy(implRes.modePolicy ?? null)
+      setLastRunReport(implRes.runReport ?? null)
+      setLastQ7Report(implRes.q7Report ?? null)
       setAiHtml(implRes.html)
       setAiSpec(implRes.spec ?? null)
       setAiSkillRefs(implRes.skillRefs ?? [])
@@ -697,10 +968,12 @@ export function MotionStudio({
       setVersionHistory([
         {
           version: 1,
+          revisionId: implRes.revisionId || 'rev-000',
           label: `v1 · q4-${motionMode}`,
           html: implRes.html,
           spec: implRes.spec ?? null,
           model: implRes.model || null,
+          assetManifest: implRes.assetManifest ?? [],
         },
       ])
       if (implRes.runId && implRes.qualityLoop?.enabled) {
@@ -725,29 +998,86 @@ export function MotionStudio({
           status: 'needs_review',
           message:
             locale === 'zh'
-              ? 'Q4 初稿已生成（快速模式或未启用自动审片）'
-              : 'Q4 draft ready (fast mode or quality loop disabled)',
+              ? '创意简报初稿已生成（快速模式或未启用自动审片）'
+              : 'Creative brief draft ready (fast mode or auto review off)',
         })
       }
     }
 
+    setLastModePolicy(null)
+    setLastRunReport(null)
+    setLastQ7Report(null)
+    setAiStages([])
+    setCritiqueBanner(null)
+
     try {
-      if (enableCreativeDesign) {
+      const isFastMode = motionMode === 'fast'
+      const effectiveAuthorizeImageGen =
+        !isFastMode &&
+        q7PanelOpen &&
+        (enableNativeStyleframe || enableMultimodalAssets) &&
+        authorizeImageGeneration &&
+        hasImageRouteConfigured
+
+      if (enableCreativeDesign && !isFastMode) {
         setQ4Phase('designing')
         const designRes = await createMotionDesignRunApi(
           {
             prompt: effectivePrompt,
-            stylePreset: activePreset.id,
+            stylePreset: autoStyle ? '' : activePreset.id,
             aspectRatio: scene.aspectRatio,
             durationSec: scene.durationSec,
             logoUrl: logoAsset?.url,
             language: locale,
             mode: motionMode,
+            entryMode,
+            recipeId:
+              entryMode === 'template' && selectedRecipeId
+                ? selectedRecipeId
+                : undefined,
             routeMode,
             providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
             channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
             model: routeMode === 'manual' ? modelId.trim() : undefined,
             enableCreativeDesign: true,
+            enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
+            enableQ5Primitives,
+            enableNarrativeDirector,
+            enableMotionSpecV2: enableMotionSpecV2 || enableThreeHybrid,
+            enableLocalPatchEdit: enableLocalPatchEdit || enableThreeHybrid,
+            enableQualityLoopV2,
+            enableNativeStyleframe,
+            enableMultimodalAssets,
+            enableThreeHybrid,
+            authorizeImageGeneration: effectiveAuthorizeImageGen,
+            maxImageCalls: effectiveAuthorizeImageGen ? maxImageCalls : undefined,
+            imageRouteMode: effectiveAuthorizeImageGen ? imageRouteMode : undefined,
+            imageProviderId:
+              effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+                ? activeImageProvider?.id
+                : undefined,
+            imageChannelId:
+              effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+                ? resolveImageChannelId()
+                : undefined,
+            imageModel:
+              effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+                ? imageModel.trim() || undefined
+                : undefined,
+            styleframeAssetId:
+              enableNativeStyleframe && selectedStyleframeAssetId
+                ? selectedStyleframeAssetId
+                : undefined,
+            strictStyleframeReuse:
+              enableNativeStyleframe && Boolean(selectedStyleframeAssetId)
+                ? true
+                : undefined,
+            authorizedAssetIds:
+              enableMultimodalAssets && selectedProductionAssetIds.length > 0
+                ? selectedProductionAssetIds
+                : undefined,
+            narrativeOverride: q6PendingNarrativeOverride ?? undefined,
+            referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
             interactiveConceptSelect: motionMode === 'pro' && interactiveConceptSelect,
           },
           controller.signal,
@@ -759,12 +1089,17 @@ export function MotionStudio({
       const res = await generateMotionApi(
         {
           prompt: effectivePrompt,
-          stylePreset: activePreset.id,
+          stylePreset: autoStyle ? '' : activePreset.id,
           aspectRatio: scene.aspectRatio,
           durationSec: scene.durationSec,
           logoUrl: logoAsset?.url,
           language: locale,
           mode: motionMode,
+          entryMode,
+          recipeId:
+            entryMode === 'template' && selectedRecipeId
+              ? selectedRecipeId
+              : undefined,
           routeMode,
           providerId: routeMode === 'manual' ? activeProvider?.id : undefined,
           channelId: routeMode === 'manual' ? resolveTextChannelId() : undefined,
@@ -772,18 +1107,48 @@ export function MotionStudio({
           enableVisualReferences: enableVisualReferences || selectedReferenceIds.length > 0,
           enableQ5Primitives,
           enableNarrativeDirector,
-          enableMotionSpecV2: enableMotionSpecV2 || enableThreeHybrid,
-          enableLocalPatchEdit: enableLocalPatchEdit || enableThreeHybrid,
-          enableQualityLoopV2,
-          enableNativeStyleframe,
-          enableMultimodalAssets,
-          enableThreeHybrid,
+          enableMotionSpecV2: !isFastMode && (enableMotionSpecV2 || enableThreeHybrid),
+          enableLocalPatchEdit: !isFastMode && (enableLocalPatchEdit || enableThreeHybrid),
+          enableQualityLoopV2: !isFastMode && enableQualityLoopV2,
+          enableNativeStyleframe: !isFastMode && enableNativeStyleframe,
+          enableMultimodalAssets: !isFastMode && enableMultimodalAssets,
+          enableThreeHybrid: !isFastMode && enableThreeHybrid,
+          authorizeImageGeneration: effectiveAuthorizeImageGen,
+          maxImageCalls: effectiveAuthorizeImageGen ? maxImageCalls : undefined,
+          imageRouteMode: effectiveAuthorizeImageGen ? imageRouteMode : undefined,
+          imageProviderId:
+            effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+              ? activeImageProvider?.id
+              : undefined,
+          imageChannelId:
+            effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+              ? resolveImageChannelId()
+              : undefined,
+          imageModel:
+            effectiveAuthorizeImageGen && imageRouteMode === 'manual'
+              ? imageModel.trim() || undefined
+              : undefined,
+          styleframeAssetId:
+            !isFastMode && enableNativeStyleframe && selectedStyleframeAssetId
+              ? selectedStyleframeAssetId
+              : undefined,
+          strictStyleframeReuse:
+            !isFastMode && enableNativeStyleframe && Boolean(selectedStyleframeAssetId)
+              ? true
+              : undefined,
+          authorizedAssetIds:
+            !isFastMode && enableMultimodalAssets && selectedProductionAssetIds.length > 0
+              ? selectedProductionAssetIds
+              : undefined,
           narrativeOverride: q6PendingNarrativeOverride ?? undefined,
           referenceIds: selectedReferenceIds.length > 0 ? selectedReferenceIds : undefined,
         },
         controller.signal,
       )
       setQ6PendingNarrativeOverride(null)
+      setLastModePolicy(res.modePolicy ?? null)
+      setLastRunReport(res.runReport ?? null)
+      setLastQ7Report(res.q7Report ?? null)
       setAiHtml(res.html)
       setAiSpec(res.spec ?? null)
       setQ6BindingReport(res.objectBindingReport ?? null)
@@ -947,6 +1312,11 @@ export function MotionStudio({
           })
       }
     } catch (err) {
+      setQ4Phase((prev) =>
+        prev === 'designing' || prev === 'implementing' || prev.startsWith('rendering:')
+          ? ''
+          : prev,
+      )
       if ((err as Error).name !== 'AbortError') {
         setMotionErr((err as Error).message)
       }
@@ -954,6 +1324,8 @@ export function MotionStudio({
       if (genAbortRef.current === controller) {
         genAbortRef.current = null
       }
+      // Q8-P0-01: Per-run paid authorization MUST expire on completion, cancel, or failure.
+      revokeImageAuth()
       setGenerating(false)
     }
   }
@@ -1244,6 +1616,239 @@ export function MotionStudio({
   const isNarrowWorkspace = workspaceTier === 'narrow'
   const showSidebarPanel = isNarrowWorkspace ? narrowDrawerOpen : !sidebarCollapsed
 
+  // Restore lightweight project snapshot on mount so refresh preserves state
+  const snapshotRestoredRef = useRef(false)
+  useEffect(() => {
+    if (snapshotRestoredRef.current) return
+    snapshotRestoredRef.current = true
+    try {
+      const raw = window.localStorage.getItem('canvloom.motion.projectSnapshot.v1')
+      if (!raw) return
+      const snap = JSON.parse(raw) as {
+        entryMode?: MotionEntryMode
+        activeT2TemplateId?: string | null
+        title?: string
+        subtitle?: string
+        aspectRatio?: MotionAspectRatio
+        durationSec?: number
+        aiVersion?: number
+        lastSavedAt?: string | null
+      }
+      if (snap.entryMode === 'free' || snap.entryMode === 'template' || snap.entryMode === 'pro') {
+        setEntryMode(snap.entryMode)
+      }
+      if (typeof snap.activeT2TemplateId === 'string') {
+        setActiveT2TemplateId(snap.activeT2TemplateId)
+      }
+      if (snap.title || snap.aspectRatio || snap.durationSec) {
+        setScene((prev) => ({
+          ...prev,
+          title: snap.title || prev.title,
+          subtitle: snap.subtitle ?? prev.subtitle,
+          aspectRatio: snap.aspectRatio || prev.aspectRatio,
+          durationSec: snap.durationSec || prev.durationSec,
+        }))
+      }
+      if (typeof snap.aiVersion === 'number' && snap.aiVersion > 0) {
+        setAiVersion(snap.aiVersion)
+      }
+      if (snap.lastSavedAt) {
+        markSaved(snap.lastSavedAt)
+      }
+    } catch {
+      // Ignore malformed storage
+    }
+  }, [setEntryMode, markSaved])
+
+  const persistProjectSnapshot = useCallback(
+    (overrides?: { savedAt?: string; version?: number; templateId?: string | null; mode?: MotionEntryMode }) => {
+      try {
+        const savedAt = overrides?.savedAt ?? lastSavedAt ?? new Date().toISOString()
+        window.localStorage.setItem(
+          'canvloom.motion.projectSnapshot.v1',
+          JSON.stringify({
+            entryMode: overrides?.mode ?? entryMode,
+            activeT2TemplateId: overrides?.templateId !== undefined ? overrides.templateId : activeT2TemplateId,
+            title: scene.title,
+            subtitle: scene.subtitle,
+            aspectRatio: scene.aspectRatio,
+            durationSec: scene.durationSec,
+            aiVersion: overrides?.version ?? aiVersion,
+            lastSavedAt: savedAt,
+          }),
+        )
+      } catch {
+        // Ignore quota errors
+      }
+    },
+    [entryMode, activeT2TemplateId, scene.title, scene.subtitle, scene.aspectRatio, scene.durationSec, aiVersion, lastSavedAt],
+  )
+
+  useEffect(() => {
+    persistProjectSnapshot()
+  }, [persistProjectSnapshot])
+
+  const handleUploadAudio = useCallback(
+    async (file: File | undefined) => {
+      if (!file) return
+      setUploadingAudio(true)
+      setMotionErr(null)
+      try {
+        const uploaded = await uploadAsset(file)
+        await queryClient.invalidateQueries({ queryKey: ['assets'] })
+        setSelectedAudioId(uploaded.id)
+        markDirty()
+      } catch (err) {
+        setMotionErr((err as Error).message)
+      } finally {
+        setUploadingAudio(false)
+      }
+    },
+    [queryClient, markDirty],
+  )
+
+  const handleSaveVersion = useCallback(() => {
+    const nowIso = new Date().toISOString()
+    const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+    const label =
+      activeT2TemplateId
+        ? `${activeT2TemplateId} · ${locale === 'zh' ? '手动保存' : 'Saved'} v${nextVer}`
+        : `${scene.title || 'Motion'} · v${nextVer}`
+    setVersionHistory((prev) => [
+      ...prev,
+      {
+        version: nextVer,
+        label,
+        html: activeHtml,
+        spec: aiSpec,
+        model: aiModelUsed,
+        assetManifest: getActiveAssetManifest(prev, aiVersion),
+      },
+    ])
+    setAiVersion(nextVer)
+    markSaved(nowIso)
+    persistProjectSnapshot({ savedAt: nowIso, version: nextVer })
+  }, [versionHistory, activeT2TemplateId, locale, scene.title, activeHtml, aiSpec, aiModelUsed, aiVersion, markSaved, persistProjectSnapshot])
+
+  const handleUndoVersion = useCallback(() => {
+    if (versionHistory.length <= 1) return
+    const nextHistory = versionHistory.slice(0, -1)
+    const prevItem = nextHistory[nextHistory.length - 1]
+    setVersionHistory(nextHistory)
+    if (prevItem) {
+      setAiHtml(prevItem.html)
+      setAiSpec(prevItem.spec)
+      setAiVersion(prevItem.version)
+      setAiModelUsed(prevItem.model)
+      markDirty()
+    }
+  }, [versionHistory, markDirty])
+
+  const handleExportMp4 = useCallback(() => {
+    if (exporting) return
+    setExporting(true)
+    setExportProgress(2)
+    setExportErr(null)
+    setExportedResult(null)
+    void exportMotionVideo({
+      html: activeHtml,
+      durationSec: scene.durationSec,
+      aspectRatio: scene.aspectRatio,
+      title: scene.title,
+      fps: activeFps,
+      audioAssetId: selectedAudioId || undefined,
+      audioPlan: !selectedAudioId && activeAudioPlan ? activeAudioPlan : undefined,
+      profile: exportProfile,
+      assetManifest: !aiHtml
+        ? []
+        : getActiveAssetManifest(versionHistory, aiVersion),
+      legacyLogoUrl: logoAsset?.url ?? null,
+      onProgress: (pct) => setExportProgress(pct),
+    })
+      .then((res) => {
+        setExportedResult(res)
+        if (res.asset) {
+          void queryClient.invalidateQueries({ queryKey: ['assets'] })
+        }
+      })
+      .catch((err) => {
+        setExportErr((err as Error).message)
+      })
+      .finally(() => {
+        setExporting(false)
+      })
+  }, [
+    exporting,
+    activeHtml,
+    scene.durationSec,
+    scene.aspectRatio,
+    scene.title,
+    activeFps,
+    selectedAudioId,
+    activeAudioPlan,
+    exportProfile,
+    aiHtml,
+    versionHistory,
+    aiVersion,
+    logoAsset,
+    queryClient,
+  ])
+
+  const handleProApplyLocalEdit = useCallback(
+    (instruction: string, targetObjectId: string | null) => {
+      if (instruction && aiHtml && canUseRealAI) {
+        setRefineInput(instruction)
+        void handleRefine()
+        return
+      }
+      const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+      const patchLabel = instruction
+        ? `Local Patch (${targetObjectId || 'scene'}): ${instruction.slice(0, 28)}`
+        : locale === 'zh'
+          ? `局部属性修改 (${targetObjectId || 'scene'})`
+          : `Local Property Edit (${targetObjectId || 'scene'})`
+      const updatedTitle = instruction && !aiHtml ? instruction : scene.title
+      if (instruction && !aiHtml) {
+        setScene((prev) => ({ ...prev, title: updatedTitle }))
+      }
+      setVersionHistory((prev) => [
+        ...prev,
+        {
+          version: nextVer,
+          label: patchLabel,
+          html: activeHtml,
+          spec: aiSpec,
+          model: aiModelUsed,
+          assetManifest: getActiveAssetManifest(prev, aiVersion),
+        },
+      ])
+      setAiVersion(nextVer)
+      markDirty()
+    },
+    [aiHtml, canUseRealAI, versionHistory, locale, scene.title, activeHtml, aiSpec, aiModelUsed, aiVersion, markDirty],
+  )
+
+  const sidebarVisibility = getSidebarVisibility(entryMode, advancedDrawerOpen)
+  const workflowStage = computeWorkflowStage({
+    entryMode,
+    hasContentInput: Boolean(prompt.trim() || activeT2TemplateId),
+    hasGeneratedOrInstantiated: Boolean(aiHtml || aiVersion > 0),
+    isExportingOrExported: Boolean(exporting || exportedResult),
+  })
+  const projectSourceLabel = activeT2TemplateId
+    ? getFriendlyTemplateName(activeT2TemplateId, locale === 'en' ? 'en' : 'zh') || activeT2TemplateId
+    : entryMode === 'template'
+      ? locale === 'zh'
+        ? '模板创作'
+        : 'Template'
+      : aiHtml
+        ? locale === 'zh'
+          ? '自由创作 (AI)'
+          : 'Free Create (AI)'
+        : locale === 'zh'
+          ? `视觉风格 · ${activePreset.nameZh}`
+          : `Style · ${activePreset.nameEn}`
+
   return (
     <div
       ref={workspaceRef}
@@ -1266,6 +1871,11 @@ export function MotionStudio({
         data-testid="motion-settings-panel"
         data-panel-open={showSidebarPanel ? 'true' : 'false'}
         aria-hidden={!showSidebarPanel}
+        style={
+          !isNarrowWorkspace && showSidebarPanel
+            ? { width: `${sidebarWidth}px` }
+            : undefined
+        }
         className={
           isNarrowWorkspace
             ? `absolute inset-y-0 left-0 z-30 flex h-full w-[min(340px,88vw)] flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)] shadow-2xl transition-transform duration-200 ${
@@ -1274,16 +1884,22 @@ export function MotionStudio({
                   : '-translate-x-full pointer-events-none'
               }`
             : showSidebarPanel
-              ? `flex h-full min-h-0 shrink-0 flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)] ${
-                  workspaceTier === 'wide' ? 'w-[348px]' : 'w-[300px]'
-                }`
+              ? 'relative flex h-full min-h-0 shrink-0 flex-col border-r border-[var(--cv-border)] bg-[var(--cv-card)]'
               : 'hidden'
         }
       >
         {/* Rail Brand Header */}
         <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--cv-border)] px-3.5">
           <div className="flex min-w-0 items-center gap-2">
-            <Sparkles className="h-4 w-4 shrink-0 text-[var(--cv-accent)]" />
+            <img
+              src={
+                theme === 'dark'
+                  ? '/brand/canvloom-icon-dark.svg'
+                  : '/brand/canvloom-icon-light.svg'
+              }
+              alt="Canvloom"
+              className="h-5 w-5 shrink-0"
+            />
             <span className="truncate text-xs font-bold tracking-tight text-[var(--cv-text)]">
               Canvloom Motion
             </span>
@@ -1344,10 +1960,537 @@ export function MotionStudio({
         {/* Scrollable Inspector Controls */}
         <div
           data-testid="motion-settings-scroll"
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4"
+          className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 py-2.5"
         >
-          {/* 1. Director Prompt + Logo Slot (Local / HTTPS / Base64 / Ctrl+V) */}
-          <div className="relative space-y-2">
+          {/* 0. Unified Three Creation Workflow Tabs: Free / Template / Pro */}
+          <MotionModeTabs
+            entryMode={entryMode}
+            locale={locale === 'en' ? 'en' : 'zh'}
+            onSwitchMode={(nextMode) => {
+              if (nextMode !== entryMode) {
+                // Q8-P0-01: Switching entrypoint invalidates prior paid image authorization.
+                revokeImageAuth()
+              }
+              setEntryMode(nextMode)
+            }}
+          />
+
+          {/* 4.1 Current Project Area + Workflow Stage Indicator */}
+          <ProjectHeader
+            locale={locale === 'en' ? 'en' : 'zh'}
+            projectTitle={scene.title}
+            sourceLabel={projectSourceLabel}
+            sourceId={activeT2TemplateId}
+            versionNumber={aiVersion}
+            hasUnsavedChanges={hasUnsavedChanges}
+            lastSavedAt={lastSavedAt}
+            workflowStage={workflowStage}
+          />
+
+          {/* Template Entry: Category Filter Tabs & Featured Empty State */}
+          {entryMode === 'template' && (
+            <div className="space-y-2">
+              <TemplateCategoryTabs
+                locale={locale === 'en' ? 'en' : 'zh'}
+                value={templateCategory}
+                onChange={setTemplateCategory}
+              />
+              {templateCategory === 'official' && (
+                <div
+                  data-testid="motion-official-templates-empty"
+                  className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-3 text-[12px] leading-relaxed text-[var(--cv-text-secondary)]"
+                >
+                  {locale === 'zh'
+                    ? '精选模板正在持续扩充中，您可先在「用户模板」或「更多模板」中选择并自定义模板。'
+                    : 'Featured templates are coming soon. Browse User Templates or More below to start creating.'}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Pro Entry: Edit-first Workspace Sidebar */}
+          {entryMode === 'pro' && (
+            <ProfessionalSidebar
+              locale={locale === 'en' ? 'en' : 'zh'}
+              spec={aiSpec}
+              hasAiOrTemplateHtml={Boolean(aiHtml)}
+              activeTemplateId={activeT2TemplateId}
+              sceneTitle={scene.title}
+              sceneSubtitle={scene.subtitle}
+              sceneAccent={scene.accent}
+              accentSwatches={ACCENT_SWATCHES}
+              selectedObjectId={q6SelectedObjectId}
+              versionHistory={versionHistory}
+              activeVersion={aiVersion}
+              exporting={exporting}
+              onReturnToCreate={() => {
+                setEntryMode(activeT2TemplateId ? 'template' : 'free')
+              }}
+              onSelectObjectId={(id) => setQ6SelectedObjectId(id)}
+              onSeekToSec={(sec) => setQ6ExternalSeekSec(sec)}
+              onUpdateSceneProps={(patch) => {
+                setScene((prev) => ({
+                  ...prev,
+                  ...(patch.title !== undefined ? { title: patch.title } : {}),
+                  ...(patch.subtitle !== undefined ? { subtitle: patch.subtitle } : {}),
+                  ...(patch.accent !== undefined ? { accent: patch.accent } : {}),
+                }))
+                markDirty()
+              }}
+              onApplyLocalEdit={handleProApplyLocalEdit}
+              onUndoVersion={handleUndoVersion}
+              onSelectVersion={(ver) => {
+                setAiHtml(ver.html)
+                setAiSpec(ver.spec)
+                setAiVersion(ver.version)
+                setAiModelUsed(ver.model)
+              }}
+              onSaveVersion={handleSaveVersion}
+              onExportMp4={handleExportMp4}
+            />
+          )}
+
+          {/* Legacy Compatible Recipes (Template mode -> Legacy tab; also reachable in All below User Templates) */}
+          {entryMode === 'template' && templateCategory === 'legacy' && (
+            <div
+              data-testid="motion-recipes-panel"
+              className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px]"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[var(--cv-text)]">
+                  {t('motion.recipesTitle')}
+                </span>
+                <span className="font-mono text-[9px] text-[var(--cv-text-muted)]">
+                  {motionRecipes.length}
+                </span>
+              </div>
+              {motionRecipes.length === 0 ? (
+                <div className="text-[9px] text-[var(--cv-text-muted)]">
+                  {t('motion.recipesEmpty')}
+                </div>
+              ) : (
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                  {motionRecipes.map((rec) => {
+                    const active = selectedRecipeId === rec.id
+                    return (
+                      <button
+                        key={rec.id}
+                        type="button"
+                        data-testid={`motion-recipe-${rec.id}`}
+                        onClick={() => {
+                          setSelectedRecipeId(rec.id)
+                          const scaffold = `${rec.title}: ${rec.summary}`
+                          if (!prompt.trim() || (autoFilledRecipePrompt !== null && prompt === autoFilledRecipePrompt)) {
+                            setPrompt(scaffold)
+                            setAutoFilledRecipePrompt(scaffold)
+                          }
+                        }}
+                        className={`w-full rounded-lg border px-2 py-1.5 text-left transition ${
+                          active
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)]'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-card)] hover:border-[var(--cv-text-muted)]'
+                        }`}
+                      >
+                        <div className="truncate font-semibold text-[var(--cv-text)]">
+                          {rec.title}
+                        </div>
+                        <div className="line-clamp-2 text-[9px] text-[var(--cv-text-muted)]">
+                          {rec.summary}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+              {motionRecipes.length > 0 && (
+                <div className="space-y-1.5 border-t border-[var(--cv-border)] pt-2">
+                  <input
+                    type="text"
+                    data-testid="motion-legacy-recipe-prompt-input"
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder={
+                      locale === 'zh'
+                        ? '可选：历史配方补充说明（不覆盖已有内容）'
+                        : 'Optional legacy recipe brief (never overwrites custom text)'
+                    }
+                    className="h-7 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 text-[10px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="motion-legacy-recipe-generate-btn"
+                    disabled={generating || !selectedRecipeId}
+                    onClick={() => void handleGenerate()}
+                    className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-lg bg-[var(--cv-accent)] text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-50"
+                  >
+                    <Wand2 className="h-3 w-3" />
+                    <span>{locale === 'zh' ? '按历史配方生成' : 'Generate with Legacy Recipe'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Opt-In Experimental T2/T3 Deterministic Templates (shown only under Experimental filter) */}
+          {entryMode === 'template' && templateCategory === 'experimental' && t2Templates.length > 0 && (
+            <div
+              data-testid="motion-t2-templates-panel"
+              className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] p-2.5 text-[10px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--cv-text)]">
+                  {t('motion.t2TemplatesTitle')}
+                </span>
+                <span className="font-mono text-[9px] text-[var(--cv-text-muted)]">
+                  {t2Templates.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={loadingT2TemplateId !== null}
+                data-testid="motion-t3-select-by-prompt"
+                onClick={async () => {
+                  setLoadingT2TemplateId('__prompt_match__')
+                  setMotionErr(null)
+                  setT2TemplateNotice(null)
+                  setT2FallbackActive(false)
+                  try {
+                    const targetAR = scene.aspectRatio === '9:16' ? '9:16' : '16:9'
+                    const promptAssetBindings = buildPromptSelectionAssetBindings({
+                      logoUrl: logoAsset?.url ?? null,
+                      photoUrl: birthdayPhotoAsset?.url ?? null,
+                    })
+                    const sel = await selectMotionTemplateApi({
+                      prompt: prompt,
+                      aspectRatio: targetAR,
+                      assetBindings: promptAssetBindings,
+                    })
+                    setT3LastSelection(sel)
+                    if (!sel.accepted) {
+                      const msg = sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Template selection rejected'
+                      setMotionErr(msg)
+                      setT2FallbackActive(true)
+                      setT3SelectionSummary(
+                        buildTemplateFallbackStatus({
+                          fallbackUsed: true,
+                          validationIssues: sel.validationIssues,
+                          templateId: sel.templateId,
+                          templateVersion: sel.templateVersion,
+                          selectorMode: sel.selectorMode,
+                          modelCalls: sel.modelCalls,
+                        }),
+                      )
+                      return
+                    }
+                    if (activeT2TemplateId && activeT2TemplateId !== sel.templateId && sel.templateId !== 'tpl-seaside-birthday-postcard') {
+                      setBirthdayPhotoAsset(null)
+                    }
+                    setActiveT2TemplateId(sel.templateId)
+                    const payload = buildInstantiatePayloadFromSelection(sel)
+                    const inst = await instantiateMotionTemplateApi(payload)
+                    const mapped = buildTemplateAssetSlots(sel.templateId, {
+                      logoUrl: sel.assetBindings?.logoUrl ?? null,
+                      photoUrl: sel.assetBindings?.photoUrl ?? null,
+                    })
+                    const fbStatus = buildTemplateFallbackStatus({
+                      fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || mapped.usesFallbackIllustration),
+                      degradedReasons: inst.degradedReasons,
+                      validationIssues: sel.validationIssues,
+                      templateId: inst.templateId,
+                      templateVersion: inst.templateVersion,
+                      selectorMode: sel.selectorMode,
+                      modelCalls: sel.modelCalls,
+                    })
+                    setT3SelectionSummary(fbStatus)
+                    setT2FallbackActive(fbStatus.isFallback)
+                    const noticeParts: string[] = []
+                    if (mapped.fallbackNoticeKey) {
+                      noticeParts.push(t(mapped.fallbackNoticeKey))
+                    }
+                    if (fbStatus.reasons.length > 0) {
+                      noticeParts.push(fbStatus.reasons.join('; '))
+                    }
+                    if (fbStatus.validationIssues.length > 0) {
+                      noticeParts.push(fbStatus.validationIssues.map((i) => `${i.code}: ${i.message}`).join('; '))
+                    }
+                    if (noticeParts.length > 0) {
+                      setT2TemplateNotice(noticeParts.join(' | '))
+                    }
+                    const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                    setAiHtml(inst.html)
+                    setAiSpec(inst.spec)
+                    setAiVersion(nextVer)
+                    setLastRunReport(inst.runReport ?? null)
+                    setVersionHistory((prev) => [
+                      ...prev,
+                      {
+                        version: nextVer,
+                        revisionId: inst.revisionId,
+                        label: `${inst.templateId} (${inst.templateVersion})`,
+                        html: inst.html,
+                        spec: inst.spec,
+                        model: null,
+                        assetManifest: inst.authorizedAssets ?? [],
+                      },
+                    ])
+                    setQ6ActiveRun({
+                      runId: inst.runId,
+                      revisionId: inst.revisionId,
+                      htmlSha256: inst.htmlSha256,
+                      specSha256: inst.specSha256,
+                    })
+                  } catch (err) {
+                    setMotionErr(err instanceof Error ? err.message : String(err))
+                  } finally {
+                    setLoadingT2TemplateId(null)
+                  }
+                }}
+                className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 py-1 text-[9px] font-semibold text-[var(--cv-accent-text)] transition hover:opacity-90 disabled:opacity-50"
+              >
+                {loadingT2TemplateId === '__prompt_match__' ? '...' : t('motion.t3SelectByPrompt')}
+              </button>
+              <div className="space-y-1">
+                {t2Templates.map((tpl) => {
+                  const busy = loadingT2TemplateId === tpl.templateId
+                  const isSeaside = tpl.templateId === 'tpl-seaside-birthday-postcard'
+                  return (
+                    <div
+                      key={tpl.templateId}
+                      className="space-y-1.5 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold text-[var(--cv-text)]">
+                            {locale === 'en' ? tpl.title.en : tpl.title.zh}
+                          </div>
+                          <div className="truncate font-mono text-[9px] text-[var(--cv-text-muted)]">
+                            {tpl.templateId} · v{tpl.version}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          data-testid={`motion-t2-load-${tpl.templateId}`}
+                          onClick={async () => {
+                            // Clear stale bindings when switching between templates
+                            if (activeT2TemplateId && activeT2TemplateId !== tpl.templateId) {
+                              if (!isSeaside) {
+                                setBirthdayPhotoAsset(null)
+                                setBirthdayForm(resetBirthdayTemplateOnSwitch())
+                                setBirthdayDegradedReasons([])
+                              }
+                              setT2TemplateNotice(null)
+                              setT2FallbackActive(false)
+                            }
+                            setActiveT2TemplateId(tpl.templateId)
+                            setLoadingT2TemplateId(tpl.templateId)
+                            setMotionErr(null)
+                            setT2TemplateNotice(null)
+                            setT2FallbackActive(false)
+                            try {
+                              const targetAR = scene.aspectRatio === '9:16' ? '9:16' : '16:9'
+                              const mapped = buildTemplateAssetSlots(tpl.templateId, {
+                                logoUrl: isSeaside ? null : (logoAsset?.url ?? null),
+                                photoUrl: isSeaside ? (birthdayPhotoAsset?.url ?? null) : null,
+                              })
+                              const paramCheck = validateTemplateClientParams({
+                                templateId: tpl.templateId,
+                                aspectRatio: targetAR,
+                                assetSlots: mapped.assetSlots,
+                              })
+                              if (!paramCheck.valid) {
+                                setMotionErr(paramCheck.message ?? 'Invalid template parameters')
+                                return
+                              }
+                              // Unified T3 chain: ALWAYS select & validate via /templates/select BEFORE /templates/instantiate
+                              const sel = await selectMotionTemplateApi({
+                                prompt: prompt,
+                                preferredTemplateId: tpl.templateId,
+                                aspectRatio: targetAR,
+                                assetBindings: mapped.assetSlots,
+                              })
+                              setT3LastSelection(sel)
+                              if (!sel.accepted) {
+                                const msg = sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Template selection rejected'
+                                setMotionErr(msg)
+                                setT2FallbackActive(true)
+                                setT3SelectionSummary(
+                                  buildTemplateFallbackStatus({
+                                    fallbackUsed: true,
+                                    validationIssues: sel.validationIssues,
+                                    templateId: sel.templateId,
+                                    templateVersion: sel.templateVersion,
+                                    selectorMode: sel.selectorMode,
+                                    modelCalls: sel.modelCalls,
+                                  }),
+                                )
+                                return
+                              }
+                              const payload = buildInstantiatePayloadFromSelection(sel)
+                              const inst = await instantiateMotionTemplateApi(payload)
+                              const fbStatus = buildTemplateFallbackStatus({
+                                fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || mapped.usesFallbackIllustration),
+                                degradedReasons: inst.degradedReasons,
+                                validationIssues: sel.validationIssues,
+                                templateId: inst.templateId,
+                                templateVersion: inst.templateVersion,
+                                selectorMode: sel.selectorMode,
+                                modelCalls: sel.modelCalls,
+                              })
+                              setT3SelectionSummary(fbStatus)
+                              setT2FallbackActive(fbStatus.isFallback)
+                              if (mapped.fallbackNoticeKey) {
+                                setT2TemplateNotice(t(mapped.fallbackNoticeKey))
+                              } else if (fbStatus.reasons.length > 0) {
+                                setT2TemplateNotice(fbStatus.reasons.join('; '))
+                              } else if (fbStatus.validationIssues.length > 0) {
+                                setT2TemplateNotice(fbStatus.validationIssues.map((i) => `${i.code}: ${i.message}`).join('; '))
+                              }
+                              const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                              setScene((prev) => ({
+                                ...prev,
+                                durationSec: Number(inst.spec?.canvas?.duration) || prev.durationSec,
+                                aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                                title: inst.spec?.title || prev.title,
+                              }))
+                              setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                              setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
+                              setAiHtml(inst.html)
+                              setAiSpec(inst.spec)
+                              setAiVersion(nextVer)
+                              setLastRunReport(inst.runReport ?? null)
+                              setVersionHistory((prev) => [
+                                ...prev,
+                                {
+                                  version: nextVer,
+                                  revisionId: inst.revisionId,
+                                  label: `${inst.templateId} (${inst.templateVersion})`,
+                                  html: inst.html,
+                                  spec: inst.spec,
+                                  model: null,
+                                  assetManifest: inst.authorizedAssets ?? [],
+                                },
+                              ])
+                              setQ6ActiveRun({
+                                runId: inst.runId,
+                                revisionId: inst.revisionId,
+                                htmlSha256: inst.htmlSha256,
+                                specSha256: inst.specSha256,
+                              })
+                            } catch (err) {
+                              setMotionErr(err instanceof Error ? err.message : String(err))
+                            } finally {
+                              setLoadingT2TemplateId(null)
+                            }
+                          }}
+                          className="shrink-0 rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] px-2 py-1 text-[9px] font-semibold text-[var(--cv-accent-text)] transition hover:opacity-90 disabled:opacity-50"
+                        >
+                          {busy ? '...' : t('motion.t2TemplatesLoad')}
+                        </button>
+                      </div>
+
+                      {/* Independent Birthday Photo Slot for tpl-seaside-birthday-postcard (never reuses brand logo) */}
+                      {isSeaside && (
+                        <div
+                          data-testid="motion-t3-birthday-photo-slot"
+                          className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px]"
+                        >
+                          <input
+                            ref={birthdayPhotoInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            data-testid="motion-t3-birthday-photo-input"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0]
+                              e.target.value = ''
+                              if (!file) return
+                              setUploadingBirthdayPhoto(true)
+                              setMotionErr(null)
+                              setT2TemplateNotice(null)
+                              setT2FallbackActive(false)
+                              try {
+                                const uploaded = await uploadAsset(file)
+                                setBirthdayPhotoAsset(uploaded)
+                              } catch (err) {
+                                setMotionErr(err instanceof Error ? err.message : String(err))
+                              } finally {
+                                setUploadingBirthdayPhoto(false)
+                              }
+                            }}
+                          />
+                          <div className="min-w-0 truncate text-[var(--cv-text-muted)]">
+                            {birthdayPhotoAsset
+                              ? birthdayPhotoAsset.fileName
+                              : t('motion.t3BirthdayPhotoLabel')}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={uploadingBirthdayPhoto}
+                              data-testid="motion-t3-birthday-photo-upload"
+                              onClick={() => birthdayPhotoInputRef.current?.click()}
+                              className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text)] hover:border-[var(--cv-accent-border)] disabled:opacity-50"
+                            >
+                              {birthdayPhotoAsset
+                                ? t('motion.t3BirthdayPhotoReplace')
+                                : t('motion.t3BirthdayPhotoUpload')}
+                            </button>
+                            {birthdayPhotoAsset && (
+                              <button
+                                type="button"
+                                data-testid="motion-t3-birthday-photo-clear"
+                                onClick={() => {
+                                  setBirthdayPhotoAsset(null)
+                                  setT2TemplateNotice(t('motion.t2PhotoFallbackNotice'))
+                                  setT2FallbackActive(true)
+                                }}
+                                className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]"
+                              >
+                                {t('motion.t3BirthdayPhotoClear')}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              {(t3SelectionSummary || t2TemplateNotice || t2FallbackActive) && (
+                <div
+                  data-testid="motion-t2-slot-notice"
+                  className="space-y-0.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
+                >
+                  {t3SelectionSummary && (
+                    <div
+                      data-testid="motion-t3-selection-status"
+                      className="font-mono text-[8.5px] text-[var(--cv-text)]"
+                    >
+                      {t3SelectionSummary.templateId} · v{t3SelectionSummary.templateVersion} ·{' '}
+                      {t3SelectionSummary.selectorMode} · calls={t3SelectionSummary.modelCalls}
+                      {t3LastSelection?.lockedConstraints?.strictCsp ? ' · StrictCSP' : ''}
+                    </div>
+                  )}
+                  {t2FallbackActive && (
+                    <div
+                      data-testid="motion-t3-fallback-badge"
+                      className="font-semibold text-amber-500"
+                    >
+                      {t('motion.t3FallbackActiveBadge')}
+                    </div>
+                  )}
+                  {t2TemplateNotice && <div>{t2TemplateNotice}</div>}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 1. Free Create Task Area (Prompt-first: ONLY in Free mode) */}
+          {sidebarVisibility.showPromptEditor && (
+            <div data-testid="motion-free-create-sidebar" className="space-y-2.5">
+              {/* Director Prompt + Logo Slot (Local / HTTPS / Base64 / Ctrl+V) */}
+              <div className="relative space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-[11px] font-semibold text-[var(--cv-text)]">
                 {t('motion.directorPrompt')}
@@ -1889,7 +3032,12 @@ export function MotionStudio({
                 <button
                   key={tier.id}
                   type="button"
-                  onClick={() => setMotionMode(tier.id)}
+                  onClick={() => {
+                    if (tier.id === 'fast') {
+                      revokeImageAuth()
+                    }
+                    setMotionMode(tier.id)
+                  }}
                   className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
                     motionMode === tier.id
                       ? 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)] shadow-xs'
@@ -1902,16 +3050,960 @@ export function MotionStudio({
             </div>
           </div>
 
+              {/* Primary CTA right below Free Create form (no long scrolling!) */}
+              <div className="flex items-center gap-1.5 pt-0.5">
+                <button
+                  type="button"
+                  data-testid="motion-primary-generate-btn"
+                  disabled={generating}
+                  onClick={() => void handleGenerate()}
+                  className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--cv-accent)] text-xs font-semibold text-[var(--cv-accent-fg)] shadow-sm transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
+                >
+                  {generating ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>{t('motion.generating')}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 className="h-3.5 w-3.5" />
+                      <span>{locale === 'zh' ? '生成动效' : 'Generate Motion'}</span>
+                    </>
+                  )}
+                </button>
+                {generating && (
+                  <button
+                    type="button"
+                    onClick={() => genAbortRef.current?.abort()}
+                    className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-3 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-rose-500/50 hover:text-rose-500"
+                  >
+                    {t('motion.cancelGenerate')}
+                  </button>
+                )}
+              </div>
+
+              {/* Compact Visual Style Section (current + 3 recommended, with View All) */}
+              <StyleSection
+                locale={locale === 'en' ? 'en' : 'zh'}
+                presets={visiblePresets}
+                selectedPresetId={selectedPresetId}
+                category={category}
+                categories={categories}
+                autoStyle={autoStyle}
+                expanded={stylePickerExpanded}
+                onToggleAutoStyle={() => setAutoStyle((v) => !v)}
+                onSelectCategory={(cat) => setCategory(cat)}
+                onSelectPreset={(preset) => {
+                  selectPreset(preset)
+                  markDirty()
+                }}
+                onToggleExpanded={() => setStylePickerExpanded(!stylePickerExpanded)}
+                autoStyleLabel={t('motion.autoStyleLabel')}
+                autoStyleHint={t('motion.autoStyleHint')}
+                sectionTitle={locale === 'zh' ? '推荐风格（视觉基因）' : 'Recommended Styles'}
+              />
+
+              {/* Subtle secondary shortcut to Templates (never duplicates full template cards in Free mode) */}
+              <button
+                type="button"
+                data-testid="motion-free-goto-templates-btn"
+                onClick={() => {
+                  revokeImageAuth()
+                  setEntryMode('template')
+                }}
+                className="flex w-full items-center justify-between rounded-xl border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)]/60 px-2.5 py-1.5 text-[10px] font-medium text-[var(--cv-text-secondary)] transition hover:border-[var(--cv-accent)] hover:text-[var(--cv-accent-text)]"
+              >
+                <span>
+                  {locale === 'zh' ? '想套用现成镜头结构？从模板开始' : 'Start from a structured template'}
+                </span>
+                <span>→</span>
+              </button>
+            </div>
+          )}
+
+
+          {/* 4.5 More Templates: Birthday Postcard (shown under More Templates tab) */}
+          {entryMode === 'template' && templateCategory === 'experimental' && (() => {
+            const bStatus = computeBirthdayStatusSummary(
+              {
+                ...birthdayForm,
+                photoAsset: birthdayPhotoAsset
+                  ? {
+                      id: birthdayPhotoAsset.id,
+                      url: birthdayPhotoAsset.url,
+                      fileName: birthdayPhotoAsset.fileName,
+                    }
+                  : null,
+              },
+              birthdayDegradedReasons,
+            )
+            const bBusy = loadingT2TemplateId === 'tpl-seaside-birthday-postcard'
+            const applyBirthdayTemplate = async (nextForm?: BirthdayTemplateFormState) => {
+              const effectiveForm = nextForm ?? {
+                ...birthdayForm,
+                photoAsset: birthdayPhotoAsset
+                  ? {
+                      id: birthdayPhotoAsset.id,
+                      url: birthdayPhotoAsset.url,
+                      fileName: birthdayPhotoAsset.fileName,
+                    }
+                  : null,
+                extraPhotos: birthdayExtraPhotos.map((item) => ({
+                  id: item.id,
+                  url: item.url,
+                  fileName: item.fileName,
+                })),
+              }
+              setActiveT2TemplateId('tpl-seaside-birthday-postcard')
+              setLoadingT2TemplateId('tpl-seaside-birthday-postcard')
+              setMotionErr(null)
+              setT2TemplateNotice(null)
+              setT2FallbackActive(false)
+              try {
+                const req = buildBirthdaySelectRequest(effectiveForm)
+                const sel = await selectMotionTemplateApi(req)
+                setT3LastSelection(sel)
+                if (!sel.accepted) {
+                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Birthday template selection rejected')
+                  return
+                }
+                const payload = buildInstantiatePayloadFromSelection(sel)
+                const inst = await instantiateMotionTemplateApi(payload)
+                setBirthdayForm((prev) => ({
+                  ...prev,
+                  templateActive: true,
+                  licensedAudioBound: Boolean(
+                    (inst.audioPlan as { bgmSlot?: { placeholderKind?: string } } | undefined)?.bgmSlot?.placeholderKind === 'licensed_asset',
+                  ),
+                  exportStatus: 'ready',
+                }))
+                // P0-03: Sync authoritative scene durationSec, aspectRatio, title, fps & audioPlan
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: Number(inst.spec?.canvas?.duration) || 20,
+                  aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                  title: inst.spec?.title || effectiveForm.openingTitle || prev.title,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
+                setBirthdayDegradedReasons(inst.degradedReasons ?? [])
+                const fbStatus = buildTemplateFallbackStatus({
+                  fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || !effectiveForm.photoAsset),
+                  degradedReasons: inst.degradedReasons,
+                  validationIssues: sel.validationIssues,
+                  templateId: inst.templateId,
+                  templateVersion: inst.templateVersion,
+                  selectorMode: sel.selectorMode,
+                  modelCalls: sel.modelCalls,
+                })
+                setT3SelectionSummary(fbStatus)
+                setT2FallbackActive(fbStatus.isFallback)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label: `${t('motion.t5BirthdayCardTitle')} (${inst.templateVersion})`,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              } catch (err) {
+                setMotionErr(err instanceof Error ? err.message : String(err))
+              } finally {
+                setLoadingT2TemplateId(null)
+              }
+            }
+
+            return (
+              <div
+                data-testid="motion-t5-birthday-card"
+                className="space-y-2 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    data-testid="motion-t5-birthday-preview"
+                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-sky-100"
+                  >
+                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="Seaside Birthday Preview">
+                      <defs>
+                        <linearGradient id="t5CardSky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#0284C7" />
+                          <stop offset="65%" stopColor="#BAE6FD" />
+                          <stop offset="100%" stopColor="#0369A1" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="160" height="90" fill="url(#t5CardSky)" />
+                      <path d="M80 34 C72 28 60 22 60 14 C60 8 65 5 70 5 C75 5 78 8 80 12 C82 8 85 5 90 5 C95 5 100 8 100 14 C100 22 88 28 80 34 Z" fill="#FFFFFF" opacity="0.92" />
+                      <path d="M0 64 Q40 58 80 64 T160 64 L160 90 L0 90 Z" fill="#0369A1" />
+                      <rect x="44" y="38" width="72" height="40" rx="6" fill="#FFFDF8" stroke="#FDA4AF" strokeWidth="1.5" />
+                      <circle cx="80" cy="56" r="6" fill="#E11D48" />
+                      <rect x="66" y="60" width="28" height="12" rx="3" fill="#FB7185" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
+                        {t('motion.t5BirthdayCardTitle')}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                        20s · 24fps
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <span className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-rose-400">
+                        {t('motion.t5BirthdayTagHappy')}
+                      </span>
+                      <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-400">
+                        {t('motion.t5BirthdayTagPostcard')}
+                      </span>
+                    </div>
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {bStatus.audioBound
+                        ? t('motion.t5BirthdayAudioLicensed')
+                        : t('motion.t5BirthdayAudioPlaceholder')}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {(['16:9', '9:16'] as const).map((ar) => (
+                      <button
+                        key={ar}
+                        type="button"
+                        data-testid={`motion-t5-birthday-ar-${ar}`}
+                        onClick={() => setBirthdayForm((prev) => ({ ...prev, aspectRatio: ar }))}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                          birthdayForm.aspectRatio === ar
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
+                        }`}
+                      >
+                        {ar}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={bBusy}
+                    data-testid="motion-t5-birthday-use"
+                    onClick={() => {
+                      setBirthdayFormOpen(true)
+                      void applyBirthdayTemplate()
+                    }}
+                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {bBusy ? '...' : t('motion.t5BirthdayUseBtn')}
+                  </button>
+                </div>
+
+                {birthdayFormOpen && (
+                  <div
+                    data-testid="motion-t5-birthday-form"
+                    className="space-y-1.5 border-t border-[var(--cv-border)] pt-2"
+                  >
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldOpening')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.openingTitle}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, openingTitle: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldRecipient')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.recipient}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, recipient: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldNote')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.postcardNote}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, postcardNote: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldClosing')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.closingTitle}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, closingTitle: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-0.5">
+                      <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldMessage')}</span>
+                      <input
+                        type="text"
+                        value={birthdayForm.message}
+                        onChange={(e) => setBirthdayForm((p) => ({ ...p, message: e.target.value }))}
+                        className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                    </label>
+
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px]">
+                      <input
+                        ref={birthdayFeaturedPhotoRef}
+                        type="file"
+                        multiple
+                        accept="image/png,image/jpeg,image/webp"
+                        data-testid="motion-t5-birthday-photo-input"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const files = Array.from(e.target.files ?? []).slice(0, 6)
+                          e.target.value = ''
+                          if (files.length === 0) return
+                          setUploadingBirthdayPhoto(true)
+                          setMotionErr(null)
+                          try {
+                            const uploadedAll: AssetItem[] = []
+                            for (const f of files) {
+                              uploadedAll.push(await uploadAsset(f))
+                            }
+                            setBirthdayPhotoAsset(uploadedAll[0] ?? null)
+                            setBirthdayExtraPhotos(uploadedAll.slice(1, 6))
+                          } catch (err) {
+                            setMotionErr(err instanceof Error ? err.message : String(err))
+                          } finally {
+                            setUploadingBirthdayPhoto(false)
+                          }
+                        }}
+                      />
+                      <span className="truncate text-[var(--cv-text-muted)]">
+                        {birthdayPhotoAsset ? birthdayPhotoAsset.fileName : t('motion.t3BirthdayPhotoLabel')}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={uploadingBirthdayPhoto}
+                          data-testid="motion-t5-birthday-photo-upload"
+                          onClick={() => birthdayFeaturedPhotoRef.current?.click()}
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text)]"
+                        >
+                          {birthdayPhotoAsset ? t('motion.t3BirthdayPhotoReplace') : t('motion.t3BirthdayPhotoUpload')}
+                        </button>
+                        {birthdayPhotoAsset && (
+                          <button
+                            type="button"
+                            data-testid="motion-t5-birthday-photo-clear"
+                            onClick={() => {
+                              setBirthdayPhotoAsset(null)
+                              setBirthdayExtraPhotos([])
+                            }}
+                            className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)]"
+                          >
+                            {t('motion.t3BirthdayPhotoClear')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="motion-t5-birthday-advanced-toggle"
+                      onClick={() => setBirthdayAdvancedOpen((v) => !v)}
+                      className="text-[9px] text-[var(--cv-text-muted)] underline"
+                    >
+                      {t('motion.t5BirthdayAdvancedToggle')}
+                    </button>
+                    {birthdayAdvancedOpen && (
+                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
+                        <input
+                          type="text"
+                          value={birthdayForm.dateText}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, dateText: e.target.value }))}
+                          placeholder="2027.06.18"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={birthdayForm.locationText}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, locationText: e.target.value }))}
+                          placeholder="SANYA BAY"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={birthdayForm.signoff}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, signoff: e.target.value }))}
+                          placeholder="With Warmth"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <select
+                          value={birthdayForm.palette}
+                          onChange={(e) =>
+                            setBirthdayForm((p) => ({
+                              ...p,
+                              palette: e.target.value === 'warm_sunset' ? 'warm_sunset' : 'azure_breeze',
+                            }))
+                          }
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1 py-0.5 text-[9px]"
+                        >
+                          <option value="azure_breeze">azure_breeze</option>
+                          <option value="warm_sunset">warm_sunset</option>
+                        </select>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={bBusy}
+                      data-testid="motion-t5-birthday-apply"
+                      onClick={() => void applyBirthdayTemplate()}
+                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
+                    >
+                      {bBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
+                    </button>
+                  </div>
+                )}
+
+                {bStatus.usingBirthdayTemplate && (
+                  <div
+                    data-testid="motion-t5-birthday-status"
+                    className="space-y-0.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[var(--cv-text)]">{t('motion.t5BirthdayStatusActive')}</span>
+                      <span>·</span>
+                      <span>
+                        {bStatus.photoBound
+                          ? t('motion.t5BirthdayStatusPhotoOk')
+                          : t('motion.t5BirthdayStatusPhotoFallback')}
+                      </span>
+                      <span>·</span>
+                      <span>{scene.durationSec}s · {scene.aspectRatio} · {activeFps}fps</span>
+                    </div>
+                    {bStatus.hasDegradation && (
+                      <div data-testid="motion-t5-birthday-degraded" className="font-semibold text-amber-500">
+                        {t('motion.t5BirthdayStatusDegraded')} ({bStatus.missingAssets.join(', ')})
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* 4.6 More Templates: New Year Code-Rain & Fireworks (shown under More Templates tab) */}
+          {entryMode === 'template' && templateCategory === 'experimental' && (() => {
+            const nyBusy = loadingT2TemplateId === 'tpl-newyear-code-rain-fireworks'
+            const applyNewYearTemplate = async (nextForm?: NewYearTemplateFormState) => {
+              const eff = nextForm ?? newYearForm
+              setActiveT2TemplateId('tpl-newyear-code-rain-fireworks')
+              setLoadingT2TemplateId('tpl-newyear-code-rain-fireworks')
+              setMotionErr(null)
+              setT2TemplateNotice(null)
+              setT2FallbackActive(false)
+              try {
+                const req = buildNewYearSelectRequest(eff)
+                const sel = await selectMotionTemplateApi(req)
+                setT3LastSelection(sel)
+                if (!sel.accepted) {
+                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'New Year template selection rejected')
+                  return
+                }
+                const payload = buildInstantiatePayloadFromSelection(sel)
+                const inst = await instantiateMotionTemplateApi(payload)
+                setNewYearForm((prev) => ({ ...prev, templateActive: true, exportStatus: 'ready' }))
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: Number(inst.spec?.canvas?.duration) || 20,
+                  aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                  title: inst.spec?.title || `${eff.year} · ${eff.greeting}`,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label: `代码雨与烟花跨年 (${inst.templateVersion})`,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              } catch (err) {
+                setMotionErr(err instanceof Error ? err.message : String(err))
+              } finally {
+                setLoadingT2TemplateId(null)
+              }
+            }
+            return (
+              <div
+                data-testid="motion-t5-newyear-card"
+                className="space-y-2 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    data-testid="motion-t5-newyear-preview"
+                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-[#040A1C]"
+                  >
+                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="New Year Code Rain Preview">
+                      <rect width="160" height="90" fill="#040A1C" />
+                      <circle cx="80" cy="34" r="22" fill="none" stroke="#5EEAD4" strokeWidth="1.5" strokeDasharray="3 3" />
+                      <circle cx="122" cy="28" r="14" fill="none" stroke="#FBCFE8" strokeWidth="1.5" strokeDasharray="2 3" />
+                      <text x="80" y="42" textAnchor="middle" fontSize="16" fontWeight="900" fill="#EEF4FF">2027</text>
+                      <rect x="0" y="72" width="160" height="18" fill="#0B1836" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
+                        {locale === 'zh' ? '代码雨与烟花跨年' : 'Code Rain & Fireworks'}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                        20s · 24fps
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <span className="rounded-full bg-teal-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-teal-400">
+                        {locale === 'zh' ? '跨年烟花' : 'New Year'}
+                      </span>
+                      <span className="rounded-full bg-purple-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-purple-300">
+                        {locale === 'zh' ? '代码雨' : 'Code Rain'}
+                      </span>
+                    </div>
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {locale === 'zh' ? '原创 MIT 电子编曲 + 7 项音效' : 'Original MIT Electronic Score + 7 SFX'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {(['16:9', '9:16'] as const).map((ar) => (
+                      <button
+                        key={ar}
+                        type="button"
+                        data-testid={`motion-t5-newyear-ar-${ar}`}
+                        onClick={() => setNewYearForm((prev) => ({ ...prev, aspectRatio: ar }))}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                          newYearForm.aspectRatio === ar
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
+                        }`}
+                      >
+                        {ar}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={nyBusy}
+                    data-testid="motion-t5-newyear-use"
+                    onClick={() => {
+                      setNewYearFormOpen(true)
+                      void applyNewYearTemplate()
+                    }}
+                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {nyBusy ? '...' : t('motion.t5BirthdayUseBtn')}
+                  </button>
+                </div>
+                {newYearFormOpen && (
+                  <div data-testid="motion-t5-newyear-form" className="space-y-1.5 border-t border-[var(--cv-border)] pt-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={newYearForm.year}
+                        onChange={(e) => setNewYearForm((p) => ({ ...p, year: e.target.value }))}
+                        placeholder="2027"
+                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                      <input
+                        type="text"
+                        value={newYearForm.greeting}
+                        onChange={(e) => setNewYearForm((p) => ({ ...p, greeting: e.target.value }))}
+                        placeholder="新年快乐"
+                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={newYearForm.keywordsText}
+                      onChange={(e) => setNewYearForm((p) => ({ ...p, keywordsText: e.target.value }))}
+                      placeholder="年度关键词（以 | 分隔）"
+                      className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setNewYearAdvancedOpen((v) => !v)}
+                      className="text-[9px] text-[var(--cv-text-muted)] underline"
+                    >
+                      {t('motion.t5BirthdayAdvancedToggle')}
+                    </button>
+                    {newYearAdvancedOpen && (
+                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
+                        <input
+                          type="text"
+                          value={newYearForm.reviewYear}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, reviewYear: e.target.value }))}
+                          placeholder="2026"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={newYearForm.dateText}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, dateText: e.target.value }))}
+                          placeholder="2027.01.01"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={newYearForm.commandsText}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, commandsText: e.target.value }))}
+                          placeholder="旧年存档|烦恼清零|热爱常驻|好运载入"
+                          className="col-span-2 rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={nyBusy}
+                      data-testid="motion-t5-newyear-apply"
+                      onClick={() => void applyNewYearTemplate()}
+                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
+                    >
+                      {nyBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* 4.7 Experimental User HTML Templates Entry: tpl-star-rain-newyear & tpl-christmas-code-letter */}
+          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'user') && (
+            <UserHtmlTemplatesPanel
+              locale={locale === 'en' ? 'en' : 'zh'}
+              activeTemplateId={activeT2TemplateId}
+              onSelectTemplate={(tplId) => {
+                // Strictly clear foreign template fields, old audio bindings & asset authorizations on switch
+                setBirthdayPhotoAsset(null)
+                setBirthdayForm(resetBirthdayTemplateOnSwitch())
+                setBirthdayDegradedReasons([])
+                setNewYearForm(createDefaultNewYearTemplateForm())
+                setActiveAudioPlan(null)
+                setT2TemplateNotice(null)
+                setT2FallbackActive(false)
+                setActiveT2TemplateId(tplId)
+              }}
+              onInstantiated={({ templateId, inst, label, durationSec, aspectRatio, fps, title }) => {
+                setActiveT2TemplateId(templateId)
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec,
+                  aspectRatio: aspectRatio as MotionAspectRatio,
+                  title,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(fps)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              }}
+              onRestoreUndo={(snap) => {
+                setActiveT2TemplateId(snap.templateId)
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: snap.durationSec,
+                  aspectRatio: snap.aspectRatio as MotionAspectRatio,
+                  title: snap.title,
+                }))
+                setActiveAudioPlan(snap.audioPlan)
+                setActiveFps(snap.fps)
+                setAiHtml(snap.html)
+                setAiSpec(snap.spec as unknown as MotionSpec)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiVersion(nextVer)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: snap.revisionId,
+                    label: `Undo (${snap.templateId})`,
+                    html: snap.html,
+                    spec: snap.spec as unknown as MotionSpec,
+                    model: null,
+                    assetManifest: [],
+                  },
+                ])
+                if (snap.runId) {
+                  setQ6ActiveRun({
+                    runId: snap.runId,
+                    revisionId: snap.revisionId ?? '',
+                    htmlSha256: snap.htmlSha256 ?? '',
+                    specSha256: snap.specSha256 ?? '',
+                  })
+                }
+              }}
+              onError={(msg) => setMotionErr(msg)}
+              currentHtml={aiHtml}
+              currentSpec={(aiSpec as unknown as Record<string, unknown>) ?? null}
+              currentDurationSec={scene.durationSec}
+              currentAspectRatio={scene.aspectRatio === '9:16' ? '9:16' : '16:9'}
+              currentFps={activeFps}
+              currentTitle={scene.title}
+              currentAudioPlan={activeAudioPlan}
+              currentRunMeta={q6ActiveRun}
+            />
+          )}
+
+          {/* Hidden audio file input for one-click music upload */}
+          <input
+            ref={audioInputRef}
+            type="file"
+            accept="audio/*,.mp3,.wav,.m4a,.ogg,.aac,.flac"
+            data-testid="motion-audio-upload-input"
+            className="hidden"
+            onChange={(e) => {
+              void handleUploadAudio(e.target.files?.[0])
+              e.target.value = ''
+            }}
+          />
+
+          {/* 4.3 Unified Asset Section (default collapsed) */}
+          <AssetSection
+            locale={locale === 'en' ? 'en' : 'zh'}
+            open={assetSectionOpen}
+            onToggle={toggleAssetSection}
+            activeTemplateId={activeT2TemplateId}
+            logoAsset={logoAsset}
+            onClearLogo={() => setLogoAsset(null)}
+            onUploadLogoClick={() => logoInputRef.current?.click()}
+            birthdayPhotoAsset={birthdayPhotoAsset}
+            onClearBirthdayPhoto={() => setBirthdayPhotoAsset(null)}
+            onUploadBirthdayPhotoClick={() => birthdayPhotoInputRef.current?.click()}
+            audioAssets={audioAssets}
+            selectedAudioId={selectedAudioId}
+            uploadingAudio={uploadingAudio}
+            onUploadAudioClick={() => audioInputRef.current?.click()}
+            onSelectAudioId={(id) => {
+              setSelectedAudioId(id)
+              markDirty()
+            }}
+          />
+
+          {/* 4.5 Unified Background Music Section */}
+          <AudioStatusSection
+            locale={locale === 'en' ? 'en' : 'zh'}
+            selectedAudioId={selectedAudioId}
+            activeAudioPlan={activeAudioPlan}
+            activeTemplateId={activeT2TemplateId}
+            durationSec={scene.durationSec}
+            audioAssets={audioAssets}
+            uploadingAudio={uploadingAudio}
+            onUploadAudioClick={() => audioInputRef.current?.click()}
+            onSelectAudioId={(id) => {
+              setSelectedAudioId(id)
+              markDirty()
+            }}
+            onOpenAssetAudio={() => setAssetSectionOpen(true)}
+          />
+
+          {/* 4.6 Advanced Settings Drawer (default COLLAPSED: Q6/Q7/Three.js/Blender/CSP/Protocol) */}
+          <AdvancedSettingsDrawer
+            locale={locale === 'en' ? 'en' : 'zh'}
+            open={advancedDrawerOpen}
+            onToggle={toggleAdvancedDrawer}
+            providerCount={enabledProviders.length}
+            activeModelLabel={modelButtonLabel}
+          >
+            <div data-testid="motion-advanced-experimental-blocks" className="space-y-2.5">
+          {/* 2.52 Real Stage, ModePolicy & Budget Status Card (Q8-03, Q8-04) */}
+          {(generating || critiquing || lastModePolicy || aiStages.length > 0) && (
+            <div
+              data-testid="motion-run-status-card"
+              className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--cv-text)]">
+                  {t('motion.statusRunCardTitle')}
+                </span>
+                <div className="flex items-center gap-1">
+                  {lastModePolicy && (
+                    <span className="rounded bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text-secondary)]">
+                      {lastModePolicy.entryMode}/{lastModePolicy.mode}
+                    </span>
+                  )}
+                  {lastModePolicy?.degraded && (
+                    <span
+                      data-testid="motion-status-degraded-badge"
+                      className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[9px] text-amber-500"
+                    >
+                      {t('motion.statusDegradedBadge')}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {aiStages.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                  {aiStages.map((st, idx) => (
+                    <span
+                      key={`${st.stage}-${idx}`}
+                      className="rounded bg-[var(--cv-card)] px-1.5 py-0.5"
+                    >
+                      {st.stage}:{st.status} ({st.durationMs}ms)
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {(lastModePolicy || lastRunReport) && (
+                <div className="grid grid-cols-4 gap-1 font-mono text-[9px] text-[var(--cv-text-secondary)]">
+                  <div className="rounded bg-[var(--cv-card)] px-1.5 py-1">
+                    <div className="text-[8px] text-[var(--cv-text-muted)]">
+                      {t('motion.statusTextCallsLabel')}
+                    </div>
+                    <div data-testid="motion-status-text-calls">
+                      {typeof lastRunReport?.textCalls === 'number'
+                        ? `${lastRunReport.textCalls}/${lastModePolicy?.maxCalls ?? '-'}`
+                        : typeof lastRunReport?.totalCalls === 'number'
+                          ? `${lastRunReport.totalCalls}/${lastModePolicy?.maxCalls ?? '-'}`
+                          : 'unknown'}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[var(--cv-card)] px-1.5 py-1">
+                    <div className="text-[8px] text-[var(--cv-text-muted)]">
+                      {t('motion.statusImageCallsLabel')}
+                    </div>
+                    <div data-testid="motion-status-image-calls">
+                      {typeof lastRunReport?.imageCalls === 'number'
+                        ? `${lastRunReport.imageCalls}/${lastRunReport?.imageCallsCap ?? 0}`
+                        : `0/${lastRunReport?.imageCallsCap ?? 0}`}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[var(--cv-card)] px-1.5 py-1">
+                    <div className="text-[8px] text-[var(--cv-text-muted)]">
+                      {t('motion.statusTokensLabel')}
+                    </div>
+                    <div>
+                      {typeof lastRunReport?.totalTokens === 'number'
+                        ? lastRunReport.totalTokens.toLocaleString()
+                        : 'unknown'}
+                    </div>
+                  </div>
+                  <div className="rounded bg-[var(--cv-card)] px-1.5 py-1">
+                    <div className="text-[8px] text-[var(--cv-text-muted)]">
+                      {t('motion.statusCostLabel')}
+                    </div>
+                    <div data-testid="motion-status-cost-value">
+                      {typeof lastRunReport?.estimatedCostUsd === 'number'
+                        ? `$${lastRunReport.estimatedCostUsd.toFixed(4)}`
+                        : t('motion.statusCostUnknown')}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {lastQ7Report?.styleframeEvidence?.degradedReason && (
+                <div
+                  data-testid="motion-status-q7-degraded"
+                  className="rounded bg-amber-500/10 px-1.5 py-1 text-[9px] text-amber-500"
+                >
+                  Q7-A: {lastQ7Report.styleframeEvidence.degradedReason}
+                </div>
+              )}
+
+              {critiquing && (
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="motion-cancel-critique-btn"
+                    onClick={() => handleStopQualityLoop('cancel')}
+                    className="flex-1 rounded-md border border-[var(--cv-border)] bg-[var(--cv-card)] py-1 text-[9px] font-medium text-[var(--cv-text-secondary)] hover:border-rose-500/50 hover:text-rose-500"
+                  >
+                    {t('motion.cancelCritiqueBtn')}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="motion-accept-draft-btn"
+                    onClick={() => handleStopQualityLoop('accept_draft')}
+                    className="flex-1 rounded-md bg-[var(--cv-accent)] py-1 text-[9px] font-semibold text-[var(--cv-accent-fg)]"
+                  >
+                    {t('motion.acceptDraftBtn')}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* 2.55 Optional Q4 Creative Brief & Styleframe opt-in toggle (default off) */}
           <div className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]">
             <label className="flex cursor-pointer items-center justify-between gap-2 text-[var(--cv-text-secondary)]">
-              <span className="truncate font-medium">{t('motion.q4DesignToggle')}</span>
+              <div className="min-w-0">
+                <div className="truncate font-medium">{t('motion.q4DesignToggle')}</div>
+                <div className="text-[9px] text-[var(--cv-text-muted)]">
+                  {locale === 'zh'
+                    ? '定义主题、结构和视觉方向'
+                    : 'Define theme, structure, and visual direction'}
+                </div>
+              </div>
               <input
                 type="checkbox"
                 data-testid="q4-creative-design-toggle"
                 checked={enableCreativeDesign}
                 onChange={(e) => setEnableCreativeDesign(e.target.checked)}
-                className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                className="h-3.5 w-3.5 shrink-0 accent-[var(--cv-accent)]"
               />
             </label>
             {enableCreativeDesign && motionMode === 'pro' && (
@@ -1927,7 +4019,7 @@ export function MotionStudio({
             )}
             {q4Phase && generating && (
               <div className="font-mono text-[9px] text-[var(--cv-accent-text)]">
-                Q4: {q4Phase}
+                {locale === 'zh' ? '创意阶段' : 'Brief stage'}: {q4Phase}
               </div>
             )}
           </div>
@@ -1938,9 +4030,16 @@ export function MotionStudio({
             className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-medium text-[var(--cv-text-secondary)]">
-                {t('motion.q5RefLibTitle')}
-              </span>
+              <div className="min-w-0">
+                <div className="truncate font-medium text-[var(--cv-text-secondary)]">
+                  {t('motion.q5RefLibTitle')}
+                </div>
+                <div className="text-[9px] text-[var(--cv-text-muted)]">
+                  {locale === 'zh'
+                    ? '添加参考图片、风格样稿和视觉素材'
+                    : 'Add reference images, styleframes, and visual assets'}
+                </div>
+              </div>
               <button
                 type="button"
                 data-testid="q5-browse-refs-btn"
@@ -3064,148 +5163,27 @@ export function MotionStudio({
             </div>
           </div>
 
-          {/* 4. Style Presets (Compact 2-Col Studio Swatches) */}
-          <div data-testid="motion-style-presets-section" className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1 text-[11px] font-semibold text-[var(--cv-text)]">
-                <Layers className="h-3.5 w-3.5 text-[var(--cv-accent)]" />
-                <span>{t('motion.stylePresets')}</span>
-              </span>
-              <span className="font-mono text-[10px] text-[var(--cv-text-muted)]">
-                {visiblePresets.length}
-              </span>
+          {/* End of Q4/Q5/Q6-Director/Audit/Refine advanced blocks */}
             </div>
 
-            <div className="flex flex-wrap gap-1">
-              {categories.map((cat) => (
-                <button
-                  key={cat.key}
-                  type="button"
-                  data-testid={`motion-style-cat-${cat.key}`}
-                  onClick={() => setCategory(cat.key)}
-                  className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
-                    category === cat.key
-                      ? 'bg-[var(--cv-accent)] text-[var(--cv-accent-fg)]'
-                      : 'bg-[var(--cv-well)] text-[var(--cv-text-muted)] hover:text-[var(--cv-text)]'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-
-            <div
-              data-testid="motion-style-presets-grid"
-              className="grid grid-cols-2 gap-1.5"
-            >
-              {visiblePresets.map((preset) => {
-                const selected = selectedPresetId === preset.id
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    data-testid="motion-style-preset-card"
-                    data-preset-id={preset.id}
-                    data-selected={selected ? 'true' : 'false'}
-                    onClick={() => selectPreset(preset)}
-                    className={`group flex min-w-0 flex-col overflow-hidden rounded-xl border text-left transition ${
-                      selected
-                        ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)]'
-                        : 'border-[var(--cv-border)] bg-[var(--cv-well)] hover:border-[var(--cv-text-muted)]'
-                    }`}
-                  >
-                    <div
-                      style={{ background: preset.bgPreview }}
-                      className="h-9 w-full border-b border-black/10"
-                    />
-                    <div className="px-2 py-1.5">
-                      <div className="truncate text-[11px] font-semibold text-[var(--cv-text)]">
-                        {locale === 'zh' ? preset.nameZh : preset.nameEn}
-                      </div>
-                      <div className="mt-0.5 truncate text-[9px] text-[var(--cv-text-muted)]">
-                        {preset.defaultDuration}s · {preset.defaultRatio}
-                      </div>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* 5. Live Stage Properties (Instant Edit when using Preset) */}
-          {!aiHtml && (
-            <div className="space-y-2.5 border-t border-[var(--cv-border)] pt-3">
-              <span className="text-[11px] font-semibold text-[var(--cv-text)]">
-                {t('motion.liveProps')}
-              </span>
-
-              <div>
-                <label className="mb-1 block text-[10px] font-medium text-[var(--cv-text-muted)]">
-                  {t('motion.editHeadline')}
-                </label>
-                <input
-                  type="text"
-                  value={scene.title}
-                  onChange={(e) =>
-                    setScene((prev) => ({ ...prev, title: e.target.value }))
-                  }
-                  className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[10px] font-medium text-[var(--cv-text-muted)]">
-                  {t('motion.editSubtitle')}
-                </label>
-                <input
-                  type="text"
-                  value={scene.subtitle}
-                  onChange={(e) =>
-                    setScene((prev) => ({ ...prev, subtitle: e.target.value }))
-                  }
-                  className="h-8 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 text-xs text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1.5 flex items-center gap-1 text-[10px] font-medium text-[var(--cv-text-muted)]">
-                  <Palette className="h-3 w-3" />
-                  <span>{t('motion.editAccent')}</span>
-                </label>
-                <div className="flex items-center gap-2">
-                  {ACCENT_SWATCHES.map((hex) => (
-                    <button
-                      key={hex}
-                      type="button"
-                      onClick={() =>
-                        setScene((prev) => ({ ...prev, accent: hex }))
-                      }
-                      style={{ backgroundColor: hex }}
-                      className={`h-5 w-5 rounded-full transition ${
-                        scene.accent === hex
-                          ? 'scale-110 ring-2 ring-[var(--cv-text)] ring-offset-2 ring-offset-[var(--cv-card)]'
-                          : 'opacity-80 hover:opacity-100'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches (placed below Style DNA to preserve 1080p zero-scroll layout) */}
+          {/* Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches */}
           <details
             data-testid="q6-experimental-panel"
             className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
           >
             <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
               {locale === 'zh'
-                ? 'Q6 实验能力（默认关闭 · 叙事导演与对象控制）'
-                : 'Q6 Experimental (Off by default · Narrative & Objects)'}
+                ? '叙事与对象控制（默认关闭）'
+                : 'Narrative & Object Control (Off by default)'}
             </summary>
             <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+              <div className="text-[9px] text-[var(--cv-text-muted)]">
+                {locale === 'zh'
+                  ? '调整镜头顺序、对象动作和内容层级'
+                  : 'Adjust shot order, object motion, and content hierarchy'}
+              </div>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? '智能叙事导演 (Q6-A)' : 'Narrative Director (Q6-A)'}</span>
+                <span>{locale === 'zh' ? '智能叙事导演' : 'Narrative Director'}</span>
                 <input
                   type="checkbox"
                   data-testid="q6-narrative-toggle"
@@ -3215,7 +5193,7 @@ export function MotionStudio({
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? 'MotionSpec 2.0 对象绑定 (Q6-B)' : 'MotionSpec 2.0 Objects (Q6-B)'}</span>
+                <span>{locale === 'zh' ? '对象结构绑定' : 'Object Binding'}</span>
                 <input
                   type="checkbox"
                   data-testid="q6-specv2-toggle"
@@ -3225,7 +5203,7 @@ export function MotionStudio({
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? '对象局部编辑 (Q6-C)' : 'Local Patch Edit (Q6-C)'}</span>
+                <span>{locale === 'zh' ? '对象局部编辑' : 'Local Patch Edit'}</span>
                 <input
                   type="checkbox"
                   data-testid="q6-patch-toggle"
@@ -3235,7 +5213,7 @@ export function MotionStudio({
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? 'QualityLoop 2.0 按需审片 (Q6-D)' : 'QualityLoop 2.0 (Q6-D)'}</span>
+                <span>{locale === 'zh' ? '按需审片复核' : 'On-Demand Review'}</span>
                 <input
                   type="checkbox"
                   data-testid="q6-ql2-toggle"
@@ -3247,58 +5225,337 @@ export function MotionStudio({
             </div>
           </details>
 
-          {/* Progressive Q7 Multimodal & Optional 3D Experimental Switches + Blender Extension Management (M5; all OFF by default -> Static Compatibility) */}
+          {/* Progressive Q7 Multimodal & Optional 3D Switches + Blender Extension Management (all OFF by default -> Static Compatibility) */}
           <details
             data-testid="q7-experimental-panel"
+            open={q7PanelOpen}
+            onToggle={(e) => {
+              const isOpen = (e.currentTarget as HTMLDetailsElement).open
+              setQ7PanelOpen(isOpen)
+              if (!isOpen) revokeImageAuth()
+            }}
             className="rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[10px]"
           >
             <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
               {locale === 'zh'
-                ? 'Q7 进阶创作与扩展管理（默认关闭 · 2D 零门槛不变）'
-                : 'Q7 Advanced & Extensions (Off by default · 2D unchanged)'}
+                ? '高级制作（默认关闭）'
+                : 'Advanced Production (Off by default)'}
             </summary>
-            <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+            <div className="mt-1.5 space-y-1.5 text-[var(--cv-text-muted)]">
               <div className="text-[9px] text-[var(--cv-text-muted)]">
                 {locale === 'zh'
-                  ? '默认使用标准二维程序化动效；按需开启以下实验能力，普通用户无需了解内部规范。'
-                  : 'Standard 2D programmatic motion is active by default. Opt in below only when needed.'}
+                  ? '使用局部修改、版本管理和扩展工具；默认保持标准二维动效体验。'
+                  : 'Use local edits, version management, and extensions while keeping standard 2D motion by default.'}
               </div>
               <div
-                data-testid="q7-api-only-notice"
+                data-testid="q7-auth-boundary-notice"
                 className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1 text-[9px] leading-relaxed text-[var(--cv-text-secondary)]"
               >
                 {locale === 'zh'
-                  ? '实验边界说明：Q7-A（原生样稿）与 Q7-B（多模态素材）当前为内部实验接口能力；普通 Motion Studio 界面尚未提供资产选择与显式生图授权闭环，单独勾选不会触发付费生图或注入未授权资产（完整用户交互流程规划至 Q8 整合）。'
-                  : 'Experimental boundary: Q7-A and Q7-B are currently internal experimental API flags. Standard Motion Studio does not yet provide asset selection or explicit image-generation authorization; checking them alone will not trigger paid image generation or inject unauthorized assets (full UI flow deferred to Q8).'}
+                  ? '安全与费用边界：复用本地已有图片资产不产生生图费用；仅在你显式勾选下方「本次任务显式授权付费图像生成」时，后端才允许调用图像模型，且切换入口/关闭能力/完成后自动失效。'
+                  : 'Safety & cost boundary: reusing local image assets incurs zero image-gen calls; backend invokes an image model only when you explicitly check "Explicitly authorize paid image gen (this run)", auto-revoked on entry switch, disable, or completion.'}
               </div>
+              <input
+                ref={q7StyleframeFileRef}
+                type="file"
+                accept="image/png,image/jpeg"
+                className="hidden"
+                onChange={(e) => {
+                  void handleUploadQ7Image(e.target.files?.[0], 'styleframe')
+                  e.target.value = ''
+                }}
+              />
+              <input
+                ref={q7ProdAssetFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  void handleUploadQ7Image(e.target.files?.[0], 'production')
+                  e.target.value = ''
+                }}
+              />
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span>
                   {locale === 'zh'
-                    ? '原生视觉样稿引导 (Q7-A · 内部实验接口)'
-                    : 'Native Styleframe Guide (Q7-A · Internal API Flag)'}
+                    ? '原生视觉样稿引导'
+                    : 'Native Styleframe Guide'}
                 </span>
                 <input
                   type="checkbox"
                   data-testid="q7-styleframe-toggle"
                   checked={enableNativeStyleframe}
-                  onChange={(e) => setEnableNativeStyleframe(e.target.checked)}
+                  onChange={(e) => {
+                    setEnableNativeStyleframe(e.target.checked)
+                    revokeImageAuth()
+                  }}
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
+
+              {enableNativeStyleframe && (
+                <div className="space-y-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-2">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[9px] font-medium text-[var(--cv-text-secondary)]">
+                      {t('motion.q7StyleframeAssetLabel')}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="q7-styleframe-upload-btn"
+                      disabled={uploadingQ7Asset}
+                      onClick={() => q7StyleframeFileRef.current?.click()}
+                      className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-0.5 text-[9px] text-[var(--cv-accent-text)] hover:border-[var(--cv-accent)] disabled:opacity-50"
+                    >
+                      {t('motion.q7UploadStyleframeBtn')}
+                    </button>
+                  </div>
+                  <select
+                    data-testid="q7-styleframe-asset-select"
+                    value={selectedStyleframeAssetId}
+                    onChange={(e) => {
+                      setSelectedStyleframeAssetId(e.target.value)
+                      revokeImageAuth()
+                    }}
+                    className="h-7 w-full rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)] outline-none focus:border-[var(--cv-accent)]"
+                  >
+                    <option value="">{t('motion.q7StyleframeAssetNone')}</option>
+                    {verifiedStyleframeAssets.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.id} ({a.mimeType} · reference_only)
+                      </option>
+                    ))}
+                  </select>
+                  {verifiedStyleframeAssets.length === 0 && (
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {t('motion.q7NoVerifiedStyleframes')}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span>
                   {locale === 'zh'
-                    ? '多模态生产素材融合 (Q7-B · 内部实验接口)'
-                    : 'Multimodal Production Assets (Q7-B · Internal API Flag)'}
+                    ? '多模态生产素材融合'
+                    : 'Multimodal Production Assets'}
                 </span>
                 <input
                   type="checkbox"
                   data-testid="q7-assets-toggle"
                   checked={enableMultimodalAssets}
-                  onChange={(e) => setEnableMultimodalAssets(e.target.checked)}
+                  onChange={(e) => {
+                    setEnableMultimodalAssets(e.target.checked)
+                    revokeImageAuth()
+                  }}
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
+
+              {enableMultimodalAssets && (
+                <div
+                  data-testid="q7-production-assets-list"
+                  className="space-y-1 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-2"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[9px] font-medium text-[var(--cv-text-secondary)]">
+                      {t('motion.q7ProductionAssetsLabel')}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="q7-prod-asset-upload-btn"
+                      disabled={uploadingQ7Asset}
+                      onClick={() => q7ProdAssetFileRef.current?.click()}
+                      className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-0.5 text-[9px] text-[var(--cv-accent-text)] hover:border-[var(--cv-accent)] disabled:opacity-50"
+                    >
+                      {t('motion.q7UploadImageBtn')}
+                    </button>
+                  </div>
+                  {eligibleProductionAssets.length === 0 ? (
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {t('motion.q7NoImageAssets')}
+                    </div>
+                  ) : (
+                    <div className="max-h-28 space-y-1 overflow-y-auto">
+                      {eligibleProductionAssets.map((a) => {
+                        const checked = selectedProductionAssetIds.includes(a.id)
+                        return (
+                          <label
+                            key={a.id}
+                            className="flex cursor-pointer items-center justify-between gap-1.5 rounded bg-[var(--cv-well)] px-1.5 py-1 text-[9px]"
+                          >
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              <img
+                                src={a.url}
+                                alt={a.id}
+                                className="h-5 w-7 shrink-0 rounded object-cover"
+                              />
+                              <span className="truncate font-mono text-[var(--cv-text)]">
+                                {a.id}
+                              </span>
+                            </span>
+                            <input
+                              type="checkbox"
+                              data-testid={`q7-prod-asset-${a.id}`}
+                              checked={checked}
+                              onChange={(e) => {
+                                revokeImageAuth()
+                                if (e.target.checked) {
+                                  setSelectedProductionAssetIds((prev) =>
+                                    prev.includes(a.id) ? prev : [...prev, a.id],
+                                  )
+                                } else {
+                                  setSelectedProductionAssetIds((prev) =>
+                                    prev.filter((id) => id !== a.id),
+                                  )
+                                }
+                              }}
+                              className="h-3.5 w-3.5 shrink-0 accent-[var(--cv-accent)]"
+                            />
+                          </label>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(enableNativeStyleframe || enableMultimodalAssets) && (
+                <div
+                  data-testid="q7-image-auth-box"
+                  className="space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2"
+                >
+                  {motionMode === 'fast' ? (
+                    <div
+                      data-testid="q7-image-fast-cap-notice"
+                      className="text-[9px] text-amber-500"
+                    >
+                      {t('motion.q7ImageFastCapHint')}
+                    </div>
+                  ) : (
+                    <>
+                      <label className="flex cursor-pointer items-center justify-between gap-2 text-[var(--cv-text)]">
+                        <span className="font-medium">
+                          {t('motion.q7AuthorizeImageGenToggle')}
+                        </span>
+                        <input
+                          type="checkbox"
+                          data-testid="q7-authorize-image-gen-toggle"
+                          checked={authorizeImageGeneration}
+                          disabled={!hasImageRouteConfigured}
+                          onChange={(e) => setAuthorizeImageGeneration(e.target.checked)}
+                          className="h-3.5 w-3.5 accent-[var(--cv-accent)] disabled:opacity-40"
+                        />
+                      </label>
+
+                      <div className="space-y-1 border-t border-[var(--cv-border)] pt-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[9px] text-[var(--cv-text-secondary)]">
+                            {t('motion.q7ImageRouteLabel')}
+                          </span>
+                          <select
+                            data-testid="q7-image-route-mode-select"
+                            value={imageRouteMode}
+                            onChange={(e) => {
+                              setImageRouteMode(e.target.value as RouteMode)
+                              revokeImageAuth()
+                            }}
+                            className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)]"
+                          >
+                            <option value="auto">
+                              auto ({imageRegisteredModels.length})
+                            </option>
+                            <option value="manual">
+                              manual ({imageCapableProviders.length})
+                            </option>
+                          </select>
+                        </div>
+
+                        {imageRouteMode === 'manual' && imageCapableProviders.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="grid grid-cols-2 gap-1">
+                              <select
+                                data-testid="q7-image-provider-select"
+                                value={activeImageProvider?.id ?? ''}
+                                onChange={(e) => {
+                                  setImageProviderId(e.target.value)
+                                  setImageChannelId('')
+                                  setImageModel('')
+                                  revokeImageAuth()
+                                }}
+                                className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1 font-mono text-[9px] text-[var(--cv-text)]"
+                              >
+                                {imageCapableProviders.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                data-testid="q7-image-model-input"
+                                value={imageModel}
+                                onChange={(e) => {
+                                  setImageModel(e.target.value)
+                                  revokeImageAuth()
+                                }}
+                                placeholder={locale === 'zh' ? '输入图像模型 ID' : 'Image model ID'}
+                                className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)]"
+                              />
+                            </div>
+                            {activeImageChannels.length > 1 && (
+                              <select
+                                data-testid="q7-image-channel-select"
+                                value={activeImageChannel?.id ?? ''}
+                                onChange={(e) => {
+                                  setImageChannelId(e.target.value)
+                                  revokeImageAuth()
+                                }}
+                                className="h-6 w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)]"
+                              >
+                                {activeImageChannels.map((ch) => (
+                                  <option key={ch.id} value={ch.id}>
+                                    {ch.protocolType} ({ch.id.slice(0, 8)})
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+                        )}
+
+                        {!hasImageRouteConfigured && (
+                          <div
+                            data-testid="q7-image-no-route-notice"
+                            className="text-[9px] text-amber-500"
+                          >
+                            {t('motion.q7ImageModelNone')}
+                          </div>
+                        )}
+                      </div>
+
+                      {authorizeImageGeneration && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[9px] text-[var(--cv-text-secondary)]">
+                            {t('motion.q7MaxImageCallsLabel')}
+                          </span>
+                          <select
+                            data-testid="q7-max-image-calls-select"
+                            value={maxImageCalls}
+                            onChange={(e) => setMaxImageCalls(Number(e.target.value) || 1)}
+                            className="h-6 rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 font-mono text-[9px] text-[var(--cv-text)]"
+                          >
+                            <option value={1}>1</option>
+                            <option value={2}>2</option>
+                          </select>
+                        </div>
+                      )}
+                    </>
+                  )}
+                  <div className="text-[9px] leading-relaxed text-[var(--cv-text-muted)]">
+                    {t('motion.q7AuthCostHint')}
+                  </div>
+                </div>
+              )}
+
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span>{locale === 'zh' ? '实验性真三维混合动效 (Three.js)' : 'Experimental True 3D Hybrid (Three.js)'}</span>
                 <input
@@ -3309,43 +5566,26 @@ export function MotionStudio({
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
-              <BlenderExtensionPanel />
+              {q7PanelOpen && <BlenderExtensionPanel />}
             </div>
           </details>
+          </AdvancedSettingsDrawer>
         </div>
 
-        {/* Sticky Bottom CTA + Cancel */}
-        <div className="flex shrink-0 items-center gap-1.5 border-t border-[var(--cv-border)] p-3">
-          <button
-            type="button"
-            disabled={generating}
-            onClick={() => void handleGenerate()}
-            className="inline-flex h-9 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--cv-accent)] text-xs font-semibold text-[var(--cv-accent-fg)] shadow-sm transition hover:bg-[var(--cv-accent-hover)] disabled:opacity-60"
-          >
-            {generating ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>{t('motion.generating')}</span>
-              </>
-            ) : (
-              <>
-                <Wand2 className="h-3.5 w-3.5" />
-                <span>
-                  {canUseRealAI ? t('motion.aiGenerate') : t('motion.generate')}
-                </span>
-              </>
-            )}
-          </button>
-          {generating && (
-            <button
-              type="button"
-              onClick={() => genAbortRef.current?.abort()}
-              className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-3 text-xs font-medium text-[var(--cv-text-secondary)] transition hover:border-rose-500/50 hover:text-rose-500"
-            >
-              {t('motion.cancelGenerate')}
-            </button>
-          )}
-        </div>
+        {/* Desktop Sidebar Drag Resizer */}
+        {!isNarrowWorkspace && showSidebarPanel && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={locale === 'zh' ? '调整左侧边栏宽度' : 'Resize left sidebar'}
+            data-testid="motion-sidebar-resizer"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              resizingRef.current = true
+            }}
+            className="absolute inset-y-0 right-0 z-20 w-1 cursor-col-resize bg-transparent transition hover:bg-[var(--cv-accent)]/40"
+          />
+        )}
       </aside>
 
       {/* Right: Live 60fps Dot-Grid Stage + Precision Timeline Dock */}
@@ -3389,12 +5629,20 @@ export function MotionStudio({
         aspectRatio={scene.aspectRatio}
         title={scene.title}
         sourceKind={aiHtml ? 'ai' : 'preset'}
-        presetLabel={
-          aiVersion > 0
-            ? `${t('motion.aiBadge')} v${aiVersion}${aiModelUsed ? ` · ${aiModelUsed}` : ''}`
+        saveStatusLabel={
+          hasUnsavedChanges
+            ? locale === 'zh'
+              ? '未保存'
+              : 'Unsaved'
             : locale === 'zh'
-              ? activePreset.nameZh
-              : activePreset.nameEn
+              ? '已同步'
+              : 'Synced'
+        }
+        canUndo={versionHistory.length > 1}
+        onUndo={handleUndoVersion}
+        presetLabel={
+          scene.title ||
+          (locale === 'zh' ? activePreset.nameZh : activePreset.nameEn)
         }
         audioAssets={audioAssets}
         selectedAudioId={selectedAudioId}
@@ -3461,38 +5709,7 @@ export function MotionStudio({
               setExportErr((err as Error).message)
             })
         }}
-        onExportMp4={() => {
-          if (exporting) return
-          setExporting(true)
-          setExportProgress(2)
-          setExportErr(null)
-          setExportedResult(null)
-          void exportMotionVideo({
-            html: activeHtml,
-            durationSec: scene.durationSec,
-            aspectRatio: scene.aspectRatio,
-            title: scene.title,
-            audioAssetId: selectedAudioId || undefined,
-            profile: exportProfile,
-            assetManifest: !aiHtml
-              ? []
-              : getActiveAssetManifest(versionHistory, aiVersion),
-            legacyLogoUrl: logoAsset?.url ?? null,
-            onProgress: (pct) => setExportProgress(pct),
-          })
-            .then((res) => {
-              setExportedResult(res)
-              if (res.asset) {
-                void queryClient.invalidateQueries({ queryKey: ['assets'] })
-              }
-            })
-            .catch((err) => {
-              setExportErr((err as Error).message)
-            })
-            .finally(() => {
-              setExporting(false)
-            })
-        }}
+        onExportMp4={handleExportMp4}
         onSendToCanvas={() =>
           onSendToCanvas({
             label: scene.title || (locale === 'zh' ? activePreset.nameZh : activePreset.nameEn),

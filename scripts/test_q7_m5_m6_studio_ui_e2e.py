@@ -101,6 +101,14 @@ def main():
                     break
             page.locator('[data-testid="motion-toolbar"]').wait_for(state="visible", timeout=15000)
 
+            # Under the IA refactor, Q7 & Blender controls are hidden by default inside Advanced Settings
+            assert page.locator('[data-testid="q7-experimental-panel"]').count() == 0, (
+                "Q7 experimental panel must be collapsed inside Advanced Settings by default"
+            )
+            adv_toggle = page.locator('[data-testid="motion-advanced-settings-toggle"]')
+            adv_toggle.scroll_into_view_if_needed()
+            adv_toggle.click()
+
             q7_details = page.locator('[data-testid="q7-experimental-panel"]')
             q7_details.scroll_into_view_if_needed()
             q7_details.wait_for(state="visible", timeout=15000)
@@ -113,11 +121,11 @@ def main():
             if sf_checked or as_checked or th_checked:
                 raise AssertionError(f"Q7 toggles MUST be OFF by default: sf={sf_checked} as={as_checked} th={th_checked}")
 
-            api_only_notice = page.locator('[data-testid="q7-api-only-notice"]')
-            api_only_notice.wait_for(state="visible", timeout=10000)
-            notice_text = api_only_notice.inner_text()
-            if ("内部实验接口" not in notice_text) and ("internal experimental API" not in notice_text):
-                raise AssertionError(f"Expected Q7-A/Q7-B internal experimental API notice, got: {notice_text!r}")
+            auth_notice = page.locator('[data-testid="q7-auth-boundary-notice"]')
+            auth_notice.wait_for(state="visible", timeout=10000)
+            notice_text = auth_notice.inner_text()
+            if ("显式授权" not in notice_text) and ("explicitly check" not in notice_text):
+                raise AssertionError(f"Expected Q7-A/Q7-B explicit authorization boundary notice, got: {notice_text!r}")
 
             ext_panel = page.locator('[data-testid="blender-extension-panel"]')
             ext_panel.wait_for(state="visible", timeout=10000)

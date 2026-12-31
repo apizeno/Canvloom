@@ -1,0 +1,40 @@
+{
+  "prototypeId": "t6b0_archive_of_tomorrow",
+  "title": "原型 C：时间档案馆 · 记忆绽放（5秒高潮原型）",
+  "schemaVersion": "1.0",
+  "aspectRatio": "16:9",
+  "resolution": { "width": 960, "height": 540 },
+  "fps": 24,
+  "durationSec": 5.0,
+  "seed": 202703,
+  "strictCSP": true,
+  "sandbox": "allow-scripts",
+  "staticImageStitchingUsed": false,
+  "runtimeTech": ["Canvas 2D", "3-Depth Parallax Memory Plates", "Mechanical Brass Astrolabe Gate", "Portal Spatial Transition", "Willow-Gold Floral Fireworks & Shard Reassembly", "canvloom-runtime.js"],
+  "objects": [
+    { "id": "background", "type": "archive_vault_to_mirror_lake_transition", "editable": true },
+    { "id": "particleSystem", "type": "54_memory_plates_and_640_gold_shards", "editable": true },
+    { "id": "countdown", "type": "clock_gate_lock_3_2_1_and_pause", "editable": true },
+    { "id": "fireworkEmitter", "type": "willow_floral_fireworks_with_lake_reflection", "editable": true },
+    { "id": "yearText", "type": "shard_reassembled_serif_2027", "editable": true, "defaultText": "2027" },
+    { "id": "lightBurst", "type": "time_gate_portal_flash", "editable": true },
+    { "id": "cameraOrViewport", "type": "gate_transit_push_and_release", "editable": true },
+    { "id": "audioCue", "type": "sync_cue_track", "editable": true }
+  ],
+  "timeline": [
+    { "range": "0.0-0.8s", "stage": "建立空间", "summary": "54 张带日期与年份铭文的玻璃记忆碎片在 3 层景深中以不同速度漂浮" },
+    { "range": "0.8-2.4s", "stage": "累积运动", "summary": "黄铜星盘时间闸门旋转开启并产生漩涡吸力，将所有记忆碎片吸入闸门核心" },
+    { "range": "2.4-3.0s", "stage": "倒计时临界点", "summary": "时钟指针归零 XII，3-2-1 锁定后在 2.68-3.00s 形成明确屏息停顿" },
+    { "range": "3.0-4.2s", "stage": "高潮爆发", "summary": "强光爆穿越时间闸门完成空间转换（暗室→镜湖夜空），记忆碎片从另一侧飞出化作柳叶花雨烟花并重组为衬线体 2027" },
+    { "range": "4.2-5.0s", "stage": "余韵与落点", "summary": "镜湖水面映照花雨与升空暖灯，留出柔和余光与落款" }
+  ],
+  "audioCues": [
+    { "timeSec": 0.0, "cue": "bgm_bed", "asset": "t5_newyear_electronic_bgm.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 0.6, "cue": "archive_swirl", "asset": "t5_ny_sfx_code_flow.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.25, "cue": "clock_3", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.41, "cue": "clock_2", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 2.57, "cue": "clock_1", "asset": "t5_ny_sfx_countdown_hit.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 3.0, "cue": "gate_portal_burst", "asset": "t5_ny_sfx_firework_burst.mp3", "license": "MIT (Canvloom original prototype audio)" },
+    { "timeSec": 4.2, "cue": "lantern_coda", "asset": "t5_ny_sfx_greeting_bloom.mp3", "license": "MIT (Canvloom original prototype audio)" }
+  ]
+}

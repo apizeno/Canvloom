@@ -40,6 +40,8 @@ type Asset struct {
 	Height      int    `json:"height,omitempty"`
 	DurationMs  int    `json:"durationMs,omitempty"`
 	HasAlpha    bool   `json:"hasAlpha,omitempty"`
+	UsageClass  string `json:"usageClass,omitempty"`
+	Verified    *bool  `json:"verified,omitempty"`
 	Source      string `json:"source"`
 	URL         string `json:"url"`
 	CreatedAt   string `json:"createdAt"`
@@ -437,6 +439,9 @@ func (s *Service) saveFromReaderAtomic(
 	}
 	txActive = false
 
+	a.UsageClass = usageClass
+	vCopy := govVerified
+	a.Verified = &vCopy
 	return a, nil
 }
 
@@ -655,7 +660,8 @@ func (s *Service) List(ctx context.Context, limit int) ([]Asset, error) {
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT a.id, a.sha256, a.mime_type, a.file_name, a.storage_path, a.size_bytes,
-		       a.width, a.height, a.duration_ms, COALESCE(g.has_alpha, 0), a.source, a.created_at
+		       a.width, a.height, a.duration_ms, COALESCE(g.has_alpha, 0),
+		       COALESCE(g.usage_class, ''), g.verified, a.source, a.created_at
 		FROM assets a
 		LEFT JOIN asset_governance g ON g.asset_id = a.id
 		ORDER BY a.created_at DESC
@@ -670,13 +676,19 @@ func (s *Service) List(ctx context.Context, limit int) ([]Asset, error) {
 	for rows.Next() {
 		var a Asset
 		var hasAlphaInt int
+		var verifiedNull sql.NullInt64
 		if err := rows.Scan(
 			&a.ID, &a.SHA256, &a.MimeType, &a.FileName, &a.StoragePath, &a.SizeBytes,
-			&a.Width, &a.Height, &a.DurationMs, &hasAlphaInt, &a.Source, &a.CreatedAt,
+			&a.Width, &a.Height, &a.DurationMs, &hasAlphaInt,
+			&a.UsageClass, &verifiedNull, &a.Source, &a.CreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan asset: %w", err)
 		}
 		a.HasAlpha = hasAlphaInt != 0
+		if verifiedNull.Valid {
+			v := verifiedNull.Int64 != 0
+			a.Verified = &v
+		}
 		a.URL = "/api/v1/assets/" + a.ID + "/content"
 		items = append(items, a)
 	}
@@ -687,15 +699,18 @@ func (s *Service) List(ctx context.Context, limit int) ([]Asset, error) {
 func (s *Service) Get(ctx context.Context, id string) (*Asset, error) {
 	var a Asset
 	var hasAlphaInt int
+	var verifiedNull sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.id, a.sha256, a.mime_type, a.file_name, a.storage_path, a.size_bytes,
-		       a.width, a.height, a.duration_ms, COALESCE(g.has_alpha, 0), a.source, a.created_at
+		       a.width, a.height, a.duration_ms, COALESCE(g.has_alpha, 0),
+		       COALESCE(g.usage_class, ''), g.verified, a.source, a.created_at
 		FROM assets a
 		LEFT JOIN asset_governance g ON g.asset_id = a.id
 		WHERE a.id = ?
 	`, id).Scan(
 		&a.ID, &a.SHA256, &a.MimeType, &a.FileName, &a.StoragePath, &a.SizeBytes,
-		&a.Width, &a.Height, &a.DurationMs, &hasAlphaInt, &a.Source, &a.CreatedAt,
+		&a.Width, &a.Height, &a.DurationMs, &hasAlphaInt,
+		&a.UsageClass, &verifiedNull, &a.Source, &a.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -704,6 +719,10 @@ func (s *Service) Get(ctx context.Context, id string) (*Asset, error) {
 		return nil, fmt.Errorf("get asset: %w", err)
 	}
 	a.HasAlpha = hasAlphaInt != 0
+	if verifiedNull.Valid {
+		v := verifiedNull.Int64 != 0
+		a.Verified = &v
+	}
 	a.URL = "/api/v1/assets/" + a.ID + "/content"
 	return &a, nil
 }

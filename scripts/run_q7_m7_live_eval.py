@@ -42,8 +42,8 @@ FRONTEND_DIR = ROOT / "frontend"
 REAL_BLENDER_GLB = ROOT / "data" / "motion-quality" / "q7-m45c2-real-blender-6s-evidence" / "b01_real_blender.glb"
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-PROVIDER_ID_DEFAULT = "prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d"
-CHANNEL_ID_DEFAULT = "chan_17e16c63-2729-4742-bbf6-e0ffc77a6962"
+PROVIDER_ID_DEFAULT = os.environ.get("CANVLOOM_EVAL_PROVIDER_ID", "")
+CHANNEL_ID_DEFAULT = os.environ.get("CANVLOOM_EVAL_CHANNEL_ID", "")
 TEXT_MODEL_DEFAULT = "gemini-4-neon"
 TEXT_PROTOCOL_DEFAULT = "gemini.generate"
 B03_STYLEFRAME_ID = "ast_f5b2b56d-3698-4559-bc2b-fa368884227f"
@@ -255,7 +255,27 @@ def evaluate_runtime_validity(
 
         clip_counts: dict[str, int] = {}
         vis_counts: dict[str, int] = {}
+        primary_subject_ids: set[str] = set()
         heavy_clip_timestamps = 0
+        primary_tokens = ("hero", "subject", "product", "main", "focal", "model", "character", "stage")
+
+        def is_primary_subject(obj: dict, visible_count: int) -> bool:
+            oid_l = str(obj.get("objectId") or "").lower()
+            role_l = str(obj.get("role") or "").lower()
+            if any(tok in oid_l or tok in role_l for tok in primary_tokens):
+                return True
+            if visible_count == 1:
+                return True
+            bbox = obj.get("bbox")
+            if isinstance(bbox, dict):
+                try:
+                    area = float(bbox.get("width") or 0.0) * float(bbox.get("height") or 0.0)
+                    if area >= 0.12:
+                        return True
+                except (TypeError, ValueError):
+                    pass
+            return False
+
         for item in probes_by_time:
             pr = item.get("probe") if isinstance(item, dict) else None
             objs = pr.get("objects") if isinstance(pr, dict) and isinstance(pr.get("objects"), list) else []
@@ -266,10 +286,12 @@ def evaluate_runtime_validity(
                 if not oid:
                     continue
                 vis_counts[oid] = vis_counts.get(oid, 0) + 1
+                if is_primary_subject(o, len(vis_non_dec)):
+                    primary_subject_ids.add(oid)
                 if (
                     o.get("clipped")
                     and not o.get("hasClipOrMask")
-                    and any(e in (o.get("clippedEdges") or []) for e in ("right", "bottom"))
+                    and any(e in (o.get("clippedEdges") or []) for e in ("left", "right", "top", "bottom"))
                 ):
                     clip_counts[oid] = clip_counts.get(oid, 0) + 1
                     clipped_here.append(oid)
@@ -277,15 +299,19 @@ def evaluate_runtime_validity(
                 heavy_clip_timestamps += 1
 
         # Distinguish transient single-timestamp entrance/exit clips from persistent subject clipping.
+        # Q8 P0-30 strengthening: a single primary/hero subject persistently clipped across timestamps MUST fail.
         min_persist = 2 if len(probes_by_time) >= 2 else 1
         persistent = sorted(oid for oid, cnt in clip_counts.items() if cnt >= min_persist)
+        persistent_primary = sorted(oid for oid in persistent if oid in primary_subject_ids)
         transient = sorted(oid for oid, cnt in clip_counts.items() if 0 < cnt < min_persist)
         geom_evidence["persistentClippedObjects"] = persistent
+        geom_evidence["persistentPrimaryClippedObjects"] = persistent_primary
+        geom_evidence["primarySubjectIds"] = sorted(primary_subject_ids)
         geom_evidence["transientClippedObjects"] = transient
-        if heavy_clip_timestamps >= min_persist or len(persistent) >= 2:
+        if heavy_clip_timestamps >= min_persist or len(persistent) >= 2 or len(persistent_primary) >= 1:
             geom_status = "FAIL"
             violations.append(
-                f"persistent_abnormal_clipping (persistent={persistent}, heavyTimestamps={heavy_clip_timestamps}/{len(probes_by_time)})"
+                f"persistent_abnormal_clipping (persistent={persistent}, primary={persistent_primary}, heavyTimestamps={heavy_clip_timestamps}/{len(probes_by_time)})"
             )
 
     # 3. Real WebGL / 3D runtime status (not HTML string matching).

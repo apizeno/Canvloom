@@ -973,10 +973,13 @@ def run_all_checks(out_dir: Path | None = None) -> list[tuple[str, bool, str]]:
                 )
                 record("q4-styleframe-isolated-render-matrix", ok_sf_matrix, f"ext={sf_matrix_ext_reqs} res={sf_matrix_res}")
 
-                # Scenario 18: Q4 opt-in toggle defaults OFF in Motion Studio UI (preserving Static Compatibility).
+                # Scenario 18: Q4 opt-in toggle defaults OFF (and hidden inside collapsed Advanced Settings) in Motion Studio UI.
                 motion_tab = page.locator('button:has-text("动效"), button:has-text("Motion")').first
                 if motion_tab.count() > 0:
                     motion_tab.click()
+                    adv_toggle = page.locator('[data-testid="motion-advanced-settings-toggle"]')
+                    adv_toggle.wait_for(state="visible", timeout=5000)
+                    adv_toggle.click()
                     page.wait_for_selector('[data-testid="q4-creative-design-toggle"]', timeout=5000)
                 toggle_checked = page.evaluate(
                     """() => {

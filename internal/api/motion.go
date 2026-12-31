@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -30,6 +31,73 @@ import (
 )
 
 var defaultMotionOrchestrator = motionagent.NewOrchestrator(nil)
+
+// UploadMotionStyleframe validates and persists an uploaded PNG/JPEG image as an independent,
+// backend-verified reference_only styleframe asset (Q8-P0-02). Never trusts frontend governance strings
+// and never mutates any existing production_asset record.
+func (h *Handlers) UploadMotionStyleframe(c *gin.Context) {
+	if h.assets == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "asset service unavailable"})
+		return
+	}
+	fileHeader, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "file form field is required"})
+		return
+	}
+	f, err := fileHeader.Open()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to open uploaded styleframe file"})
+		return
+	}
+	defer f.Close()
+
+	rawBytes, err := io.ReadAll(io.LimitReader(f, asset.MaxAssetBytes+1))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read styleframe bytes"})
+		return
+	}
+	if int64(len(rawBytes)) > asset.MaxAssetBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": asset.ErrFileTooLarge.Error()})
+		return
+	}
+	if len(rawBytes) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "empty styleframe file"})
+		return
+	}
+	detectedMime := http.DetectContentType(rawBytes)
+	if _, _, _, _, _, _, prepErr := motionagent.PrepareStyleframeAttachment(rawBytes, detectedMime); prepErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "styleframe image validation failed: " + prepErr.Error()})
+		return
+	}
+
+	gov := &asset.AssetGovernance{
+		OriginKind:     asset.OriginUserUpload,
+		UsageClass:     asset.UsageReferenceOnly,
+		License:        "user_uploaded",
+		Verified:       true,
+		ProvenanceJSON: `{"channel":"motion_styleframe_upload"}`,
+	}
+	a, saveErr := h.assets.SaveWithGovernanceAndRef(
+		c.Request.Context(),
+		rawBytes,
+		fileHeader.Filename,
+		detectedMime,
+		"motion_styleframe_upload",
+		gov,
+		nil,
+		true,
+	)
+	if errors.Is(saveErr, asset.ErrFileTooLarge) {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": saveErr.Error()})
+		return
+	}
+	if saveErr != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": saveErr.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, a)
+}
 
 // ListMotionSkills returns the built-in Motion Agent skills and their metadata.
 func (h *Handlers) ListMotionSkills(c *gin.Context) {
@@ -144,7 +212,9 @@ type motionGenerateReq struct {
 	DurationSec              int                            `json:"durationSec"`
 	LogoURL                  string                         `json:"logoUrl"`
 	Language                 string                         `json:"language"`
-	Mode                     string                         `json:"mode"` // fast | standard | pro
+	Mode                     string                         `json:"mode"`                // fast | standard | pro
+	EntryMode                string                         `json:"entryMode,omitempty"` // free | template | pro (Q8-16)
+	RecipeID                 string                         `json:"recipeId,omitempty"`  // explicit trusted Motion Recipe ID (Q8-P0-04)
 	RouteMode                string                         `json:"routeMode"`
 	ProviderID               string                         `json:"providerId"`
 	ChannelID                string                         `json:"channelId"`
@@ -330,6 +400,18 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		(strings.TrimSpace(body.StyleframeAssetID) != "" && h.assets != nil) ||
 		(len(body.AuthorizedAssetIDs) > 0 && h.assets != nil)
 	q7EffFlags := motionagent.ResolveQ7Flags(q7ReqFlags, imageSvcAvail)
+	// Q8-P0-05: Fast mode strictly caps heavy Q7 stages (styleframe/multimodal/3D) BEFORE image or prompt execution.
+	if strings.EqualFold(strings.TrimSpace(body.Mode), "fast") {
+		if q7EffFlags.Configured["nativeStyleframe"] || q7EffFlags.Configured["multimodalAssets"] || q7EffFlags.Configured["threeHybrid"] {
+			q7EffFlags.DegradedReasons = append(q7EffFlags.DegradedReasons, "fast mode disables multi-stage styleframe/multimodal/3D execution and enforces imageCallsCap=0")
+		}
+		q7EffFlags.NativeStyleframe = false
+		q7EffFlags.MultimodalAssets = false
+		q7EffFlags.ThreeHybrid = false
+		q7EffFlags.Available["nativeStyleframe"] = false
+		q7EffFlags.Available["multimodalAssets"] = false
+		q7EffFlags.Available["threeHybrid"] = false
+	}
 
 	// Single unified BudgetPlan & BudgetTracker shared across image generation AND Orchestrator text stages.
 	// P0-08: Preserve legacy budget env & explicit request compatibility identically when Q7 is OFF or ON.
@@ -1044,6 +1126,8 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 			LogoURL:                      strings.TrimSpace(body.LogoURL),
 			Language:                     lang,
 			Mode:                         body.Mode,
+			EntryMode:                    body.EntryMode,
+			RecipeID:                     strings.TrimSpace(body.RecipeID),
 			ModelID:                      decision.ProviderModelID,
 			ProtocolType:                 decision.ProtocolType,
 			Budget:                       budgetReq,
@@ -1299,6 +1383,7 @@ func (h *Handlers) GenerateMotion(c *gin.Context) {
 		"planningStatus":        orchOut.PlanningStatus,
 		"taskAnalysis":          orchOut.TaskAnalysis,
 		"budgetPlan":            orchOut.BudgetPlan,
+		"modePolicy":            orchOut.ModePolicy,
 		"runReport":             orchOut.RunReport,
 		"q6Flags":               orchOut.Q6Flags,
 		"q7Flags":               orchOut.Q7Flags,

@@ -28,8 +28,8 @@ python scripts/motion_q0_benchmark.py live `
   --out data/motion-quality/q5-final-b02-g1-visual-ref-valid `
   --origin http://127.0.0.1:15173 `
   --api-base http://127.0.0.1:18088 `
-  --provider prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d `
-  --channel chan_17e16c63-2729-4742-bbf6-e0ffc77a6962 `
+  --provider <redacted-provider-id> `
+  --channel <redacted-channel-id> `
   --model gemini-4-neon `
   --mode standard --quality-loop `
   --disable-task-routing --disable-creative-design `

@@ -18,7 +18,7 @@
 | --- | --- |
 | 文本模型（请求 / 实际返回） | `gemini-4-neon` / `gemini-4-neon` |
 | 实际文本路由协议 | **`openai.chat`**（详见下方发现：本次调用传 `routeMode="manual"` + `providerId` + `model` 但未显式传 `channelId`，路由器选中该供应商首个文本通道 `chan_cd5fb173` 而非 `gemini.generate` 通道 `chan_17e16c63`；已在脚本中补齐 `--channel-id` 支持供后续批次使用） |
-| 图像模型（请求 / 实际返回） | `gpt-image-2`（已通过官方 `POST /api/v1/models` 注册为 `mdl_47c985b7-d88e-4797-9238-961b32fb1e40`） / `gpt-image-2-codex` |
+| 图像模型（请求 / 实际返回） | `gpt-image-2`（已通过官方 `POST /api/v1/models` 注册为 `<redacted-model-id>`） / `gpt-image-2-codex` |
 | 图像路由协议 | `openai.images.generate`（复用共享 `internal/imagegen.Service`） |
 | 费用预算模式 | `costBudgetMode = "target_only"`（维护者调整 \$5.00 USD 为目标预算，不宣称存在 \$5.00 USD 绝对费用硬限制；产品级 `maxCostUsd` / `blocked_unknown_pricing` 门禁代码零改动、保持原样） |
 | 严格执行的硬上限 | 累计文本调用 `≤ 16`、累计图像调用 `≤ 2`、单任务文本 `≤ 4`、单任务图像 `≤ 1`、单任务绝对 Deadline `360s`、M4 局部编辑 `0` 模型调用、串行执行、零自动重试 |

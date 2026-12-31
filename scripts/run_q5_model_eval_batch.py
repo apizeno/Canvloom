@@ -260,7 +260,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run Q5 4-sample G0 model comparison with unified ledger.")
     parser.add_argument("--origin", default="http://127.0.0.1:15173", help="Vite frontend render origin")
     parser.add_argument("--api-base", default="http://127.0.0.1:18088", help="Canvloom Go API base URL")
-    parser.add_argument("--provider", required=True, help="Provider ID (e.g. prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d)")
+    parser.add_argument("--provider", required=True, help="Provider ID (e.g. prov_00000000-0000-0000-0000-000000000000)")
     parser.add_argument("--gpt-model", default="gpt-6.2-sol", help="Registered GPT model ID")
     parser.add_argument("--gpt-channel", required=True, help="Channel ID for GPT-6.2-sol")
     parser.add_argument("--gemini-model", required=True, help="Confirmed registered Gemini 4 Neon model ID")

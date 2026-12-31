@@ -268,6 +268,12 @@ def main() -> int:
                 motion_tab.click()
                 page.wait_for_timeout(600)
             page.screenshot(path=str(OUT_DIR / "motion-studio-q6-ui.png"))
+            # Under the IA refactor, Q6 experimental controls live inside the collapsed Advanced Settings drawer
+            adv_toggle = page.locator('[data-testid="motion-advanced-settings-toggle"]')
+            if adv_toggle.count() > 0:
+                adv_toggle.scroll_into_view_if_needed()
+                adv_toggle.click()
+                page.wait_for_timeout(200)
             q6_panel = page.locator('[data-testid="q6-experimental-panel"]')
             evidence["checks"]["studioQ6PanelPresent"] = q6_panel.count() > 0
             if q6_panel.count() > 0:

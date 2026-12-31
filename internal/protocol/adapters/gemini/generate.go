@@ -211,6 +211,8 @@ func (a *GenerateAdapter) StreamChat(
 
 	var fullText strings.Builder
 	result := &protocol.ChatResult{}
+	parseErrors := 0
+	validChunks := 0
 
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
@@ -227,8 +229,10 @@ func (a *GenerateAdapter) StreamChat(
 
 		var chunk geminiChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
+			parseErrors++
 			continue
 		}
+		validChunks++
 		if chunk.ModelVersion != "" {
 			result.Model = chunk.ModelVersion
 		}
@@ -271,12 +275,66 @@ func (a *GenerateAdapter) StreamChat(
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read gemini stream: %w", err)
+		// Only when upstream ALREADY delivered a complete STOP candidate and then
+		// dropped the trailing chunk/connection with EOF/ErrUnexpectedEOF do we
+		// preserve the complete response cleanly with 0 duplicate paid calls.
+		// Non-STOP finish reasons (MAX_TOKENS/SAFETY/etc.), partial streams, and
+		// unknown transport errors MUST fail closed.
+		if (errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)) &&
+			fullText.Len() > 0 &&
+			strings.EqualFold(strings.TrimSpace(result.FinishReason), "STOP") {
+			result.Text = fullText.String()
+			return result, nil
+		}
+		category := "upstream_interrupted"
+		if fullText.Len() > 0 || result.FinishReason != "" {
+			category = "incomplete_stream"
+		} else if parseErrors > 0 && validChunks == 0 {
+			category = "parse_error"
+		}
+		return nil, &StreamEOFError{
+			Category:     category,
+			Err:          err,
+			PartialBytes: fullText.Len(),
+			FinishReason: result.FinishReason,
+			ParseErrors:  parseErrors,
+			Retryable:    false,
+		}
+	}
+
+	if fullText.Len() == 0 && parseErrors > 0 && validChunks == 0 {
+		return nil, &StreamEOFError{
+			Category:     "parse_error",
+			Err:          errors.New("all gemini SSE data frames failed JSON parsing"),
+			PartialBytes: 0,
+			FinishReason: result.FinishReason,
+			ParseErrors:  parseErrors,
+			Retryable:    false,
+		}
 	}
 
 	result.Text = fullText.String()
 	return result, nil
 }
+
+// StreamEOFError describes a structured Gemini SSE stream interruption or parse failure.
+// Category is one of: "upstream_interrupted" | "incomplete_stream" | "parse_error".
+// Retryable is always false inside the adapter so callers must obey task budget,
+// deadline, cancel, and call-ledger limits without silently triggering duplicate paid calls.
+type StreamEOFError struct {
+	Category     string
+	Err          error
+	PartialBytes int
+	FinishReason string
+	ParseErrors  int
+	Retryable    bool
+}
+
+func (e *StreamEOFError) Error() string {
+	return fmt.Sprintf("read gemini stream [%s]: %v (partialBytes=%d, finishReason=%q, parseErrors=%d, retryable=%t)", e.Category, e.Err, e.PartialBytes, e.FinishReason, e.ParseErrors, e.Retryable)
+}
+
+func (e *StreamEOFError) Unwrap() error { return e.Err }
 
 // TestConnection performs a non-billing GET /v1beta/models check against Gemini.
 func (a *GenerateAdapter) TestConnection(ctx context.Context, cfg protocol.ChannelConfig) (*protocol.TestResult, error) {

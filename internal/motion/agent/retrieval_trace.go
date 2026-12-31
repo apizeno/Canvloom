@@ -87,9 +87,12 @@ type RetrievalTrace struct {
 	StylePreset              string                    `json:"stylePreset,omitempty"`
 	NegatedConcepts          []string                  `json:"negatedConcepts,omitempty"`
 	RecipeMatched            bool                      `json:"recipeMatched"`
+	RequestedRecipeID        string                    `json:"requestedRecipeId,omitempty"`
 	RecipeID                 string                    `json:"recipeId,omitempty"`
 	RecipeVersion            string                    `json:"recipeVersion,omitempty"`
+	RecipeSource             string                    `json:"recipeSource,omitempty"` // explicit_template | auto_routed | fallback_invalid_explicit | none
 	RecipeFallbackReason     string                    `json:"recipeFallbackReason,omitempty"`
+	RecipeDegradedReason     string                    `json:"recipeDegradedReason,omitempty"`
 	Gaps                     []string                  `json:"gaps,omitempty"`
 	Stages                   []StageRetrievalTrace     `json:"stages"`
 	ReferencedInOutput       []string                  `json:"referencedInOutput,omitempty"`

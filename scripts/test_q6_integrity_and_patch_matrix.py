@@ -415,8 +415,11 @@ def main() -> int:
                 pg.close()
 
                 # 10. All 8 M8 default showcase examples compatibility regression (via production endpoint)
+                manifest_data = json.loads((EXAMPLES_DIR / "manifest.json").read_text(encoding="utf-8"))
+                m8_rel_paths = [str(item["html"]) for item in manifest_data.get("examples", [])]
                 m8_results = []
-                for ex in sorted(EXAMPLES_DIR.rglob("*.html")):
+                for rel_html in m8_rel_paths:
+                    ex = EXAMPLES_DIR / rel_html
                     pg = context.new_page()
                     rx = capture_and_evaluate_via_production(base_url, pg, ex.read_text(encoding="utf-8"), [0.4, 2.0, 4.0])
                     assert rx["productionStatus"] == "PASSED", f"M8 example {ex.name} failed production check: {rx}"

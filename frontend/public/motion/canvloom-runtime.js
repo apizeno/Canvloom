@@ -438,6 +438,39 @@
     }
   }
 
+  const ALLOWED_XMLNS_URIS = {
+    'http://www.w3.org/2000/svg': true,
+    'http://www.w3.org/1999/xhtml': true,
+    'http://www.w3.org/1999/xlink': true,
+  };
+
+  function sanitizeSerializedSvgXml(xml) {
+    if (!xml || typeof xml !== 'string') return xml;
+    // Narrow whitelist-only repair for LLM-hallucinated Markdown auto-link namespaces
+    // (exact pattern: xmlns="[http://www.w3.org/2000/svg](http://www.w3.org/2000/svg)").
+    // Never performs generic string replacement; normal SVG attributes are untouched byte-for-byte.
+    return xml.replace(
+      /xmlns(:\w+)?="\[(https?:\/\/[^\]]+)\]\((https?:\/\/[^)]+)\)"/g,
+      function (fullMatch, prefix, label, uri) {
+        if (label === uri && ALLOWED_XMLNS_URIS[uri]) {
+          return 'xmlns' + (prefix || '') + '="' + uri + '"';
+        }
+        return fullMatch;
+      }
+    );
+  }
+
+  function diagnoseSvgXmlError(svg) {
+    try {
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const errNode = doc && doc.querySelector ? doc.querySelector('parsererror') : null;
+      if (errNode && errNode.textContent) {
+        return errNode.textContent.replace(/\s+/g, ' ').trim().slice(0, 320);
+      }
+    } catch (_e) {}
+    return 'unknown_svg_rasterize_error';
+  }
+
   function captureSnapshot(width, height, quality) {
     return new Promise(function (resolve, reject) {
       try {
@@ -446,7 +479,9 @@
         const h = Math.max(64, Math.min(1920, height || window.innerHeight || 540));
         const rootSvg = findStandaloneRootSvg();
         let svg;
+        let captureMode = 'foreignObject';
         if (rootSvg) {
+          captureMode = 'standalone_svg';
           // Standalone root SVG scenes can be serialized directly while
           // preserving local CSS rules.
           const clone = rootSvg.cloneNode(true);
@@ -461,7 +496,7 @@
             styleNode.textContent = styles;
             clone.insertBefore(styleNode, clone.firstChild);
           }
-          svg = new XMLSerializer().serializeToString(clone);
+          svg = sanitizeSerializedSvgXml(new XMLSerializer().serializeToString(clone));
         } else {
           // Full-document capture for HTML/CSS, hybrid HTML+SVG, Canvas 2D, and
           // image scenes. Inline canvas bitmaps and encode as a data: SVG URI
@@ -474,7 +509,7 @@
           overlays.forEach(function (ov) { ov.remove(); });
           inlineCanvasBitmaps(document.documentElement, clone);
           clone.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
-          const serialized = new XMLSerializer().serializeToString(clone);
+          const serialized = sanitizeSerializedSvgXml(new XMLSerializer().serializeToString(clone));
           svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w +
             '" height="' + h + '"><foreignObject width="100%" height="100%">' +
             serialized + '</foreignObject></svg>';
@@ -500,7 +535,11 @@
           }
         };
         img.onerror = function () {
-          reject(new Error('SVG snapshot render failed'));
+          const detail = diagnoseSvgXmlError(svg);
+          reject(new Error(
+            'SVG snapshot render failed [stage=svg_snapshot_rasterize, mode=' + captureMode +
+            ', svgLength=' + svg.length + ', parserError=' + detail + ']'
+          ));
         };
         img.src = svgUrl;
       } catch (err) {
@@ -1032,6 +1071,41 @@
   window.addEventListener('message', function (e) {
     const d = e.data;
     if (!d || typeof d !== 'object') return;
+    if (d.type === 'canvloom-play') {
+      if (window.__canvloomMotion) {
+        if (d.playing) {
+          if (typeof window.__canvloomMotion.play === 'function') window.__canvloomMotion.play();
+        } else {
+          if (typeof window.__canvloomMotion.pause === 'function') window.__canvloomMotion.pause();
+        }
+        const st = typeof window.__canvloomMotion.getState === 'function'
+          ? window.__canvloomMotion.getState()
+          : { timeSec: 0, durationSec: window.__canvloomMotion.durationSec || 8, playing: Boolean(d.playing) };
+        try {
+          window.parent.postMessage(
+            { type: 'canvloom-time', timeSec: st.timeSec || 0, durationSec: st.durationSec || 8, playing: Boolean(d.playing) },
+            '*',
+          );
+        } catch (_e) {}
+      }
+      return;
+    }
+    if (d.type === 'canvloom-seek') {
+      const targetT = Math.max(0, Number(d.timeSec) || 0);
+      if (window.__canvloomMotion && typeof window.__canvloomMotion.seek === 'function') {
+        window.__canvloomMotion.seek(targetT);
+        const st = typeof window.__canvloomMotion.getState === 'function'
+          ? window.__canvloomMotion.getState()
+          : { timeSec: targetT, durationSec: window.__canvloomMotion.durationSec || 8, playing: false };
+        try {
+          window.parent.postMessage(
+            { type: 'canvloom-time', timeSec: st.timeSec || targetT, durationSec: st.durationSec || 8, playing: Boolean(st.playing) },
+            '*',
+          );
+        } catch (_e) {}
+      }
+      return;
+    }
     if (d.type === 'canvloom-highlight-object') {
       const ok = applyEditorHighlight(d.objectId || null);
       if (d.requestId) {

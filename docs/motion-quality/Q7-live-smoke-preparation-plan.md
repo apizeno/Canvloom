@@ -41,12 +41,12 @@
 基于本地 `data/canvloom.db`（脱敏只读查询）与生产源码静态审计结果：
 
 ### 3.1 文本/视觉基座模型（推荐：`gemini-4-neon`）
-- **本地配置现状**：`prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d` / 通道 `chan_17e16c63-2729-4742-bbf6-e0ffc77a6962`（协议 `gemini.generate`，`base_url_mode="root"`，`timeout_ms=360000`），已启用注册模型 `gemini-4-neon`（历史 Q5/Q6 已实测）。
+- **本地配置现状**：`<redacted-provider-id>` / 通道 `<redacted-channel-id>`（协议 `gemini.generate`，`base_url_mode="root"`，`timeout_ms=360000`），已启用注册模型 `gemini-4-neon`（历史 Q5/Q6 已实测）。
 - **多模态附件协议支持**：**已确认支持**。`internal/protocol/adapters/gemini/generate.go`（L121–L132）已将 `protocol.ChatMessage.Images` 序列化为标准 Gemini `inlineData{mimeType, data}`；`internal/motion/agent/capabilities.go`（L75–L83）自动推断 `gemini-4-*` 具备 `SupportsVision=true`、`ContextWindow=1,000,000`、`MaxOutputTokens=32,768`、`ReasoningControlMode="level"`。
 - **本地单价配置**：`price_input_per_1m = 0.0`、`price_output_per_1m = 0.0`（即未填真实单价，运行时按 `unknown` 处理）。
 
 ### 3.2 图像生成模型与协议兼容性（**发现 2 项需维护者确认的前置缺口**）
-- **通道现状**：同供应商 `prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d` 已配置并启用 `openai.images.generate` 通道 `chan_c989dec5-8c00-436e-8327-bf96d6e300bf`（`timeout_ms=120000`），接入共享 `internal/imagegen.Service`。
+- **通道现状**：同供应商 `<redacted-provider-id>` 已配置并启用 `openai.images.generate` 通道 `<redacted-channel-id>`（`timeout_ms=120000`），接入共享 `internal/imagegen.Service`。
 - **缺口 1（未注册图像模型）**：本地 `models` 表中**尚未注册任何 `modality='image'` 模型**。运行前需由维护者明确指定该 `openai.images.generate` 通道当前现役且未退役的图像模型 ID（不使用已退役的 `gpt-image-1`），并确认其支持的输出格式（PNG/JPEG，因首期仅准入静态 PNG/JPEG 完整解码）。
 - **缺口 2（`1792x1024` 尺寸兼容性）**：当前 `ResolveStyleframeImageSize("16:9")` 返回 `"1792x1024"`（DALL-E 3 横屏规格），而部分现代 `openai.images.generate` 模型（如 `gpt-image-1.5` 等）仅接受 `"1536x1024"` / `"1024x1024"` / `"1024x1536"`。若维护者所选图像模型不支持 `1792x1024`，正式冒烟前需在 `GenerateMotion` 增加最小可选 `imageSize` 参数覆盖（或按模型能力映射），避免首跳 HTTP 400 失败。
 
@@ -105,7 +105,7 @@
 
 ## 8. 尚待维护者确认的事项（批准前零付费调用）
 
-1. **图像模型 ID 与规格**：请确认 `prov_0bbca7e1-2b6b-48ca-9131-a0f9aee7222d` 的 `openai.images.generate` 通道当前可用的现役图像模型名称、支持尺寸（如是否支持 `1792x1024` 或需改为 `1536x1024`/`1024x1024`）及输出格式。
+1. **图像模型 ID 与规格**：请确认 `<redacted-provider-id>` 的 `openai.images.generate` 通道当前可用的现役图像模型名称、支持尺寸（如是否支持 `1792x1024` 或需改为 `1536x1024`/`1024x1024`）及输出格式。
 2. **文本视觉模型确认**：确认使用已注册的 `gemini-4-neon`（`gemini.generate`，`360000ms`），或指定其他主力文本视觉模型。
 3. **S04 纯图表任务提示词**：确认采用上述 `Q7-S04` 季度营收柱状图与公式提示词（替代不符合跳过条件的 `B02`）。
 4. **费用授权与供应商侧上限**：确认批准本轮最多 `2` 次图像调用 + 最多 `16` 次文本调用，并确认供应商侧实际费用硬上限（建议 \$5.00 USD）及授权执行最小 `imageSize` 适配（如所选图像模型不支持 `1792x1024`）。

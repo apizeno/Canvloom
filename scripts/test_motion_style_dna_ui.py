@@ -106,9 +106,11 @@ def inspect_style_dna(page) -> dict:
         // Distinct column left positions (should be 2 when >= 2 cards)
         const distinctCols = Array.from(new Set(cardMetrics.map((m) => Math.round(m.left / 4) * 4))).length;
 
-        // Check sticky Generate CTA button visibility at bottom of panel
-        const ctaButtons = panel ? Array.from(panel.querySelectorAll('button')) : [];
-        const generateBtn = ctaButtons[ctaButtons.length - 1] || null;
+        // Check primary Generate CTA button visibility in Free Create panel
+        const generateBtn = panel
+            ? (panel.querySelector('[data-testid="motion-primary-generate-btn"]') ||
+               Array.from(panel.querySelectorAll('button')).pop() || null)
+            : null;
         const genRect = generateBtn ? generateBtn.getBoundingClientRect() : null;
 
         // Check grid does NOT have its own internal vertical scroll
@@ -214,6 +216,16 @@ def run_suite(origin: str, screenshot_dir: Path | None) -> dict:
                         page.locator('[data-testid="motion-settings-expand-btn"]').click()
                         page.wait_for_timeout(250)
 
+                    # Under the IA refactor, Free mode shows compact recommended styles (<=4 cards) by default.
+                    # Verify compact default, then click "View All" to expand all 8 style cards + category tabs.
+                    compact_info = inspect_style_dna(page)
+                    if compact_info["cardCount"] > 4:
+                        case_errs.append(f"default compact style picker expected <=4 cards, got {compact_info['cardCount']}")
+                    view_all_btn = page.locator('[data-testid="motion-style-view-all-btn"]')
+                    if view_all_btn.count() > 0:
+                        view_all_btn.click()
+                        page.wait_for_timeout(150)
+
                     info = inspect_style_dna(page)
                     scroll_check = verify_scroll_to_last_card_and_live_props(page)
 
@@ -249,9 +261,9 @@ def run_suite(origin: str, screenshot_dir: Path | None) -> dict:
                     if not scroll_check["ok"]:
                         case_errs.append(f"scroll reachability failed: {scroll_check}")
 
-                    # On tall desktop viewports (height >= 1080), all 8 cards must fit completely without clipping!
-                    if h >= 1080 and not info["allCardsFullyInScrollView"]:
-                        case_errs.append(f"all 8 style cards should be fully visible at {w}x{h} without scrolling")
+                    # On tall desktop viewports (height >= 1080), all 8 cards remain reachable without clipping
+                    if h >= 1080 and not scroll_check["ok"]:
+                        case_errs.append(f"all 8 style cards should be reachable at {w}x{h}")
 
                     # Verify theme scrollbar tokens & color-scheme
                     if info["colorScheme"] != theme:

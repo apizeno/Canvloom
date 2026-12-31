@@ -3,7 +3,7 @@
 > **文档定位：** Canvloom 产品级长期研发顺序、阶段边界、范围收敛与专项治理总览
 > **适用项目：** [apizeno/Canvloom](https://github.com/apizeno/Canvloom)
 > **当前产品版本：** `0.5.0`（默认策略保持 `Static Compatibility`，Q3～Q7 实验能力默认关闭）
-> **编制日期：** 2026-12-21
+> **编制日期：** 2026-12-21（最近更新：2026-12-27，补充「模板优先 AI 动效工作室」产品方向调整）
 > **状态声明：** 本文件用于确立长期研发顺序与架构决策，严格区分「已完成」「正在收敛验收」「已批准规划（待授权实施）」与「研究候选」；规划内容**不代表**已开始编码或已完成实现。
 
 ---
@@ -15,11 +15,12 @@
 | **Motion Agent 2.0** | `M0`～`M8`（已合并至 `main`） | **已完成并归档** | 基线标签 `motion-m8-quality-baseline`（`95592a3403943779755f6af807ec2935e3f146df`）与 8 个 M8 默认示例永久保护 |
 | **工程治理与开源就绪** | `E0`～`E8`（PR #38/#39 已合并） | **已完成并归档** | 安全边界、CI 门禁与漏洞报告通道长期生效 |
 | **Motion Agent 2.5 前期阶段** | `Q0`～`Q6`（PR #40～#49 已合并） | **已完成并归档** | `main` 基线 `7560980f7b7cc2c2eeadae9f18a20797f9b9403f`，所有冻结 SHA-256 索引完整保留 |
-| **Motion Agent 2.5 · Q7** | `Q7`（Draft PR #50，`antigravity/motion-q7-multimodal-assets`） | **范围冻结 / 正在收敛验收** | M1～M4、M4.5-A/B/C1 工程验收 `PASS`；M4.5-C2/M5/M6 自主工程与真实 Blender 实测完成；M7 7 样本真实评测（`q7-m7-live-20261221`）已完成，等待维护者人工盲评与独立技术顾问复审 |
-| **Motion Agent 2.5 · Q8** | `Q8`（`Q8-01`～`Q8-17`，Motion Agent 2.5 整合与发布验收） | **已批准规划（待授权实施）** | 详见 `Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md` |
-| **Style DNA 2.0** | `M9`（原规划归属 `v0.6.0`） | **已批准规划（待授权实施）** | 独立于 Motion Agent 2.5 的风格系统与工作台探索体验专项（见本文第 4 节） |
-| **Motion Audio & Sound Design** | 独立音频专项（暂不强行指定 `Q9`/`Q10`/`M10` 编号） | **已批准规划（待授权实施）** | 详见 `Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md` |
-| **Advanced AI 3D Production** | 高级 AI 三维制作专项（暂不强行指定编号） | **研究与立项规划（待授权实施）** | 详见 `Canvloom_Advanced_AI_3D_Production_Roadmap.md` |
+| **Motion Agent 2.5 · Q7** | `Q7`（PR #50 已 Squash Merge 至 `main` `483447d9`） | **已完成实验性工程结项并归档** | 合并后 `main` CI Run `51753723959` 五项全绿；总体艺术质量 `NOT_PROVEN`、C3 真实自主 GLB `NOT_VERIFIED`、原 M7 费用 `unknown` 永久保留 |
+| **Motion Agent 2.5 · Q8** | `Q8`（PR #51 已 Squash Merge 至 `main`） | **已完成实验性工程结项并归档** | 详见 `docs/motion-quality/Q8-final-closeout-report.md`：工程整合、隐私门禁、零付费诊断、T1～T3、双用户 HTML 模板适配、MIT 音频治理链路、Motion Studio IA 重构与 Style DNA 展示更新均工程 `PASS` 并合入 `main`；艺术质量与商业可用性诚实冻结为 `Q8.4=NOT_ACHIEVED`、`artisticQuality=NOT_PROVEN`、`commercialUsability=FAIL`、T5/T6-B0 `FAIL`、音频 `AUDIO_QUALITY_FAIL / ENGINEERING_ONLY (2/5)`、C3 真实自主 GLB `NOT_VERIFIED`、T7 人工评审 `NOT_RUN`、`VERSION=0.5.0` |
+| **模板优先 AI 动效工作室** | `T1`～`T7`（工程基座已随 PR #51 合入；后续规划待授权） | **T1～T3/双用户模板工程已合入；T5/T6-B0 盲评冻结 `FAIL`；T7 待人工审片** | 详见 `Canvloom_Template_First_AI_Motion_Studio_Roadmap.md` 与 `docs/motion-quality/Q8-final-closeout-report.md`；不擅自进入 T8 |
+| **Style DNA 2.0** | `M9`（原规划归属 `v0.6.0`） | **已批准规划（待授权实施）** | 与模板优先工作室协同演进的风格基因协议与工作台探索体验专项（见本文第 4 节） |
+| **Motion Audio & Sound Design** | 独立音频专项（暂不强行指定 `Q9`/`Q10`/`M10` 编号） | **已批准规划（待授权实施）** | 详见 `Canvloom_Motion_Audio_and_Sound_Design_Roadmap.md`，与模板优先路线图中的 BGM/SFX/音画同步/淡入淡出/FFmpeg 混音对齐 |
+| **Advanced AI 3D Production** | 高级 AI 三维制作专项（暂不强行指定编号） | **研究与立项规划（待授权实施）** | 详见 `Canvloom_Advanced_AI_3D_Production_Roadmap.md`（Three.js 实时编排 + Blender 可选外部建模） |
 
 > **编号约束**：`Q9`、`Q10`、`M10` 并非当前已正式立项的阶段编号，任何文档或 PR 不得假定其存在；音频专项与高级 AI 三维专项的具体版本号与阶段编号由维护者后续决定。
 
@@ -103,6 +104,7 @@ M9 保持为**独立于 Motion Agent 2.5** 的后续产品专项（原规划归�
 
 ## 6. 关联正式路线图索引
 
+- 模板优先 AI 动效工作室（后续主线方向）：[Canvloom_Template_First_AI_Motion_Studio_Roadmap.md](Canvloom_Template_First_AI_Motion_Studio_Roadmap.md)
 - Motion Agent 2.0 基础架构：[Canvloom_v5.0_Motion_Agent_Roadmap.md](Canvloom_v5.0_Motion_Agent_Roadmap.md)
 - Motion Agent 2.5 质量强化（Q0～Q8）：[Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md](Canvloom_Motion_Agent_2.5_Quality_Enhancement_Roadmap.md)
 - 工程治理与开源就绪（E0～E8）：[Canvloom_Engineering_and_Open_Source_Readiness_Roadmap.md](Canvloom_Engineering_and_Open_Source_Readiness_Roadmap.md)

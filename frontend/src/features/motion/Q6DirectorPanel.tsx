@@ -260,7 +260,7 @@ export function Q6DirectorPanel({
           <div className="flex items-center justify-between gap-1">
             <span className="inline-flex items-center gap-1 font-semibold text-[var(--cv-text)]">
               <Sparkles className="h-3 w-3 text-[var(--cv-accent-text)]" />
-              {zh ? '叙事导演大纲 (Q6)' : 'Narrative Director (Q6)'}
+              {zh ? '叙事导演大纲' : 'Narrative Director'}
             </span>
             <span className="rounded bg-[var(--cv-card)] px-1.5 py-0.5 font-mono text-[9px] text-[var(--cv-text-muted)]">
               {narrative.contentCategory} · {narrative.narrativeMode}

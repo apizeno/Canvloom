@@ -201,3 +201,70 @@ func TestMotionSpecV2ValidationCatchesDuplicatesCyclesAndDanglingRefs(t *testing
 		}
 	}
 }
+
+func TestQ8M4LifecycleGateThreeTiersAndStructuredErrors(t *testing.T) {
+	// 1. Legal transition (<= 0.25s pre-roll) -> passes without repair or error.
+	legal := &MotionSpec{
+		SchemaVersion: SchemaVersionV2,
+		Canvas:        CanvasSpec{Width: 960, Height: 540, FPS: 24, Duration: 8},
+		Scenes: []Scene{{
+			ID: "s04", Start: 6.0, End: 8.0,
+			Objects: []SceneObject{{
+				ID: "obj-legal-enter", Label: "Legal", Role: "headline", RenderKind: "html",
+				Lifecycle: [2]float64{5.80, 8.0},
+			}},
+		}},
+	}
+	rep1, err1 := ClassifyAndRepairV2Lifecycles(legal)
+	if len(rep1) != 0 || len(err1) != 0 {
+		t.Fatalf("expected legal <=0.25s transition to have 0 repairs & 0 errors, got rep=%+v err=%+v", rep1, err1)
+	}
+
+	// 2. Repairable local window (reproduces M4-A3: obj-s04-horizon-sun [5.50, 8.00] in s04 [6.00, 8.00])
+	repairable := &MotionSpec{
+		SchemaVersion: SchemaVersionV2,
+		Canvas:        CanvasSpec{Width: 960, Height: 540, FPS: 24, Duration: 8},
+		Scenes: []Scene{{
+			ID: "s04", Start: 6.0, End: 8.0,
+			Objects: []SceneObject{{
+				ID: "obj-s04-horizon-sun", Label: "Sun", Role: "hero_subject", RenderKind: "svg",
+				Lifecycle: [2]float64{5.50, 8.00},
+			}},
+		}},
+	}
+	rep2, err2 := ClassifyAndRepairV2Lifecycles(repairable)
+	if len(err2) != 0 || len(rep2) != 1 {
+		t.Fatalf("expected 1 repairable_local_window and 0 structural errors, got rep=%+v err=%+v", rep2, err2)
+	}
+	if rep2[0].Category != "repairable_local_window" || rep2[0].ObjectID != "obj-s04-horizon-sun" ||
+		rep2[0].SceneID != "s04" || rep2[0].RepairedWindow != [2]float64{6.0, 8.0} {
+		t.Fatalf("unexpected repair record: %+v", rep2[0])
+	}
+	if repairable.Scenes[0].Objects[0].Lifecycle != [2]float64{6.0, 8.0} {
+		t.Fatalf("expected lifecycle clamped to [6.0, 8.0], got %+v", repairable.Scenes[0].Objects[0].Lifecycle)
+	}
+
+	// 3. Structural error (> 1.0s overshoot without persistsAcrossScenes) -> MUST reject with structured context.
+	structural := &MotionSpec{
+		SchemaVersion: SchemaVersionV2,
+		Canvas:        CanvasSpec{Width: 960, Height: 540, FPS: 24, Duration: 8},
+		Scenes: []Scene{{
+			ID: "s04", Start: 6.0, End: 8.0,
+			Objects: []SceneObject{{
+				ID: "obj-s04-broken-span", Label: "Broken", Role: "hero_subject", RenderKind: "svg",
+				Lifecycle: [2]float64{1.0, 8.0},
+			}},
+		}},
+	}
+	rep3, err3 := ClassifyAndRepairV2Lifecycles(structural)
+	if len(rep3) != 0 || len(err3) != 1 {
+		t.Fatalf("expected 1 structural_error and 0 repairs, got rep=%+v err=%+v", rep3, err3)
+	}
+	if err3[0].Category != "structural_error" || err3[0].ObjectID != "obj-s04-broken-span" ||
+		err3[0].SceneID != "s04" || err3[0].SuggestedAction == "" {
+		t.Fatalf("expected structured error with objectId/sceneId/suggestedAction, got %+v", err3[0])
+	}
+	if v2Errs := structural.ValidateV2(); len(v2Errs) == 0 || !strings.Contains(v2Errs[0], "suggestedAction=") {
+		t.Fatalf("expected ValidateV2 to include suggestedAction, got %v", v2Errs)
+	}
+}

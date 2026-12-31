@@ -184,6 +184,7 @@ type MotionSpec struct {
 	QualityRequirements  []string                   `json:"qualityRequirements,omitempty"`
 	SkillRefs            []string                   `json:"skillRefs,omitempty"`
 	PrimitiveRefs        []string                   `json:"primitiveRefs,omitempty"`
+	LifecycleRepairs     []LifecycleIssue           `json:"lifecycleRepairs,omitempty"`
 	ExtraFields          map[string]json.RawMessage `json:"-"`
 }
 
