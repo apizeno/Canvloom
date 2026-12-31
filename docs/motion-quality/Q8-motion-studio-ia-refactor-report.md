@@ -15,21 +15,40 @@
 
 ## 一、GitHub 实际提交与 CI 核验（实测记录）
 
-已通过 `gh pr view 51` 与 `gh run view 52914259901` 逐项核验上一已验证基线提交 `5ed5fdf7ff2c019db3aa4bc005877ec0609fd43a`：
+已通过 `gh pr view 51` 与 `gh run view` 逐项核验上一已验证全绿提交 `45d4d402bd3c875817f4e7fff1696e0d8caa489e`：
 
 - **PR `#51` 状态**：`OPEN`、`isDraft: true`
-- **已核验 HEAD**：`5ed5fdf7ff2c019db3aa4bc005877ec0609fd43a`
-- **对应 CI Run**：`52914259901`（`headSha` 完全匹配 `5ed5fdf7ff2c019db3aa4bc005877ec0609fd43a`，总体结论 `success`）
+- **已核验 HEAD**：`45d4d402bd3c875817f4e7fff1696e0d8caa489e`
+- **对应 CI Run**：`52922662597`（`headSha` 完全匹配 `45d4d402bd3c875817f4e7fff1696e0d8caa489e`，总体结论 `success`）
 
 | CI Job | 实际 Job ID | 状态 | 结论 |
 |---|---|---|---|
-| `backend` | `163818820530` | `completed` | `success` |
-| `frontend` | `163818820425` | `completed` | `success` |
-| `browser-e2e` | `163818820504` | `completed` | `success` |
-| `motion-q0` | `163818820464` | `completed` | `success` |
-| `engineering-docs` | `163818820012` | `completed` | `success` |
+| `backend` | `163846256860` | `completed` | `success` |
+| `frontend` | `163846257339` | `completed` | `success` |
+| `browser-e2e` | `163846257877` | `completed` | `success` |
+| `motion-q0` | `163846258706` | `completed` | `success` |
+| `engineering-docs` | `163846257402` | `completed` | `success` |
 
-> 注：本轮收尾将 `card-product-show.html` 还原为 `motion-m8-quality-baseline` 原始冻结字节并将偏移修复独立存档为 `docs/motion-quality/patches/card-product-show-tag-alignment.patch` 后，推送后的最新 HEAD 对应 CI Run 将在最终提交后再次全量核验。
+---
+
+## 一（续）、高级设置 DOM 归属修复与用户可见文案产品化证明
+
+### 1. 修复前后 DOM 结构对比
+
+- **修复前**：运行状态卡、创意简报、参考素材、审片与对话式微调块位于 `<aside>` 中推荐风格/素材区/音频区上方，展开“高级设置”时会反向插入在标题之前并导致布局跳动。
+- **修复后**：左侧边栏顺序严格固定为 `1. 当前项目区 → 2. 导演指令 → 3. 画幅/时长/模型/编排模式 → 4. 生成动效 → 5. 推荐风格 → 6. 从模板开始 → 7. 素材区 → 8. 音频区 → 9. 高级设置标题 → 10. 高级设置内容`，全部高级项统一收拢为 `<div data-testid="motion-advanced-settings-panel">` 的子节点（`max-h-[420px] overflow-y-auto` 内部滚动），且 `BlenderExtensionPanel` 仅在用户显式展开“高级制作”时才挂载，确保展开/收起“高级设置”触发 **0 次网络请求**、**0 控制台报错**、**0 模式/提示词副作用**。
+
+### 2. 用户可见文案产品化对照
+
+| 原工程文案 | 新产品语言标题与说明 | 保留的内部标识（未改动） |
+|---|---|---|
+| `Q4 创意简报与视觉样稿（实验）` | `创意简报`（定义主题、结构和视觉方向） | `q4-creative-design-toggle` |
+| `Q5 视觉参考库与专业原语（实验）` | `参考素材`（添加参考图片、风格样稿和视觉素材） | `q5-reference-panel` / `q5-visual-refs-toggle` / `q5-primitives-toggle` |
+| `Q6 实验能力（默认关闭 · 叙事导演与对象控制）` | `叙事与对象控制（默认关闭）`（调整镜头顺序、对象动作和内容层级） | `q6-experimental-panel` / `q6-*-toggle` |
+| `Q7 进阶创作与扩展管理（默认关闭 · 2D 零门槛不变）` | `高级制作（默认关闭）`（使用局部修改、版本管理和扩展工具） | `q7-experimental-panel` / `q7-*-toggle` |
+| `高级设置（实验与技术）` | `高级设置`（配置渲染、沙盒和高级制作参数） | `motion-advanced-settings` / `motion-advanced-settings-toggle` / `motion-advanced-settings-panel` |
+
+`scripts/test_motion_studio_ia_e2e.py` 已新增自动 DOM 归属断言（`panel.contains(el)`）、文档顺序断言（`compareDocumentPosition`）、零网络请求/零控制台报错断言，以及三大分栏（收起与展开态）可见文本节点全量扫描，确认页面中不存在 `Q3`、`Q4`、`Q5`、`Q6`、`Q7`、`实验能力`、`研发阶段`、`内部协议`。
 
 ---
 

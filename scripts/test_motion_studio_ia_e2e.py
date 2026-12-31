@@ -167,7 +167,7 @@ def main() -> int:
                 "baseUrl": mock_url,
                 "apiKey": "sk-mock-ia",
                 "enabled": True,
-                "channels": [{"protocolType": "openai.chat.completions", "path": "/v1/chat/completions", "enabled": True}],
+                "channels": [{"protocolType": "openai.chat", "baseUrlMode": "root", "timeoutMs": 10000, "enabled": True}],
             },
         )
         assert st_p in (200, 201), f"Provider creation failed: {st_p} {prov}"
@@ -188,6 +188,9 @@ def main() -> int:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1440, "height": 900})
+            console_errors: list[str] = []
+            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+            page.on("pageerror", lambda err: console_errors.append(str(err)))
             page.goto(base_url, wait_until="networkidle")
 
             # Open Motion Studio
@@ -198,13 +201,111 @@ def main() -> int:
                     break
             page.locator('[data-testid="motion-toolbar"]').wait_for(state="visible", timeout=15000)
 
+            FORBIDDEN_VISIBLE_TERMS = ["Q3", "Q4", "Q5", "Q6", "Q7", "实验能力", "研发阶段", "内部协议"]
+
+            def assert_visible_copy_clean(context_label: str) -> None:
+                hits = page.evaluate(
+                    """(forbidden) => {
+                        const root = document.querySelector('[data-testid="motion-workspace"]');
+                        if (!root) return ['missing motion-workspace'];
+                        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+                        const found = [];
+                        let node;
+                        while ((node = walker.nextNode())) {
+                            const txt = (node.nodeValue || '').trim();
+                            if (!txt) continue;
+                            const el = node.parentElement;
+                            if (!el) continue;
+                            const tag = el.tagName.toLowerCase();
+                            if (tag === 'script' || tag === 'style') continue;
+                            for (const term of forbidden) {
+                                if (txt.includes(term)) {
+                                    found.push(`${term} in "${txt.slice(0, 60)}"`);
+                                }
+                            }
+                        }
+                        return found;
+                    }""",
+                    FORBIDDEN_VISIBLE_TERMS,
+                )
+                assert not hits, f"Forbidden internal stage terms visible in {context_label}: {hits}"
+
+            def assert_advanced_settings_containment_and_order(mode_label: str, take_screenshot: bool = False) -> None:
+                # 1. Default collapsed state: no Q4/Q5/Q6/Q7 in DOM
+                assert page.locator('[data-testid="motion-advanced-settings"]').get_attribute("data-open") == "false"
+                assert page.locator('[data-testid="motion-advanced-settings-panel"]').count() == 0
+                for tid in ("q4-creative-design-toggle", "q5-reference-panel", "q6-experimental-panel", "q7-experimental-panel"):
+                    assert page.locator(f'[data-testid="{tid}"]').count() == 0, f"{tid} leaked when collapsed in {mode_label}"
+                assert_visible_copy_clean(f"{mode_label}_collapsed")
+
+                # Record prompt & network count before toggling
+                prompt_before = None
+                if mode_label == "free":
+                    prompt_before = page.locator('[data-testid="motion-free-create-sidebar"] textarea').input_value()
+                net_reqs: list[str] = []
+                on_req = lambda req: net_reqs.append(req.url)
+                page.on("request", on_req)
+
+                adv_toggle = page.locator('[data-testid="motion-advanced-settings-toggle"]')
+                adv_toggle.scroll_into_view_if_needed()
+                adv_toggle.click()
+                page.locator('[data-testid="motion-advanced-settings-panel"]').wait_for(state="visible", timeout=8000)
+
+                # 2. Strict DOM containment & ordering check
+                dom_check = page.evaluate(
+                    """(modeLabel) => {
+                        const panel = document.querySelector('[data-testid="motion-advanced-settings-panel"]');
+                        const toggle = document.querySelector('[data-testid="motion-advanced-settings-toggle"]');
+                        const header = document.querySelector('[data-testid="motion-project-header"]');
+                        const styleSec = document.querySelector('[data-testid="motion-style-presets-section"]');
+                        const assetSec = document.querySelector('[data-testid="motion-asset-section"]');
+                        const audioSec = document.querySelector('[data-testid="motion-audio-status-section"]');
+                        const targets = [
+                            'motion-advanced-tech-summary',
+                            'q4-creative-design-toggle',
+                            'q5-reference-panel',
+                            'q6-experimental-panel',
+                            'q7-experimental-panel',
+                        ];
+                        const notContained = [];
+                        for (const tid of targets) {
+                            const el = document.querySelector(`[data-testid="${tid}"]`);
+                            if (!el || !panel || !panel.contains(el)) {
+                                notContained.push(tid);
+                            }
+                        }
+                        const precedes = (a, b) => Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+                        const orderOk =
+                            precedes(header, assetSec) &&
+                            precedes(assetSec, audioSec) &&
+                            precedes(audioSec, toggle) &&
+                            precedes(toggle, panel) &&
+                            (modeLabel !== 'free' || precedes(styleSec, assetSec));
+                        return { notContained, orderOk };
+                    }""",
+                    mode_label,
+                )
+                assert not dom_check["notContained"], f"Advanced controls outside panel in {mode_label}: {dom_check}"
+                assert dom_check["orderOk"], f"Sidebar DOM order broken in {mode_label}: {dom_check}"
+                assert_visible_copy_clean(f"{mode_label}_expanded")
+
+                if take_screenshot:
+                    page.screenshot(path=str(SCREENSHOT_DIR / "04_advanced_expanded.png"))
+
+                # 3. Collapse back & verify zero side effects (no mode change, no prompt change, 0 network requests)
+                adv_toggle.click()
+                page.wait_for_timeout(150)
+                page.remove_listener("request", on_req)
+                assert page.locator('[data-testid="motion-advanced-settings-panel"]').count() == 0
+                assert page.locator(f'[data-testid="motion-entry-{mode_label}"]').get_attribute("data-active") == "true"
+                if prompt_before is not None:
+                    assert page.locator('[data-testid="motion-free-create-sidebar"] textarea').input_value() == prompt_before
+                assert len(net_reqs) == 0, f"Toggling Advanced Settings triggered unexpected network requests: {net_reqs}"
+
             # Verify default IA invariants in Free mode
             assert page.locator('[data-testid="motion-free-create-sidebar"]').is_visible()
             assert page.locator('[data-testid="motion-user-html-templates-section"]').count() == 0, \
                 "Free mode must NOT render full template cards"
-            assert page.locator('[data-testid="q7-experimental-panel"]').count() == 0, \
-                "Experimental Q7 switches must be collapsed by default"
-            assert page.locator('[data-testid="motion-advanced-settings-drawer"]').get_attribute("data-open") == "false"
             assert page.locator('[data-testid="motion-asset-section"]').get_attribute("data-open") == "false"
 
             # Screenshot 1: Free Create default state
@@ -216,15 +317,8 @@ def main() -> int:
             page.wait_for_timeout(1800)
             steps_passed.append("1_free_create_generate")
 
-            # Screenshot 4: Expand Advanced Settings Drawer & verify Q4/Q5/Q6/Q7/Blender are inside
-            adv_toggle = page.locator('[data-testid="motion-advanced-settings-toggle"]')
-            adv_toggle.scroll_into_view_if_needed()
-            adv_toggle.click()
-            page.locator('[data-testid="q7-experimental-panel"]').wait_for(state="visible", timeout=8000)
-            page.locator('[data-testid="q6-experimental-panel"]').wait_for(state="visible", timeout=8000)
-            page.screenshot(path=str(SCREENSHOT_DIR / "04_advanced_expanded.png"))
-            # Collapse back
-            adv_toggle.click()
+            # Verify Advanced Settings DOM containment, ordering & copy hygiene in Free mode + Screenshot 4
+            assert_advanced_settings_containment_and_order("free", take_screenshot=True)
 
             # Step 2: Switch to Template Create
             page.locator('[data-testid="motion-entry-template"]').click()
@@ -234,6 +328,7 @@ def main() -> int:
             assert page.locator('[data-testid="motion-style-presets-section"]').count() == 0, \
                 "Template mode must NOT show Style DNA grid"
             page.screenshot(path=str(SCREENSHOT_DIR / "02_template_default.png"))
+            assert_advanced_settings_containment_and_order("template")
             steps_passed.append("2_template_mode_open")
 
             # Step 3 & 4: Select tpl-star-rain-newyear, edit year & 3 greetings, instantiate & preview
@@ -271,6 +366,7 @@ def main() -> int:
             page.locator('[data-testid="motion-pro-shots-section"]').wait_for(state="visible")
             page.locator('[data-testid="motion-pro-objects-section"]').wait_for(state="visible")
             page.screenshot(path=str(SCREENSHOT_DIR / "03_pro_default.png"))
+            assert_advanced_settings_containment_and_order("pro")
             steps_passed.extend(["7_enter_pro", "8_pro_timeline_shots_objects"])
 
             # Step 9: Local Patch in Pro mode
@@ -331,7 +427,7 @@ def main() -> int:
                     "tier": page.locator('[data-testid="motion-workspace"]').get_attribute("data-workspace-tier"),
                 }
                 if label == "900x760_narrow":
-                    assert page.locator('[data-testid="motion-advanced-settings-drawer"]').get_attribute("data-open") == "false"
+                    assert page.locator('[data-testid="motion-advanced-settings"]').get_attribute("data-open") == "false"
                     page.screenshot(path=str(SCREENSHOT_DIR / "08_narrow_900px.png"))
 
             # Verify sidebar collapse & expand
@@ -342,6 +438,7 @@ def main() -> int:
             page.locator('[data-testid="motion-settings-expand-btn"]').click()
             page.locator('[data-testid="motion-settings-panel"]').wait_for(state="visible", timeout=5000)
 
+            assert len(console_errors) == 0, f"Browser console errors detected: {console_errors}"
             browser.close()
 
         screenshots = sorted(p.name for p in SCREENSHOT_DIR.glob("*.png"))

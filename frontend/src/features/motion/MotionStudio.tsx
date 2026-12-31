@@ -994,8 +994,8 @@ export function MotionStudio({
           status: 'needs_review',
           message:
             locale === 'zh'
-              ? 'Q4 初稿已生成（快速模式或未启用自动审片）'
-              : 'Q4 draft ready (fast mode or quality loop disabled)',
+              ? '创意简报初稿已生成（快速模式或未启用自动审片）'
+              : 'Creative brief draft ready (fast mode or auto review off)',
         })
       }
     }
@@ -3097,8 +3097,729 @@ export function MotionStudio({
             </div>
           )}
 
-          {/* 4.6 Advanced Settings: Q4/Q5/Q6-Director/Audit/Refine (default COLLAPSED) */}
-          {advancedDrawerOpen && (
+
+          {/* 4.5 Experimental Birthday Template Card (ONLY in Template mode under Experimental / All) */}
+          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'experimental') && (() => {
+            const bStatus = computeBirthdayStatusSummary(
+              {
+                ...birthdayForm,
+                photoAsset: birthdayPhotoAsset
+                  ? {
+                      id: birthdayPhotoAsset.id,
+                      url: birthdayPhotoAsset.url,
+                      fileName: birthdayPhotoAsset.fileName,
+                    }
+                  : null,
+              },
+              birthdayDegradedReasons,
+            )
+            const bBusy = loadingT2TemplateId === 'tpl-seaside-birthday-postcard'
+            const applyBirthdayTemplate = async (nextForm?: BirthdayTemplateFormState) => {
+              const effectiveForm = nextForm ?? {
+                ...birthdayForm,
+                photoAsset: birthdayPhotoAsset
+                  ? {
+                      id: birthdayPhotoAsset.id,
+                      url: birthdayPhotoAsset.url,
+                      fileName: birthdayPhotoAsset.fileName,
+                    }
+                  : null,
+                extraPhotos: birthdayExtraPhotos.map((item) => ({
+                  id: item.id,
+                  url: item.url,
+                  fileName: item.fileName,
+                })),
+              }
+              setActiveT2TemplateId('tpl-seaside-birthday-postcard')
+              setLoadingT2TemplateId('tpl-seaside-birthday-postcard')
+              setMotionErr(null)
+              setT2TemplateNotice(null)
+              setT2FallbackActive(false)
+              try {
+                const req = buildBirthdaySelectRequest(effectiveForm)
+                const sel = await selectMotionTemplateApi(req)
+                setT3LastSelection(sel)
+                if (!sel.accepted) {
+                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Birthday template selection rejected')
+                  return
+                }
+                const payload = buildInstantiatePayloadFromSelection(sel)
+                const inst = await instantiateMotionTemplateApi(payload)
+                setBirthdayForm((prev) => ({
+                  ...prev,
+                  templateActive: true,
+                  licensedAudioBound: Boolean(
+                    (inst.audioPlan as { bgmSlot?: { placeholderKind?: string } } | undefined)?.bgmSlot?.placeholderKind === 'licensed_asset',
+                  ),
+                  exportStatus: 'ready',
+                }))
+                // P0-03: Sync authoritative scene durationSec, aspectRatio, title, fps & audioPlan
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: Number(inst.spec?.canvas?.duration) || 20,
+                  aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                  title: inst.spec?.title || effectiveForm.openingTitle || prev.title,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
+                setBirthdayDegradedReasons(inst.degradedReasons ?? [])
+                const fbStatus = buildTemplateFallbackStatus({
+                  fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || !effectiveForm.photoAsset),
+                  degradedReasons: inst.degradedReasons,
+                  validationIssues: sel.validationIssues,
+                  templateId: inst.templateId,
+                  templateVersion: inst.templateVersion,
+                  selectorMode: sel.selectorMode,
+                  modelCalls: sel.modelCalls,
+                })
+                setT3SelectionSummary(fbStatus)
+                setT2FallbackActive(fbStatus.isFallback)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label: `${t('motion.t5BirthdayCardTitle')} (${inst.templateVersion})`,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              } catch (err) {
+                setMotionErr(err instanceof Error ? err.message : String(err))
+              } finally {
+                setLoadingT2TemplateId(null)
+              }
+            }
+
+            return (
+              <div
+                data-testid="motion-t5-birthday-card"
+                className="space-y-2 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    data-testid="motion-t5-birthday-preview"
+                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-sky-100"
+                  >
+                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="Seaside Birthday Preview">
+                      <defs>
+                        <linearGradient id="t5CardSky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#0284C7" />
+                          <stop offset="65%" stopColor="#BAE6FD" />
+                          <stop offset="100%" stopColor="#0369A1" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="160" height="90" fill="url(#t5CardSky)" />
+                      <path d="M80 34 C72 28 60 22 60 14 C60 8 65 5 70 5 C75 5 78 8 80 12 C82 8 85 5 90 5 C95 5 100 8 100 14 C100 22 88 28 80 34 Z" fill="#FFFFFF" opacity="0.92" />
+                      <path d="M0 64 Q40 58 80 64 T160 64 L160 90 L0 90 Z" fill="#0369A1" />
+                      <rect x="44" y="38" width="72" height="40" rx="6" fill="#FFFDF8" stroke="#FDA4AF" strokeWidth="1.5" />
+                      <circle cx="80" cy="56" r="6" fill="#E11D48" />
+                      <rect x="66" y="60" width="28" height="12" rx="3" fill="#FB7185" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
+                        {t('motion.t5BirthdayCardTitle')}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                        20s · 24fps
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <span className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-rose-400">
+                        {t('motion.t5BirthdayTagHappy')}
+                      </span>
+                      <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-400">
+                        {t('motion.t5BirthdayTagPostcard')}
+                      </span>
+                    </div>
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {bStatus.audioBound
+                        ? t('motion.t5BirthdayAudioLicensed')
+                        : t('motion.t5BirthdayAudioPlaceholder')}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {(['16:9', '9:16'] as const).map((ar) => (
+                      <button
+                        key={ar}
+                        type="button"
+                        data-testid={`motion-t5-birthday-ar-${ar}`}
+                        onClick={() => setBirthdayForm((prev) => ({ ...prev, aspectRatio: ar }))}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                          birthdayForm.aspectRatio === ar
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
+                        }`}
+                      >
+                        {ar}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={bBusy}
+                    data-testid="motion-t5-birthday-use"
+                    onClick={() => {
+                      setBirthdayFormOpen(true)
+                      void applyBirthdayTemplate()
+                    }}
+                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {bBusy ? '...' : t('motion.t5BirthdayUseBtn')}
+                  </button>
+                </div>
+
+                {birthdayFormOpen && (
+                  <div
+                    data-testid="motion-t5-birthday-form"
+                    className="space-y-1.5 border-t border-[var(--cv-border)] pt-2"
+                  >
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldOpening')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.openingTitle}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, openingTitle: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldRecipient')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.recipient}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, recipient: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldNote')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.postcardNote}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, postcardNote: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                      <label className="space-y-0.5">
+                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldClosing')}</span>
+                        <input
+                          type="text"
+                          value={birthdayForm.closingTitle}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, closingTitle: e.target.value }))}
+                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                        />
+                      </label>
+                    </div>
+                    <label className="block space-y-0.5">
+                      <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldMessage')}</span>
+                      <input
+                        type="text"
+                        value={birthdayForm.message}
+                        onChange={(e) => setBirthdayForm((p) => ({ ...p, message: e.target.value }))}
+                        className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                    </label>
+
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px]">
+                      <input
+                        ref={birthdayFeaturedPhotoRef}
+                        type="file"
+                        multiple
+                        accept="image/png,image/jpeg,image/webp"
+                        data-testid="motion-t5-birthday-photo-input"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const files = Array.from(e.target.files ?? []).slice(0, 6)
+                          e.target.value = ''
+                          if (files.length === 0) return
+                          setUploadingBirthdayPhoto(true)
+                          setMotionErr(null)
+                          try {
+                            const uploadedAll: AssetItem[] = []
+                            for (const f of files) {
+                              uploadedAll.push(await uploadAsset(f))
+                            }
+                            setBirthdayPhotoAsset(uploadedAll[0] ?? null)
+                            setBirthdayExtraPhotos(uploadedAll.slice(1, 6))
+                          } catch (err) {
+                            setMotionErr(err instanceof Error ? err.message : String(err))
+                          } finally {
+                            setUploadingBirthdayPhoto(false)
+                          }
+                        }}
+                      />
+                      <span className="truncate text-[var(--cv-text-muted)]">
+                        {birthdayPhotoAsset ? birthdayPhotoAsset.fileName : t('motion.t3BirthdayPhotoLabel')}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={uploadingBirthdayPhoto}
+                          data-testid="motion-t5-birthday-photo-upload"
+                          onClick={() => birthdayFeaturedPhotoRef.current?.click()}
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text)]"
+                        >
+                          {birthdayPhotoAsset ? t('motion.t3BirthdayPhotoReplace') : t('motion.t3BirthdayPhotoUpload')}
+                        </button>
+                        {birthdayPhotoAsset && (
+                          <button
+                            type="button"
+                            data-testid="motion-t5-birthday-photo-clear"
+                            onClick={() => {
+                              setBirthdayPhotoAsset(null)
+                              setBirthdayExtraPhotos([])
+                            }}
+                            className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)]"
+                          >
+                            {t('motion.t3BirthdayPhotoClear')}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="motion-t5-birthday-advanced-toggle"
+                      onClick={() => setBirthdayAdvancedOpen((v) => !v)}
+                      className="text-[9px] text-[var(--cv-text-muted)] underline"
+                    >
+                      {t('motion.t5BirthdayAdvancedToggle')}
+                    </button>
+                    {birthdayAdvancedOpen && (
+                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
+                        <input
+                          type="text"
+                          value={birthdayForm.dateText}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, dateText: e.target.value }))}
+                          placeholder="2027.06.18"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={birthdayForm.locationText}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, locationText: e.target.value }))}
+                          placeholder="SANYA BAY"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={birthdayForm.signoff}
+                          onChange={(e) => setBirthdayForm((p) => ({ ...p, signoff: e.target.value }))}
+                          placeholder="With Warmth"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <select
+                          value={birthdayForm.palette}
+                          onChange={(e) =>
+                            setBirthdayForm((p) => ({
+                              ...p,
+                              palette: e.target.value === 'warm_sunset' ? 'warm_sunset' : 'azure_breeze',
+                            }))
+                          }
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1 py-0.5 text-[9px]"
+                        >
+                          <option value="azure_breeze">azure_breeze</option>
+                          <option value="warm_sunset">warm_sunset</option>
+                        </select>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={bBusy}
+                      data-testid="motion-t5-birthday-apply"
+                      onClick={() => void applyBirthdayTemplate()}
+                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
+                    >
+                      {bBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
+                    </button>
+                  </div>
+                )}
+
+                {bStatus.usingBirthdayTemplate && (
+                  <div
+                    data-testid="motion-t5-birthday-status"
+                    className="space-y-0.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[var(--cv-text)]">{t('motion.t5BirthdayStatusActive')}</span>
+                      <span>·</span>
+                      <span>
+                        {bStatus.photoBound
+                          ? t('motion.t5BirthdayStatusPhotoOk')
+                          : t('motion.t5BirthdayStatusPhotoFallback')}
+                      </span>
+                      <span>·</span>
+                      <span>{scene.durationSec}s · {scene.aspectRatio} · {activeFps}fps</span>
+                    </div>
+                    {bStatus.hasDegradation && (
+                      <div data-testid="motion-t5-birthday-degraded" className="font-semibold text-amber-500">
+                        {t('motion.t5BirthdayStatusDegraded')} ({bStatus.missingAssets.join(', ')})
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* 4.6 Experimental New Year Code-Rain & Fireworks Card (ONLY in Template mode under Experimental / All) */}
+          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'experimental') && (() => {
+            const nyBusy = loadingT2TemplateId === 'tpl-newyear-code-rain-fireworks'
+            const applyNewYearTemplate = async (nextForm?: NewYearTemplateFormState) => {
+              const eff = nextForm ?? newYearForm
+              setActiveT2TemplateId('tpl-newyear-code-rain-fireworks')
+              setLoadingT2TemplateId('tpl-newyear-code-rain-fireworks')
+              setMotionErr(null)
+              setT2TemplateNotice(null)
+              setT2FallbackActive(false)
+              try {
+                const req = buildNewYearSelectRequest(eff)
+                const sel = await selectMotionTemplateApi(req)
+                setT3LastSelection(sel)
+                if (!sel.accepted) {
+                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'New Year template selection rejected')
+                  return
+                }
+                const payload = buildInstantiatePayloadFromSelection(sel)
+                const inst = await instantiateMotionTemplateApi(payload)
+                setNewYearForm((prev) => ({ ...prev, templateActive: true, exportStatus: 'ready' }))
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: Number(inst.spec?.canvas?.duration) || 20,
+                  aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                  title: inst.spec?.title || `${eff.year} · ${eff.greeting}`,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label: `代码雨与烟花跨年 (${inst.templateVersion})`,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              } catch (err) {
+                setMotionErr(err instanceof Error ? err.message : String(err))
+              } finally {
+                setLoadingT2TemplateId(null)
+              }
+            }
+            return (
+              <div
+                data-testid="motion-t5-newyear-card"
+                className="space-y-2 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    data-testid="motion-t5-newyear-preview"
+                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-[#040A1C]"
+                  >
+                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="New Year Code Rain Preview">
+                      <rect width="160" height="90" fill="#040A1C" />
+                      <circle cx="80" cy="34" r="22" fill="none" stroke="#5EEAD4" strokeWidth="1.5" strokeDasharray="3 3" />
+                      <circle cx="122" cy="28" r="14" fill="none" stroke="#FBCFE8" strokeWidth="1.5" strokeDasharray="2 3" />
+                      <text x="80" y="42" textAnchor="middle" fontSize="16" fontWeight="900" fill="#EEF4FF">2027</text>
+                      <rect x="0" y="72" width="160" height="18" fill="#0B1836" />
+                    </svg>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
+                        {locale === 'zh' ? '代码雨与烟花跨年' : 'Code Rain & Fireworks'}
+                      </span>
+                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
+                        20s · 24fps
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      <span className="rounded-full bg-teal-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-teal-400">
+                        {locale === 'zh' ? '跨年烟花' : 'New Year'}
+                      </span>
+                      <span className="rounded-full bg-purple-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-purple-300">
+                        {locale === 'zh' ? '代码雨' : 'Code Rain'}
+                      </span>
+                    </div>
+                    <div className="text-[9px] text-[var(--cv-text-muted)]">
+                      {locale === 'zh' ? '原创 MIT 电子编曲 + 7 项音效' : 'Original MIT Electronic Score + 7 SFX'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    {(['16:9', '9:16'] as const).map((ar) => (
+                      <button
+                        key={ar}
+                        type="button"
+                        data-testid={`motion-t5-newyear-ar-${ar}`}
+                        onClick={() => setNewYearForm((prev) => ({ ...prev, aspectRatio: ar }))}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                          newYearForm.aspectRatio === ar
+                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
+                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
+                        }`}
+                      >
+                        {ar}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={nyBusy}
+                    data-testid="motion-t5-newyear-use"
+                    onClick={() => {
+                      setNewYearFormOpen(true)
+                      void applyNewYearTemplate()
+                    }}
+                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
+                  >
+                    {nyBusy ? '...' : t('motion.t5BirthdayUseBtn')}
+                  </button>
+                </div>
+                {newYearFormOpen && (
+                  <div data-testid="motion-t5-newyear-form" className="space-y-1.5 border-t border-[var(--cv-border)] pt-2">
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={newYearForm.year}
+                        onChange={(e) => setNewYearForm((p) => ({ ...p, year: e.target.value }))}
+                        placeholder="2027"
+                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                      <input
+                        type="text"
+                        value={newYearForm.greeting}
+                        onChange={(e) => setNewYearForm((p) => ({ ...p, greeting: e.target.value }))}
+                        placeholder="新年快乐"
+                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={newYearForm.keywordsText}
+                      onChange={(e) => setNewYearForm((p) => ({ ...p, keywordsText: e.target.value }))}
+                      placeholder="年度关键词（以 | 分隔）"
+                      className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setNewYearAdvancedOpen((v) => !v)}
+                      className="text-[9px] text-[var(--cv-text-muted)] underline"
+                    >
+                      {t('motion.t5BirthdayAdvancedToggle')}
+                    </button>
+                    {newYearAdvancedOpen && (
+                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
+                        <input
+                          type="text"
+                          value={newYearForm.reviewYear}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, reviewYear: e.target.value }))}
+                          placeholder="2026"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={newYearForm.dateText}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, dateText: e.target.value }))}
+                          placeholder="2027.01.01"
+                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                        <input
+                          type="text"
+                          value={newYearForm.commandsText}
+                          onChange={(e) => setNewYearForm((p) => ({ ...p, commandsText: e.target.value }))}
+                          placeholder="旧年存档|烦恼清零|热爱常驻|好运载入"
+                          className="col-span-2 rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      disabled={nyBusy}
+                      data-testid="motion-t5-newyear-apply"
+                      onClick={() => void applyNewYearTemplate()}
+                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
+                    >
+                      {nyBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {/* 4.7 Experimental User HTML Templates Entry: tpl-star-rain-newyear & tpl-christmas-code-letter */}
+          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'user') && (
+            <UserHtmlTemplatesPanel
+              locale={locale === 'en' ? 'en' : 'zh'}
+              activeTemplateId={activeT2TemplateId}
+              onSelectTemplate={(tplId) => {
+                // Strictly clear foreign template fields, old audio bindings & asset authorizations on switch
+                setBirthdayPhotoAsset(null)
+                setBirthdayForm(resetBirthdayTemplateOnSwitch())
+                setBirthdayDegradedReasons([])
+                setNewYearForm(createDefaultNewYearTemplateForm())
+                setActiveAudioPlan(null)
+                setT2TemplateNotice(null)
+                setT2FallbackActive(false)
+                setActiveT2TemplateId(tplId)
+              }}
+              onInstantiated={({ templateId, inst, label, durationSec, aspectRatio, fps, title }) => {
+                setActiveT2TemplateId(templateId)
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec,
+                  aspectRatio: aspectRatio as MotionAspectRatio,
+                  title,
+                }))
+                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                setActiveFps(fps)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiHtml(inst.html)
+                setAiSpec(inst.spec)
+                setAiVersion(nextVer)
+                setLastRunReport(inst.runReport ?? null)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: inst.revisionId,
+                    label,
+                    html: inst.html,
+                    spec: inst.spec,
+                    model: null,
+                    assetManifest: inst.authorizedAssets ?? [],
+                  },
+                ])
+                setQ6ActiveRun({
+                  runId: inst.runId,
+                  revisionId: inst.revisionId,
+                  htmlSha256: inst.htmlSha256,
+                  specSha256: inst.specSha256,
+                })
+              }}
+              onRestoreUndo={(snap) => {
+                setActiveT2TemplateId(snap.templateId)
+                setScene((prev) => ({
+                  ...prev,
+                  durationSec: snap.durationSec,
+                  aspectRatio: snap.aspectRatio as MotionAspectRatio,
+                  title: snap.title,
+                }))
+                setActiveAudioPlan(snap.audioPlan)
+                setActiveFps(snap.fps)
+                setAiHtml(snap.html)
+                setAiSpec(snap.spec as unknown as MotionSpec)
+                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                setAiVersion(nextVer)
+                setVersionHistory((prev) => [
+                  ...prev,
+                  {
+                    version: nextVer,
+                    revisionId: snap.revisionId,
+                    label: `Undo (${snap.templateId})`,
+                    html: snap.html,
+                    spec: snap.spec as unknown as MotionSpec,
+                    model: null,
+                    assetManifest: [],
+                  },
+                ])
+                if (snap.runId) {
+                  setQ6ActiveRun({
+                    runId: snap.runId,
+                    revisionId: snap.revisionId ?? '',
+                    htmlSha256: snap.htmlSha256 ?? '',
+                    specSha256: snap.specSha256 ?? '',
+                  })
+                }
+              }}
+              onError={(msg) => setMotionErr(msg)}
+              currentHtml={aiHtml}
+              currentSpec={(aiSpec as unknown as Record<string, unknown>) ?? null}
+              currentDurationSec={scene.durationSec}
+              currentAspectRatio={scene.aspectRatio === '9:16' ? '9:16' : '16:9'}
+              currentFps={activeFps}
+              currentTitle={scene.title}
+              currentAudioPlan={activeAudioPlan}
+              currentRunMeta={q6ActiveRun}
+            />
+          )}
+
+          {/* 4.3 Unified Asset Section (default collapsed) */}
+          <AssetSection
+            locale={locale === 'en' ? 'en' : 'zh'}
+            open={assetSectionOpen}
+            onToggle={toggleAssetSection}
+            activeTemplateId={activeT2TemplateId}
+            logoAsset={logoAsset}
+            onClearLogo={() => setLogoAsset(null)}
+            onUploadLogoClick={() => logoInputRef.current?.click()}
+            birthdayPhotoAsset={birthdayPhotoAsset}
+            onClearBirthdayPhoto={() => setBirthdayPhotoAsset(null)}
+            onUploadBirthdayPhotoClick={() => birthdayPhotoInputRef.current?.click()}
+            audioAssets={audioAssets}
+            selectedAudioId={selectedAudioId}
+            onSelectAudioId={(id) => {
+              setSelectedAudioId(id)
+              markDirty()
+            }}
+          />
+
+          {/* 4.5 Honest Audio Status Section (never labels programmatic audio as commercial music) */}
+          <AudioStatusSection
+            locale={locale === 'en' ? 'en' : 'zh'}
+            selectedAudioId={selectedAudioId}
+            activeAudioPlan={activeAudioPlan}
+            activeTemplateId={activeT2TemplateId}
+            durationSec={scene.durationSec}
+          />
+
+          {/* 4.6 Advanced Settings Drawer (default COLLAPSED: Q6/Q7/Three.js/Blender/CSP/Protocol) */}
+          <AdvancedSettingsDrawer
+            locale={locale === 'en' ? 'en' : 'zh'}
+            open={advancedDrawerOpen}
+            onToggle={toggleAdvancedDrawer}
+            providerCount={enabledProviders.length}
+            activeModelLabel={modelButtonLabel}
+          >
             <div data-testid="motion-advanced-experimental-blocks" className="space-y-2.5">
           {/* 2.52 Real Stage, ModePolicy & Budget Status Card (Q8-03, Q8-04) */}
           {(generating || critiquing || lastModePolicy || aiStages.length > 0) && (
@@ -3222,13 +3943,20 @@ export function MotionStudio({
           {/* 2.55 Optional Q4 Creative Brief & Styleframe opt-in toggle (default off) */}
           <div className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]">
             <label className="flex cursor-pointer items-center justify-between gap-2 text-[var(--cv-text-secondary)]">
-              <span className="truncate font-medium">{t('motion.q4DesignToggle')}</span>
+              <div className="min-w-0">
+                <div className="truncate font-medium">{t('motion.q4DesignToggle')}</div>
+                <div className="text-[9px] text-[var(--cv-text-muted)]">
+                  {locale === 'zh'
+                    ? '定义主题、结构和视觉方向'
+                    : 'Define theme, structure, and visual direction'}
+                </div>
+              </div>
               <input
                 type="checkbox"
                 data-testid="q4-creative-design-toggle"
                 checked={enableCreativeDesign}
                 onChange={(e) => setEnableCreativeDesign(e.target.checked)}
-                className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
+                className="h-3.5 w-3.5 shrink-0 accent-[var(--cv-accent)]"
               />
             </label>
             {enableCreativeDesign && motionMode === 'pro' && (
@@ -3244,7 +3972,7 @@ export function MotionStudio({
             )}
             {q4Phase && generating && (
               <div className="font-mono text-[9px] text-[var(--cv-accent-text)]">
-                Q4: {q4Phase}
+                {locale === 'zh' ? '创意阶段' : 'Brief stage'}: {q4Phase}
               </div>
             )}
           </div>
@@ -3255,9 +3983,16 @@ export function MotionStudio({
             className="space-y-1.5 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-2 text-[10px]"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-medium text-[var(--cv-text-secondary)]">
-                {t('motion.q5RefLibTitle')}
-              </span>
+              <div className="min-w-0">
+                <div className="truncate font-medium text-[var(--cv-text-secondary)]">
+                  {t('motion.q5RefLibTitle')}
+                </div>
+                <div className="text-[9px] text-[var(--cv-text-muted)]">
+                  {locale === 'zh'
+                    ? '添加参考图片、风格样稿和视觉素材'
+                    : 'Add reference images, styleframes, and visual assets'}
+                </div>
+              </div>
               <button
                 type="button"
                 data-testid="q5-browse-refs-btn"
@@ -4383,730 +5118,7 @@ export function MotionStudio({
 
           {/* End of Q4/Q5/Q6-Director/Audit/Refine advanced blocks */}
             </div>
-          )}
 
-          {/* 4.5 Experimental Birthday Template Card (ONLY in Template mode under Experimental / All) */}
-          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'experimental') && (() => {
-            const bStatus = computeBirthdayStatusSummary(
-              {
-                ...birthdayForm,
-                photoAsset: birthdayPhotoAsset
-                  ? {
-                      id: birthdayPhotoAsset.id,
-                      url: birthdayPhotoAsset.url,
-                      fileName: birthdayPhotoAsset.fileName,
-                    }
-                  : null,
-              },
-              birthdayDegradedReasons,
-            )
-            const bBusy = loadingT2TemplateId === 'tpl-seaside-birthday-postcard'
-            const applyBirthdayTemplate = async (nextForm?: BirthdayTemplateFormState) => {
-              const effectiveForm = nextForm ?? {
-                ...birthdayForm,
-                photoAsset: birthdayPhotoAsset
-                  ? {
-                      id: birthdayPhotoAsset.id,
-                      url: birthdayPhotoAsset.url,
-                      fileName: birthdayPhotoAsset.fileName,
-                    }
-                  : null,
-                extraPhotos: birthdayExtraPhotos.map((item) => ({
-                  id: item.id,
-                  url: item.url,
-                  fileName: item.fileName,
-                })),
-              }
-              setActiveT2TemplateId('tpl-seaside-birthday-postcard')
-              setLoadingT2TemplateId('tpl-seaside-birthday-postcard')
-              setMotionErr(null)
-              setT2TemplateNotice(null)
-              setT2FallbackActive(false)
-              try {
-                const req = buildBirthdaySelectRequest(effectiveForm)
-                const sel = await selectMotionTemplateApi(req)
-                setT3LastSelection(sel)
-                if (!sel.accepted) {
-                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'Birthday template selection rejected')
-                  return
-                }
-                const payload = buildInstantiatePayloadFromSelection(sel)
-                const inst = await instantiateMotionTemplateApi(payload)
-                setBirthdayForm((prev) => ({
-                  ...prev,
-                  templateActive: true,
-                  licensedAudioBound: Boolean(
-                    (inst.audioPlan as { bgmSlot?: { placeholderKind?: string } } | undefined)?.bgmSlot?.placeholderKind === 'licensed_asset',
-                  ),
-                  exportStatus: 'ready',
-                }))
-                // P0-03: Sync authoritative scene durationSec, aspectRatio, title, fps & audioPlan
-                setScene((prev) => ({
-                  ...prev,
-                  durationSec: Number(inst.spec?.canvas?.duration) || 20,
-                  aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
-                  title: inst.spec?.title || effectiveForm.openingTitle || prev.title,
-                }))
-                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
-                setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
-                setBirthdayDegradedReasons(inst.degradedReasons ?? [])
-                const fbStatus = buildTemplateFallbackStatus({
-                  fallbackUsed: Boolean(sel.fallbackUsed || inst.fallbackUsed || !effectiveForm.photoAsset),
-                  degradedReasons: inst.degradedReasons,
-                  validationIssues: sel.validationIssues,
-                  templateId: inst.templateId,
-                  templateVersion: inst.templateVersion,
-                  selectorMode: sel.selectorMode,
-                  modelCalls: sel.modelCalls,
-                })
-                setT3SelectionSummary(fbStatus)
-                setT2FallbackActive(fbStatus.isFallback)
-                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
-                setAiHtml(inst.html)
-                setAiSpec(inst.spec)
-                setAiVersion(nextVer)
-                setLastRunReport(inst.runReport ?? null)
-                setVersionHistory((prev) => [
-                  ...prev,
-                  {
-                    version: nextVer,
-                    revisionId: inst.revisionId,
-                    label: `${t('motion.t5BirthdayCardTitle')} (${inst.templateVersion})`,
-                    html: inst.html,
-                    spec: inst.spec,
-                    model: null,
-                    assetManifest: inst.authorizedAssets ?? [],
-                  },
-                ])
-                setQ6ActiveRun({
-                  runId: inst.runId,
-                  revisionId: inst.revisionId,
-                  htmlSha256: inst.htmlSha256,
-                  specSha256: inst.specSha256,
-                })
-              } catch (err) {
-                setMotionErr(err instanceof Error ? err.message : String(err))
-              } finally {
-                setLoadingT2TemplateId(null)
-              }
-            }
-
-            return (
-              <div
-                data-testid="motion-t5-birthday-card"
-                className="space-y-2 rounded-xl border border-[var(--cv-accent-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
-              >
-                <div className="flex items-start gap-2.5">
-                  <div
-                    data-testid="motion-t5-birthday-preview"
-                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-sky-100"
-                  >
-                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="Seaside Birthday Preview">
-                      <defs>
-                        <linearGradient id="t5CardSky" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#0284C7" />
-                          <stop offset="65%" stopColor="#BAE6FD" />
-                          <stop offset="100%" stopColor="#0369A1" />
-                        </linearGradient>
-                      </defs>
-                      <rect width="160" height="90" fill="url(#t5CardSky)" />
-                      <path d="M80 34 C72 28 60 22 60 14 C60 8 65 5 70 5 C75 5 78 8 80 12 C82 8 85 5 90 5 C95 5 100 8 100 14 C100 22 88 28 80 34 Z" fill="#FFFFFF" opacity="0.92" />
-                      <path d="M0 64 Q40 58 80 64 T160 64 L160 90 L0 90 Z" fill="#0369A1" />
-                      <rect x="44" y="38" width="72" height="40" rx="6" fill="#FFFDF8" stroke="#FDA4AF" strokeWidth="1.5" />
-                      <circle cx="80" cy="56" r="6" fill="#E11D48" />
-                      <rect x="66" y="60" width="28" height="12" rx="3" fill="#FB7185" />
-                    </svg>
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
-                        {t('motion.t5BirthdayCardTitle')}
-                      </span>
-                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
-                        20s · 24fps
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      <span className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-rose-400">
-                        {t('motion.t5BirthdayTagHappy')}
-                      </span>
-                      <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-sky-400">
-                        {t('motion.t5BirthdayTagPostcard')}
-                      </span>
-                    </div>
-                    <div className="text-[9px] text-[var(--cv-text-muted)]">
-                      {bStatus.audioBound
-                        ? t('motion.t5BirthdayAudioLicensed')
-                        : t('motion.t5BirthdayAudioPlaceholder')}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
-                    {(['16:9', '9:16'] as const).map((ar) => (
-                      <button
-                        key={ar}
-                        type="button"
-                        data-testid={`motion-t5-birthday-ar-${ar}`}
-                        onClick={() => setBirthdayForm((prev) => ({ ...prev, aspectRatio: ar }))}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
-                          birthdayForm.aspectRatio === ar
-                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
-                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
-                        }`}
-                      >
-                        {ar}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={bBusy}
-                    data-testid="motion-t5-birthday-use"
-                    onClick={() => {
-                      setBirthdayFormOpen(true)
-                      void applyBirthdayTemplate()
-                    }}
-                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
-                  >
-                    {bBusy ? '...' : t('motion.t5BirthdayUseBtn')}
-                  </button>
-                </div>
-
-                {birthdayFormOpen && (
-                  <div
-                    data-testid="motion-t5-birthday-form"
-                    className="space-y-1.5 border-t border-[var(--cv-border)] pt-2"
-                  >
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <label className="space-y-0.5">
-                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldOpening')}</span>
-                        <input
-                          type="text"
-                          value={birthdayForm.openingTitle}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, openingTitle: e.target.value }))}
-                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldRecipient')}</span>
-                        <input
-                          type="text"
-                          value={birthdayForm.recipient}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, recipient: e.target.value }))}
-                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                        />
-                      </label>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <label className="space-y-0.5">
-                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldNote')}</span>
-                        <input
-                          type="text"
-                          value={birthdayForm.postcardNote}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, postcardNote: e.target.value }))}
-                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                        />
-                      </label>
-                      <label className="space-y-0.5">
-                        <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldClosing')}</span>
-                        <input
-                          type="text"
-                          value={birthdayForm.closingTitle}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, closingTitle: e.target.value }))}
-                          className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                        />
-                      </label>
-                    </div>
-                    <label className="block space-y-0.5">
-                      <span className="text-[9px] text-[var(--cv-text-muted)]">{t('motion.t5BirthdayFieldMessage')}</span>
-                      <input
-                        type="text"
-                        value={birthdayForm.message}
-                        onChange={(e) => setBirthdayForm((p) => ({ ...p, message: e.target.value }))}
-                        className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                      />
-                    </label>
-
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-dashed border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px]">
-                      <input
-                        ref={birthdayFeaturedPhotoRef}
-                        type="file"
-                        multiple
-                        accept="image/png,image/jpeg,image/webp"
-                        data-testid="motion-t5-birthday-photo-input"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const files = Array.from(e.target.files ?? []).slice(0, 6)
-                          e.target.value = ''
-                          if (files.length === 0) return
-                          setUploadingBirthdayPhoto(true)
-                          setMotionErr(null)
-                          try {
-                            const uploadedAll: AssetItem[] = []
-                            for (const f of files) {
-                              uploadedAll.push(await uploadAsset(f))
-                            }
-                            setBirthdayPhotoAsset(uploadedAll[0] ?? null)
-                            setBirthdayExtraPhotos(uploadedAll.slice(1, 6))
-                          } catch (err) {
-                            setMotionErr(err instanceof Error ? err.message : String(err))
-                          } finally {
-                            setUploadingBirthdayPhoto(false)
-                          }
-                        }}
-                      />
-                      <span className="truncate text-[var(--cv-text-muted)]">
-                        {birthdayPhotoAsset ? birthdayPhotoAsset.fileName : t('motion.t3BirthdayPhotoLabel')}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          disabled={uploadingBirthdayPhoto}
-                          data-testid="motion-t5-birthday-photo-upload"
-                          onClick={() => birthdayFeaturedPhotoRef.current?.click()}
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text)]"
-                        >
-                          {birthdayPhotoAsset ? t('motion.t3BirthdayPhotoReplace') : t('motion.t3BirthdayPhotoUpload')}
-                        </button>
-                        {birthdayPhotoAsset && (
-                          <button
-                            type="button"
-                            data-testid="motion-t5-birthday-photo-clear"
-                            onClick={() => {
-                              setBirthdayPhotoAsset(null)
-                              setBirthdayExtraPhotos([])
-                            }}
-                            className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px] text-[var(--cv-text-muted)]"
-                          >
-                            {t('motion.t3BirthdayPhotoClear')}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      data-testid="motion-t5-birthday-advanced-toggle"
-                      onClick={() => setBirthdayAdvancedOpen((v) => !v)}
-                      className="text-[9px] text-[var(--cv-text-muted)] underline"
-                    >
-                      {t('motion.t5BirthdayAdvancedToggle')}
-                    </button>
-                    {birthdayAdvancedOpen && (
-                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
-                        <input
-                          type="text"
-                          value={birthdayForm.dateText}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, dateText: e.target.value }))}
-                          placeholder="2027.06.18"
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                        <input
-                          type="text"
-                          value={birthdayForm.locationText}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, locationText: e.target.value }))}
-                          placeholder="SANYA BAY"
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                        <input
-                          type="text"
-                          value={birthdayForm.signoff}
-                          onChange={(e) => setBirthdayForm((p) => ({ ...p, signoff: e.target.value }))}
-                          placeholder="With Warmth"
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                        <select
-                          value={birthdayForm.palette}
-                          onChange={(e) =>
-                            setBirthdayForm((p) => ({
-                              ...p,
-                              palette: e.target.value === 'warm_sunset' ? 'warm_sunset' : 'azure_breeze',
-                            }))
-                          }
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1 py-0.5 text-[9px]"
-                        >
-                          <option value="azure_breeze">azure_breeze</option>
-                          <option value="warm_sunset">warm_sunset</option>
-                        </select>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={bBusy}
-                      data-testid="motion-t5-birthday-apply"
-                      onClick={() => void applyBirthdayTemplate()}
-                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
-                    >
-                      {bBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
-                    </button>
-                  </div>
-                )}
-
-                {bStatus.usingBirthdayTemplate && (
-                  <div
-                    data-testid="motion-t5-birthday-status"
-                    className="space-y-0.5 rounded-md border border-[var(--cv-border)] bg-[var(--cv-well)] px-2 py-1 text-[9px] text-[var(--cv-text-muted)]"
-                  >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-[var(--cv-text)]">{t('motion.t5BirthdayStatusActive')}</span>
-                      <span>·</span>
-                      <span>
-                        {bStatus.photoBound
-                          ? t('motion.t5BirthdayStatusPhotoOk')
-                          : t('motion.t5BirthdayStatusPhotoFallback')}
-                      </span>
-                      <span>·</span>
-                      <span>{scene.durationSec}s · {scene.aspectRatio} · {activeFps}fps</span>
-                    </div>
-                    {bStatus.hasDegradation && (
-                      <div data-testid="motion-t5-birthday-degraded" className="font-semibold text-amber-500">
-                        {t('motion.t5BirthdayStatusDegraded')} ({bStatus.missingAssets.join(', ')})
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })()}
-
-          {/* 4.6 Experimental New Year Code-Rain & Fireworks Card (ONLY in Template mode under Experimental / All) */}
-          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'experimental') && (() => {
-            const nyBusy = loadingT2TemplateId === 'tpl-newyear-code-rain-fireworks'
-            const applyNewYearTemplate = async (nextForm?: NewYearTemplateFormState) => {
-              const eff = nextForm ?? newYearForm
-              setActiveT2TemplateId('tpl-newyear-code-rain-fireworks')
-              setLoadingT2TemplateId('tpl-newyear-code-rain-fireworks')
-              setMotionErr(null)
-              setT2TemplateNotice(null)
-              setT2FallbackActive(false)
-              try {
-                const req = buildNewYearSelectRequest(eff)
-                const sel = await selectMotionTemplateApi(req)
-                setT3LastSelection(sel)
-                if (!sel.accepted) {
-                  setMotionErr(sel.validationIssues?.[0]?.message ?? sel.reason ?? 'New Year template selection rejected')
-                  return
-                }
-                const payload = buildInstantiatePayloadFromSelection(sel)
-                const inst = await instantiateMotionTemplateApi(payload)
-                setNewYearForm((prev) => ({ ...prev, templateActive: true, exportStatus: 'ready' }))
-                setScene((prev) => ({
-                  ...prev,
-                  durationSec: Number(inst.spec?.canvas?.duration) || 20,
-                  aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
-                  title: inst.spec?.title || `${eff.year} · ${eff.greeting}`,
-                }))
-                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
-                setActiveFps(Number(inst.spec?.canvas?.fps) || 24)
-                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
-                setAiHtml(inst.html)
-                setAiSpec(inst.spec)
-                setAiVersion(nextVer)
-                setLastRunReport(inst.runReport ?? null)
-                setVersionHistory((prev) => [
-                  ...prev,
-                  {
-                    version: nextVer,
-                    revisionId: inst.revisionId,
-                    label: `代码雨与烟花跨年 (${inst.templateVersion})`,
-                    html: inst.html,
-                    spec: inst.spec,
-                    model: null,
-                    assetManifest: inst.authorizedAssets ?? [],
-                  },
-                ])
-                setQ6ActiveRun({
-                  runId: inst.runId,
-                  revisionId: inst.revisionId,
-                  htmlSha256: inst.htmlSha256,
-                  specSha256: inst.specSha256,
-                })
-              } catch (err) {
-                setMotionErr(err instanceof Error ? err.message : String(err))
-              } finally {
-                setLoadingT2TemplateId(null)
-              }
-            }
-            return (
-              <div
-                data-testid="motion-t5-newyear-card"
-                className="space-y-2 rounded-xl border border-[var(--cv-border)] bg-[var(--cv-card)] p-2.5 text-[10px] shadow-xs"
-              >
-                <div className="flex items-start gap-2.5">
-                  <div
-                    data-testid="motion-t5-newyear-preview"
-                    className="h-14 w-24 shrink-0 overflow-hidden rounded-lg border border-[var(--cv-border)] bg-[#040A1C]"
-                  >
-                    <svg viewBox="0 0 160 90" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-label="New Year Code Rain Preview">
-                      <rect width="160" height="90" fill="#040A1C" />
-                      <circle cx="80" cy="34" r="22" fill="none" stroke="#5EEAD4" strokeWidth="1.5" strokeDasharray="3 3" />
-                      <circle cx="122" cy="28" r="14" fill="none" stroke="#FBCFE8" strokeWidth="1.5" strokeDasharray="2 3" />
-                      <text x="80" y="42" textAnchor="middle" fontSize="16" fontWeight="900" fill="#EEF4FF">2027</text>
-                      <rect x="0" y="72" width="160" height="18" fill="#0B1836" />
-                    </svg>
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[11px] font-bold text-[var(--cv-text)]">
-                        {locale === 'zh' ? '代码雨与烟花跨年' : 'Code Rain & Fireworks'}
-                      </span>
-                      <span className="shrink-0 font-mono text-[9px] text-[var(--cv-text-muted)]">
-                        20s · 24fps
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      <span className="rounded-full bg-teal-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-teal-400">
-                        {locale === 'zh' ? '跨年烟花' : 'New Year'}
-                      </span>
-                      <span className="rounded-full bg-purple-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-purple-300">
-                        {locale === 'zh' ? '代码雨' : 'Code Rain'}
-                      </span>
-                    </div>
-                    <div className="text-[9px] text-[var(--cv-text-muted)]">
-                      {locale === 'zh' ? '原创 MIT 电子编曲 + 7 项音效' : 'Original MIT Electronic Score + 7 SFX'}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1">
-                    {(['16:9', '9:16'] as const).map((ar) => (
-                      <button
-                        key={ar}
-                        type="button"
-                        data-testid={`motion-t5-newyear-ar-${ar}`}
-                        onClick={() => setNewYearForm((prev) => ({ ...prev, aspectRatio: ar }))}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] ${
-                          newYearForm.aspectRatio === ar
-                            ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)] font-semibold'
-                            : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text-muted)]'
-                        }`}
-                      >
-                        {ar}
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={nyBusy}
-                    data-testid="motion-t5-newyear-use"
-                    onClick={() => {
-                      setNewYearFormOpen(true)
-                      void applyNewYearTemplate()
-                    }}
-                    className="rounded-md bg-[var(--cv-accent)] px-2.5 py-1 text-[10px] font-semibold text-[var(--cv-accent-fg)] transition hover:opacity-90 disabled:opacity-50"
-                  >
-                    {nyBusy ? '...' : t('motion.t5BirthdayUseBtn')}
-                  </button>
-                </div>
-                {newYearFormOpen && (
-                  <div data-testid="motion-t5-newyear-form" className="space-y-1.5 border-t border-[var(--cv-border)] pt-2">
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <input
-                        type="text"
-                        value={newYearForm.year}
-                        onChange={(e) => setNewYearForm((p) => ({ ...p, year: e.target.value }))}
-                        placeholder="2027"
-                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                      />
-                      <input
-                        type="text"
-                        value={newYearForm.greeting}
-                        onChange={(e) => setNewYearForm((p) => ({ ...p, greeting: e.target.value }))}
-                        placeholder="新年快乐"
-                        className="rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                      />
-                    </div>
-                    <input
-                      type="text"
-                      value={newYearForm.keywordsText}
-                      onChange={(e) => setNewYearForm((p) => ({ ...p, keywordsText: e.target.value }))}
-                      placeholder="年度关键词（以 | 分隔）"
-                      className="w-full rounded border border-[var(--cv-border)] bg-[var(--cv-well)] px-1.5 py-1 text-[10px] text-[var(--cv-text)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setNewYearAdvancedOpen((v) => !v)}
-                      className="text-[9px] text-[var(--cv-text-muted)] underline"
-                    >
-                      {t('motion.t5BirthdayAdvancedToggle')}
-                    </button>
-                    {newYearAdvancedOpen && (
-                      <div className="grid grid-cols-2 gap-1.5 rounded-md bg-[var(--cv-well)] p-1.5">
-                        <input
-                          type="text"
-                          value={newYearForm.reviewYear}
-                          onChange={(e) => setNewYearForm((p) => ({ ...p, reviewYear: e.target.value }))}
-                          placeholder="2026"
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                        <input
-                          type="text"
-                          value={newYearForm.dateText}
-                          onChange={(e) => setNewYearForm((p) => ({ ...p, dateText: e.target.value }))}
-                          placeholder="2027.01.01"
-                          className="rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                        <input
-                          type="text"
-                          value={newYearForm.commandsText}
-                          onChange={(e) => setNewYearForm((p) => ({ ...p, commandsText: e.target.value }))}
-                          placeholder="旧年存档|烦恼清零|热爱常驻|好运载入"
-                          className="col-span-2 rounded border border-[var(--cv-border)] bg-[var(--cv-card)] px-1.5 py-0.5 text-[9px]"
-                        />
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      disabled={nyBusy}
-                      data-testid="motion-t5-newyear-apply"
-                      onClick={() => void applyNewYearTemplate()}
-                      className="w-full rounded-md border border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] py-1 text-[10px] font-semibold text-[var(--cv-accent-text)] hover:opacity-90 disabled:opacity-50"
-                    >
-                      {nyBusy ? '...' : t('motion.t5BirthdayApplyBtn')}
-                    </button>
-                  </div>
-                )}
-              </div>
-            )
-          })()}
-
-          {/* 4.7 Experimental User HTML Templates Entry: tpl-star-rain-newyear & tpl-christmas-code-letter */}
-          {entryMode === 'template' && (templateCategory === 'all' || templateCategory === 'user') && (
-            <UserHtmlTemplatesPanel
-              locale={locale === 'en' ? 'en' : 'zh'}
-              activeTemplateId={activeT2TemplateId}
-              onSelectTemplate={(tplId) => {
-                // Strictly clear foreign template fields, old audio bindings & asset authorizations on switch
-                setBirthdayPhotoAsset(null)
-                setBirthdayForm(resetBirthdayTemplateOnSwitch())
-                setBirthdayDegradedReasons([])
-                setNewYearForm(createDefaultNewYearTemplateForm())
-                setActiveAudioPlan(null)
-                setT2TemplateNotice(null)
-                setT2FallbackActive(false)
-                setActiveT2TemplateId(tplId)
-              }}
-              onInstantiated={({ templateId, inst, label, durationSec, aspectRatio, fps, title }) => {
-                setActiveT2TemplateId(templateId)
-                setScene((prev) => ({
-                  ...prev,
-                  durationSec,
-                  aspectRatio: aspectRatio as MotionAspectRatio,
-                  title,
-                }))
-                setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
-                setActiveFps(fps)
-                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
-                setAiHtml(inst.html)
-                setAiSpec(inst.spec)
-                setAiVersion(nextVer)
-                setLastRunReport(inst.runReport ?? null)
-                setVersionHistory((prev) => [
-                  ...prev,
-                  {
-                    version: nextVer,
-                    revisionId: inst.revisionId,
-                    label,
-                    html: inst.html,
-                    spec: inst.spec,
-                    model: null,
-                    assetManifest: inst.authorizedAssets ?? [],
-                  },
-                ])
-                setQ6ActiveRun({
-                  runId: inst.runId,
-                  revisionId: inst.revisionId,
-                  htmlSha256: inst.htmlSha256,
-                  specSha256: inst.specSha256,
-                })
-              }}
-              onRestoreUndo={(snap) => {
-                setActiveT2TemplateId(snap.templateId)
-                setScene((prev) => ({
-                  ...prev,
-                  durationSec: snap.durationSec,
-                  aspectRatio: snap.aspectRatio as MotionAspectRatio,
-                  title: snap.title,
-                }))
-                setActiveAudioPlan(snap.audioPlan)
-                setActiveFps(snap.fps)
-                setAiHtml(snap.html)
-                setAiSpec(snap.spec as unknown as MotionSpec)
-                const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
-                setAiVersion(nextVer)
-                setVersionHistory((prev) => [
-                  ...prev,
-                  {
-                    version: nextVer,
-                    revisionId: snap.revisionId,
-                    label: `Undo (${snap.templateId})`,
-                    html: snap.html,
-                    spec: snap.spec as unknown as MotionSpec,
-                    model: null,
-                    assetManifest: [],
-                  },
-                ])
-                if (snap.runId) {
-                  setQ6ActiveRun({
-                    runId: snap.runId,
-                    revisionId: snap.revisionId ?? '',
-                    htmlSha256: snap.htmlSha256 ?? '',
-                    specSha256: snap.specSha256 ?? '',
-                  })
-                }
-              }}
-              onError={(msg) => setMotionErr(msg)}
-              currentHtml={aiHtml}
-              currentSpec={(aiSpec as unknown as Record<string, unknown>) ?? null}
-              currentDurationSec={scene.durationSec}
-              currentAspectRatio={scene.aspectRatio === '9:16' ? '9:16' : '16:9'}
-              currentFps={activeFps}
-              currentTitle={scene.title}
-              currentAudioPlan={activeAudioPlan}
-              currentRunMeta={q6ActiveRun}
-            />
-          )}
-
-          {/* 4.3 Unified Asset Section (default collapsed) */}
-          <AssetSection
-            locale={locale === 'en' ? 'en' : 'zh'}
-            open={assetSectionOpen}
-            onToggle={toggleAssetSection}
-            activeTemplateId={activeT2TemplateId}
-            logoAsset={logoAsset}
-            onClearLogo={() => setLogoAsset(null)}
-            onUploadLogoClick={() => logoInputRef.current?.click()}
-            birthdayPhotoAsset={birthdayPhotoAsset}
-            onClearBirthdayPhoto={() => setBirthdayPhotoAsset(null)}
-            onUploadBirthdayPhotoClick={() => birthdayPhotoInputRef.current?.click()}
-            audioAssets={audioAssets}
-            selectedAudioId={selectedAudioId}
-            onSelectAudioId={(id) => {
-              setSelectedAudioId(id)
-              markDirty()
-            }}
-          />
-
-          {/* 4.5 Honest Audio Status Section (never labels programmatic audio as commercial music) */}
-          <AudioStatusSection
-            locale={locale === 'en' ? 'en' : 'zh'}
-            selectedAudioId={selectedAudioId}
-            activeAudioPlan={activeAudioPlan}
-            activeTemplateId={activeT2TemplateId}
-            durationSec={scene.durationSec}
-          />
-
-          {/* 4.6 Advanced Settings Drawer (default COLLAPSED: Q6/Q7/Three.js/Blender/CSP/Protocol) */}
-          <AdvancedSettingsDrawer
-            locale={locale === 'en' ? 'en' : 'zh'}
-            open={advancedDrawerOpen}
-            onToggle={toggleAdvancedDrawer}
-            providerCount={enabledProviders.length}
-            activeModelLabel={modelButtonLabel}
-          >
           {/* Optional Q6 Narrative Director & MotionSpec 2.0 Experimental Switches */}
           <details
             data-testid="q6-experimental-panel"
@@ -5114,12 +5126,17 @@ export function MotionStudio({
           >
             <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
               {locale === 'zh'
-                ? 'Q6 实验能力（默认关闭 · 叙事导演与对象控制）'
-                : 'Q6 Experimental (Off by default · Narrative & Objects)'}
+                ? '叙事与对象控制（默认关闭）'
+                : 'Narrative & Object Control (Off by default)'}
             </summary>
             <div className="mt-1.5 space-y-1 text-[var(--cv-text-muted)]">
+              <div className="text-[9px] text-[var(--cv-text-muted)]">
+                {locale === 'zh'
+                  ? '调整镜头顺序、对象动作和内容层级'
+                  : 'Adjust shot order, object motion, and content hierarchy'}
+              </div>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? '智能叙事导演 (Q6-A)' : 'Narrative Director (Q6-A)'}</span>
+                <span>{locale === 'zh' ? '智能叙事导演' : 'Narrative Director'}</span>
                 <input
                   type="checkbox"
                   data-testid="q6-narrative-toggle"
@@ -5129,7 +5146,7 @@ export function MotionStudio({
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? 'MotionSpec 2.0 对象绑定 (Q6-B)' : 'MotionSpec 2.0 Objects (Q6-B)'}</span>
+                <span>{locale === 'zh' ? '对象结构绑定' : 'Object Binding'}</span>
                 <input
                   type="checkbox"
                   data-testid="q6-specv2-toggle"
@@ -5139,7 +5156,7 @@ export function MotionStudio({
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? '对象局部编辑 (Q6-C)' : 'Local Patch Edit (Q6-C)'}</span>
+                <span>{locale === 'zh' ? '对象局部编辑' : 'Local Patch Edit'}</span>
                 <input
                   type="checkbox"
                   data-testid="q6-patch-toggle"
@@ -5149,7 +5166,7 @@ export function MotionStudio({
                 />
               </label>
               <label className="flex cursor-pointer items-center justify-between gap-2">
-                <span>{locale === 'zh' ? 'QualityLoop 2.0 按需审片 (Q6-D)' : 'QualityLoop 2.0 (Q6-D)'}</span>
+                <span>{locale === 'zh' ? '按需审片复核' : 'On-Demand Review'}</span>
                 <input
                   type="checkbox"
                   data-testid="q6-ql2-toggle"
@@ -5161,7 +5178,7 @@ export function MotionStudio({
             </div>
           </details>
 
-          {/* Progressive Q7 Multimodal & Optional 3D Experimental Switches + Blender Extension Management (Q8-M2 UI closure; all OFF by default -> Static Compatibility) */}
+          {/* Progressive Q7 Multimodal & Optional 3D Switches + Blender Extension Management (all OFF by default -> Static Compatibility) */}
           <details
             data-testid="q7-experimental-panel"
             open={q7PanelOpen}
@@ -5174,14 +5191,14 @@ export function MotionStudio({
           >
             <summary className="cursor-pointer select-none font-medium text-[var(--cv-text-secondary)]">
               {locale === 'zh'
-                ? 'Q7 进阶创作与扩展管理（默认关闭 · 2D 零门槛不变）'
-                : 'Q7 Advanced & Extensions (Off by default · 2D unchanged)'}
+                ? '高级制作（默认关闭）'
+                : 'Advanced Production (Off by default)'}
             </summary>
             <div className="mt-1.5 space-y-1.5 text-[var(--cv-text-muted)]">
               <div className="text-[9px] text-[var(--cv-text-muted)]">
                 {locale === 'zh'
-                  ? '默认使用标准二维程序化动效；按需开启以下实验能力，普通用户无需了解内部规范。'
-                  : 'Standard 2D programmatic motion is active by default. Opt in below only when needed.'}
+                  ? '使用局部修改、版本管理和扩展工具；默认保持标准二维动效体验。'
+                  : 'Use local edits, version management, and extensions while keeping standard 2D motion by default.'}
               </div>
               <div
                 data-testid="q7-auth-boundary-notice"
@@ -5214,8 +5231,8 @@ export function MotionStudio({
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span>
                   {locale === 'zh'
-                    ? '原生视觉样稿引导 (Q7-A)'
-                    : 'Native Styleframe Guide (Q7-A)'}
+                    ? '原生视觉样稿引导'
+                    : 'Native Styleframe Guide'}
                 </span>
                 <input
                   type="checkbox"
@@ -5272,8 +5289,8 @@ export function MotionStudio({
               <label className="flex cursor-pointer items-center justify-between gap-2">
                 <span>
                   {locale === 'zh'
-                    ? '多模态生产素材融合 (Q7-B)'
-                    : 'Multimodal Production Assets (Q7-B)'}
+                    ? '多模态生产素材融合'
+                    : 'Multimodal Production Assets'}
                 </span>
                 <input
                   type="checkbox"
@@ -5502,7 +5519,7 @@ export function MotionStudio({
                   className="h-3.5 w-3.5 accent-[var(--cv-accent)]"
                 />
               </label>
-              <BlenderExtensionPanel />
+              {q7PanelOpen && <BlenderExtensionPanel />}
             </div>
           </details>
           </AdvancedSettingsDrawer>

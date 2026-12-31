@@ -158,7 +158,7 @@ export function resolveHonestAudioStatus(params: {
       labelZh: 'AUDIO_QUALITY_FAIL / ENGINEERING_ONLY',
       labelEn: 'AUDIO_QUALITY_FAIL / ENGINEERING_ONLY',
       detailZh:
-        '当前内置 MIT 程序化音轨人工听感未通过（2/5），仅供工程链路验证，非正式商业配乐。',
+        '当前内置 MIT 程序化音轨人工听感未通过（2/5），仅用于本地验证，非正式商业配乐。',
       detailEn:
         'Built-in programmatic MIT audio failed human audition (2/5); engineering verification only, NOT formal commercial music.',
       isCommercialMusic: false,
