@@ -4,7 +4,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'" />
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<title>Canvloom 产品工作流</title>
+<title>卡片动效产品秀</title>
 <style>
 :root{box-sizing:border-box}
 *,*::before,*::after{box-sizing:border-box;margin:0}
@@ -330,6 +330,26 @@ body{display:flex;align-items:center;justify-content:center}
         durationSec: DURATION,
         playing: play,
       };
+    },
+    probeObjects(sampledTimeSec) {
+      if (typeof sampledTimeSec === 'number') {
+        t = Math.max(0, Math.min(DURATION, sampledTimeSec));
+        draw();
+      }
+      const nodes = Array.from(document.querySelectorAll('[data-cv-obj]'));
+      return nodes.map((el) => {
+        const cs = window.getComputedStyle(el);
+        const op = parseFloat(cs.opacity || '1');
+        const r = el.getBoundingClientRect();
+        return {
+          id: String(el.getAttribute('data-cv-obj') || ''),
+          visible: cs.display !== 'none' && cs.visibility !== 'hidden' && op > 0.01 && r.width > 0 && r.height > 0,
+          opacity: Math.round(op * 1000) / 1000,
+          text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+          lifecycle: String(el.getAttribute('data-cv-lifecycle') || 'unknown'),
+          sampledTimeSec: Math.round(t * 1000) / 1000,
+        };
+      });
     },
     dispose() {
       disposed = true;

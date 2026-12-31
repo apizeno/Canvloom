@@ -129,20 +129,20 @@
 
 ---
 
-## 六、Style DNA 独立产品工作流示例接入（`Canvloom 产品工作流`）
+## 六、现有 Style DNA「卡片动效产品秀」示例预览原位替换（`card-product-show`）
 
-已将用户提供的《Canvloom Motion Studio 概念演示.html》作为独立可运行 live HTML 示例接入自由创作模式的 Style DNA 视觉基因区，未改动任何历史冻结 M8 示例：
+严格遵循“保留既有 Style DNA 风格身份、不新增额外风格卡片”原则，仅原位替换现有 `card-product-show`（`卡片动效产品秀`）的预览运行时、缩略图、时长与产品标签，历史冻结文件保持逐字节不变：
 
-- **独立 HTML 示例**：`frontend/public/motion/examples/generated/canvloom-motion-studio-concept.html`（LF SHA-256：`37bd1d71f719152e546301a77aa55a45a4cb990c8c0eb8bd7b08473bedcac076`），保留原始 33 秒时间线、五张任务卡片、聚合进入画布、节点逐个激活、SVG 贝塞尔连线、模型路由/任务中心/用量记录卡片、最终短片合成卡片及结束页；采用 Strict CSP（`connect-src 'none'`）与 `sandbox="allow-scripts"`，结束页按钮改为本地安全重播触发（预览全程 `0` 外部网络请求、不访问父页面 DOM）。
-- **代表性 Chromium 实拍缩略图**：`frontend/public/motion/examples/thumbnails/canvloom-motion-studio-concept.png`（SHA-256：`d66c4a570bcbd34e9b6252ddd941550217fa53a97b422b84cefc1daee1f28352`）；四阶段实拍截图保存在本地忽略目录 `data/motion-quality/q8-style-canvloom-concept-20261231/screenshots/`（开场漂浮卡片、五卡聚合进入画布、节点连线、最终短片合成卡）。
-- **Style DNA 注册与卡片产品化**：注册 `style-canvloom-product-workflow`（`frontend/src/features/motion/motionPresets.ts`）并通过 `SHOWCASE_PREVIEW_OVERRIDES`（`frontend/src/features/motion/motionExamples.ts`）加载，保持 `frontend/public/motion/examples/manifest.json` 严格维持 8 条 M8 冻结基线示例；用户界面仅呈现产品文案（`Canvloom 产品工作流`、`33s · 16:9`、`产品展示`、`工作流演示`、`使用此风格`），不暴露任何内部 ID、枚举或研发编号；点击后保留用户既有提示词、保持自由创作模式、不展开高级设置、`0` 付费调用。
-- **统一 MotionPlayer 控制与 11 个稳定对象探针**：接入 `canvloom-runtime.js`，支持播放、暂停、继续、重播、进度条 Seek、真实 `33s` 时长回报以及 `canvloom-inspect-objects` 对 11 个稳定对象 ID（`obj-idea-input`、`obj-agent-breakdown`、`obj-keyframe-generation`、`obj-voice-generation`、`obj-video-generation`、`obj-storyboard-composition`、`obj-workspace-canvas`、`obj-model-routing`、`obj-task-center`、`obj-usage-record`、`obj-final-video`）的跨关键时间点探测。
-- **冻结基线保护核验**：`frontend/public/motion/examples/generated/card-product-show.html` 与 `motion-m8-quality-baseline` 逐字节一致（SHA-256：`e420376099dfdd3aebf27942e123625a52b15bbcd84c56ee65174a54e1998e41`，`git diff` 为空）。
-- **专项回归**：新增 `scripts/test_motion_style_canvloom_concept_e2e.py`（全项 `PASS`：`0` 控制台错误、`0` 外部请求、`0` 付费调用、6 关键时间点 11/11 对象探针有效、4 窗口尺寸响应式通过），同步更新 `scripts/test_motion_style_dna_ui.py`（15/15 `PASS`）。
+- **保留既有风格身份**：风格 ID 保持 `card-product-show`、中文名称保持 `卡片动效产品秀`、英文名称保持 `Card UI Product Show`、分类保持 `brand`、卡片顺序与总数严格维持 **8 张**（未新增 `Canvloom 产品工作流` 或任何新风格）。
+- **新当前预览运行时 HTML**：`frontend/public/motion/examples/generated/card-product-show-current.html`（LF SHA-256：`b8f2dda4ce5adcfc77befdbfed9d2d978998f534033664778acfdac529e53507`），保留原始 33 秒时间线、多张任务卡片聚合进入画布、Agent 拆解需求、关键画面生成、旁白生成、视频生成、故事板合成、模型路由、任务中心、用量记录、最终短片合成卡片及结束页；采用 Strict CSP（`connect-src 'none'`）与 `sandbox="allow-scripts"`，结束页按钮改为本地安全重播触发（预览全程 `0` 外部网络请求、不访问父页面 DOM）。
+- **代表性 Chromium 实拍缩略图**：基于新 HTML 真实 Chromium 运行时在 `0s`、`6s`、`12s`、`21s`、`26s`、`31s` 截取 6 张候选帧（归档于本地忽略目录 `data/motion-quality/q8-card-product-show-preview-20261231/screenshots/`），选用最具代表性的 `6s` 五卡聚合画布帧保存为 `frontend/public/motion/examples/thumbnails/card-product-show-current.png`（SHA-256：`ed09eeb78a6f458a74ef743891b80c1413c573f81ec824d28739cfbbe0eb2c1c`）。
+- **配置原位更新与冻结保护**：在 `frontend/src/features/motion/motionPresets.ts` 中仅更新现有 `card-product-show` 的 `defaultDuration: 33`、`thumbnailUrl`、`tagsZh: ['产品展示', '工作流演示']`、`source: 'user_provided_html'` 与 `isFrozenHistoricalExample: false`；在 `frontend/src/features/motion/motionExamples.ts` 通过 `SHOWCASE_PREVIEW_OVERRIDES['card-product-show']` 指向 `/motion/examples/generated/card-product-show-current.html`；历史冻结文件 `frontend/public/motion/examples/generated/card-product-show.html`（SHA-256：`e420376099dfdd3aebf27942e123625a52b15bbcd84c56ee65174a54e1998e41`）与 `manifest.json`（8 条 M8 基线）保持逐字节未改。
+- **统一 MotionPlayer 控制与对象探针**：复用 `canvloom-runtime.js` 与 `MotionPlayer`，支持播放、暂停、继续、重播、进度条 Seek（含 18s 与回到 0s）、`33s` 时长回报；提供 `canvloom-inspect-objects` 与 `window.__canvloomMotion.probeObjects(t)` 稳定对象探针（返回 `{id, visible, opacity, text, lifecycle, sampledTimeSec}`，覆盖 `obj-agent-breakdown`、`obj-keyframe-generation`、`obj-voice-generation`、`obj-video-generation`、`obj-storyboard-composition`、`obj-model-routing`、`obj-task-center`、`obj-usage-record`、`obj-final-video` 等 11 个对象，不在默认用户界面展示）。
+- **专项回归**：新增 `scripts/test_motion_card_product_show_preview_e2e.py`（16 项全过：唯一 1 张 `卡片动效产品秀`、总计 8 张、无 `Canvloom 产品工作流`、0 控制台错误、0 外部请求、0 付费调用、不覆盖用户提示词、保持自由创作、高级设置保持折叠、播放/暂停/继续/重播/Seek/回 0s、6 时间点对象探针、4 窗口尺寸无裁切、冻结 SHA-256 逐字节一致），并确认 `scripts/test_motion_style_dna_ui.py`（8 卡断言 15/15 `PASS`）与 `scripts/test_q6_integrity_and_patch_matrix.py`（`PASS`）全部通过。
 
 ---
 
 ## 七、最终验收结论与 Ready 判定
 
-- **Motion Studio 信息架构重构与 Style DNA 新示例工程验收结论**：**`PASS`**
+- **Motion Studio 信息架构重构与「卡片动效产品秀」示例原位替换工程验收结论**：**`PASS`**
 - **当前是否允许转 Ready**：**否（`NOT_READY` 供合并）** — PR `#51` 仍保持 `OPEN / DRAFT`，未转 Ready、未合并、未升版（`VERSION=0.5.0`）、未创建 Tag/Release，等待维护者与独立技术顾问完成最终复审。

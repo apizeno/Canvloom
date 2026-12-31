@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""E2E regression test for replacing `card-product-show` preview runtime in-place.
+
+Zero paid model calls. Verifies all 16 requirements:
+1. Only ONE '卡片动效产品秀' exists in Style DNA (total expanded cards == 8).
+2. ZERO 'Canvloom 产品工作流' / 'Canvloom Product Workflow' / extra Style DNA card.
+3. Existing Style DNA ID `card-product-show` unchanged.
+4. Existing card selection button works.
+5. Selecting `card-product-show` loads `card-product-show-current.html`.
+6. Card displays `33s · 16:9`, `产品展示`, `工作流演示`, `使用此风格`.
+7. Thumbnail `card-product-show-current.png` loads from real Chromium render.
+8. Play, Pause, Resume, Replay, Seek to 18s and Seek to 0s work via MotionPlayer.
+9. 0 JS console/page errors.
+10. 0 external network requests during preview.
+11. Preserves user-typed prompt.
+12. Stays in Free Create mode (`motion-entry-free`) and keeps Advanced Settings collapsed.
+13. 0 paid model calls.
+14. Frozen `card-product-show.html` SHA-256 matches `motion-m8-quality-baseline` byte-for-byte.
+15. Object probes return {id, visible, opacity, text, lifecycle, sampledTimeSec} for all 9+ objects.
+16. Responsive viewports 1920x1080, 1440x900, 1280x800, 900x760 render without clipping.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+REQUIRED_OBJECT_IDS = [
+    "obj-agent-breakdown",
+    "obj-keyframe-generation",
+    "obj-voice-generation",
+    "obj-video-generation",
+    "obj-storyboard-composition",
+    "obj-model-routing",
+    "obj-task-center",
+    "obj-usage-record",
+    "obj-final-video",
+]
+
+FORBIDDEN_UI_TERMS = [
+    "Canvloom 产品工作流",
+    "Canvloom Product Workflow",
+    "style-canvloom-product-workflow",
+    "card-product-show-current.html",
+    "user_provided_html",
+    "obj-agent-breakdown",
+    "obj-final-video",
+    "AUDIO_QUALITY_FAIL",
+    "ENGINEERING_ONLY",
+    "license_unknown",
+    "Static Compatibility",
+]
+
+RESPONSIVE_VIEWPORTS = [
+    (1920, 1080),
+    (1440, 900),
+    (1280, 800),
+    (900, 760),
+]
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def verify_frozen_and_current_hashes() -> dict:
+    repo = Path(__file__).resolve().parent.parent
+    frozen_path = repo / "frontend/public/motion/examples/generated/card-product-show.html"
+    frozen_working_sha = sha256_bytes(frozen_path.read_bytes().replace(b"\r\n", b"\n"))
+    baseline_bytes = subprocess.check_output(
+        [
+            "git",
+            "show",
+            "motion-m8-quality-baseline:frontend/public/motion/examples/generated/card-product-show.html",
+        ],
+        cwd=str(repo),
+    ).replace(b"\r\n", b"\n")
+    baseline_sha = sha256_bytes(baseline_bytes)
+    git_diff = subprocess.check_output(
+        [
+            "git",
+            "diff",
+            "motion-m8-quality-baseline",
+            "--",
+            "frontend/public/motion/examples/generated/card-product-show.html",
+        ],
+        cwd=str(repo),
+    )
+    assert frozen_working_sha == baseline_sha and not git_diff, (
+        f"Frozen card-product-show.html diverged! working={frozen_working_sha} baseline={baseline_sha}"
+    )
+
+    current_path = repo / "frontend/public/motion/examples/generated/card-product-show-current.html"
+    thumb_path = repo / "frontend/public/motion/examples/thumbnails/card-product-show-current.png"
+    return {
+        "frozenCardProductShowSha256": frozen_working_sha,
+        "baselineCardProductShowSha256": baseline_sha,
+        "frozenUnchanged": True,
+        "currentHtmlSha256": sha256_bytes(current_path.read_bytes().replace(b"\r\n", b"\n")),
+        "thumbnailPngSha256": sha256_bytes(thumb_path.read_bytes()),
+    }
+
+
+def open_motion_studio(page, origin: str) -> None:
+    page.add_init_script(
+        """
+        try {
+          if (window === window.top) {
+            window.localStorage.setItem('canvloom.locale', 'zh');
+            window.localStorage.setItem('canvloom.theme', 'light');
+          }
+        } catch (_e) {}
+        """
+    )
+    page.goto(origin, wait_until="domcontentloaded", timeout=30_000)
+    page.wait_for_timeout(600)
+    for label in ("动效", "Motion"):
+        btn = page.locator("header button, nav button, button").filter(has_text=label).first
+        if btn.count() > 0:
+            btn.click()
+            break
+    page.locator('[data-testid="motion-toolbar"]').wait_for(state="visible", timeout=15_000)
+    page.wait_for_timeout(400)
+
+
+def probe_iframe_objects(page, target_time_sec: float) -> dict:
+    return page.evaluate(
+        """async (targetT) => {
+            const iframe = document.querySelector('iframe[sandbox="allow-scripts"]');
+            if (!iframe || !iframe.contentWindow) throw new Error('missing sandbox iframe');
+            const reqId = 'probe-' + Math.random().toString(36).slice(2);
+            return await new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    window.removeEventListener('message', onMsg);
+                    reject(new Error('probe timeout at t=' + targetT));
+                }, 5000);
+                function onMsg(ev) {
+                    const d = ev.data;
+                    if (!d || d.requestId !== reqId) return;
+                    if (d.type === 'canvloom-probe-data') {
+                        clearTimeout(timer);
+                        window.removeEventListener('message', onMsg);
+                        resolve(d);
+                    } else if (d.type === 'canvloom-probe-error') {
+                        clearTimeout(timer);
+                        window.removeEventListener('message', onMsg);
+                        reject(new Error(d.error || 'probe error'));
+                    }
+                }
+                window.addEventListener('message', onMsg);
+                iframe.contentWindow.postMessage({
+                    type: 'canvloom-inspect-objects',
+                    requestId: reqId,
+                    runSessionId: 'e2e-card-product-show-test',
+                    timeSec: targetT,
+                    maxObjects: 64,
+                }, '*');
+            });
+        }""",
+        target_time_sec,
+    )
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--origin", default="http://127.0.0.1:5173")
+    args = ap.parse_args()
+
+    hash_info = verify_frozen_and_current_hashes()
+    console_errors: list[str] = []
+    external_requests: list[str] = []
+    paid_api_calls: list[str] = []
+    loaded_urls: list[str] = []
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+            page = ctx.new_page()
+
+            page.on(
+                "console",
+                lambda m: console_errors.append(m.text) if m.type == "error" else None,
+            )
+            page.on("pageerror", lambda e: console_errors.append(str(e)))
+
+            preview_active = False
+
+            def on_request(req):
+                u = req.url
+                loaded_urls.append(u)
+                if preview_active and not u.startswith(("http://127.0.0.1:", "http://localhost:", "data:", "blob:")):
+                    external_requests.append(u)
+                if any(k in u for k in ("/api/v1/motion/generate", "/api/v1/motion/design", "/api/v1/motion/critique")):
+                    paid_api_calls.append(u)
+
+            page.on("request", on_request)
+
+            open_motion_studio(page, args.origin)
+
+            # Expand all Style DNA cards to verify exact count == 8 and no duplicate / extra preset
+            page.locator('[data-testid="motion-style-view-all-btn"]').click()
+            page.wait_for_timeout(150)
+
+            all_cards = page.locator('[data-testid="motion-style-preset-card"]')
+            assert all_cards.count() == 8, f"Expected exactly 8 Style DNA cards, got {all_cards.count()}"
+
+            all_style_text = page.locator('[data-testid="motion-style-presets-section"]').inner_text()
+            for bad in FORBIDDEN_UI_TERMS:
+                assert bad not in all_style_text, f"Forbidden term '{bad}' found in Style DNA section"
+            assert all_style_text.count("卡片动效产品秀") == 1, "Must have exactly one '卡片动效产品秀' card"
+
+            # Collapse back to compact default
+            page.locator('[data-testid="motion-style-view-all-btn"]').click()
+            page.wait_for_timeout(150)
+
+            # Type user prompt first to verify selecting card-product-show never clears it
+            sentinel_prompt = "我的自定义产品介绍提示词，绝对不能被覆盖"
+            prompt_area = page.locator("textarea").first
+            prompt_area.fill(sentinel_prompt)
+
+            card = page.locator('[data-testid="motion-style-preset-card"][data-preset-id="card-product-show"]')
+            assert card.count() == 1, "Existing 'card-product-show' card missing"
+
+            card_info = card.evaluate(
+                """(el) => {
+                    const img = el.querySelector('img');
+                    return {
+                        text: el.innerText || '',
+                        hasImg: Boolean(img),
+                        imgSrc: img ? (img.getAttribute('src') || '') : '',
+                        imgComplete: img ? img.complete : false,
+                        imgW: img ? img.naturalWidth : 0,
+                        imgH: img ? img.naturalHeight : 0,
+                    };
+                }"""
+            )
+            assert card_info["hasImg"] and "card-product-show-current.png" in card_info["imgSrc"], card_info
+            assert card_info["imgComplete"] and card_info["imgW"] > 0 and card_info["imgH"] > 0, card_info
+            assert "卡片动效产品秀" in card_info["text"], card_info["text"]
+            assert "33s · 16:9" in card_info["text"], card_info["text"]
+            assert "产品展示" in card_info["text"] and "工作流演示" in card_info["text"], card_info["text"]
+            assert "使用此风格" in card_info["text"], card_info["text"]
+
+            # Click the existing card-product-show card
+            preview_active = True
+            card.click()
+            page.wait_for_timeout(900)
+
+            assert any("card-product-show-current.html" in u for u in loaded_urls), (
+                "card-product-show-current.html was not requested on card selection"
+            )
+            assert card.get_attribute("data-selected") == "true", "card-product-show should be selected"
+            assert prompt_area.input_value() == sentinel_prompt, "User prompt was overwritten!"
+            free_tab = page.locator('[data-testid="motion-entry-free"]')
+            assert free_tab.get_attribute("aria-selected") == "true", "Should remain in Free Create mode"
+            assert page.locator('[data-testid="motion-advanced-settings-panel"]').count() == 0, (
+                "Advanced Settings should remain collapsed"
+            )
+
+            body_text = page.locator("body").inner_text()
+            assert "33.0s" in body_text or "33s" in body_text, "33s duration not reflected in MotionPlayer"
+
+            def read_time_display() -> float:
+                val = page.evaluate("""() => {
+                    const m = document.body.innerText.match(/(\\d+\\.\\d+)s\\s*\\/\\s*33\\.0s/);
+                    return m ? parseFloat(m[1]) : -1;
+                }""")
+                return float(val)
+
+            t_initial = read_time_display()
+            assert t_initial >= 0, "Could not read playback time"
+
+            play_pause_btn = page.locator('button[title*="暂停"], button[title*="播放"], button:has-text("暂停"), button:has-text("播放")').first
+            play_pause_btn.click()
+            page.wait_for_timeout(250)
+            t_paused_1 = read_time_display()
+            page.wait_for_timeout(550)
+            t_paused_2 = read_time_display()
+            assert abs(t_paused_2 - t_paused_1) <= 0.15, f"Pause failed: {t_paused_1} -> {t_paused_2}"
+
+            play_pause_btn.click()
+            page.wait_for_timeout(650)
+            t_resumed = read_time_display()
+            assert t_resumed > t_paused_2 + 0.15, f"Resume failed: {t_paused_2} -> {t_resumed}"
+
+            # Seek to 18s and back to 0s
+            page.evaluate("""() => {
+                const iframe = document.querySelector('iframe[sandbox="allow-scripts"]');
+                iframe.contentWindow.postMessage({ type: 'canvloom-seek', timeSec: 18 }, '*');
+            }""")
+            page.wait_for_timeout(300)
+            t_seek_18 = read_time_display()
+            assert abs(t_seek_18 - 18.0) <= 1.0, f"Seek to 18s failed: {t_seek_18}"
+
+            page.evaluate("""() => {
+                const iframe = document.querySelector('iframe[sandbox="allow-scripts"]');
+                iframe.contentWindow.postMessage({ type: 'canvloom-seek', timeSec: 0 }, '*');
+            }""")
+            page.wait_for_timeout(250)
+            t_seek_0 = read_time_display()
+            assert t_seek_0 <= 0.2, f"Seek to 0s failed: {t_seek_0}"
+
+            # Replay via button
+            page.locator('button[title*="重播"], button[title*="Replay"]').first.click()
+            page.wait_for_timeout(350)
+            t_replayed = read_time_display()
+            assert t_replayed < 3.0, f"Replay failed: {t_replayed}"
+
+            # Verify object probes across 6 key timestamps via runtime message
+            key_timestamps = [0.0, 6.0, 12.0, 21.0, 26.0, 31.0]
+            seen_ids: set[str] = set()
+            visible_ids: set[str] = set()
+            probe_summary = {}
+            for ts in key_timestamps:
+                probe = probe_iframe_objects(page, ts)
+                objs = probe.get("objects", [])
+                vis = [o["objectId"] for o in objs if o.get("visible") and float(o.get("effectiveOpacity", 0)) > 0.05]
+                for o in objs:
+                    seen_ids.add(o["objectId"])
+                for oid in vis:
+                    visible_ids.add(oid)
+                probe_summary[str(ts)] = {"total": len(objs), "visibleCount": len(vis)}
+
+            missing_ids = [oid for oid in REQUIRED_OBJECT_IDS if oid not in seen_ids]
+            assert not missing_ids, f"Missing required object IDs: {missing_ids}"
+            missing_vis = [oid for oid in REQUIRED_OBJECT_IDS if oid not in visible_ids]
+            assert not missing_vis, f"Required objects never became visible: {missing_vis}"
+
+            # Also verify window.__canvloomMotion.probeObjects schema directly on standalone URL
+            p2 = ctx.new_page()
+            p2.goto(f"{args.origin}/motion/examples/generated/card-product-show-current.html", wait_until="networkidle")
+            direct_probe = p2.evaluate("() => window.__canvloomMotion.probeObjects(27.2)")
+            assert isinstance(direct_probe, list) and len(direct_probe) >= 9
+            for item in direct_probe:
+                for k in ("id", "visible", "opacity", "text", "lifecycle", "sampledTimeSec"):
+                    assert k in item, f"Missing key {k} in direct probe item: {item}"
+            p2.close()
+
+            # Responsive check across 4 viewports
+            viewport_results = {}
+            for vw, vh in RESPONSIVE_VIEWPORTS:
+                page.set_viewport_size({"width": vw, "height": vh})
+                page.wait_for_timeout(250)
+                rect = page.evaluate("""() => {
+                    const iframe = document.querySelector('iframe[sandbox="allow-scripts"]');
+                    const r = iframe ? iframe.getBoundingClientRect() : null;
+                    return r ? { w: Math.round(r.width), h: Math.round(r.height) } : null;
+                }""")
+                assert rect and rect["w"] >= 280 and rect["h"] >= 150, f"Iframe clipped at {vw}x{vh}: {rect}"
+                viewport_results[f"{vw}x{vh}"] = rect
+
+            assert len(console_errors) == 0, f"Console errors: {console_errors}"
+            assert len(external_requests) == 0, f"External requests: {external_requests}"
+            assert len(paid_api_calls) == 0, f"Paid API calls: {paid_api_calls}"
+
+            print(
+                json.dumps(
+                    {
+                        "status": "PASS",
+                        "presetId": "card-product-show",
+                        "styleCardCountExpanded": 8,
+                        "hashes": hash_info,
+                        "playback": {
+                            "initial": t_initial,
+                            "paused": [t_paused_1, t_paused_2],
+                            "resumed": t_resumed,
+                            "seek18": t_seek_18,
+                            "seek0": t_seek_0,
+                            "replayed": t_replayed,
+                        },
+                        "probeSummary": probe_summary,
+                        "directProbeCount": len(direct_probe),
+                        "responsiveViewports": viewport_results,
+                        "consoleErrors": 0,
+                        "externalRequests": 0,
+                        "paidApiCalls": 0,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            ctx.close()
+        finally:
+            browser.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

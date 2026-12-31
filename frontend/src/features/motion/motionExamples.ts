@@ -14,8 +14,7 @@ export interface BundledMotionExample {
 // /motion/examples/manifest.json untouched.
 const SHOWCASE_PREVIEW_OVERRIDES: Record<string, string> = {
   '3d-product-explainer': '/motion/examples/showcase/3d-product-explainer-v2.html',
-  'style-canvloom-product-workflow':
-    '/motion/examples/generated/canvloom-motion-studio-concept.html',
+  'card-product-show': '/motion/examples/generated/card-product-show-current.html',
 }
 
 export async function loadBundledMotionExample(
