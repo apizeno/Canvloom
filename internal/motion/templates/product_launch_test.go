@@ -1,0 +1,172 @@
+package templates
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestProductLaunchShowcaseSpecAndDeterministicRender(t *testing.T) {
+	reg := DefaultRegistry()
+	ts, ok := reg.Get(TemplateIDProductLaunchShowcase)
+	if !ok {
+		t.Fatalf("expected %s to be registered in DefaultRegistry", TemplateIDProductLaunchShowcase)
+	}
+	if ts.Category != "experimental_product_launch" {
+		t.Fatalf("expected experimental candidate category, got %q", ts.Category)
+	}
+	if ts.Renderer.DefaultDurationSec != 13 || ts.Renderer.DefaultFPS != 30 {
+		t.Fatalf("expected 13s 30fps renderer spec, got %+v", ts.Renderer)
+	}
+	if len(ts.Scenes) != 7 || len(ts.Shots) != 7 || len(ts.TransitionGraph) != 6 {
+		t.Fatalf("expected 7 scenes/shots and 6 causal edges, got scenes=%d shots=%d edges=%d", len(ts.Scenes), len(ts.Shots), len(ts.TransitionGraph))
+	}
+
+	// Verify both modes x both aspect ratios render deterministically with Strict CSP.
+	for _, mode := range []string{ProductLaunchAssetModeLayeredHardware, ProductLaunchAssetModeSingleImage} {
+		for _, ar := range []string{"16:9", "9:16"} {
+			p := RenderParams{
+				AspectRatio: ar,
+				Seed:        20270801,
+				Palette:     "daylight_studio",
+				TextSlots: map[string]string{
+					"assetMode":      mode,
+					"productName":    "SOLIS A1",
+					"launchHeadline": "声学雕塑 · 随行而至",
+				},
+			}
+			r1, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, p, nil)
+			if err != nil {
+				t.Fatalf("mode=%s ar=%s render failed: %v", mode, ar, err)
+			}
+			r2, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, p, nil)
+			if err != nil {
+				t.Fatalf("repeat render failed: %v", err)
+			}
+			if r1.HTMLSHA256 != r2.HTMLSHA256 {
+				t.Fatalf("non-deterministic HTML SHA256 for mode=%s ar=%s", mode, ar)
+			}
+			if !strings.Contains(r1.HTML, "Content-Security-Policy") || !strings.Contains(r1.HTML, "/motion/templates/product_launch_v1/engine.js") {
+				t.Fatalf("missing Strict CSP or modular engine script in rendered HTML")
+			}
+		}
+	}
+}
+
+func TestProductLaunchParameterBoundsInjectionAndPatchUndo(t *testing.T) {
+	reg := DefaultRegistry()
+
+	// 1. Long bilingual text truncation + XSS script breakout neutralization
+	res, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, RenderParams{
+		AspectRatio: "16:9",
+		TextSlots: map[string]string{
+			"productName":    "UltraLongProductName-超长中英文混排测试产品名称12345",
+			"launchHeadline": "</script><script>alert(1)</script>超级长标题测试",
+			"assetMode":      "invalid_mode_enum",
+		},
+		Keywords: []string{"卖点一超长文案测试超过二十八个字符边界保护验证一二三四五六", "卖点二", "卖点三", "多余卖点四"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error on clamped bounds: %v", err)
+	}
+	if !res.FallbackUsed || len(res.DegradedReasons) < 2 {
+		t.Fatalf("expected honest FallbackUsed=true and degraded reasons, got fallback=%v reasons=%v", res.FallbackUsed, res.DegradedReasons)
+	}
+	if strings.Contains(res.HTML, "</script><script>alert") {
+		t.Fatalf("HTML/JS injection was not neutralized!")
+	}
+	if res.ResolvedParams["assetMode"] != ProductLaunchAssetModeSingleImage {
+		t.Fatalf("expected invalid assetMode fallback to single_image, got %q", res.ResolvedParams["assetMode"])
+	}
+
+	// 2. Empty optional features list hides highlights cleanly (no fabricated defaults)
+	resEmpty, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, RenderParams{
+		AspectRatio: "9:16",
+		TextSlots: map[string]string{
+			"productName": "VELA T1",
+			"subtitle":    "",
+			"ctaText":     "",
+		},
+		Keywords: []string{},
+	}, nil)
+	if err != nil {
+		t.Fatalf("empty optional fields failed: %v", err)
+	}
+	if resEmpty.ResolvedParams["features"] != "" || resEmpty.ResolvedParams["subtitle"] != "" || resEmpty.ResolvedParams["ctaText"] != "" {
+		t.Fatalf("expected empty optional fields to remain hidden, got %+v", resEmpty.ResolvedParams)
+	}
+
+	// 3. Strict asset governance rejects inline base64 / external URL / unverified asset
+	strictVerifier := func(slotID, assetID string) (*VerifiedAssetEvidence, error) {
+		if assetID == "ast-prod-ok" {
+			return &VerifiedAssetEvidence{
+				AssetID: "ast-prod-ok", URL: "/api/v1/assets/ast-prod-ok/content",
+				MimeType: "image/png", SHA256: strings.Repeat("a", 64),
+				UsageClass: "production_asset", License: "MIT",
+				AuthorizationScope: "public_redistribution", PublicRedistributionAllow: true, Verified: true,
+			}, nil
+		}
+		return nil, fmt.Errorf("unauthorized asset %s", assetID)
+	}
+
+	for _, badURL := range []string{
+		"data:image/png;base64,iVBORw0KGgo=",
+		"https://evil.example.com/p.png",
+		"/api/v1/assets/../../etc/passwd",
+		"/api/v1/assets/ast-unverified/content",
+	} {
+		_, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, RenderParams{
+			AspectRatio:           "16:9",
+			StrictAssetGovernance: true,
+			AssetSlots:            map[string]string{"productImageUrl": badURL},
+		}, strictVerifier)
+		if err == nil {
+			t.Fatalf("expected strict asset governance rejection for %q", badURL)
+		}
+	}
+
+	// 4. Local Patch + Undo exact restoration & cross-template isolation
+	baseParams := RenderParams{
+		AspectRatio: "16:9",
+		Seed:        20270801,
+		Palette:     "daylight_studio",
+		TextSlots:   map[string]string{"productName": "KRONO M1", "launchHeadline": "光学雕塑 · 真实定格", "assetMode": "single_image"},
+		AssetSlots:  map[string]string{"productImageUrl": "/api/v1/assets/ast-prod-ok/content"},
+	}
+	rBefore, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, baseParams, strictVerifier)
+	if err != nil {
+		t.Fatalf("base render failed: %v", err)
+	}
+
+	newName := "KRONO M2 PRO"
+	newMode := ProductLaunchAssetModeLayeredHardware
+	patchedParams, undoSnap, err := ApplyTemplatePatch(ProductLaunchShowcaseSpec(), baseParams, TemplatePatch{
+		ProductName: &newName,
+		AssetMode:   &newMode,
+	})
+	if err != nil {
+		t.Fatalf("ApplyTemplatePatch failed: %v", err)
+	}
+	rAfter, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, patchedParams, strictVerifier)
+	if err != nil {
+		t.Fatalf("patched render failed: %v", err)
+	}
+	if rAfter.HTMLSHA256 == rBefore.HTMLSHA256 || rAfter.ResolvedParams["productName"] != "KRONO M2 PRO" {
+		t.Fatalf("expected patch to change rendered output")
+	}
+	rUndo, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, undoSnap, strictVerifier)
+	if err != nil {
+		t.Fatalf("undo render failed: %v", err)
+	}
+	if rUndo.HTMLSHA256 != rBefore.HTMLSHA256 {
+		t.Fatalf("undo did not restore exact original HTML SHA256")
+	}
+
+	// Cross-template isolation: productName must be rejected on seaside template
+	_, _, crossErr := ApplyTemplatePatch(SeasideBirthdayPostcardSpec(), RenderParams{AspectRatio: "16:9"}, TemplatePatch{
+		ProductName: &newName,
+	})
+	if crossErr == nil {
+		t.Fatalf("expected cross_template_slot_forbidden when patching productName onto seaside template")
+	}
+}

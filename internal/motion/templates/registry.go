@@ -56,6 +56,7 @@ func DefaultRegistry() *TemplateRegistry {
 		_ = reg.Register(SeasideBirthdayPostcardSpec(), RenderSeasideBirthdayPostcard)
 		_ = reg.Register(StarRainNewYearSpec(), RenderStarRainNewYear)
 		_ = reg.Register(ChristmasCodeLetterSpec(), RenderChristmasCodeLetter)
+		_ = reg.Register(ProductLaunchShowcaseSpec(), RenderProductLaunchShowcase)
 		defaultRegistry = reg
 	})
 	return defaultRegistry
@@ -721,10 +722,57 @@ func ApplyTemplatePatch(ts TemplateSpec, base RenderParams, patch TemplatePatch)
 	}
 	if patch.LogoURL != nil {
 		val := strings.TrimSpace(*patch.LogoURL)
+		logoKey := "logoUrl"
+		if hasSlot("brandLogoUrl") {
+			logoKey = "brandLogoUrl"
+		}
 		if val == "" {
-			delete(patched.AssetSlots, "logoUrl")
+			delete(patched.AssetSlots, logoKey)
 		} else {
-			patched.AssetSlots["logoUrl"] = val
+			patched.AssetSlots[logoKey] = val
+		}
+	}
+	if patch.ProductName != nil {
+		if err := setIsolatedSlot("productName", *patch.ProductName); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.LaunchHeadline != nil {
+		if err := setIsolatedSlot("launchHeadline", *patch.LaunchHeadline); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.AssetMode != nil {
+		modeVal := strings.TrimSpace(*patch.AssetMode)
+		if modeVal != ProductLaunchAssetModeSingleImage && modeVal != ProductLaunchAssetModeLayeredHardware {
+			return RenderParams{}, undoSnapshot, &TemplateError{
+				Code:    "invalid_asset_mode",
+				Field:   "assetMode",
+				Message: fmt.Sprintf("unsupported assetMode %q (allowed: single_image, layered_hardware)", modeVal),
+			}
+		}
+		if err := setIsolatedSlot("assetMode", modeVal); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.CTAText != nil {
+		if err := setIsolatedSlot("ctaText", *patch.CTAText); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.ProductImageURL != nil {
+		if !hasSlot("productImageUrl") {
+			return RenderParams{}, undoSnapshot, &TemplateError{
+				Code:    "cross_template_slot_forbidden",
+				Field:   "productImageUrl",
+				Message: fmt.Sprintf("slot productImageUrl is not declared by template %s", ts.TemplateID),
+			}
+		}
+		val := strings.TrimSpace(*patch.ProductImageURL)
+		if val == "" {
+			delete(patched.AssetSlots, "productImageUrl")
+		} else {
+			patched.AssetSlots["productImageUrl"] = val
 		}
 	}
 	if patch.AudioPlan != nil {

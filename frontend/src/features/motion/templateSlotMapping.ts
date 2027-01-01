@@ -71,10 +71,21 @@ export function buildPromptSelectionAssetBindings(
  */
 export function buildTemplateAssetSlots(
   templateId: string,
-  opts: { logoUrl?: string | null; photoUrl?: string | null },
+  opts: { logoUrl?: string | null; photoUrl?: string | null; productImageUrl?: string | null },
 ): TemplateAssetSlotResult {
   const logo = (opts.logoUrl ?? '').trim()
   const photo = (opts.photoUrl ?? '').trim()
+  const prodImg = (opts.productImageUrl ?? '').trim()
+
+  if (templateId === 'tpl-product-launch-showcase') {
+    const slots: Record<string, string> = {}
+    if (prodImg) slots.productImageUrl = prodImg
+    if (logo) slots.brandLogoUrl = logo
+    return {
+      assetSlots: Object.keys(slots).length > 0 ? slots : undefined,
+      usesFallbackIllustration: !prodImg,
+    }
+  }
 
   if (templateId === 'tpl-newyear-code-rain-fireworks') {
     if (logo) {
@@ -161,6 +172,7 @@ const KNOWN_TEMPLATE_IDS = new Set([
   'tpl-seaside-birthday-postcard',
   'tpl-star-rain-newyear',
   'tpl-christmas-code-letter',
+  'tpl-product-launch-showcase',
 ])
 
 const SUPPORTED_ASPECT_RATIOS = new Set(['16:9', '9:16'])

@@ -18,6 +18,7 @@ const (
 	TemplateIDSeasideBirthdayPostcard  = "tpl-seaside-birthday-postcard"
 	TemplateIDStarRainNewYear          = "tpl-star-rain-newyear"
 	TemplateIDChristmasCodeLetter      = "tpl-christmas-code-letter"
+	TemplateIDProductLaunchShowcase    = "tpl-product-launch-showcase"
 )
 
 // BilingualText holds Simplified Chinese and English display text.
@@ -181,6 +182,11 @@ type TemplatePatch struct {
 	HeartColor          *string            `json:"heartColor,omitempty"`
 	ReplayEnabled       *bool              `json:"replayEnabled,omitempty"`
 	LogoURL             *string            `json:"logoUrl,omitempty"`
+	ProductName         *string            `json:"productName,omitempty"`
+	LaunchHeadline      *string            `json:"launchHeadline,omitempty"`
+	AssetMode           *string            `json:"assetMode,omitempty"`
+	CTAText             *string            `json:"ctaText,omitempty"`
+	ProductImageURL     *string            `json:"productImageUrl,omitempty"`
 	AudioPlan           *TemplateAudioPlan `json:"audioPlan,omitempty"`
 }
 

@@ -1802,6 +1802,7 @@ export async function instantiateMotionTemplateApi(params: {
   textSlots?: Record<string, string>
   keywords?: string[]
   assetSlots?: Record<string, string>
+  strictAssetGovernance?: boolean
 }): Promise<MotionTemplateInstantiateResponse> {
   return apiJson<MotionTemplateInstantiateResponse>('/api/v1/motion/templates/instantiate', {
     method: 'POST',

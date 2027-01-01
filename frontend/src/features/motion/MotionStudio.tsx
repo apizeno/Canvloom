@@ -106,6 +106,7 @@ import { AdvancedSettingsDrawer } from './ia/AdvancedSettingsDrawer'
 import { StyleSection } from './ia/StyleSection'
 import { ProfessionalSidebar } from './ia/ProfessionalSidebar'
 import { TemplateCategoryTabs } from './ia/TemplateCategoryTabs'
+import { ProductLaunchTemplatePanel, type ProductLaunchFormValues } from './ProductLaunchTemplatePanel'
 import {
   buildMotionPatchVerifyRequest,
   verifyTemplateInstanceRuntime,
@@ -3227,6 +3228,125 @@ export function MotionStudio({
           )}
 
 
+          {/* 4.45 More Templates: Product Launch & Feature Showcase (opt-in experimental candidate) */}
+          {entryMode === 'template' && templateCategory === 'experimental' && (
+            <div className="space-y-2 rounded-lg border border-[var(--cv-border)] bg-[var(--cv-card)] p-2.5">
+              <button
+                type="button"
+                data-testid="motion-t2-card-tpl-product-launch-showcase"
+                onClick={() => {
+                  setBirthdayPhotoAsset(null)
+                  setBirthdayForm(resetBirthdayTemplateOnSwitch())
+                  setBirthdayDegradedReasons([])
+                  setNewYearForm(createDefaultNewYearTemplateForm())
+                  setActiveAudioPlan(null)
+                  setT2TemplateNotice(null)
+                  setT2FallbackActive(false)
+                  setActiveT2TemplateId((cur) => (cur === 'tpl-product-launch-showcase' ? null : 'tpl-product-launch-showcase'))
+                }}
+                className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-2 text-left transition ${
+                  activeT2TemplateId === 'tpl-product-launch-showcase'
+                    ? 'border-[var(--cv-accent-border)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
+                    : 'border-[var(--cv-border)] bg-[var(--cv-well)] text-[var(--cv-text)] hover:border-[var(--cv-accent-border)]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold">
+                    {locale === 'en' ? 'Product Launch & Feature Showcase' : '产品发布与卖点展示'}
+                  </div>
+                  <div className="text-[11px] text-[var(--cv-text-muted)]">
+                    {locale === 'en'
+                      ? '13s · 16:9 / 9:16 · Single-image or layered demo · Preview'
+                      : '13s · 16:9 / 9:16 · 单图产品展示 / 分层硬件演示 · 预览版'}
+                  </div>
+                </div>
+                <span className="shrink-0 text-xs font-medium">
+                  {activeT2TemplateId === 'tpl-product-launch-showcase'
+                    ? (locale === 'en' ? 'Selected' : '已选中')
+                    : (locale === 'en' ? 'Select' : '选择')}
+                </span>
+              </button>
+              {activeT2TemplateId === 'tpl-product-launch-showcase' && (
+                <ProductLaunchTemplatePanel
+              locale={locale === 'en' ? 'en' : 'zh'}
+              busy={loadingT2TemplateId === 'tpl-product-launch-showcase'}
+              initialAspectRatio={scene.aspectRatio === '9:16' ? '9:16' : '16:9'}
+              onApply={async (vals: ProductLaunchFormValues) => {
+                setLoadingT2TemplateId('tpl-product-launch-showcase')
+                setMotionErr(null)
+                setT2TemplateNotice(null)
+                setT2FallbackActive(false)
+                try {
+                  const keywords = vals.featuresText
+                    .split(/[,，]/)
+                    .map((s) => s.trim())
+                    .filter(Boolean)
+                  const assetSlots: Record<string, string> = {}
+                  if (vals.assetMode === 'single_image' && vals.productImageUrl) {
+                    assetSlots.productImageUrl = vals.productImageUrl
+                  }
+                  if (vals.brandLogoUrl) {
+                    assetSlots.brandLogoUrl = vals.brandLogoUrl
+                  }
+                  const inst = await instantiateMotionTemplateApi({
+                    templateId: 'tpl-product-launch-showcase',
+                    aspectRatio: vals.aspectRatio,
+                    seed: 20270801,
+                    palette: 'daylight_studio',
+                    strictAssetGovernance: true,
+                    textSlots: {
+                      assetMode: vals.assetMode,
+                      productName: vals.productName,
+                      launchHeadline: vals.launchHeadline,
+                      subtitle: vals.subtitle,
+                      ctaText: vals.ctaText,
+                    },
+                    keywords,
+                    assetSlots: Object.keys(assetSlots).length > 0 ? assetSlots : undefined,
+                  })
+                  const nextVer = versionHistory.reduce((m, item) => Math.max(m, item.version), 0) + 1
+                  setScene((prev) => ({
+                    ...prev,
+                    durationSec: Number(inst.spec?.canvas?.duration) || 13,
+                    aspectRatio: (inst.aspectRatio === '9:16' ? '9:16' : '16:9') as MotionAspectRatio,
+                    title: inst.spec?.title || prev.title,
+                  }))
+                  setActiveAudioPlan((inst.audioPlan as Record<string, unknown>) ?? null)
+                  setActiveFps(Number(inst.spec?.canvas?.fps) || 30)
+                  setAiHtml(inst.html)
+                  setAiSpec(inst.spec)
+                  setAiVersion(nextVer)
+                  setLastRunReport(inst.runReport ?? null)
+                  setVersionHistory((prev) => [
+                    ...prev,
+                    {
+                      version: nextVer,
+                      revisionId: inst.revisionId,
+                      templateId: inst.templateId,
+                      label: `${inst.templateId} (${inst.templateVersion})`,
+                      html: inst.html,
+                      spec: inst.spec,
+                      model: null,
+                      assetManifest: inst.authorizedAssets ?? [],
+                    },
+                  ])
+                  setQ6ActiveRun({
+                    runId: inst.runId,
+                    revisionId: inst.revisionId,
+                    htmlSha256: inst.htmlSha256,
+                    specSha256: inst.specSha256,
+                  })
+                  void triggerTemplateRuntimeVerification(inst)
+                } catch (err) {
+                  setMotionErr(err instanceof Error ? err.message : String(err))
+                } finally {
+                  setLoadingT2TemplateId(null)
+                }
+              }}
+            />
+              )}
+            </div>
+          )}
           {/* 4.5 More Templates: Birthday Postcard (shown under More Templates tab) */}
           {entryMode === 'template' && templateCategory === 'experimental' && (() => {
             const bStatus = computeBirthdayStatusSummary(

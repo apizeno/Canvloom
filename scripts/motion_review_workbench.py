@@ -34,7 +34,7 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-v31-reference-rebuild-20261229") -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-v31-reference-rebuild-20261229", t8b_s4_batch_id: str = "t8b-stage4-production-integration") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
@@ -47,6 +47,9 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
     t6a_dir = root / t6a_batch_id
     t6b0_blind = root / t6b0_batch_id / "blind-review"
     t7_dir = root / t7_batch_id
+    t8b_s4_dir = root / t8b_s4_batch_id
+    t8b_s4_blind = t8b_s4_dir / "blind-review"
+    t8b_s4_fixes = t8b_s4_dir / "fix-comparisons"
     m = {
         "m7_a_1.mp4": m7_blind / "M7_A_1.mp4",
         "m7_a_2.mp4": m7_blind / "M7_A_2.mp4",
@@ -106,6 +109,14 @@ def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_bat
         m[f"t6b0_p0{i}.mp4"] = t6b0_blind / f"T6B0-P0{i}.mp4"
     m["t7_16_9.mp4"] = (t7_dir / "t7_v31_newyear_16_9_default_1080p.mp4") if (t7_dir / "t7_v31_newyear_16_9_default_1080p.mp4").exists() else (t7_dir / "t7_newyear_16_9_default_1080p.mp4")
     m["t7_9_16.mp4"] = (t7_dir / "t7_v31_newyear_9_16_portrait.mp4") if (t7_dir / "t7_v31_newyear_9_16_portrait.mp4").exists() else (t7_dir / "t7_newyear_9_16_portrait.mp4")
+    m["t8b_s4_l01.mp4"] = (t8b_s4_blind / "T8B4-L01.mp4") if (t8b_s4_blind / "T8B4-L01.mp4").exists() else (t8b_s4_dir / "solis_a1_16x9_prod_1080p30.mp4")
+    m["t8b_s4_l02.mp4"] = (t8b_s4_blind / "T8B4-L02.mp4") if (t8b_s4_blind / "T8B4-L02.mp4").exists() else (t8b_s4_dir / "krono_m1_16x9_prod_1080p30.mp4")
+    m["t8b_s4_p01.mp4"] = (t8b_s4_blind / "T8B4-P01.mp4") if (t8b_s4_blind / "T8B4-P01.mp4").exists() else (t8b_s4_dir / "solis_a1_9x16_prod_1080p30.mp4")
+    m["t8b_s4_p02.mp4"] = (t8b_s4_blind / "T8B4-P02.mp4") if (t8b_s4_blind / "T8B4-P02.mp4").exists() else (t8b_s4_dir / "krono_m1_9x16_prod_1080p30.mp4")
+    m["t8b_s4_r01.mp4"] = (t8b_s4_blind / "T8B4-R01.mp4") if (t8b_s4_blind / "T8B4-R01.mp4").exists() else (t8b_s4_dir / "vela_t1_replaced_9x16_prod_1080p30.mp4")
+    for idx in (1, 2, 3):
+        m[f"t8b_s4_fix{idx}_before.png"] = t8b_s4_fixes / f"fix{idx}_before.png"
+        m[f"t8b_s4_fix{idx}_after.png"] = t8b_s4_fixes / f"fix{idx}_after.png"
     return m
 
 
@@ -192,6 +203,7 @@ HTML = r"""<!DOCTYPE html>
     <button class="tab" id="tab-btn-t6a" onclick="switchTab('t6a', this)">11. T6-A 跨年分镜评审</button>
     <button class="tab" id="tab-btn-t6b0" onclick="switchTab('t6b0', this)">12. T6-B0 五秒高潮原型匿名对比</button>
     <button class="tab" id="tab-btn-t7" onclick="switchTab('t7', this)">13. T7 跨年专业模板人工审片</button>
+    <button class="tab" id="tab-btn-t8bs4" onclick="switchTab('t8bs4', this)">14. T8-B Stage 4 生产复核</button>
   </div>
   <div class="actions">
     <span class="status-pill" id="saveStatus"></span>
@@ -545,6 +557,24 @@ HTML = r"""<!DOCTYPE html>
       ⚠️ <strong>音画分离提示</strong>：当前成片附带历史 MIT 原型合成配乐（既有质量限制，非商业配乐库）。建议先使用默认静音模式评估视觉质感、动效表现、镜头构图、叙事推进与情绪张力，再点击「单独试听音轨」独立评估音画效果，避免音频质量混淆视觉结论。
     </div>
     <div id="t7-stage"></div>
+  </section>
+
+  <section id="tab-t8bs4" class="section">
+    <div class="toolbar">
+      <div class="toolbar-left">
+        <strong style="font-size:13px">T8-B Stage 4 生产链路成片复核与三项视觉整改对照（13.0s · 30fps · 静音）</strong>
+        <span style="font-size:12px;color:var(--muted)">独立保存至 t8b-stage4-blind-scores.json · 严格保护 Stage 1～3 历史评分与原始视频</span>
+      </div>
+      <div class="toolbar-left">
+        <button class="btn" id="t8bs4CopySummaryBtn" onclick="copyT8BS4Summary()">复制评分汇总</button>
+        <button class="btn" id="t8bs4ExportJsonBtn" onclick="exportT8BS4Json()">导出评分 JSON</button>
+        <button class="btn primary" id="t8bs4SaveBtn" onclick="saveT8BS4Scores(false)">保存 Stage 4 复核</button>
+      </div>
+    </div>
+    <div style="margin-bottom:12px;padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--panel);font-size:12px;color:var(--muted)">
+      ⚠️ <strong>诚实范围边界</strong>：本批次成片经由正式 Go 后端模板实例化与受治理本地素材链路渲染导出，保持静音状态（音频质量 = NOT_EVALUATED）。通过维护者审片前，不自动继承 Stage 3 原型评分，也不标记为已通过 Stage 5 精品准入。
+    </div>
+    <div id="t8bs4-stage"></div>
   </section>
 </main>
 
@@ -921,13 +951,38 @@ function switchTab(id, btn) {
 function syncPlay(ids) {
   const vids = ids.map(id => document.getElementById(id)).filter(Boolean);
   if (vids.length === 0) return;
-  const anchorTime = Number(vids[0].currentTime || 0);
-  vids.forEach(v => { v.currentTime = anchorTime; });
+  let anchorTime = Number(vids[0].currentTime || 0);
+  const dur = Number(vids[0].duration || 0);
+  if (vids[0].ended || (dur > 0 && anchorTime >= dur - 0.05)) anchorTime = 0;
+  vids.forEach(v => {
+    try { v.currentTime = anchorTime; } catch (_) {}
+  });
   Promise.all(vids.map(v => v.play().catch(() => {})));
 }
 function syncPause(ids) { ids.forEach(id => { const v = document.getElementById(id); if (v) v.pause(); }); }
-function syncReset(ids) { ids.forEach(id => { const v = document.getElementById(id); if (v) { v.pause(); v.currentTime = 0; } }); }
-function syncSeek(ids, t) { ids.forEach(id => { const v = document.getElementById(id); if (v) v.currentTime = Number(t); }); }
+function syncReset(ids) { ids.forEach(id => { const v = document.getElementById(id); if (v) { v.pause(); try { v.currentTime = 0; } catch (_) {} } }); }
+function syncSeek(ids, t) {
+  const target = Math.max(0, Number(t) || 0);
+  ids.forEach(id => {
+    const v = document.getElementById(id);
+    if (!v) return;
+    const applySeek = () => {
+      const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : target;
+      const clamped = Math.min(target, Math.max(0, dur - 0.001));
+      try { v.currentTime = clamped; } catch (_) {}
+    };
+    if (v.readyState >= 1) {
+      applySeek();
+    } else {
+      v.addEventListener('loadedmetadata', applySeek, { once: true });
+      try { v.load(); } catch (_) {}
+    }
+  });
+}
+function syncPlaybackRate(ids, rate) {
+  const r = Number(rate) || 1.0;
+  ids.forEach(id => { const v = document.getElementById(id); if (v) v.playbackRate = r; });
+}
 
 function buildStructuredPayload() {
   return {
@@ -1060,6 +1115,7 @@ function copyM45AMarkdown() {
 }
 
 async function saveScores(silent) {
+  if (activeTab === 't8bs4') return saveT8BS4Scores(silent);
   if (activeTab === 't7') return saveT7Scores(silent);
   if (activeTab === 't6b0') return saveT6B0Scores(silent);
   if (activeTab === 't6a') return saveT6AScores(silent);
@@ -1071,6 +1127,7 @@ async function saveScores(silent) {
 }
 
 function exportScoresJson() {
+  if (activeTab === 't8bs4') return exportT8BS4Json();
   if (activeTab === 't7') return exportT7Json();
   if (activeTab === 't6b0') return exportT6B0Json();
   if (activeTab === 't6a') return exportT6AJson();
@@ -1082,6 +1139,7 @@ function exportScoresJson() {
 }
 
 function copyMarkdown() {
+  if (activeTab === 't8bs4') return copyT8BS4Summary();
   if (activeTab === 't7') return copyT7Summary();
   if (activeTab === 't6b0') return copyT6B0Summary();
   if (activeTab === 't6a') return copyT6ASummary();
@@ -2636,12 +2694,219 @@ async function initT7() {
   renderT7Workbench();
 }
 
+const T8BS4_SAMPLES = [
+  { id: "T8B4-L01", group: "16:9 横屏对照", mediaKey: "t8b_s4_l01.mp4", aspect: "16:9", spec: "1920×1080 · 30fps · 13.0s" },
+  { id: "T8B4-L02", group: "16:9 横屏对照", mediaKey: "t8b_s4_l02.mp4", aspect: "16:9", spec: "1920×1080 · 30fps · 13.0s" },
+  { id: "T8B4-P01", group: "9:16 竖屏对照", mediaKey: "t8b_s4_p01.mp4", aspect: "9:16", spec: "1080×1920 · 30fps · 13.0s" },
+  { id: "T8B4-P02", group: "9:16 竖屏对照", mediaKey: "t8b_s4_p02.mp4", aspect: "9:16", spec: "1080×1920 · 30fps · 13.0s" },
+  { id: "T8B4-R01", group: "受治理素材与文案替换实测", mediaKey: "t8b_s4_r01.mp4", aspect: "9:16", spec: "1080×1920 · 30fps · 13.0s" }
+];
+const T8BS4_DIMS = [
+  ["design", "美术设计与构图"],
+  ["material", "材质与光影质感"],
+  ["camera", "镜头语言与纵深"],
+  ["motion", "动作自然度"],
+  ["climax", "核心高潮冲击力"],
+  ["clarity", "信息清晰度与安全区"],
+  ["continuity", "跨镜头节奏与连续性"],
+  ["prod_readiness", "生产模板使用意愿"]
+];
+const t8bs4State = { batchId: "t8b-stage4-production-integration", samples: {}, globalNote: "" };
+
+function ensureT8BS4Entry(sid) {
+  if (!t8bs4State.samples[sid]) {
+    t8bs4State.samples[sid] = { anonymousId: sid, scores: {}, note: "", ratedAtUtc: null };
+  }
+  return t8bs4State.samples[sid];
+}
+
+function renderT8BS4Workbench() {
+  const host = document.getElementById('t8bs4-stage');
+  if (!host || host.dataset.built === '1') { updateT8BS4Controls(); return; }
+  host.dataset.built = '1';
+
+  const makePairBlock = (title, vids, samples, isPortrait) => {
+    const idList = JSON.stringify(vids).replace(/"/g, "'");
+    const box = document.createElement('div');
+    box.className = 'score-box';
+    box.style.marginTop = '0';
+    box.style.marginBottom = '16px';
+    box.innerHTML = `
+      <h3>${title}</h3>
+      <div class="toolbar" style="margin-top:8px">
+        <div class="toolbar-left">
+          <button type="button" class="btn" onclick="syncPlay(${idList})">▶ 同步播放</button>
+          <button type="button" class="btn" onclick="syncPause(${idList})">⏸ 暂停</button>
+          <button type="button" class="btn" onclick="syncReset(${idList})">⏮ 回到 0.00s</button>
+          <button type="button" class="btn" onclick="syncSeek(${idList}, 0.00)">0.00s 首帧</button>
+          <button type="button" class="btn" onclick="syncSeek(${idList}, 5.50)">🎯 5.50s 核心高潮</button>
+          <button type="button" class="btn" onclick="syncSeek(${idList}, 12.20)">12.20s 品牌落版</button>
+          <button type="button" class="btn" onclick="syncPlaybackRate(${idList}, 0.5)">0.5× 慢放</button>
+          <button type="button" class="btn" onclick="syncPlaybackRate(${idList}, 1.0)">1.0× 常速</button>
+          <input type="range" min="0" max="13" step="0.05" value="0" oninput="syncSeek(${idList}, this.value)" />
+        </div>
+      </div>
+      <div class="${samples.length > 1 ? 'grid-2' : ''}">
+        ${samples.map(s => `
+          <div class="card">
+            <div class="card-head"><strong>匿名样本 ${s.id}</strong><span class="badge">${s.spec}</span></div>
+            <div class="media-wrap" style="${isPortrait ? 'aspect-ratio:9/16;max-height:560px;' : ''}">
+              <video id="v-${s.id}" src="/media/${s.mediaKey}" controls playsinline preload="metadata"></video>
+            </div>
+          </div>
+        `).join('')}
+      </div>`;
+    samples.forEach(s => {
+      const sBox = document.createElement('div');
+      sBox.style.marginTop = '12px';
+      sBox.innerHTML = `
+        <h4 style="margin:8px 0;font-size:13px;color:var(--muted)">匿名样本 ${s.id} 评分（1～5 分）</h4>
+        <div class="score-grid">
+          ${T8BS4_DIMS.map(([dk, lbl]) => `
+            <div class="metric">
+              <label><span>${lbl}</span><strong id="t8bs4-val-${s.id}-${dk}">-</strong></label>
+              <div class="stars" id="t8bs4-stars-${s.id}-${dk}">
+                ${[1,2,3,4,5].map(n => `<button type="button" class="star-btn" onclick="setT8BS4Score('${s.id}','${dk}',${n})">${n}</button>`).join('')}
+              </div>
+            </div>
+          `).join('')}
+        </div>
+        <textarea id="t8bs4-note-${s.id}" placeholder="填写 ${s.id} 视觉复核评语与修改建议..." oninput="setT8BS4Note('${s.id}', this.value)"></textarea>`;
+      box.appendChild(sBox);
+    });
+    return box;
+  };
+
+  host.appendChild(makePairBlock('组 1：16:9 横屏生产链路成片对照', ['v-T8B4-L01', 'v-T8B4-L02'], T8BS4_SAMPLES.slice(0, 2), false));
+  host.appendChild(makePairBlock('组 2：9:16 竖屏生产链路成片对照', ['v-T8B4-P01', 'v-T8B4-P02'], T8BS4_SAMPLES.slice(2, 4), true));
+  host.appendChild(makePairBlock('组 3：受治理素材与文案替换完整成片实测', ['v-T8B4-R01'], T8BS4_SAMPLES.slice(4, 5), true));
+
+  const fixBox = document.createElement('div');
+  fixBox.className = 'score-box';
+  fixBox.innerHTML = `
+    <h3>Stage 3 三项视觉问题精准整改前后对照（Stage 3 原型 vs Stage 4 生产成片）</h3>
+    <div class="grid-2" style="margin-bottom:12px">
+      <div class="card"><div class="card-head"><span>整改 1 · 修复前（模式 A 16:9 03 引出线深底断层）</span><span class="badge">Stage 3 Before</span></div><div class="media-wrap"><img src="/media/t8b_s4_fix1_before.png" alt="Fix 1 Before" /></div></div>
+      <div class="card"><div class="card-head"><span>整改 1 · 修复后（外移亮金边缘，连续清晰）</span><span class="badge">Stage 4 After</span></div><div class="media-wrap"><img src="/media/t8b_s4_fix1_after.png" alt="Fix 1 After" /></div></div>
+    </div>
+    <div class="grid-2" style="margin-bottom:12px">
+      <div class="card"><div class="card-head"><span>整改 2 · 修复前（模式 A 9:16 首帧 0.00s 裁切）</span><span class="badge">Stage 3 Before</span></div><div class="media-wrap" style="aspect-ratio:9/16;max-height:460px"><img src="/media/t8b_s4_fix2_before.png" alt="Fix 2 Before" /></div></div>
+      <div class="card"><div class="card-head"><span>整改 2 · 修复后（首帧完整展示，随后推进微距）</span><span class="badge">Stage 4 After</span></div><div class="media-wrap" style="aspect-ratio:9/16;max-height:460px"><img src="/media/t8b_s4_fix2_after.png" alt="Fix 2 After" /></div></div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><div class="card-head"><span>整改 3 · 修复前（模式 B 9:16 首帧 0.00s 左右贴边）</span><span class="badge">Stage 3 Before</span></div><div class="media-wrap" style="aspect-ratio:9/16;max-height:460px"><img src="/media/t8b_s4_fix3_before.png" alt="Fix 3 Before" /></div></div>
+      <div class="card"><div class="card-head"><span>整改 3 · 修复后（按素材真实尺寸动态留白）</span><span class="badge">Stage 4 After</span></div><div class="media-wrap" style="aspect-ratio:9/16;max-height:460px"><img src="/media/t8b_s4_fix3_after.png" alt="Fix 3 After" /></div></div>
+    </div>`;
+  host.appendChild(fixBox);
+  updateT8BS4Controls();
+}
+
+function setT8BS4Score(sid, dk, val) {
+  const e = ensureT8BS4Entry(sid);
+  e.scores[dk] = val;
+  e.ratedAtUtc = new Date().toISOString();
+  updateT8BS4Controls();
+  saveT8BS4Scores(true);
+}
+function setT8BS4Note(sid, val) {
+  const e = ensureT8BS4Entry(sid);
+  e.note = val;
+  e.ratedAtUtc = new Date().toISOString();
+  saveT8BS4Scores(true);
+}
+function updateT8BS4Controls() {
+  T8BS4_SAMPLES.forEach(s => {
+    const e = ensureT8BS4Entry(s.id);
+    T8BS4_DIMS.forEach(([dk]) => {
+      const vEl = document.getElementById(`t8bs4-val-${s.id}-${dk}`);
+      if (vEl) vEl.textContent = e.scores[dk] ? `${e.scores[dk]} / 5` : '-';
+      const sEl = document.getElementById(`t8bs4-stars-${s.id}-${dk}`);
+      if (sEl) Array.from(sEl.children).forEach((b, i) => b.classList.toggle('selected', e.scores[dk] === i + 1));
+    });
+    const ta = document.getElementById(`t8bs4-note-${s.id}`);
+    if (ta && document.activeElement !== ta && ta.value !== (e.note || '')) ta.value = e.note || '';
+  });
+}
+function buildT8BS4Payload() {
+  const samples = T8BS4_SAMPLES.map(s => {
+    const e = ensureT8BS4Entry(s.id);
+    const dims = {};
+    T8BS4_DIMS.forEach(([dk]) => { dims[dk] = e.scores[dk] || null; });
+    return {
+      anonymousId: s.id,
+      group: s.group,
+      aspect: s.aspect,
+      dimensions: dims,
+      note: e.note || "",
+      ratedAtUtc: e.ratedAtUtc,
+      artifactSha256: (state.artifactMeta && state.artifactMeta[s.mediaKey]) || null
+    };
+  });
+  const completed = samples.every(s => Object.values(s.dimensions).every(v => Number.isInteger(v)));
+  return {
+    schemaVersion: "1.0",
+    batchId: t8bs4State.batchId,
+    reviewType: "t8b_stage4_production_integration_review",
+    blindAnonymous: true,
+    audioQualityStatus: "NOT_EVALUATED",
+    samples,
+    completed,
+    updatedAtUtc: new Date().toISOString()
+  };
+}
+async function saveT8BS4Scores(silent) {
+  try {
+    await postScoreJson('/api/t8b-stage4-scores', buildT8BS4Payload());
+    setSaveStatus(silent ? 'T8-B Stage 4 复核已自动保存 ' + new Date().toLocaleTimeString() : '✅ 已保存 T8-B Stage 4 复核评分', false);
+  } catch (err) {
+    setSaveStatus('❌ Stage 4 评分保存失败（' + err.message + '）', true);
+  }
+}
+function copyT8BS4Summary() {
+  const p = buildT8BS4Payload();
+  const lines = [`### T8-B Stage 4 生产成片视觉复核汇总（batchId=${p.batchId}）`];
+  p.samples.forEach(s => {
+    const sc = T8BS4_DIMS.map(([dk, lbl]) => `${lbl}:${s.dimensions[dk] || '-'}`).join(' / ');
+    lines.push(`- ${s.anonymousId} (${s.aspect}): ${sc} | 评语: ${s.note || '无'}`);
+  });
+  const text = lines.join('\n');
+  window.__lastT8BS4Summary = text;
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+  setSaveStatus('📋 已复制 T8-B Stage 4 复核汇总', false);
+}
+function exportT8BS4Json() {
+  const p = buildT8BS4Payload();
+  downloadJsonFile(`t8b-stage4-blind-scores-${p.batchId}.json`, p);
+  setSaveStatus('⬇ 已导出 T8-B Stage 4 评分 JSON', false);
+}
+async function initT8BS4() {
+  try {
+    const r = await fetch('/api/t8b-stage4-scores');
+    if (r.ok) {
+      const d = await r.json();
+      if (d.batchId) t8bs4State.batchId = d.batchId;
+      (d.samples || []).forEach(s => {
+        if (s && s.anonymousId) {
+          t8bs4State.samples[s.anonymousId] = {
+            anonymousId: s.anonymousId,
+            scores: s.dimensions || {},
+            note: s.note || "",
+            ratedAtUtc: s.ratedAtUtc || null
+          };
+        }
+      });
+    }
+  } catch (_) {}
+  renderT8BS4Workbench();
+}
+
 init();
 initT4();
 initT5();
 initT6A();
 initT6B0();
 initT7();
+initT8BS4();
 (function applyInitialTabFromUrl() {
   const tabParam = new URLSearchParams(window.location.search).get('tab');
   if (tabParam && document.getElementById('tab-' + tabParam)) {
@@ -2654,8 +2919,8 @@ initT7();
 """
 
 
-def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-v31-reference-rebuild-20261229"):
-    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id, t6a_batch_id=t6a_batch_id, t6b0_batch_id=t6b0_batch_id, t7_batch_id=t7_batch_id)
+def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-v31-reference-rebuild-20261229", t8b_s4_batch_id: str = "t8b-stage4-production-integration"):
+    media_map = build_media_map(root, m7_batch_id=m7_batch_id, t4_batch_id=t4_batch_id, t5_bday_batch_id=t5_bday_batch_id, t6a_batch_id=t6a_batch_id, t6b0_batch_id=t6b0_batch_id, t7_batch_id=t7_batch_id, t8b_s4_batch_id=t8b_s4_batch_id)
     m45a_scores_file = root / "q7-m45a-defect-review-scores.json"
     m7_scores_file = root / "q7-m7-human-blind-scores.json"
     m7_rec_scores_file = root / "q7-m7-recovery-rereview-scores.json"
@@ -2664,6 +2929,7 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
     t6a_scores_file = root / t6a_batch_id / "q8-t6a-storyboard-review-scores.json"
     t6b0_scores_file = root / t6b0_batch_id / "q8-t6b0-prototype-blind-scores.json"
     t7_scores_file = root / t7_batch_id / "q8-t7-template-review-scores.json"
+    t8b_s4_scores_file = root / t8b_s4_batch_id / "t8b-stage4-blind-scores.json"
     write_lock = threading.Lock()
 
     def atomic_write_json(target: Path, obj: dict):
@@ -2698,8 +2964,18 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
                 return
 
             if parsed.path == "/api/meta":
-                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_", "t6a_", "t6b0_", "t7_"))}
+                meta = {k: sha256_or_missing(v) for k, v in media_map.items() if k.startswith(("m45a_", "m45c1_", "m45c2_", "m7_", "rec_", "t4_", "t5_", "t6a_", "t6b0_", "t7_", "t8b_s4_"))}
                 raw = json.dumps(meta).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
+            if parsed.path == "/api/t8b-stage4-scores":
+                default_s4 = json.dumps({"schemaVersion": "1.0", "batchId": t8b_s4_batch_id, "reviewType": "t8b_stage4_production_integration_review", "blindAnonymous": True, "audioQualityStatus": "NOT_EVALUATED", "samples": [], "completed": False}).encode("utf-8")
+                raw = t8b_s4_scores_file.read_bytes() if t8b_s4_scores_file.exists() else default_s4
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -2784,43 +3060,113 @@ def make_handler(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_
                 return
 
             if parsed.path.startswith("/media/"):
-                key = parsed.path[len("/media/"):]
-                fp = media_map.get(key)
-                if not fp or not fp.exists():
-                    self.send_error(404)
-                    return
-                size = fp.stat().st_size
-                ctype, _ = mimetypes.guess_type(str(fp))
-                ctype = ctype or "application/octet-stream"
-                rng = self.headers.get("Range")
-                if rng and rng.startswith("bytes="):
-                    spec = rng[6:].split(",")[0]
-                    start_s, end_s = spec.split("-")
-                    start = int(start_s) if start_s else 0
-                    end = min(int(end_s) if end_s else size - 1, size - 1)
-                    length = end - start + 1
-                    self.send_response(206)
-                    self.send_header("Content-Type", ctype)
-                    self.send_header("Accept-Ranges", "bytes")
-                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-                    self.send_header("Content-Length", str(length))
-                    self.end_headers()
-                    with fp.open("rb") as f:
-                        f.seek(start)
-                        self.wfile.write(f.read(length))
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", ctype)
-                self.send_header("Accept-Ranges", "bytes")
-                self.send_header("Content-Length", str(size))
-                self.end_headers()
-                with fp.open("rb") as f:
-                    self.wfile.write(f.read())
+                self._serve_media(parsed.path[len("/media/"):], head_only=False)
                 return
             self.send_error(404)
 
+        def do_HEAD(self):
+            parsed = urlparse(self.path)
+            if parsed.path.startswith("/media/"):
+                self._serve_media(parsed.path[len("/media/"):], head_only=True)
+                return
+            self.send_error(404)
+
+        def _serve_media(self, key: str, head_only: bool = False):
+            fp = media_map.get(key)
+            if not fp or not fp.exists():
+                self.send_error(404)
+                return
+            size = fp.stat().st_size
+            ctype, _ = mimetypes.guess_type(str(fp))
+            ctype = ctype or "application/octet-stream"
+            rng = self.headers.get("Range")
+            if rng and rng.startswith("bytes="):
+                spec = rng[6:].split(",")[0].strip()
+                if "-" not in spec:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.end_headers()
+                    return
+                start_s, end_s = spec.split("-", 1)
+                try:
+                    if start_s == "":
+                        suffix = int(end_s)
+                        if suffix <= 0:
+                            raise ValueError("invalid suffix")
+                        start = max(0, size - suffix)
+                        end = size - 1
+                    else:
+                        start = int(start_s)
+                        end = int(end_s) if end_s else size - 1
+                except ValueError:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.end_headers()
+                    return
+                if start < 0 or start >= size or end < start:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.end_headers()
+                    return
+                end = min(end, size - 1)
+                length = end - start + 1
+                self.send_response(206)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                self.send_header("Content-Length", str(length))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if head_only:
+                    return
+                try:
+                    with fp.open("rb") as f:
+                        f.seek(start)
+                        remaining = length
+                        while remaining > 0:
+                            chunk = f.read(min(65536, remaining))
+                            if not chunk:
+                                break
+                            self.wfile.write(chunk)
+                            remaining -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    return
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if head_only:
+                return
+            try:
+                with fp.open("rb") as f:
+                    while True:
+                        chunk = f.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                return
+
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/api/t8b-stage4-scores":
+                length = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(length)
+                try:
+                    obj = json.loads(body.decode("utf-8"))
+                    atomic_write_json(t8b_s4_scores_file, obj)
+                    resp = b'{"ok":true}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(resp)))
+                    self.end_headers()
+                    self.wfile.write(resp)
+                except Exception as e:
+                    self.send_error(400, str(e))
+                return
             if parsed.path == "/api/t7-scores":
                 length = int(self.headers.get("Content-Length", "0"))
                 body = self.rfile.read(length)
@@ -2960,8 +3306,9 @@ def main():
     parser.add_argument("--t6a-batch-id", default="q8-t6a-newyear-storyboards-20261229")
     parser.add_argument("--t6b0-batch-id", default="q8-t6b0-climax-prototypes-20261229")
     parser.add_argument("--t7-batch-id", default="q8-t7-v31-reference-rebuild-20261229")
+    parser.add_argument("--t8b-stage4-batch-id", default="t8b-stage4-production-integration")
     args = parser.parse_args()
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id, t6a_batch_id=args.t6a_batch_id, t6b0_batch_id=args.t6b0_batch_id, t7_batch_id=args.t7_batch_id))
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.data_dir, m7_batch_id=args.m7_batch_id, t4_batch_id=args.t4_batch_id, t5_bday_batch_id=args.t5_birthday_batch_id, t6a_batch_id=args.t6a_batch_id, t6b0_batch_id=args.t6b0_batch_id, t7_batch_id=args.t7_batch_id, t8b_s4_batch_id=args.t8b_stage4_batch_id))
     print(f"Canvloom Motion Review Workbench listening on http://127.0.0.1:{args.port}/ (data={args.data_dir})", flush=True)
     srv.serve_forever()
 
