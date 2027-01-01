@@ -77,7 +77,7 @@ func TestQ8T2TemplateProductionIntegration(t *testing.T) {
 	}
 
 	verifiedProd, err := assetSvc.SaveWithGovernanceAndRef(ctx, makePNG(24, 144, 255), "logo_ok.png", "image/png", "user_upload", &asset.AssetGovernance{
-		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, Verified: true,
+		OriginKind: asset.OriginUserUpload, UsageClass: asset.UsageProductionAsset, License: "CC0-1.0", Verified: true,
 	}, nil, false)
 	if err != nil {
 		t.Fatalf("save verified prod: %v", err)

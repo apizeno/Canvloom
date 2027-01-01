@@ -19,14 +19,18 @@ from __future__ import annotations
 import base64
 import http.server
 import json
+import math
 import os
 import socket
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import urllib.request
+import wave
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -60,6 +64,20 @@ def http_json(url: str, payload: dict) -> tuple[int, dict]:
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
         return resp.status, json.loads(resp.read().decode("utf-8"))
+
+
+def write_test_wav(path: Path, duration_sec: float, sample_rate: int = 16000) -> None:
+    """Generate a deterministic local PCM WAV track with exact duration_sec."""
+    total_frames = int(round(duration_sec * sample_rate))
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        buf = bytearray()
+        for i in range(total_frames):
+            val = int(7000 * math.sin(2.0 * math.pi * 440.0 * i / sample_rate))
+            buf.extend(struct.pack("<h", val))
+        wf.writeframes(bytes(buf))
 
 
 def main() -> int:
@@ -119,7 +137,11 @@ def main() -> int:
 
                 def on_response(resp):
                     url = resp.url
-                    if "/api/v1/motion/templates/select" in url or "/api/v1/motion/templates/instantiate" in url:
+                    if (
+                        "/api/v1/motion/templates/select" in url
+                        or "/api/v1/motion/templates/instantiate" in url
+                        or "/patch/verify" in url
+                    ):
                         req_body = {}
                         try:
                             req_body = json.loads(resp.request.post_data or "{}")
@@ -130,7 +152,12 @@ def main() -> int:
                             res_body = resp.json()
                         except Exception:
                             pass
-                        kind = "select" if url.endswith("/select") else "instantiate"
+                        if url.endswith("/select"):
+                            kind = "select"
+                        elif url.endswith("/instantiate"):
+                            kind = "instantiate"
+                        else:
+                            kind = "verify"
                         api_events.append({"kind": kind, "status": resp.status, "req": req_body, "res": res_body})
                         if kind == "instantiate":
                             last_inst_body.clear()
@@ -145,8 +172,15 @@ def main() -> int:
                 motion_tab.click()
                 page.wait_for_selector('[data-testid="motion-entry-template"]', timeout=15000)
 
-                # 2. Switch to experimental Template entry
+                # 1b. Enter seaside birthday prompt in Free Create prompt box (shared prompt state) before switching to Template entry
+                prompt_box = page.locator("textarea").first
+                prompt_box.wait_for(state="visible", timeout=10000)
+                prompt_box.fill("制作一张海边日落生日明信片祝福短片")
+
+                # 2. Switch to experimental Template entry & select Experimental/More category
                 page.click('[data-testid="motion-entry-template"]')
+                page.wait_for_selector('[data-testid="motion-tpl-cat-experimental"]', timeout=10000)
+                page.click('[data-testid="motion-tpl-cat-experimental"]')
                 page.wait_for_selector('[data-testid="motion-t3-select-by-prompt"]', timeout=10000)
 
                 # 2b. Upload a real governed birthday photo via the independent birthday photo file input
@@ -164,9 +198,7 @@ def main() -> int:
                     timeout=10000,
                 )
 
-                # 3. Enter seaside birthday intent & trigger deterministic /templates/select -> /templates/instantiate
-                prompt_box = page.locator("textarea").first
-                prompt_box.fill("制作一张海边日落生日明信片祝福短片")
+                # 3. Trigger deterministic /templates/select -> /templates/instantiate using shared prompt
                 page.click('[data-testid="motion-t3-select-by-prompt"]')
                 page.wait_for_selector('[data-testid="motion-t3-selection-status"]', timeout=10000)
                 page.wait_for_timeout(400)
@@ -186,6 +218,70 @@ def main() -> int:
                 status_text = page.locator('[data-testid="motion-t3-selection-status"]').inner_text()
                 assert "tpl-seaside-birthday-postcard" in status_text and "calls=0" in status_text, f"unexpected status: {status_text}"
 
+                # 3b. P1-02 Real Production UI Custom-Audio Template Export E2E:
+                # Wait for seaside template automatic runtime verification, upload a valid 20.0s local WAV
+                # through the real Studio audio input, authorize it in SQLite governance, click the real
+                # Studio "导出 MP4" button, and verify POST /api/v1/motion/export-mp4 carries templateId +
+                # exportMode="template_strict" (even though audioPlan is omitted) and enforces
+                # template_strict_0.15s on the backend.
+                seaside_run_id = api_events[1]["res"]["runId"]
+                page.wait_for_function(
+                    """(wantRunId) => {
+                        const el = document.querySelector('[data-testid="motion-template-runtime-status"]');
+                        return el && el.getAttribute('data-run-id') === wantRunId && el.getAttribute('data-verification-state') === 'runtime_verified';
+                    }""",
+                    arg=seaside_run_id,
+                    timeout=15000,
+                )
+
+                custom_wav = tmp / "seaside_custom_local_20s.wav"
+                write_test_wav(custom_wav, duration_sec=20.0)
+                with page.expect_response(
+                    lambda r: r.url.endswith("/api/v1/assets") and r.request.method == "POST",
+                    timeout=15000,
+                ) as up_info:
+                    page.set_input_files('[data-testid="motion-audio-upload-input"]', str(custom_wav))
+                uploaded_audio = up_info.value.json()
+                uploaded_audio_id = uploaded_audio.get("id")
+                assert uploaded_audio_id, f"custom audio upload failed: {uploaded_audio}"
+
+                conn = sqlite3.connect(str(tmp / "data" / "canvloom.db"))
+                try:
+                    conn.execute(
+                        """UPDATE asset_governance
+                           SET usage_class = 'production_asset', license = 'CC0-1.0', verified = 1
+                           WHERE asset_id = ?""",
+                        (uploaded_audio_id,),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
+
+                page.wait_for_timeout(300)
+                export_btn = page.locator("button[title='导出 MP4'], button[title='Export MP4']").first
+                export_btn.wait_for(state="visible", timeout=10000)
+                with page.expect_response(
+                    lambda r: r.url.endswith("/api/v1/motion/export-mp4") and r.request.method == "POST",
+                    timeout=120000,
+                ) as ui_exp_info:
+                    export_btn.click()
+
+                ui_exp_resp = ui_exp_info.value
+                ui_exp_req = json.loads(ui_exp_resp.request.post_data or "{}")
+                ui_exp_body = ui_exp_resp.json()
+                assert ui_exp_resp.status == 201, f"real UI custom-audio export failed: {ui_exp_resp.status} {ui_exp_body}"
+                assert ui_exp_req.get("audioAssetId") == uploaded_audio_id, f"expected audioAssetId={uploaded_audio_id}, got {ui_exp_req.get('audioAssetId')}"
+                assert ui_exp_req.get("audioPlan") is None, f"expected audioPlan omitted with custom audio, got {ui_exp_req.get('audioPlan')}"
+                assert ui_exp_req.get("templateId") == "tpl-seaside-birthday-postcard", f"expected templateId=tpl-seaside-birthday-postcard, got {ui_exp_req.get('templateId')}"
+                assert ui_exp_req.get("exportMode") == "template_strict", f"expected exportMode=template_strict, got {ui_exp_req.get('exportMode')}"
+                assert ui_exp_resp.headers.get("x-canvloom-export-tolerance-mode") == "template_strict_0.15s", (
+                    f"template custom-audio export downgraded tolerance mode! headers={ui_exp_resp.headers}"
+                )
+                assert ui_exp_resp.headers.get("x-canvloom-export-evidence-status") == "verified_passed"
+                ui_probe = ui_exp_body.get("exportProbe") or {}
+                assert ui_probe.get("exportToleranceMode") == "template_strict_0.15s", ui_probe
+                assert ui_probe.get("videoCodec") == "h264" and ui_probe.get("audioCodec") == "aac" and ui_probe.get("durationConsistentOk") is True, ui_probe
+
                 # 4. Switch to explicit New Year template -> MUST clear birthday photo & MUST NOT send photoUrl
                 prev_len = len(api_events)
                 page.click('[data-testid="motion-t2-load-tpl-newyear-code-rain-fireworks"]')
@@ -201,11 +297,39 @@ def main() -> int:
                 slot_after_switch = page.locator('[data-testid="motion-t3-birthday-photo-slot"]').inner_text()
                 assert "birthday_sunset_photo.png" not in slot_after_switch, f"birthday photo must be cleared after template switch: {slot_after_switch}"
 
-                # 5. Verify HTML, MotionSpec, templateVersion, and sandbox probe + frame capture
+                # 5. Verify HTML, MotionSpec, templateVersion, truthful initial pending state (T8-A02),
+                # AND wait for the REAL production frontend UI to automatically run sandbox probes and
+                # POST /api/v1/motion/runs/:runId/patch/verify (NEVER sent by test script!).
                 assert last_inst_body.get("strictCspEnabled") is True
-                assert last_inst_body.get("templateVersion") == "1.0.0-t1"
+                assert last_inst_body.get("templateVersion") == new_events[0]["res"]["templateVersion"] and last_inst_body.get("templateVersion")
+                assert last_inst_body.get("runtimeVerified") is False
+                assert last_inst_body.get("verificationState") == "pending_runtime_verification"
                 assert last_inst_body.get("spec") is not None
                 assert isinstance(last_inst_body.get("assetManifest"), list)
+
+                target_run_id = last_inst_body["runId"]
+                page.wait_for_function(
+                    """(wantRunId) => {
+                        const el = document.querySelector('[data-testid="motion-template-runtime-status"]');
+                        return el && el.getAttribute('data-run-id') === wantRunId && el.getAttribute('data-verification-state') === 'runtime_verified';
+                    }""",
+                    arg=target_run_id,
+                    timeout=15000,
+                )
+                verify_events = [
+                    ev for ev in api_events
+                    if ev["kind"] == "verify" and ev["res"].get("runId") == target_run_id
+                ]
+                assert len(verify_events) >= 1, f"expected real production UI to call /patch/verify for {target_run_id}, got {api_events}"
+                v_ev = verify_events[-1]
+                assert v_ev["status"] == 200 and v_ev["res"].get("runtimeVerified") is True
+                assert v_ev["res"].get("verificationState") == "runtime_verified"
+                assert v_ev["res"].get("visualQualityVerified") is False
+                sent_probes = v_ev["req"].get("afterProbes") or []
+                assert len(sent_probes) >= 1, f"production UI verify request missing afterProbes: {v_ev['req']}"
+                for sp in sent_probes:
+                    assert sp.get("requestId") and sp.get("runSessionId") == v_ev["req"].get("runSessionId")
+                    assert isinstance(sp.get("objects"), list) and len(sp["objects"]) > 0, f"production UI probe sent empty objects[]: {sp}"
 
                 # Capture frames & probe objects from the live sandboxed preview iframe in MotionStudio
                 probe_and_frames = page.evaluate(
@@ -285,6 +409,8 @@ def main() -> int:
                         "fallbackBadgeVisible": True,
                         "probeObjectCount": probe_and_frames["probeObjectCount"],
                         "exportEvidenceStatus": eres["exportEvidenceStatus"],
+                        "uiCustomAudioTemplateStrictExportVerified": True,
+                        "uiCustomAudioToleranceMode": ui_probe["exportToleranceMode"],
                         "videoCodec": probe["videoCodec"],
                         "audioCodec": probe["audioCodec"],
                         "durationDeltaSec": probe["durationDeltaSec"],

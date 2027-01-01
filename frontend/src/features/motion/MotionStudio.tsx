@@ -75,6 +75,7 @@ import { useThemeStore } from '../../theme'
 import {
   appendEditedVersion,
   getActiveAssetManifest,
+  getActiveTemplateId,
   syncServerUndo,
   undoLatestVersion,
   type MotionVersionEntry,
@@ -105,7 +106,11 @@ import { AdvancedSettingsDrawer } from './ia/AdvancedSettingsDrawer'
 import { StyleSection } from './ia/StyleSection'
 import { ProfessionalSidebar } from './ia/ProfessionalSidebar'
 import { TemplateCategoryTabs } from './ia/TemplateCategoryTabs'
-import { buildMotionPatchVerifyRequest, type RuntimeProbeResult } from './runtimeProbe'
+import {
+  buildMotionPatchVerifyRequest,
+  verifyTemplateInstanceRuntime,
+  type RuntimeProbeResult,
+} from './runtimeProbe'
 import { loadBundledMotionExample } from './motionExamples'
 import {
   buildBirthdaySelectRequest,
@@ -511,6 +516,72 @@ export function MotionStudio({
   const [q6Patching, setQ6Patching] = useState(false)
   const [q6Verifying, setQ6Verifying] = useState(false)
   const [q6VerificationState, setQ6VerificationState] = useState<string | null>(null)
+  const templateVerifyAbortRef = useRef<AbortController | null>(null)
+  const templateVerifySeqRef = useRef(0)
+
+  const cancelPendingTemplateVerification = useCallback(() => {
+    templateVerifySeqRef.current += 1
+    if (templateVerifyAbortRef.current) {
+      templateVerifyAbortRef.current.abort()
+      templateVerifyAbortRef.current = null
+    }
+  }, [])
+
+  const triggerTemplateRuntimeVerification = useCallback(
+    async (inst: {
+      runId: string
+      revisionId: string
+      html: string
+      htmlSha256: string
+      specSha256: string
+      width?: number
+      height?: number
+      spec?: { canvas?: { duration?: number } } | null
+      authorizedAssets?: NonNullable<Awaited<ReturnType<typeof instantiateMotionTemplateApi>>['authorizedAssets']>
+      verificationState?: string
+    }) => {
+      cancelPendingTemplateVerification()
+      const seq = templateVerifySeqRef.current
+      const controller = new AbortController()
+      templateVerifyAbortRef.current = controller
+      setQ6VerificationState(inst.verificationState || 'pending_runtime_verification')
+      setQ6Verifying(true)
+      try {
+        const vRes = await verifyTemplateInstanceRuntime({
+          runId: inst.runId,
+          revisionId: inst.revisionId,
+          html: inst.html,
+          htmlSha256: inst.htmlSha256,
+          specSha256: inst.specSha256,
+          width: inst.width,
+          height: inst.height,
+          durationSec: Number(inst.spec?.canvas?.duration) || 10,
+          assetManifest: inst.authorizedAssets ?? [],
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || templateVerifySeqRef.current !== seq) return
+        setQ6VerificationState(vRes.verificationState || (vRes.runtimeVerified ? 'runtime_verified' : 'runtime_verification_failed'))
+      } catch (err) {
+        if (controller.signal.aborted || templateVerifySeqRef.current !== seq) return
+        if (err instanceof DOMException && err.name === 'AbortError') return
+        setQ6VerificationState('runtime_verification_failed')
+      } finally {
+        if (templateVerifySeqRef.current === seq) {
+          setQ6Verifying(false)
+          if (templateVerifyAbortRef.current === controller) {
+            templateVerifyAbortRef.current = null
+          }
+        }
+      }
+    },
+    [cancelPendingTemplateVerification],
+  )
+
+  useEffect(() => {
+    return () => {
+      cancelPendingTemplateVerification()
+    }
+  }, [cancelPendingTemplateVerification])
   const [q6VerificationReport, setQ6VerificationReport] = useState<{
     technicalExecutionPassed?: boolean
     visualSafetyPassed?: boolean
@@ -1722,6 +1793,7 @@ export function MotionStudio({
         html: activeHtml,
         spec: aiSpec,
         model: aiModelUsed,
+        templateId: getActiveTemplateId(prev, aiVersion, aiSpec),
         assetManifest: getActiveAssetManifest(prev, aiVersion),
       },
     ])
@@ -1750,6 +1822,9 @@ export function MotionStudio({
     setExportProgress(2)
     setExportErr(null)
     setExportedResult(null)
+    const resolvedTemplateId = aiHtml
+      ? getActiveTemplateId(versionHistory, aiVersion, aiSpec)
+      : null
     void exportMotionVideo({
       html: activeHtml,
       durationSec: scene.durationSec,
@@ -1758,6 +1833,7 @@ export function MotionStudio({
       fps: activeFps,
       audioAssetId: selectedAudioId || undefined,
       audioPlan: !selectedAudioId && activeAudioPlan ? activeAudioPlan : undefined,
+      templateId: resolvedTemplateId || undefined,
       profile: exportProfile,
       assetManifest: !aiHtml
         ? []
@@ -1788,6 +1864,7 @@ export function MotionStudio({
     activeAudioPlan,
     exportProfile,
     aiHtml,
+    aiSpec,
     versionHistory,
     aiVersion,
     logoAsset,
@@ -2132,6 +2209,30 @@ export function MotionStudio({
           )}
 
           {/* Opt-In Experimental T2/T3 Deterministic Templates (shown only under Experimental filter) */}
+          {entryMode === 'template' && activeT2TemplateId && q6ActiveRun && q6VerificationState && (
+            <div
+              data-testid="motion-template-runtime-status"
+              data-verification-state={q6VerificationState}
+              data-runtime-verified={q6VerificationState === 'runtime_verified' ? 'true' : 'false'}
+              data-run-id={q6ActiveRun.runId}
+              data-revision-id={q6ActiveRun.revisionId}
+              className="flex items-center justify-between rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[12px] text-[var(--cv-text-secondary)]"
+            >
+              <span>
+                {q6VerificationState === 'runtime_verified'
+                  ? locale === 'zh'
+                    ? '模板预览已校验就绪'
+                    : 'Template preview verified'
+                  : q6VerificationState === 'pending_runtime_verification'
+                    ? locale === 'zh'
+                      ? '正在校验模板预览…'
+                      : 'Verifying template preview…'
+                    : locale === 'zh'
+                      ? '模板预览校验未通过'
+                      : 'Template preview check failed'}
+              </span>
+            </div>
+          )}
           {entryMode === 'template' && templateCategory === 'experimental' && t2Templates.length > 0 && (
             <div
               data-testid="motion-t2-templates-panel"
@@ -2226,6 +2327,7 @@ export function MotionStudio({
                       {
                         version: nextVer,
                         revisionId: inst.revisionId,
+                        templateId: inst.templateId,
                         label: `${inst.templateId} (${inst.templateVersion})`,
                         html: inst.html,
                         spec: inst.spec,
@@ -2239,6 +2341,7 @@ export function MotionStudio({
                       htmlSha256: inst.htmlSha256,
                       specSha256: inst.specSha256,
                     })
+                    void triggerTemplateRuntimeVerification(inst)
                   } catch (err) {
                     setMotionErr(err instanceof Error ? err.message : String(err))
                   } finally {
@@ -2364,6 +2467,7 @@ export function MotionStudio({
                                 {
                                   version: nextVer,
                                   revisionId: inst.revisionId,
+                                  templateId: inst.templateId,
                                   label: `${inst.templateId} (${inst.templateVersion})`,
                                   html: inst.html,
                                   spec: inst.spec,
@@ -2377,6 +2481,7 @@ export function MotionStudio({
                                 htmlSha256: inst.htmlSha256,
                                 specSha256: inst.specSha256,
                               })
+                              void triggerTemplateRuntimeVerification(inst)
                             } catch (err) {
                               setMotionErr(err instanceof Error ? err.message : String(err))
                             } finally {
@@ -3208,6 +3313,7 @@ export function MotionStudio({
                   {
                     version: nextVer,
                     revisionId: inst.revisionId,
+                    templateId: inst.templateId,
                     label: `${t('motion.t5BirthdayCardTitle')} (${inst.templateVersion})`,
                     html: inst.html,
                     spec: inst.spec,
@@ -3221,6 +3327,7 @@ export function MotionStudio({
                   htmlSha256: inst.htmlSha256,
                   specSha256: inst.specSha256,
                 })
+                void triggerTemplateRuntimeVerification(inst)
               } catch (err) {
                 setMotionErr(err instanceof Error ? err.message : String(err))
               } finally {
@@ -3548,6 +3655,7 @@ export function MotionStudio({
                   {
                     version: nextVer,
                     revisionId: inst.revisionId,
+                    templateId: inst.templateId,
                     label: `代码雨与烟花跨年 (${inst.templateVersion})`,
                     html: inst.html,
                     spec: inst.spec,
@@ -3561,6 +3669,7 @@ export function MotionStudio({
                   htmlSha256: inst.htmlSha256,
                   specSha256: inst.specSha256,
                 })
+                void triggerTemplateRuntimeVerification(inst)
               } catch (err) {
                 setMotionErr(err instanceof Error ? err.message : String(err))
               } finally {
@@ -3746,6 +3855,7 @@ export function MotionStudio({
                   {
                     version: nextVer,
                     revisionId: inst.revisionId,
+                    templateId: inst.templateId,
                     label,
                     html: inst.html,
                     spec: inst.spec,
@@ -3759,8 +3869,11 @@ export function MotionStudio({
                   htmlSha256: inst.htmlSha256,
                   specSha256: inst.specSha256,
                 })
+                void triggerTemplateRuntimeVerification(inst)
               }}
               onRestoreUndo={(snap) => {
+                cancelPendingTemplateVerification()
+                setQ6VerificationState(null)
                 setActiveT2TemplateId(snap.templateId)
                 setScene((prev) => ({
                   ...prev,
@@ -3783,6 +3896,7 @@ export function MotionStudio({
                     html: snap.html,
                     spec: snap.spec as unknown as MotionSpec,
                     model: null,
+                    templateId: snap.templateId,
                     assetManifest: [],
                   },
                 ])

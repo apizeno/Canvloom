@@ -336,6 +336,29 @@ func (r *TemplateRegistry) ResolveTemplateInstance(
 	degraded = append(degraded, paramNotes...)
 	var authorizedManifest []spec.MotionAssetManifestEntry
 
+	declaredAssetSlots := make(map[string]TemplateSlot)
+	for _, slot := range entry.spec.Slots {
+		if slot.Kind == "image_asset" {
+			declaredAssetSlots[slot.SlotID] = slot
+		}
+	}
+
+	// Reject/strip any undeclared or cross-template asset slots even when /instantiate is called directly.
+	for k, v := range safeParams.AssetSlots {
+		if strings.TrimSpace(v) == "" {
+			delete(safeParams.AssetSlots, k)
+			continue
+		}
+		if _, ok := declaredAssetSlots[k]; !ok {
+			delete(safeParams.AssetSlots, k)
+			msg := fmt.Sprintf("asset slot %q is not declared in template %s", k, entry.spec.TemplateID)
+			if safeParams.StrictAssetGovernance {
+				return nil, &TemplateError{Code: "asset_governance_rejected", Field: "assetSlots." + k, Message: msg}
+			}
+			degraded = append(degraded, fmt.Sprintf("unknown_asset_slot:%s:%s; fail-closed fallback applied", k, msg))
+		}
+	}
+
 	for _, slot := range entry.spec.Slots {
 		if slot.Kind != "image_asset" {
 			continue
@@ -344,38 +367,64 @@ func (r *TemplateRegistry) ResolveTemplateInstance(
 		if rawURL == "" {
 			continue
 		}
+		low := strings.ToLower(rawURL)
+		if strings.HasPrefix(low, "data:") {
+			delete(safeParams.AssetSlots, slot.SlotID)
+			msg := "inline data URLs are strictly forbidden in governed production template slots"
+			if safeParams.StrictAssetGovernance {
+				return nil, &TemplateError{Code: "asset_governance_rejected", Field: "assetSlots." + slot.SlotID, Message: msg}
+			}
+			degraded = append(degraded, fmt.Sprintf("inline_asset_forbidden:%s:%s; fail-closed fallback applied", slot.SlotID, msg))
+			continue
+		}
 		if assetID, isLocalAPI := extractLocalAssetID(rawURL); isLocalAPI {
 			if verifier == nil {
 				delete(safeParams.AssetSlots, slot.SlotID)
-				degraded = append(degraded, fmt.Sprintf("asset_governance_unverified:%s:no authoritative governance verifier configured; fell back to built-in template graphic", slot.SlotID))
+				msg := "no authoritative governance verifier configured"
+				if safeParams.StrictAssetGovernance {
+					return nil, &TemplateError{Code: "asset_governance_rejected", Field: "assetSlots." + slot.SlotID, Message: msg}
+				}
+				degraded = append(degraded, fmt.Sprintf("asset_governance_unverified:%s:%s; fell back to built-in template graphic", slot.SlotID, msg))
 				continue
 			}
 			ev, vErr := verifier(slot.SlotID, assetID)
-			if vErr != nil || ev == nil || !ev.Verified || ev.UsageClass != "production_asset" {
+			if vErr != nil || ev == nil || !ev.Verified || ev.UsageClass != "production_asset" || strings.TrimSpace(ev.License) == "" {
 				delete(safeParams.AssetSlots, slot.SlotID)
 				reason := "failed governance verification"
 				if vErr != nil {
 					reason = vErr.Error()
 				} else if ev != nil {
-					reason = fmt.Sprintf("usageClass=%q verified=%t", ev.UsageClass, ev.Verified)
+					reason = fmt.Sprintf("usageClass=%q verified=%t license=%q", ev.UsageClass, ev.Verified, ev.License)
+				}
+				if safeParams.StrictAssetGovernance {
+					return nil, &TemplateError{Code: "asset_governance_rejected", Field: "assetSlots." + slot.SlotID, Message: reason}
 				}
 				degraded = append(degraded, fmt.Sprintf("asset_governance_rejected:%s:%s; fail-closed fallback applied", slot.SlotID, reason))
 				continue
 			}
+			// Normalize URL to canonical /api/v1/assets/<id>/content returned by governance verifier.
+			safeParams.AssetSlots[slot.SlotID] = ev.URL
 			authorizedManifest = append(authorizedManifest, spec.MotionAssetManifestEntry{
-				AssetID:                 ev.AssetID,
-				URL:                     ev.URL,
-				MimeType:                ev.MimeType,
-				SHA256:                  ev.SHA256,
-				UsageClass:              ev.UsageClass,
-				OriginKind:              ev.OriginKind,
-				SemanticRole:            "hero_subject",
-				AuthorizedForProduction: true,
-				Label:                   slot.SlotID,
+				AssetID:                   ev.AssetID,
+				URL:                       ev.URL,
+				MimeType:                  ev.MimeType,
+				SHA256:                    ev.SHA256,
+				UsageClass:                ev.UsageClass,
+				OriginKind:                ev.OriginKind,
+				License:                   ev.License,
+				AuthorizationScope:        ev.AuthorizationScope,
+				PublicRedistributionAllow: ev.PublicRedistributionAllow,
+				SemanticRole:              "hero_subject",
+				AuthorizedForProduction:   true,
+				Label:                     slot.SlotID,
 			})
-		} else if sanitizeLocalAssetURL(rawURL) == "" {
+		} else {
 			delete(safeParams.AssetSlots, slot.SlotID)
-			degraded = append(degraded, fmt.Sprintf("asset_path_rejected:%s:unsupported asset path; fail-closed fallback applied", slot.SlotID))
+			msg := fmt.Sprintf("unsupported or malformed asset path %q; must be /api/v1/assets/<id>/content", rawURL)
+			if safeParams.StrictAssetGovernance {
+				return nil, &TemplateError{Code: "asset_governance_rejected", Field: "assetSlots." + slot.SlotID, Message: msg}
+			}
+			degraded = append(degraded, fmt.Sprintf("asset_path_rejected:%s:%s; fail-closed fallback applied", slot.SlotID, msg))
 		}
 	}
 

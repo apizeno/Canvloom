@@ -191,7 +191,9 @@ flowchart LR
 | **T1** | 模板原型（Template Prototypes） | **已完成零付费原型与 14 变体实测（待复审）**：实现 `internal/motion/templates`（`TemplateSpec` v1.0 + `tpl-newyear-code-rain-fireworks` + `tpl-seaside-birthday-postcard`），通过 14 组变体 Go 单测与 `scripts/test_q8_t1_templates_e2e.py`（隔离沙盒 0 JS 报错、确定性 `seek(t)`、安全区/零裁切探针、缺省素材零破洞回退、4 组 H.264+AAC 合成测试音 MP4 FFmpeg/FFprobe 校验） | `0` |
 | **T2** | 模板运行时与音频混音（Template Runtime & Audio Mix） | **已完成零付费工程整合（待复审）**：建立权威 `TemplateRegistry`（`internal/motion/templates/registry.go`）、真实 Strict CSP 注入、SQLite fail-closed 资产治理、`GET /api/v1/motion/templates` & `POST /api/v1/motion/templates/instantiate`、MotionStudio 模板入口实验加载、Local Patch/Verify/Undo/项目持久化、FFmpeg `filter_complex` 混音（显式标记 `synthetic_test_fixture`）与 `ffprobe` 双流时长校验；详见 `docs/motion-quality/Q8-T2-template-runtime-acceptance-report.md` | `0` |
 | **T3** | AI 参数化与模板选择（AI Parameterization） | 接入意图→模板选择、Schema 约束参数填充、确定性校验与降级回退；本地 Mock 验证 `<=1` 次轻量调用与零越权修改 | `0`（Mock 验收） |
-| **T4** | 零付费全链路验证与受控人工审片（Verification & Review） | 真实 Go 服务 + 隔离沙盒 + 确定性抽帧 + FFmpeg 有声 MP4 零付费 E2E；如维护者另行授权，再在独立盲评工作台执行受控人工评审 | 零付费 E2E 为 `0`；人工真实评测需单独授权 |
+| **T4** | 零付费全链路验证与受控人工审片（Verification & Review） | **已完成历史受控评测与归档**：批次 `q8-t4-live-20261228`（7/8 有效成片，总均分 `3.63/5`，单样本积极信号，未证明普遍增益）；详见 `docs/motion-quality/Q8-T4-live-evaluation-report.md` | 历史受控评测已结束 |
+| **T5～T7** | 双模板重制、高潮原型与模块化跨年模板（历史阶段） | **已完成历史工程与评测冻结**：T5 双模板盲评 `FAIL`（`2.75/5`，商用 `0/7`）；T6-B0 三原型盲评 `FAIL`（`1.61/5`）；T7 跨年模块化模板由 `v3.0.0-t7` 演进至 `v3.1.0-reference-rebuild`（8 镜头 + 7 特效模块），工程验证 `PASS`，人工艺术质量 `NOT_RUN / PENDING_REVIEW` | 历史阶段已结项（T7 为 `0`） |
+| **T8-A** | 模板生产基座整改与精品模板生产准入（当前已批准） | 衔接 `T1～T7` 与下一阶段精品模板生产：修复 P0 模板生产资产治理漏洞（禁止 Base64 内联绕过、落实许可/MIME/空 SHA-256 校验与双接口独立门禁）、P1 运行时状态真实性（取消实例化伪 `runtime_verified`）、P1 导出 0.15s 门槛一致性、P1 关键模板链路纳入 CI、T7 v3.1 盘点与审片准备、P2 文档同步与下一阶段精品模板生产规划；详见 `docs/motion-quality/T8-A-template-production-readiness-report.md` | `0`（严格零付费） |
 
 ---
 

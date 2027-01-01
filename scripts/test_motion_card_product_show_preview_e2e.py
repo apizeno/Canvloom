@@ -24,8 +24,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import socket
 import subprocess
 import sys
+import tempfile
+import time
+import urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -169,11 +174,66 @@ def probe_iframe_objects(page, target_time_sec: float) -> dict:
     )
 
 
+def _start_self_hosted_server():
+    repo = Path(__file__).resolve().parent.parent
+    dist_dir = repo / "frontend" / "dist"
+    assert (dist_dir / "index.html").exists(), f"frontend/dist/index.html missing: {dist_dir}"
+    tmp_dir = tempfile.TemporaryDirectory(prefix="canvloom_card_preview_e2e_")
+    tmp = Path(tmp_dir.name)
+    bin_path = tmp / ("canvloom-server.exe" if os.name == "nt" else "canvloom-server")
+    subprocess.run(["go", "build", "-o", str(bin_path), "./cmd/server"], cwd=str(repo), check=True)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CANVLOOM_")}
+    env.update(
+        {
+            "CANVLOOM_ENV": "test",
+            "CANVLOOM_ADDR": f"127.0.0.1:{port}",
+            "CANVLOOM_DATA_DIR": str(tmp / "data"),
+            "CANVLOOM_STATIC_DIR": str(dist_dir),
+        }
+    )
+    proc = subprocess.Popen([str(bin_path)], cwd=str(repo), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    origin = f"http://127.0.0.1:{port}"
+    deadline = time.time() + 20.0
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{origin}/api/v1/health", timeout=2) as r:
+                if r.status == 200:
+                    return origin, proc, tmp_dir
+        except Exception:
+            time.sleep(0.25)
+    proc.terminate()
+    tmp_dir.cleanup()
+    raise RuntimeError(f"self-hosted server did not become healthy at {origin}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--origin", default="http://127.0.0.1:5173")
+    ap.add_argument("--self-host", action="store_true", help="Boot temporary Go server hosting frontend/dist")
     args = ap.parse_args()
 
+    srv_proc = None
+    tmp_dir = None
+    if args.self_host:
+        args.origin, srv_proc, tmp_dir = _start_self_hosted_server()
+
+    try:
+        return _run_e2e(args)
+    finally:
+        if srv_proc is not None:
+            srv_proc.terminate()
+            try:
+                srv_proc.wait(timeout=5)
+            except Exception:
+                srv_proc.kill()
+        if tmp_dir is not None:
+            tmp_dir.cleanup()
+
+
+def _run_e2e(args) -> int:
     hash_info = verify_frozen_and_current_hashes()
     console_errors: list[str] = []
     external_requests: list[str] = []

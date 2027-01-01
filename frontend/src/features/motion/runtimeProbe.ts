@@ -9,6 +9,13 @@
  *   text length, payload byte budget, and execution timeout.
  */
 
+import {
+  verifyMotionPatchRunApi,
+  type MotionAssetManifestEntry,
+  type MotionPatchVerifyResponse,
+} from '../../api/client'
+import { materializeSandboxedMotionHtml } from './sandboxMaterializer'
+
 export const MAX_PROBE_OBJECTS = 64
 export const MAX_PROBE_TEXT_CHARS = 200
 export const MAX_PROBE_PAYLOAD_BYTES = 65536
@@ -455,5 +462,147 @@ export function buildMotionPatchVerifyRequest(input: MotionPatchVerifyPayloadInp
     beforeProbes: input.beforeProbes as unknown as Record<string, unknown>[],
     afterProbes: input.afterProbes as unknown as Record<string, unknown>[],
     ...(threeStatus ? { threeStatus } : {}),
+  }
+}
+
+export interface TemplateRuntimeVerifyInput {
+  runId: string
+  revisionId: string
+  html: string
+  htmlSha256: string
+  specSha256: string
+  width?: number
+  height?: number
+  durationSec?: number
+  assetManifest?: MotionAssetManifestEntry[] | null
+  signal?: AbortSignal
+}
+
+/**
+ * P1-01 / T8-A02: Reuses the canonical isolated sandbox (`sandbox="allow-scripts"`, no `allow-same-origin`)
+ * and `canvloom-inspect-objects` probe protocol to collect real browser runtime evidence for a freshly
+ * instantiated template revision and submit it to `POST /api/v1/motion/runs/:runId/patch/verify`.
+ */
+export async function verifyTemplateInstanceRuntime(
+  input: TemplateRuntimeVerifyInput,
+): Promise<MotionPatchVerifyResponse> {
+  if (input.signal?.aborted) {
+    throw new DOMException('Template runtime verification aborted', 'AbortError')
+  }
+
+  const width = Math.max(320, Math.round(input.width || 960))
+  const height = Math.max(240, Math.round(input.height || 540))
+  const durationSec = Math.max(1, Number(input.durationSec) || 10)
+  const runSessionId = `tpl-${input.runId}-${input.revisionId}-${Math.random().toString(36).slice(2, 8)}`
+
+  const materialized = await materializeSandboxedMotionHtml(input.html, {
+    assetManifest: input.assetManifest ?? [],
+    signal: input.signal,
+  })
+  if (input.signal?.aborted) {
+    throw new DOMException('Template runtime verification aborted', 'AbortError')
+  }
+
+  const iframe = document.createElement('iframe')
+  iframe.setAttribute('sandbox', 'allow-scripts')
+  iframe.style.position = 'fixed'
+  iframe.style.left = '-99999px'
+  iframe.style.top = '0'
+  iframe.style.width = `${width}px`
+  iframe.style.height = `${height}px`
+  iframe.style.border = '0'
+  iframe.style.pointerEvents = 'none'
+  iframe.style.opacity = '0'
+
+  const jsErrors: string[] = []
+  const onErrorMsg = (ev: MessageEvent) => {
+    if (ev.source !== iframe.contentWindow) return
+    const d = ev.data as Record<string, unknown> | null
+    if (d && (d.type === 'canvloom-runtime-error' || d.type === 'canvloom-error')) {
+      jsErrors.push(String(d.error || d.message || 'sandbox runtime error'))
+    }
+  }
+  window.addEventListener('message', onErrorMsg)
+
+  try {
+    const readyPromise = new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        window.removeEventListener('message', onReady)
+        reject(new Error('Template runtime sandbox ready timeout'))
+      }, 10000)
+      const onReady = (ev: MessageEvent) => {
+        if (ev.source !== iframe.contentWindow) return
+        const d = ev.data as Record<string, unknown> | null
+        if (d && d.type === 'canvloom-ready') {
+          window.clearTimeout(timer)
+          window.removeEventListener('message', onReady)
+          resolve()
+        }
+      }
+      window.addEventListener('message', onReady)
+      if (input.signal) {
+        input.signal.addEventListener(
+          'abort',
+          () => {
+            window.clearTimeout(timer)
+            window.removeEventListener('message', onReady)
+            reject(new DOMException('Template runtime verification aborted', 'AbortError'))
+          },
+          { once: true },
+        )
+      }
+    })
+
+    iframe.onload = () => {
+      try {
+        iframe.contentWindow?.postMessage({ type: 'canvloom-ping' }, '*')
+      } catch {
+        // ignore sandbox ping error
+      }
+    }
+    iframe.srcdoc = materialized.html
+    document.body.appendChild(iframe)
+    await readyPromise
+
+    if (input.signal?.aborted) {
+      throw new DOMException('Template runtime verification aborted', 'AbortError')
+    }
+
+    const sampleTimes =
+      durationSec >= 4
+        ? [1.0, Number(Math.min(durationSec * 0.45, durationSec - 0.5).toFixed(2))]
+        : [Number(Math.min(0.6, durationSec * 0.5).toFixed(2))]
+
+    const afterProbes: RuntimeProbeResult[] = []
+    for (const tSec of sampleTimes) {
+      if (input.signal?.aborted) {
+        throw new DOMException('Template runtime verification aborted', 'AbortError')
+      }
+      const probe = await inspectBoundObjectsInIframe(iframe, {
+        runSessionId,
+        timeSec: tSec,
+        timeoutMs: 6000,
+      })
+      afterProbes.push(probe)
+    }
+
+    if (input.signal?.aborted) {
+      throw new DOMException('Template runtime verification aborted', 'AbortError')
+    }
+
+    const payload = buildMotionPatchVerifyRequest({
+      revisionId: input.revisionId,
+      htmlSha256: input.htmlSha256,
+      specSha256: input.specSha256,
+      runSessionId,
+      jsErrors,
+      blankFrameCount: 0,
+      beforeProbes: [],
+      afterProbes,
+    })
+    return await verifyMotionPatchRunApi(input.runId, payload)
+  } finally {
+    window.removeEventListener('message', onErrorMsg)
+    iframe.remove()
   }
 }

@@ -360,7 +360,8 @@ export async function materializeSandboxedMotionHtml(
   }
 
   // Embed the three pinned local trusted runtime scripts (keeps StrictCSP + sandbox="allow-scripts").
-  // Plus on-demand Three.js scripts ONLY when explicitly referenced by the HTML (0 overhead for 2D works).
+  // Plus on-demand Three.js scripts and local trusted modular template scripts (/motion/templates/*.js)
+  // ONLY when explicitly referenced by the HTML (0 overhead for 2D works).
   const neededScripts: string[] = [...TRUSTED_MOTION_SCRIPTS]
   for (const optPath of OPTIONAL_THREE_SCRIPTS) {
     const optTag = new RegExp(
@@ -369,6 +370,17 @@ export async function materializeSandboxedMotionHtml(
     )
     if (optTag.test(out)) {
       neededScripts.push(optPath)
+    }
+  }
+  const tplScriptRe = new RegExp(
+    `<script\\b[^>]*\\bsrc=["'](?:${escapeRegExp(origin)})?(\\/motion\\/templates\\/[a-zA-Z0-9_\\/-]+\\.js)["'][^>]*>\\s*<\\/script>`,
+    'gi',
+  )
+  let tplMatch: RegExpExecArray | null
+  while ((tplMatch = tplScriptRe.exec(out)) !== null) {
+    const p = tplMatch[1]
+    if (p && !p.includes('..') && !neededScripts.includes(p)) {
+      neededScripts.push(p)
     }
   }
   const scripts = await Promise.all(

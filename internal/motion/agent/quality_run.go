@@ -143,7 +143,9 @@ type CandidateSelector struct{}
 // IsEligible returns true only when a candidate is non-empty, non-truncated,
 // passes Layer 1 technical hard-gate, and has not suffered an actual browser render failure.
 func (CandidateSelector) IsEligible(rev CandidateRevision) bool {
-	if rev.VerificationState == "verification_failed_rolled_back" || rev.VerificationState == "user_rejected_rolled_back" {
+	if rev.VerificationState == "verification_failed_rolled_back" ||
+		rev.VerificationState == "user_rejected_rolled_back" ||
+		rev.VerificationState == "runtime_verification_failed" {
 		return false
 	}
 	return strings.TrimSpace(rev.HTML) != "" &&

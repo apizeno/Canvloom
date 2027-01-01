@@ -310,7 +310,7 @@ func TestT2RegistryValidationGovernanceStrictCSPAndAudio(t *testing.T) {
 		return &VerifiedAssetEvidence{
 			AssetID: assetID, URL: "/api/v1/assets/" + assetID + "/content",
 			MimeType: "image/png", SHA256: "abc123", UsageClass: "production_asset",
-			OriginKind: "user_upload", Verified: true,
+			OriginKind: "user_upload", License: "CC0-1.0", Verified: true,
 		}, nil
 	}
 	resOK, err := reg.ResolveTemplateInstance(TemplateIDSeasideBirthdayPostcard, RenderParams{

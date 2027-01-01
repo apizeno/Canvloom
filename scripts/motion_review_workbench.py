@@ -34,7 +34,7 @@ def sha256_or_missing(fp: Path) -> str | None:
     return h.hexdigest()
 
 
-def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-newyear-template-20261229") -> dict[str, Path]:
+def build_media_map(root: Path, m7_batch_id: str = "q7-m7-live-20261221", t4_batch_id: str = "q8-t4-live-pending", t5_bday_batch_id: str = "q8-t5-dual-remake-20261229", t6a_batch_id: str = "q8-t6a-newyear-storyboards-20261229", t6b0_batch_id: str = "q8-t6b0-climax-prototypes-20261229", t7_batch_id: str = "q8-t7-v31-reference-rebuild-20261229") -> dict[str, Path]:
     m45a = root / "q7-m45a-offline-defect-evidence"
     m45c1 = root / "q7-m45c1-prod-6s-evidence"
     m45c2 = root / "q7-m45c2-glb-6s-evidence"
@@ -531,14 +531,18 @@ HTML = r"""<!DOCTYPE html>
   <section id="tab-t7" class="section">
     <div class="toolbar">
       <div class="toolbar-left">
-        <strong style="font-size:13px">T7 跨年代码雨与烟花专业预制动效模板（tpl-newyear-code-rain-fireworks v3.0.0-t7 · 20s · 24fps）</strong>
-        <span style="font-size:12px;color:var(--muted)">16:9 (1920×1080) &amp; 9:16 原生竖屏同步审片 · 独立保存至 q8-t7-template-review-scores.json</span>
+        <strong style="font-size:13px">T7 跨年代码雨与烟花专业预制动效模板（批次 q8-t7-v31-reference-rebuild-20261229 · 20s · 24fps）</strong>
+        <span style="font-size:12px;color:var(--muted)">同源单创意双画幅分组（16:9 &amp; 9:16 不计作两个独立创意样本）· 匿名样本 T7-V31-A · 解盲映射独立封存 · 独立保存至 q8-t7-template-review-scores.json</span>
       </div>
       <div class="toolbar-left">
+        <button class="btn" id="t7MuteAllBtn" onclick="muteAllT7()">🔇 全部静音审片</button>
         <button class="btn" id="t7CopySummaryBtn" onclick="copyT7Summary()">复制评分汇总</button>
         <button class="btn" id="t7ExportJsonBtn" onclick="exportT7Json()">导出评分 JSON</button>
         <button class="btn primary" id="t7SaveBtn" onclick="saveT7Scores(false)">保存 T7 审片评分</button>
       </div>
+    </div>
+    <div style="margin-bottom:10px;padding:8px 12px;border-radius:8px;border:1px solid var(--border);background:var(--panel);font-size:12px;color:var(--muted)">
+      ⚠️ <strong>音画分离提示</strong>：当前成片附带历史 MIT 原型合成配乐（既有质量限制，非商业配乐库）。建议先使用默认静音模式评估视觉质感、动效表现、镜头构图、叙事推进与情绪张力，再点击「单独试听音轨」独立评估音画效果，避免音频质量混淆视觉结论。
     </div>
     <div id="t7-stage"></div>
   </section>
@@ -2373,12 +2377,12 @@ async function initT6B0() {
 }
 
 const T7_DIMS = [
-  ["visual_design", "视觉设计（门槛 ≥ 4/5）"],
+  ["visual_texture", "视觉质感（门槛 ≥ 4/5）"],
   ["motion_craft", "动效表现（门槛 ≥ 4/5）"],
-  ["composition_layers", "构图层次（门槛 ≥ 4/5）"],
-  ["narrative_emotion", "叙事情绪（门槛 ≥ 4/5）"],
-  ["av_sync", "音画同步（门槛 ≥ 4/5）"],
-  ["wow_factor", "综合惊艳度（门槛 ≥ 4/5）"]
+  ["camera_composition", "镜头与构图（门槛 ≥ 4/5）"],
+  ["narrative_progression", "叙事推进（门槛 ≥ 4/5）"],
+  ["emotional_tension", "情绪张力（门槛 ≥ 4/5）"],
+  ["av_sync", "音画效果（门槛 ≥ 4/5）"]
 ];
 const T7_SHOT_JUMPS = [
   [0.0, "0.0s S01 代码雨与打字"],
@@ -2411,6 +2415,20 @@ function toggleT7Solo(id) {
       btn.textContent = vid === next ? '🔊 正在试听音轨' : '🔇 单独试听音轨';
     }
   });
+}
+
+function muteAllT7() {
+  t7State.soloClip = null;
+  ['v-t7-16-9', 'v-t7-9-16'].forEach(vid => {
+    const el = document.getElementById(vid);
+    if (el) el.muted = true;
+    const btn = document.getElementById('solo-' + vid);
+    if (btn) {
+      btn.classList.remove('primary');
+      btn.textContent = '🔇 单独试听音轨';
+    }
+  });
+  setSaveStatus('🔇 已切换为全部静音审片模式（隔离音频仅看视觉）', false);
 }
 
 function renderT7Workbench() {
@@ -2482,14 +2500,14 @@ function renderT7Workbench() {
   grid.innerHTML = `
     <div class="card">
       <div class="card-head">
-        <strong>16:9 主成片（1920×1080 · 24fps · 20.0s）</strong>
+        <strong>匿名样本 T7-V31-A · 16:9 横屏交付（1920×1080 · 24fps · 20.0s）</strong>
         <button type="button" class="btn" style="padding:3px 8px;font-size:11px" id="solo-v-t7-16-9" onclick="toggleT7Solo('v-t7-16-9')">🔇 单独试听音轨</button>
       </div>
       <div class="media-wrap"><video id="v-t7-16-9" src="/media/t7_16_9.mp4" controls muted loop playsinline preload="metadata"></video></div>
     </div>
     <div class="card">
       <div class="card-head">
-        <strong>9:16 原生竖屏适配（540×960 · 24fps · 20.0s · 非中心裁切）</strong>
+        <strong>匿名样本 T7-V31-A · 9:16 同源竖屏交付（540×960 · 24fps · 20.0s · 同创意双画幅）</strong>
         <button type="button" class="btn" style="padding:3px 8px;font-size:11px" id="solo-v-t7-9-16" onclick="toggleT7Solo('v-t7-9-16')">🔇 单独试听音轨</button>
       </div>
       <div class="media-wrap"><video id="v-t7-9-16" src="/media/t7_9_16.mp4" controls muted loop playsinline preload="metadata"></video></div>
@@ -2562,8 +2580,11 @@ function buildT7Payload() {
   return {
     schemaVersion: "1.0",
     batchId: t7State.batchId,
-    templateId: "tpl-newyear-code-rain-fireworks",
-    templateVersion: "3.1.0-reference-rebuild",
+    anonymousSampleGroupId: "T7-V31-A",
+    anonymousSampleIds: ["T7-V31-A-16x9", "T7-V31-A-9x16"],
+    groupingNote: "same_creative_dual_aspect_ratio_not_independent_samples",
+    unblindingMapRef: "t7-v31-unblinding-map.json",
+    audioCaveat: "historical_mit_prototype_audio_not_commercial_music",
     scores: { ...t7State.scores },
     commercialUsable: t7State.commercialUsable,
     thresholdPassed,
@@ -2589,7 +2610,7 @@ async function saveT7Scores(silent) {
 function copyT7Summary() {
   const p = buildT7Payload();
   const sc = T7_DIMS.map(([dk, lbl]) => `${lbl}:${p.scores[dk] || '-'}`).join(' / ');
-  const text = `### T7 跨年专业模板人工审片汇总 (${p.templateId} ${p.templateVersion})\n- ${sc}\n- 商业可用: ${p.commercialUsable === null ? '未选' : (p.commercialUsable ? '可用' : '不可用')} | 门槛通过: ${p.thresholdPassed}\n- 评语: ${p.note || '无'}`;
+  const text = `### T7 人工审片汇总 (${p.anonymousSampleGroupId} · 批次 ${p.batchId})\n- ${sc}\n- 商业可用: ${p.commercialUsable === null ? '未选' : (p.commercialUsable ? '可用' : '不可用')} | 门槛通过: ${p.thresholdPassed}\n- 评语: ${p.note || '无'}`;
   window.__lastT7Summary = text;
   if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
   setSaveStatus('📋 已复制 T7 审片汇总', false);

@@ -634,7 +634,15 @@ func (h *Handlers) UploadAsset(c *gin.Context) {
 	defer f.Close()
 
 	mimeType := fileHeader.Header.Get("Content-Type")
-	a, err := h.assets.SaveFromReader(c.Request.Context(), f, fileHeader.Filename, mimeType, "upload")
+	// Atomically persist user upload with explicit private-use license boundary (distinct from
+	// unknown licenses and public redistribution). Never swallows governance errors and never
+	// launders pre-existing restricted SHA-256 assets.
+	a, err := h.assets.SaveFromReaderWithGovernance(c.Request.Context(), f, fileHeader.Filename, mimeType, "upload", &asset.AssetGovernance{
+		OriginKind: asset.OriginUserUpload,
+		UsageClass: asset.UsageProductionAsset,
+		License:    "user_private_use",
+		Verified:   true,
+	})
 	if errors.Is(err, asset.ErrFileTooLarge) {
 		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": err.Error()})
 		return

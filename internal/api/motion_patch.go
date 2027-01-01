@@ -248,33 +248,68 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		}
 		usageClass := asset.UsageProductionAsset
 		originKind := "legacy_unclassified"
-		gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID)
-		if gErr != nil {
-			if !errors.Is(gErr, asset.ErrNotFound) {
-				c.JSON(http.StatusInternalServerError, gin.H{
+		licenseStr := ""
+		authScope := ""
+		publicRedist := false
+
+		// P1-01B: Template-derived runs (identified strictly from authoritative server QualityRun state,
+		// never client-forged flags) MUST enforce the exact same full fail-closed governance gate as
+		// /templates/select and /templates/instantiate on replace_asset.
+		isTemplateDerivedRun := strings.TrimSpace(run.TemplateID) != "" ||
+			run.Source == "template_t2" ||
+			activeRev.EditMode == "template_instantiate"
+		if isTemplateDerivedRun {
+			ev, vErr := h.verifyTemplateImageAssetGovernance(c.Request.Context(), strings.TrimSpace(resolvedOps[i].ObjectID), a.ID)
+			if vErr != nil {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
 					"status":         motionagent.RunStatusFailed,
 					"applied":        false,
-					"fallbackReason": "asset_governance_lookup_failed",
-					"error":          fmt.Sprintf("op[%d]: governance lookup failed for %q: %v", i, aid, gErr),
+					"fallbackReason": "asset_governance_rejected",
+					"error":          fmt.Sprintf("op[%d]: template replace_asset governance rejected for %q: %v", i, aid, vErr),
 					"llmCallsUsed":   0,
 					"imageCallsUsed": 0,
 				})
 				return
 			}
-		} else if gov != nil {
-			usageClass = gov.UsageClass
-			originKind = gov.OriginKind
-		}
-		if usageClass != asset.UsageProductionAsset {
-			c.JSON(http.StatusForbidden, gin.H{
-				"status":         motionagent.RunStatusFailed,
-				"applied":        false,
-				"fallbackReason": "asset_not_authorized_for_production",
-				"error":          fmt.Sprintf("op[%d]: asset %q (usageClass=%q) is not authorized for production replace_asset", i, aid, usageClass),
-				"llmCallsUsed":   0,
-				"imageCallsUsed": 0,
-			})
-			return
+			usageClass = ev.UsageClass
+			originKind = ev.OriginKind
+			licenseStr = ev.License
+			authScope = ev.AuthorizationScope
+			publicRedist = ev.PublicRedistributionAllow
+		} else {
+			gov, gErr := h.assets.GetGovernance(c.Request.Context(), a.ID)
+			if gErr != nil {
+				if !errors.Is(gErr, asset.ErrNotFound) {
+					c.JSON(http.StatusInternalServerError, gin.H{
+						"status":         motionagent.RunStatusFailed,
+						"applied":        false,
+						"fallbackReason": "asset_governance_lookup_failed",
+						"error":          fmt.Sprintf("op[%d]: governance lookup failed for %q: %v", i, aid, gErr),
+						"llmCallsUsed":   0,
+						"imageCallsUsed": 0,
+					})
+					return
+				}
+			} else if gov != nil {
+				usageClass = gov.UsageClass
+				originKind = gov.OriginKind
+				licenseStr = gov.License
+				if sc, ok, pub := asset.ClassifyImageLicense(gov.License); ok {
+					authScope = sc
+					publicRedist = pub
+				}
+			}
+			if usageClass != asset.UsageProductionAsset {
+				c.JSON(http.StatusForbidden, gin.H{
+					"status":         motionagent.RunStatusFailed,
+					"applied":        false,
+					"fallbackReason": "asset_not_authorized_for_production",
+					"error":          fmt.Sprintf("op[%d]: asset %q (usageClass=%q) is not authorized for production replace_asset", i, aid, usageClass),
+					"llmCallsUsed":   0,
+					"imageCallsUsed": 0,
+				})
+				return
+			}
 		}
 
 		resolvedOps[i].ResolvedAsset = &motionpatch.ResolvedPatchAsset{
@@ -294,18 +329,21 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 		// Upsert authoritative manifest entry for target objectId in nextManifest
 		// (previous revision's AssetManifest remains completely immutable).
 		newEntry := spec.MotionAssetManifestEntry{
-			AssetID:                 a.ID,
-			URL:                     a.URL,
-			MimeType:                a.MimeType,
-			Width:                   a.Width,
-			Height:                  a.Height,
-			SHA256:                  a.SHA256,
-			HasAlpha:                a.HasAlpha,
-			UsageClass:              usageClass,
-			OriginKind:              originKind,
-			AuthorizedForProduction: true,
-			ObjectID:                strings.TrimSpace(resolvedOps[i].ObjectID),
-			Label:                   a.FileName,
+			AssetID:                   a.ID,
+			URL:                       a.URL,
+			MimeType:                  a.MimeType,
+			Width:                     a.Width,
+			Height:                    a.Height,
+			SHA256:                    a.SHA256,
+			HasAlpha:                  a.HasAlpha,
+			UsageClass:                usageClass,
+			OriginKind:                originKind,
+			License:                   licenseStr,
+			AuthorizationScope:        authScope,
+			PublicRedistributionAllow: publicRedist,
+			AuthorizedForProduction:   true,
+			ObjectID:                  strings.TrimSpace(resolvedOps[i].ObjectID),
+			Label:                     a.FileName,
 		}
 		replaced := false
 		for mi := range nextManifest {
@@ -519,10 +557,17 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"status": motionagent.RunStatusFailed, "error": "candidate revision not found"})
 		return
 	}
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	if action == "" {
+		action = "verify"
+	}
+
 	// P0 State-Machine Guard: ONLY the current active pending_runtime_verification candidate
-	// may transition. Stale, duplicate, already-verified, rejected, or failed candidates are
-	// strictly rejected with 409 Conflict so they can never mutate SelectedRevisionID.
-	if cand.RevisionID != run.ActiveRevisionID || cand.VerificationState != "pending_runtime_verification" {
+	// may transition (plus allowing explicit user accept_unverified after an initial instance
+	// runtime_verification_failed so draft recovery remains available). Stale, duplicate,
+	// already-verified, rejected, or rolled-back candidates are strictly rejected with 409 Conflict.
+	allowAcceptAfterInitialFail := action == "accept_unverified" && cand.ParentID == "" && cand.VerificationState == "runtime_verification_failed"
+	if cand.RevisionID != run.ActiveRevisionID || (cand.VerificationState != "pending_runtime_verification" && !allowAcceptAfterInitialFail) {
 		c.JSON(http.StatusConflict, gin.H{
 			"status":             motionagent.RunStatusFailed,
 			"error":              fmt.Sprintf("revision %s is not the active pending_runtime_verification candidate (active=%s, state=%s)", cand.RevisionID, run.ActiveRevisionID, cand.VerificationState),
@@ -546,37 +591,41 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 		return
 	}
 
-	action := strings.ToLower(strings.TrimSpace(body.Action))
-	if action == "" {
-		action = "verify"
-	}
-
-	restoreParent := func(finalState, reason string) *motionagent.CandidateRevision {
+	restoreParent := func(finalState, reason string) (*motionagent.CandidateRevision, bool) {
 		cand.RenderStatus = "render_failed"
 		cand.RuntimeVerified = false
 		cand.Eligible = false
-		cand.VerificationState = finalState
 		cand.VerificationNote = reason
-		run.RolledBack = true
 		var restored *motionagent.CandidateRevision
 		if parent := run.FindRevision(cand.ParentID); parent != nil {
 			restored = parent
-		} else if sel := run.SelectedRevision(); sel != nil {
+		} else if sel := run.SelectedRevision(); sel != nil && sel.RevisionID != cand.RevisionID {
 			restored = sel
 		}
 		if restored != nil {
+			cand.VerificationState = finalState
+			run.RolledBack = true
 			run.SelectedRevisionID = restored.RevisionID
 			run.ActiveRevisionID = restored.RevisionID
 			if restored.Spec != nil {
 				run.Spec = restored.Spec
 			}
 			run.ObjectBindingReport = critic.AuditHTMLObjectBindings(restored.HTML, restored.Spec)
+			run.SelectionReason = reason
+			return restored, true
 		}
+		// Initial instance (no parent revision to roll back to): mark failed honestly while keeping draft inspectable.
+		if finalState == "verification_failed_rolled_back" {
+			cand.VerificationState = "runtime_verification_failed"
+		} else {
+			cand.VerificationState = finalState
+		}
+		run.RolledBack = false
 		run.SelectionReason = reason
-		return restored
+		return cand, false
 	}
 
-	buildRestoredPayload := func(restored *motionagent.CandidateRevision, reason string, failReasons []string) gin.H {
+	buildRestoredPayload := func(restored *motionagent.CandidateRevision, rolledBack bool, reason string, failReasons []string) gin.H {
 		rep := run.BuildRunReportLocked()
 		payload := gin.H{
 			"runId":                    run.RunID,
@@ -591,7 +640,7 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			"verificationNote":         reason,
 			"selectedRevisionId":       run.SelectedRevisionID,
 			"activeRevisionId":         run.ActiveRevisionID,
-			"rolledBack":               true,
+			"rolledBack":               rolledBack,
 			"reason":                   reason,
 			"objectBindingReport":      run.ObjectBindingReport,
 			"runReport":                rep,
@@ -624,8 +673,8 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 
 	switch action {
 	case "reject":
-		restored := restoreParent("user_rejected_rolled_back", "candidate patch rejected by user; rolled back to parent revision")
-		c.JSON(http.StatusOK, buildRestoredPayload(restored, cand.VerificationNote, nil))
+		restored, rolledBack := restoreParent("user_rejected_rolled_back", "candidate patch rejected by user; rolled back to parent revision")
+		c.JSON(http.StatusOK, buildRestoredPayload(restored, rolledBack, cand.VerificationNote, nil))
 		return
 
 	case "accept_unverified":
@@ -1013,10 +1062,140 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			}
 		}
 
+		// P1-01: Strict runtime verification gate for deterministic template instances (rev-000).
+		// Prevents empty probes, empty objects[], decorative-only placeholders, missing session binding,
+		// unmeaningful timestamps, or missing required MotionSpec objects from entering runtime_verified.
+		if cand.EditMode == "template_instantiate" || cand.Source == "template_t2" {
+			expSess := strings.TrimSpace(body.ExpectedSession)
+			if expSess == "" {
+				techFail = true
+				failReasons = append(failReasons, "template runtime verification requires non-empty expectedSession")
+			}
+			hasMeaningfulTime := false
+			for idx, ap := range afterList {
+				if strings.TrimSpace(ap.RequestID) == "" {
+					techFail = true
+					failReasons = append(failReasons, fmt.Sprintf("template afterProbe[%d] missing requestId", idx))
+				}
+				if expSess != "" && strings.TrimSpace(ap.RunSessionID) != expSess {
+					techFail = true
+					failReasons = append(failReasons, fmt.Sprintf("template afterProbe[%d] runSessionId %q does not match expectedSession %q", idx, ap.RunSessionID, expSess))
+				}
+				if ap.ViewportWidth <= 0 || ap.ViewportHeight <= 0 {
+					techFail = true
+					failReasons = append(failReasons, fmt.Sprintf("template afterProbe[%d] has invalid viewport %dx%d", idx, ap.ViewportWidth, ap.ViewportHeight))
+				}
+				if len(ap.Objects) == 0 {
+					techFail = true
+					failReasons = append(failReasons, fmt.Sprintf("template afterProbe[%d] returned empty objects array", idx))
+				}
+				if maxDur < 2.0 || ap.TimeSec >= 0.5 || len(distinctTimes) >= 2 {
+					hasMeaningfulTime = true
+				}
+			}
+			if len(afterList) > 0 && !hasMeaningfulTime {
+				techFail = true
+				failReasons = append(failReasons, "template runtime verification probes did not sample a meaningful animation timestamp (>= 0.5s or multiple distinct timestamps)")
+			}
+
+			if cand.Spec != nil && len(afterList) > 0 {
+				declaredAll := make(map[string]bool)
+				declaredRequired := make(map[string]bool)
+				type sceneWindow struct {
+					start float64
+					end   float64
+				}
+				requiredWindows := make(map[string][]sceneWindow)
+				for _, sc := range cand.Spec.Scenes {
+					for _, obj := range sc.Objects {
+						oid := strings.TrimSpace(obj.ID)
+						if oid == "" {
+							continue
+						}
+						declaredAll[oid] = true
+						roleL := strings.ToLower(strings.TrimSpace(obj.Role))
+						rkL := strings.ToLower(strings.TrimSpace(obj.RenderKind))
+						if rkL == "canvas-custom" || roleL == "background" || roleL == "decoration" || roleL == "overlay" || roleL == "watermark" {
+							continue
+						}
+						declaredRequired[oid] = true
+						requiredWindows[oid] = append(requiredWindows[oid], sceneWindow{start: sc.Start, end: sc.End})
+					}
+				}
+
+				seenRequired := make(map[string]bool)
+				visibleRequired := make(map[string]bool)
+				matchedAnyDeclared := false
+				for _, ap := range afterList {
+					probeByID := make(map[string]critic.RuntimeProbeObject, len(ap.Objects))
+					for _, o := range ap.Objects {
+						probeByID[o.ObjectID] = o
+						if declaredAll[o.ObjectID] {
+							matchedAnyDeclared = true
+						}
+						oRoleL := strings.ToLower(strings.TrimSpace(o.Role))
+						isObjDecor := o.IsDecorativeLayer || oRoleL == "background" || oRoleL == "decoration" || oRoleL == "overlay" || oRoleL == "watermark"
+						if declaredRequired[o.ObjectID] && o.ExistsAtRuntime && !isObjDecor {
+							seenRequired[o.ObjectID] = true
+							if o.Visible && !o.HiddenByAncestor && o.EffectiveOpacity > 0.05 {
+								visibleRequired[o.ObjectID] = true
+							}
+						}
+					}
+					// Lifecycle-aware check: for required objects whose scene window is strictly active at ap.TimeSec,
+					// verify they exist at runtime in that probe (never requiring pre-entry/post-exit objects to be visible).
+					for reqID, wins := range requiredWindows {
+						inActiveWindow := false
+						for _, w := range wins {
+							if w.end-w.start >= 0.4 && ap.TimeSec >= w.start+0.15 && ap.TimeSec <= w.end-0.15 {
+								inActiveWindow = true
+								break
+							}
+						}
+						if inActiveWindow {
+							o, ok := probeByID[reqID]
+							if !ok || !o.ExistsAtRuntime {
+								techFail = true
+								failReasons = append(failReasons, fmt.Sprintf("required template object %q missing from runtime probe during active scene window at t=%.2fs", reqID, ap.TimeSec))
+							}
+						}
+					}
+				}
+
+				if len(declaredAll) > 0 && !matchedAnyDeclared {
+					techFail = true
+					failReasons = append(failReasons, "runtime probe objects do not match any declared object in template MotionSpec")
+				}
+				if len(declaredRequired) > 0 {
+					if len(seenRequired) == 0 {
+						techFail = true
+						failReasons = append(failReasons, "template runtime verification found zero required non-decorative declared objects (decorative placeholders cannot substitute)")
+					} else {
+						minRequired := len(declaredRequired)
+						if minRequired > 2 {
+							minRequired = (len(declaredRequired) + 1) / 2
+						}
+						if len(seenRequired) < minRequired {
+							techFail = true
+							failReasons = append(failReasons, fmt.Sprintf("template runtime verification covered only %d/%d required declared objects (minimum %d)", len(seenRequired), len(declaredRequired), minRequired))
+						}
+					}
+					if len(visibleRequired) == 0 {
+						visualSafetyFail = true
+						failReasons = append(failReasons, "template runtime verification observed zero visible required non-decorative objects across sampled timestamps")
+					}
+				}
+			}
+		}
+
 		if len(failReasons) > 0 {
-			reason := "runtime patch verification failed (" + strings.Join(failReasons, "; ") + "); rolled back to parent revision"
-			restored := restoreParent("verification_failed_rolled_back", reason)
-			payload := buildRestoredPayload(restored, reason, failReasons)
+			reason := "runtime verification failed (" + strings.Join(failReasons, "; ") + ")"
+			restored, rolledBack := restoreParent("verification_failed_rolled_back", reason)
+			if rolledBack {
+				reason += "; rolled back to parent revision"
+				cand.VerificationNote = reason
+			}
+			payload := buildRestoredPayload(restored, rolledBack, reason, failReasons)
 			payload["technicalExecutionPassed"] = !techFail
 			payload["visualSafetyPassed"] = !visualSafetyFail
 			payload["visualEffectObserved"] = "not_evaluated"
@@ -1103,6 +1282,10 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			verScope = "multi_timestamp_user_edit"
 		}
 		rep := run.BuildRunReportLocked()
+		blankFrameEvalStatus := "evaluated"
+		if len(body.AfterFrames) == 0 && body.BlankFrameCount == 0 {
+			blankFrameEvalStatus = "not_evaluated_in_probe_only_mode"
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"runId":                      run.RunID,
 			"status":                     motionagent.RunStatusSucceeded,
@@ -1124,7 +1307,15 @@ func (h *Handlers) VerifyMotionPatchRun(c *gin.Context) {
 			"rolledBack":                 false,
 			"objectBindingReport":        run.ObjectBindingReport,
 			"samplingScopeNote":          "finite keyframe probe verifies sampled timestamp(s) only; advisory evidence combined with server static checks",
-			"runReport":                  rep,
+			"runtimeEvidenceBoundary": gin.H{
+				"objectSamplingVerified":      true,
+				"fullVisualQualityChecked":    false,
+				"blankFrameCheckStatus":       blankFrameEvalStatus,
+				"unsampledTimestampsVerified": false,
+				"artisticQualityStatus":       "not_evaluated",
+				"commercialUsabilityStatus":   "not_evaluated",
+			},
+			"runReport": rep,
 		})
 		return
 
@@ -1163,7 +1354,14 @@ func (h *Handlers) RollbackMotionRun(c *gin.Context) {
 			return false
 		}
 		switch rev.VerificationState {
-		case "pending_runtime_verification", "verification_failed_rolled_back", "user_rejected_rolled_back", "runtime_verified_pending_visual":
+		case "verification_failed_rolled_back", "user_rejected_rolled_back", "runtime_verification_failed", "runtime_verified_pending_visual":
+			return false
+		case "pending_runtime_verification":
+			// Allow safely rolling back to the initial deterministic template baseline draft (rev-000)
+			// while preserving its truthful runtimeVerified=false / pending_runtime_verification state.
+			if rev.ParentID == "" && rev.EditMode == "template_instantiate" && rev.Technical.Passed && rev.RenderStatus != "render_failed" {
+				return true
+			}
 			return false
 		}
 		if rev.Source == "quality_loop_local" || rev.Source == "quality_loop_full" {

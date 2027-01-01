@@ -185,6 +185,13 @@ func (s *Service) SaveFromReader(ctx context.Context, r io.Reader, fileName, mim
 	return s.saveFromReaderAtomic(ctx, r, fileName, mimeType, source, nil, nil, false)
 }
 
+// SaveFromReaderWithGovernance atomically stores an uploaded stream together with its governance
+// metadata in a single SQLite transaction. If an existing asset with identical SHA-256 already carries
+// a restricted/unknown license or non-production usage class, this method NEVER silently promotes it.
+func (s *Service) SaveFromReaderWithGovernance(ctx context.Context, r io.Reader, fileName, mimeType, source string, gov *AssetGovernance) (*Asset, error) {
+	return s.saveFromReaderAtomic(ctx, r, fileName, mimeType, source, gov, nil, false)
+}
+
 func (s *Service) saveFromReaderAtomic(
 	ctx context.Context,
 	r io.Reader,
@@ -382,6 +389,67 @@ func (s *Service) saveFromReaderAtomic(
 			provenanceJSON = strings.TrimSpace(govOverride.ProvenanceJSON)
 		}
 		govVerified = govOverride.Verified && verified
+	}
+
+	// P1-01A Anti-laundering guard on physical SHA-256 deduplication:
+	// Uses the single authoritative ClassifyImageLicense allowlist (via LEFT JOIN so missing
+	// historical governance rows are also caught fail-closed). Any historical same-SHA-256 asset
+	// with an unauthorized/unrecognized/missing license or verified=0 MUST NOT be silently laundered
+	// into user_private_use by default upload, while preserving per-channel usageClass isolation.
+	if strings.EqualFold(license, "user_private_use") && strings.EqualFold(source, "upload") {
+		rows, qErr := tx.QueryContext(ctx, `
+			SELECT g.license, g.verified
+			FROM assets a
+			LEFT JOIN asset_governance g ON g.asset_id = a.id
+			WHERE a.sha256 = ? AND a.id != ?
+		`, a.SHA256, a.ID)
+		if qErr != nil {
+			rollbackAndCleanup()
+			return nil, fmt.Errorf("check existing sha256 governance: %w", qErr)
+		}
+		var restrictedLic string
+		var hasUnverified bool
+		for rows.Next() {
+			var licNull sql.NullString
+			var verNull sql.NullInt64
+			if scanErr := rows.Scan(&licNull, &verNull); scanErr != nil {
+				_ = rows.Close()
+				rollbackAndCleanup()
+				return nil, fmt.Errorf("scan existing sha256 governance: %w", scanErr)
+			}
+			if !licNull.Valid || !verNull.Valid {
+				if restrictedLic == "" {
+					restrictedLic = "unknown"
+				}
+				hasUnverified = true
+				continue
+			}
+			rawLic := strings.TrimSpace(licNull.String)
+			if _, ok, _ := ClassifyImageLicense(rawLic); !ok {
+				if restrictedLic == "" {
+					if rawLic == "" {
+						restrictedLic = "unknown"
+					} else {
+						restrictedLic = rawLic
+					}
+				}
+			}
+			if verNull.Int64 == 0 {
+				hasUnverified = true
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			rollbackAndCleanup()
+			return nil, fmt.Errorf("iterate existing sha256 governance: %w", err)
+		}
+		_ = rows.Close()
+		if restrictedLic != "" {
+			license = restrictedLic
+		}
+		if hasUnverified {
+			govVerified = false
+		}
 	}
 
 	hasAlphaInt := 0

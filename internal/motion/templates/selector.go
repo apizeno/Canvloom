@@ -446,13 +446,27 @@ func SelectAndValidateTemplate(reg *TemplateRegistry, req TemplateSelectionReque
 			}
 			continue
 		}
+		if strings.HasPrefix(low, "data:") {
+			res.FallbackUsed = true
+			res.ValidationIssues = append(res.ValidationIssues, TemplateValidationIssue{
+				Code:     "inline_asset_forbidden",
+				Field:    "assetBindings." + slotKey,
+				Severity: "error",
+				Message:  "inline data URLs are forbidden in governed template asset slots; upload via /api/v1/assets first",
+				Action:   "rejected",
+			})
+			if req.StrictMode {
+				res.Accepted = false
+			}
+			continue
+		}
 		if sanitizeLocalAssetURL(rawURL) == "" {
 			res.FallbackUsed = true
 			res.ValidationIssues = append(res.ValidationIssues, TemplateValidationIssue{
 				Code:     "invalid_asset_url",
 				Field:    "assetBindings." + slotKey,
 				Severity: "error",
-				Message:  fmt.Sprintf("asset binding %q is not a valid local /api/v1/assets/ path or inline data URL", rawURL),
+				Message:  fmt.Sprintf("asset binding %q is not a valid governed /api/v1/assets/<id>/content path", rawURL),
 				Action:   "rejected",
 			})
 			if req.StrictMode {
