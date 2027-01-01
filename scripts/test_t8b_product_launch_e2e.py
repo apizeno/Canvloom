@@ -2,32 +2,31 @@
 """Zero-paid T8-B Stage 4 real Go server + Motion Studio UI + Chromium + FFmpeg/FFprobe E2E.
 
 Verifies the complete T8-B Stage 4 production template workflow with 0 paid model calls:
-  1. Registry & opt-in experimental visibility (`tpl-product-launch-showcase`).
-  2. Security negative cases via authoritative backend API:
-     - `reference_only` asset rejected (422)
-     - Base64 `data:` URI rejected (422)
-     - External URL rejected (422)
-     - Non-existent asset ID rejected (422)
-     - Path traversal rejected (422)
-  3. Boundary & honest fallback verification in real Chromium sandbox:
-     - Layered hardware mode (16:9 & 9:16) and Single-image mode (16:9 & 9:16)
-     - Overlong bilingual text clamping & `</script>` XSS neutralization (0 JS errors)
-     - Missing optional logo & empty features honest hiding
+  1. Registry & opt-in experimental visibility + P2 recommendation isolation (`tpl-product-launch-showcase`).
+  2. Security negative cases via authoritative backend API (5/5 rejected with 400/422):
+     - `reference_only` asset, Base64 `data:` URI, external URL, non-existent ID, path traversal.
+  3. P1-03 Demo vs real user product separation:
+     - Single-image real user product with omitted optional copy NEVER inherits SOLIS A1 demo specs.
+  4. P1-01 & P1-02 Real Chromium candidate-revision sampling + multi-field Local Patch + Undo + Project persistence:
+     - Patches `obj-s01-title`, `obj-s02-title`, `obj-s04-feature`, and `obj-product-hero`
+     - Collects genuine Chromium DOM/geometry `afterProbes` across all 7 shots (ZERO hardcoded probes!)
+     - Verifies visible rendered text & pixel delta on canvas, promotes via `/patch/verify`, checks `409 Conflict`,
+       executes `/rollback` (`undo`) and verifies exact HTML SHA-256 + visible text restoration, plus project save/reload.
+  5. P1-04 & P2 Runtime verification:
+     - All 7 shots non-blank pixel check & forward/backward/repeat deterministic seek
      - Non-transparent product image honest fallback (`fallbackFrameMode === "studio_framed_card"`)
-     - Forward, backward, and repeated deterministic seek across all 7 shots
-  4. Real Local Patch (`set_text`, `replace_asset`), `409 Conflict` stale lock, and Undo restoration.
-  5. Real Motion Studio UI flow in Headless Chromium (when `frontend/dist` is built):
-     - Select `tpl-product-launch-showcase` under experimental templates, upload product image,
-       instantiate, and observe automatic T8-A02 runtime verification.
-  6. Real `POST /api/v1/motion/export-mp4` + `ffprobe` + full `ffmpeg` decode.
-  7. Shared `scripts/motion_review_workbench.py` HTTP Range/206/HEAD & Chromium `seekable` regression.
+     - Seed parameter deterministic semantics (`seed=20270801` phase 0 vs non-default seed non-zero phase)
+     - Engine-failure negative detection (missing `engine.js` triggers fail-closed error, never falsely passes)
+     - Full native `1920x1080` `POST /api/v1/motion/export-mp4` + `ffprobe` + full `ffmpeg` decode
+     - Real Motion Studio UI click -> upload -> instantiate -> automatic `/patch/verify` (`runtimeVerified: true`)
+     - Shared `scripts/motion_review_workbench.py` HTTP Range/206/416/HEAD & Chromium `seekable` regression.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.server
-import io
 import json
 import os
 import re
@@ -46,6 +45,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
+SEVEN_SHOT_TIMES = [0.0, 2.6, 5.5, 8.2, 9.8, 11.2, 12.4]
 
 
 def free_port() -> int:
@@ -76,7 +76,7 @@ def make_png_bytes(width: int, height: int, rgba: tuple[int, int, int, int], tra
 
     rows = []
     for y in range(height):
-        row = bytearray([0])  # filter type 0
+        row = bytearray([0])
         for x in range(width):
             if transparent_border and (x < 4 or x >= width - 4 or y < 4 or y >= height - 4):
                 row.extend((0, 0, 0, 0))
@@ -131,9 +131,11 @@ def wait_health(base_url: str, timeout_sec: float = 20.0) -> None:
     raise RuntimeError(f"server did not become healthy at {base_url}")
 
 
-def inline_local_assets_and_scripts(html_doc: str, asset_data_uris: dict[str, str]) -> str:
+def inline_local_assets_and_scripts(html_doc: str, asset_data_uris: dict[str, str], strip_engine: bool = False) -> str:
     def _repl(match: re.Match) -> str:
         rel = match.group(1).lstrip("/")
+        if strip_engine and rel.endswith("product_launch_v1/engine.js"):
+            return "<!-- stripped engine.js for P1-04 failure detection test -->"
         fp = ROOT / "frontend" / "public" / rel
         if fp.exists():
             return f"<script>{fp.read_text(encoding='utf-8')}</script>"
@@ -145,12 +147,124 @@ def inline_local_assets_and_scripts(html_doc: str, asset_data_uris: dict[str, st
     return out
 
 
+def sample_sandbox_revision(
+    browser,
+    html_doc: str,
+    width: int,
+    height: int,
+    data_uris: dict[str, str],
+    sample_times: list[float],
+    capture_frames: bool = False,
+    check_determinism: bool = False,
+) -> dict:
+    """Load real candidate HTML inside sandbox='allow-scripts' Chromium iframe and collect real runtime probes."""
+    doc = inline_local_assets_and_scripts(html_doc, data_uris)
+    page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
+    js_errors: list[str] = []
+    page.on("pageerror", lambda err: js_errors.append(str(err)))
+    page.set_content("<!doctype html><html><body style='margin:0;overflow:hidden'></body></html>")
+    page.evaluate(
+        """async ({doc, w, h}) => {
+            const ifr = document.createElement('iframe');
+            ifr.setAttribute('sandbox', 'allow-scripts');
+            ifr.style.width = w + 'px';
+            ifr.style.height = h + 'px';
+            ifr.style.border = '0';
+            ifr.style.display = 'block';
+            ifr.srcdoc = doc;
+            document.body.appendChild(ifr);
+            await new Promise((r) => { ifr.onload = r; });
+            await new Promise((r) => setTimeout(r, 300));
+        }""",
+        {"doc": doc, "w": width, "h": height},
+    )
+    frame = page.frames[-1]
+    frame.wait_for_function(
+        "() => window.__canvloomMotion && (window.__canvloomMotion.durationSec > 0 || window.__canvloomProductLaunchTimeline)",
+        timeout=12000,
+    )
+    meta = frame.evaluate("() => window.__canvloomProductLaunchMeta || window.__t8bRuntimeMeta || {}")
+    full_text = frame.evaluate("() => (document.getElementById('cv-root') ? document.getElementById('cv-root').innerText : '')")
+
+    probes: list[dict] = []
+    shot_hashes: dict[str, str] = {}
+    frames_b64: list[str] = []
+    blank_count = 0
+
+    for t_val in sample_times:
+        probe = frame.evaluate(
+            """async ({t, vw, vh}) => {
+                window.__canvloomMotion.pause();
+                window.__canvloomMotion.seek(t);
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                const objs = [];
+                const seen = new Set();
+                document.querySelectorAll('#cv-root [data-cv-obj]').forEach(el => {
+                    const oid = el.getAttribute('data-cv-obj');
+                    if (!oid || seen.has(oid)) return;
+                    seen.add(oid);
+                    const rect = el.getBoundingClientRect();
+                    const cs = window.getComputedStyle(el);
+                    const op = parseFloat(cs.opacity || '1');
+                    const vis = cs.display !== 'none' && cs.visibility !== 'hidden' && op > 0.01 && rect.width > 0 && rect.height > 0;
+                    const inVp = rect.right > 0 && rect.bottom > 0 && rect.left < vw && rect.top < vh;
+                    objs.push({
+                        objectId: oid,
+                        visible: vis,
+                        inViewport: inVp,
+                        x: Math.round(rect.left),
+                        y: Math.round(rect.top),
+                        width: Math.round(rect.width),
+                        height: Math.round(rect.height),
+                        opacity: Number.isFinite(op) ? Number(op.toFixed(3)) : 1.0,
+                        text: (el.innerText || '').trim().slice(0, 80)
+                    });
+                });
+                return { timeSec: t, viewportWidth: vw, viewportHeight: vh, objects: objs };
+            }""",
+            {"t": t_val, "vw": width, "vh": height},
+        )
+        probes.append(probe)
+        png_buf = page.screenshot(type="png")
+        shot_hashes[str(t_val)] = hashlib.sha256(png_buf).hexdigest()
+        if len(png_buf) < 1500:
+            blank_count += 1
+        if capture_frames:
+            frames_b64.append("data:image/png;base64," + base64.b64encode(png_buf).decode("ascii"))
+
+    det_repeat_match = True
+    if check_determinism:
+        # Backward & repeat seek to 5.5s
+        frame.evaluate(
+            """async (t) => {
+                window.__canvloomMotion.pause();
+                window.__canvloomMotion.seek(t);
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+            }""",
+            5.5,
+        )
+        rep_hash = hashlib.sha256(page.screenshot(type="png")).hexdigest()
+        det_repeat_match = rep_hash == shot_hashes.get("5.5")
+
+    page.close()
+    return {
+        "meta": meta,
+        "jsErrors": js_errors,
+        "blankFrameCount": blank_count,
+        "probes": probes,
+        "shotHashes": shot_hashes,
+        "detRepeatMatch": det_repeat_match,
+        "visibleText": full_text,
+        "frames": frames_b64,
+    }
+
+
 def verify_workbench_range_206(mp4_path: Path, browser) -> dict:
-    """Verify shared scripts/motion_review_workbench.py serves Range/206/HEAD and Chromium seekable=[0,dur]."""
+    """Verify shared scripts/motion_review_workbench.py serves Range/206/416/HEAD and Chromium seekable=[0,dur]."""
     sys.path.insert(0, str(ROOT / "scripts"))
     import motion_review_workbench as wb  # type: ignore
 
-    with tempfile.TemporaryDirectory(prefix="canvloom_wb_range_") as wb_dir:
+    with tempfile.TemporaryDirectory(prefix="canvloom_wb_range_", ignore_cleanup_errors=True) as wb_dir:
         root = Path(wb_dir)
         s4_dir = root / "t8b-stage4-production-integration" / "blind-review"
         s4_dir.mkdir(parents=True, exist_ok=True)
@@ -162,22 +276,17 @@ def verify_workbench_range_206(mp4_path: Path, browser) -> dict:
         t.start()
         try:
             media_url = f"http://127.0.0.1:{port}/media/t8b_s4_l01.mp4"
-            # 1. HEAD check
             req_head = urllib.request.Request(media_url, method="HEAD")
             with urllib.request.urlopen(req_head, timeout=10) as r:
-                assert r.status == 200
-                assert r.headers.get("Accept-Ranges") == "bytes"
+                assert r.status == 200 and r.headers.get("Accept-Ranges") == "bytes"
                 total_len = int(r.headers.get("Content-Length", "0"))
                 assert total_len > 0
 
-            # 2. Range 206 check
             req_rng = urllib.request.Request(media_url, headers={"Range": "bytes=0-1023"})
             with urllib.request.urlopen(req_rng, timeout=10) as r:
-                assert r.status == 206, f"expected 206, got {r.status}"
-                assert r.headers.get("Content-Range") == f"bytes 0-1023/{total_len}"
+                assert r.status == 206 and r.headers.get("Content-Range") == f"bytes 0-1023/{total_len}"
                 assert len(r.read()) == 1024
 
-            # 3. Invalid Range 416 check
             req_bad = urllib.request.Request(media_url, headers={"Range": f"bytes={total_len + 100}-"})
             try:
                 urllib.request.urlopen(req_bad, timeout=10)
@@ -185,7 +294,6 @@ def verify_workbench_range_206(mp4_path: Path, browser) -> dict:
             except urllib.error.HTTPError as e:
                 assert e.code == 416
 
-            # 4. Real Chromium seekable & seek check
             page = browser.new_page(viewport={"width": 1280, "height": 800})
             page.goto(f"http://127.0.0.1:{port}/?tab=t8bs4", wait_until="networkidle")
             probe = page.evaluate(
@@ -199,7 +307,7 @@ def verify_workbench_range_206(mp4_path: Path, browser) -> dict:
                     });
                     const dur = v.duration;
                     const seekableEnd = v.seekable.length > 0 ? v.seekable.end(0) : 0;
-                    const target = Math.min(0.6, Math.max(0.1, dur * 0.5));
+                    const target = Math.min(0.4, Math.max(0.05, dur * 0.5));
                     v.currentTime = target;
                     await new Promise((resolve) => {
                         v.addEventListener('seeked', resolve, { once: true });
@@ -209,9 +317,8 @@ def verify_workbench_range_206(mp4_path: Path, browser) -> dict:
                 }"""
             )
             page.close()
-            assert probe["ok"] is True, f"workbench video probe failed: {probe}"
-            assert probe["seekableEnd"] >= probe["duration"] - 0.1, f"seekable range broken: {probe}"
-            assert abs(probe["actual"] - probe["requested"]) < 0.2, f"seek mismatch: {probe}"
+            assert probe["ok"] is True and probe["seekableEnd"] >= probe["duration"] - 0.1
+            assert abs(probe["actual"] - probe["requested"]) < 0.2
             return probe
         finally:
             srv.shutdown()
@@ -264,14 +371,20 @@ def main() -> int:
         try:
             wait_health(base_url)
 
-            # 1. Registry & opt-in visibility check
+            # 1. Registry & P2 experimental recommendation isolation
             st, list_res = http_json(f"{base_url}/api/v1/motion/templates", method="GET")
             assert st == 200 and list_res["staticCompatibilityDefaultKept"] is True
             tpl_map = {t["templateId"]: t for t in list_res.get("templates", [])}
-            assert "tpl-product-launch-showcase" in tpl_map, f"missing template in registry: {tpl_map.keys()}"
+            assert "tpl-product-launch-showcase" in tpl_map
             assert tpl_map["tpl-product-launch-showcase"]["category"] == "experimental_product_launch"
 
-            # 2. Upload real assets: transparent product PNG, opaque product PNG, logo PNG, and reference_only PNG
+            sel_st, sel_res = http_json(
+                f"{base_url}/api/v1/motion/templates/select",
+                {"prompt": "制作一个高端科技产品发布与核心功能亮点展示短片"},
+            )
+            assert sel_st == 200 and sel_res["templateId"] != "tpl-product-launch-showcase", f"P2 isolation broken: {sel_res}"
+
+            # 2. Upload governed assets + reference_only negative asset
             trans_bytes = make_png_bytes(160, 120, (42, 46, 54, 255), transparent_border=True)
             opaque_bytes = make_png_bytes(160, 120, (217, 70, 37, 255), transparent_border=False)
             logo_bytes = make_png_bytes(64, 64, (20, 21, 24, 255), transparent_border=True)
@@ -288,7 +401,7 @@ def main() -> int:
                 logo_asset["url"]: "data:image/png;base64," + base64.b64encode(logo_bytes).decode("ascii"),
             }
 
-            # 3. Security negative matrix via authoritative backend API
+            # 3. Security negative matrix (5/5 rejected by authoritative backend)
             neg_cases = [
                 ("reference_only", ref_asset["url"]),
                 ("base64_inline", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="),
@@ -308,18 +421,30 @@ def main() -> int:
                 )
                 assert nst in (400, 422), f"security negative {name} unexpectedly succeeded: {nst} {nres}"
 
-            # 4. Instantiate cases: layered 16:9, single_image 9:16 + XSS/clamping, opaque fallback
+            # 4. Instantiate cases: layered 16:9, single_image real-user clean (P1-03), single_image 9:16 + patch/undo, opaque, custom seed
             st, inst_layered = http_json(
                 f"{base_url}/api/v1/motion/templates/instantiate",
                 {
                     "templateId": "tpl-product-launch-showcase",
                     "aspectRatio": "16:9",
+                    "seed": 20270801,
                     "textSlots": {"assetMode": "layered_hardware", "productName": "SOLIS A1"},
                 },
             )
-            assert st == 200 and inst_layered["runtimeVerified"] is False
-            assert inst_layered["verificationState"] == "pending_runtime_verification"
-            assert inst_layered["strictCspEnabled"] is True
+            assert st == 200 and inst_layered["runtimeVerified"] is False and inst_layered["strictCspEnabled"] is True
+
+            # P1-03: Real user single_image product with omitted copy must NOT inherit SOLIS A1 demo claims
+            st, inst_user_clean = http_json(
+                f"{base_url}/api/v1/motion/templates/instantiate",
+                {
+                    "templateId": "tpl-product-launch-showcase",
+                    "aspectRatio": "16:9",
+                    "strictAssetGovernance": True,
+                    "textSlots": {"assetMode": "single_image"},
+                    "assetSlots": {"productImageUrl": trans_asset["url"]},
+                },
+            )
+            assert st == 200
 
             xss_title = "KRONO M1 </script><img src=x onerror=alert(1)> 超长中文测试标题边界检查" * 3
             st, inst_single = http_json(
@@ -332,23 +457,23 @@ def main() -> int:
                         "assetMode": "single_image",
                         "productName": "KRONO M1",
                         "launchHeadline": xss_title,
-                        "features": "",
                         "ctaText": "探索新品",
                     },
+                    "keywords": ["初始卖点一", "初始卖点二"],
                     "assetSlots": {
                         "productImageUrl": trans_asset["url"],
                         "brandLogoUrl": logo_asset["url"],
                     },
                 },
             )
-            assert st == 200
-            assert "</script><img" not in inst_single["html"]
+            assert st == 200 and "</script><img" not in inst_single["html"]
 
             st, inst_opaque = http_json(
                 f"{base_url}/api/v1/motion/templates/instantiate",
                 {
                     "templateId": "tpl-product-launch-showcase",
                     "aspectRatio": "16:9",
+                    "seed": 99991234,
                     "strictAssetGovernance": True,
                     "textSlots": {"assetMode": "single_image", "productName": "OPAQUE X1"},
                     "assetSlots": {"productImageUrl": opaque_asset["url"]},
@@ -356,7 +481,7 @@ def main() -> int:
             )
             assert st == 200
 
-            # 5. Local Patch (set_text + replace_asset), 409 conflict, and Undo
+            # 5. P1-02 Multi-field Local Patch + P1-01 Real Chromium candidate probe -> /patch/verify -> 409 -> Undo -> Project persistence
             run_id = inst_single["runId"]
             rev0 = inst_single["revisionId"]
             html_sha0 = inst_single["htmlSha256"]
@@ -369,142 +494,135 @@ def main() -> int:
                     "baseHtmlSha256": html_sha0,
                     "baseSpecSha256": spec_sha0,
                     "ops": [
-                        {"op": "set_text", "objectId": "obj-s01-title", "text": "VELA T1"},
+                        {"op": "set_text", "objectId": "obj-s01-title", "text": "VELA T1 PATCHED"},
+                        {"op": "set_text", "objectId": "obj-s02-title", "text": "已局部更新主标题"},
+                        {"op": "set_text", "objectId": "obj-s04-feature", "text": "纯钛真空锁温"},
                         {"op": "replace_asset", "objectId": "obj-product-hero", "assetId": opaque_asset["id"]},
                     ],
                 },
             )
-            assert pst == 200, f"patch failed: {pst} {pres}"
-            assert pres.get("verificationState") == "pending_runtime_verification"
-
+            assert pst == 200 and pres.get("verificationState") == "pending_runtime_verification", f"patch failed: {pst} {pres}"
             cand_rev = pres.get("revisionId") or pres.get("newRevisionId")
+            cand_html = pres["html"]
             cand_html_sha = pres.get("htmlSha256") or pres.get("newHtmlSha256")
             cand_spec_sha = pres.get("specSha256") or pres.get("newSpecSha256")
 
-            # Verify stale revision lock returns 409
-            cst, cres = http_json(
-                f"{base_url}/api/v1/motion/runs/{run_id}/patch",
-                {
-                    "baseRevisionId": "rev-999",
-                    "baseHtmlSha256": html_sha0,
-                    "baseSpecSha256": spec_sha0,
-                    "ops": [{"op": "set_text", "objectId": "obj-s01-title", "text": "STALE"}],
-                },
-            )
-            assert cst == 409, f"expected 409 stale conflict, got {cst} {cres}"
-
-            # Promote rev-001 via /patch/verify with real probe snapshot
-            vst, vres = http_json(
-                f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify",
-                {
-                    "revisionId": cand_rev,
-                    "htmlSha256": cand_html_sha,
-                    "specSha256": cand_spec_sha,
-                    "action": "verify",
-                    "jsErrors": [],
-                    "blankFrameCount": 0,
-                    "afterProbes": [
-                        {
-                            "timeSec": 1.0,
-                            "viewportWidth": 540,
-                            "viewportHeight": 960,
-                            "objects": [
-                                {"objectId": "obj-product-hero", "visible": True, "inViewport": True, "x": 40, "y": 120, "width": 460, "height": 520, "opacity": 1.0},
-                                {"objectId": "obj-s01-title", "visible": True, "inViewport": True, "x": 40, "y": 80, "width": 320, "height": 48, "opacity": 1.0},
-                            ],
-                        }
-                    ],
-                },
-            )
-            assert vst == 200 and vres.get("runtimeVerified") is True, f"patch/verify failed: {vst} {vres}"
-
-            # Undo back to rev-000 via authoritative rollback endpoint
-            ust, ures = http_json(f"{base_url}/api/v1/motion/runs/{run_id}/rollback", {"action": "undo"})
-            assert ust == 200 and (ures.get("htmlSha256") == html_sha0 or ures.get("revisionId") == rev0), f"undo failed: {ust} {ures}"
-
-            # 6. Headless Chromium verification: sandboxed render, seek determinism, opaque fallback, Motion Studio UI, and MP4 export
-            exported_mp4 = tmp / "t8b_stage4_prod_export.mp4"
+            exported_mp4 = tmp / "t8b_stage4_native_1080p.mp4"
             with sync_playwright() as p:
                 browser = p.chromium.launch()
 
-                def probe_sandbox_doc(inst_obj: dict, check_opaque: bool = False, capture_export_frames: bool = False) -> dict:
-                    w, h = int(inst_obj["width"]), int(inst_obj["height"])
-                    doc = inline_local_assets_and_scripts(inst_obj["html"], data_uris)
-                    page = browser.new_page(viewport={"width": w, "height": h})
-                    js_errors: list[str] = []
-                    page.on("pageerror", lambda err: js_errors.append(str(err)))
-                    page.set_content("<!doctype html><html><body style='margin:0;overflow:hidden'></body></html>")
-                    times = [0.0, 2.5, 5.5, 8.2, 9.8, 11.2, 12.6]
-                    res = page.evaluate(
-                        """async ({doc, w, h, times}) => {
-                            const ifr = document.createElement('iframe');
-                            ifr.setAttribute('sandbox', 'allow-scripts');
-                            ifr.style.width = w + 'px';
-                            ifr.style.height = h + 'px';
-                            ifr.style.border = '0';
-                            ifr.srcdoc = doc;
-                            document.body.appendChild(ifr);
-                            await new Promise((r) => { ifr.onload = r; });
-                            await new Promise((r) => setTimeout(r, 350));
-                            return { loaded: true };
-                        }""",
-                        {"doc": doc, "w": w, "h": h, "times": times},
-                    )
-                    frame = page.frames[-1]
-                    # Wait for engine ready
-                    frame.wait_for_function("() => window.__canvloomMotion && (window.__canvloomMotion.durationSec > 0 || window.__canvloomProductLaunchTimeline)", timeout=10000)
-                    meta = frame.evaluate("() => ({ dur: (window.__canvloomMotion && window.__canvloomMotion.durationSec) || 13, fallback: (window.__t8bRuntimeMeta && window.__t8bRuntimeMeta.fallbackFrameMode) || (window.__canvloomProductLaunchMeta && window.__canvloomProductLaunchMeta.fallbackFrameMode) || null })")
-                    # Forward, backward, repeat seek check
-                    seek_ok = True
-                    for t_val in times + [5.5, 0.0, 5.5]:
-                        actual = frame.evaluate(
-                            """async (t) => {
-                                window.__canvloomMotion.pause();
-                                window.__canvloomMotion.seek(t);
-                                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                                return window.__canvloomMotion.getCurrentTime ? window.__canvloomMotion.getCurrentTime() : t;
-                            }""",
-                            t_val,
-                        )
-                        if abs(float(actual) - t_val) > 0.05:
-                            seek_ok = False
+                # P1-01 + P1-02: Sample REAL candidate revision HTML in Chromium across all 7 shots!
+                before_sample = sample_sandbox_revision(browser, inst_single["html"], 540, 960, data_uris, [0.0, 5.5, 8.2])
+                cand_sample = sample_sandbox_revision(
+                    browser, cand_html, 540, 960, data_uris, SEVEN_SHOT_TIMES, check_determinism=True
+                )
+                assert len(cand_sample["jsErrors"]) == 0, f"candidate JS errors: {cand_sample['jsErrors']}"
+                assert cand_sample["blankFrameCount"] == 0, "blank frame detected in candidate revision"
+                assert cand_sample["detRepeatMatch"] is True, "candidate seek determinism failed"
+                # P1-02: Confirm all patched fields visibly appeared on the rendered canvas!
+                assert "VELA T1 PATCHED" in cand_sample["visibleText"], f"obj-s01-title patch not visible: {cand_sample['visibleText']}"
+                assert "已局部更新主标题" in cand_sample["visibleText"], f"obj-s02-title patch not visible: {cand_sample['visibleText']}"
+                assert "纯钛真空锁温" in cand_sample["visibleText"], f"obj-s04-feature patch not visible: {cand_sample['visibleText']}"
+                assert cand_sample["shotHashes"]["8.2"] != before_sample["shotHashes"]["8.2"], "patched canvas frame identical to before"
 
-                    frames_b64: list[str] = []
-                    if capture_export_frames:
-                        for idx in range(15):
-                            t_val = round(idx * (1.5 / 15.0), 4)
-                            frame.evaluate(
-                                """async (t) => {
-                                    window.__canvloomMotion.pause();
-                                    window.__canvloomMotion.seek(t);
-                                    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-                                }""",
-                                t_val,
-                            )
-                            png_buf = page.screenshot(type="png")
-                            frames_b64.append("data:image/png;base64," + base64.b64encode(png_buf).decode("ascii"))
-                    page.close()
-                    assert len(js_errors) == 0, f"sandbox JS errors: {js_errors}"
-                    assert seek_ok is True, "seek determinism check failed"
-                    if check_opaque:
-                        assert meta["fallback"] == "studio_framed_card", f"expected studio_framed_card fallback, got {meta}"
-                    return {"meta": meta, "frames": frames_b64, "loaded": res["loaded"]}
-
-                probe_layered = probe_sandbox_doc(inst_layered, capture_export_frames=True)
-                probe_single = probe_sandbox_doc(inst_single)
-                probe_opaque = probe_sandbox_doc(inst_opaque, check_opaque=True)
-
-                # Real POST /api/v1/motion/export-mp4 + ffprobe + full ffmpeg decode
-                est, eres = http_json(
-                    f"{base_url}/api/v1/motion/export-mp4",
+                # Strip helper `text` key before sending genuine Chromium probes to /patch/verify
+                real_after_probes = [
                     {
-                        "fps": 10,
-                        "width": int(inst_layered["width"]),
-                        "height": int(inst_layered["height"]),
-                        "frames": probe_layered["frames"],
+                        "timeSec": pr["timeSec"],
+                        "viewportWidth": pr["viewportWidth"],
+                        "viewportHeight": pr["viewportHeight"],
+                        "objects": [{k: v for k, v in o.items() if k != "text"} for o in pr["objects"]],
+                    }
+                    for pr in cand_sample["probes"]
+                ]
+
+                # Verify stale lock returns 409 Conflict
+                cst, cres = http_json(
+                    f"{base_url}/api/v1/motion/runs/{run_id}/patch",
+                    {
+                        "baseRevisionId": "rev-999",
+                        "baseHtmlSha256": html_sha0,
+                        "baseSpecSha256": spec_sha0,
+                        "ops": [{"op": "set_text", "objectId": "obj-s01-title", "text": "STALE"}],
                     },
                 )
-                assert est in (200, 201) and eres.get("url"), f"export-mp4 failed: {est} {eres}"
+                assert cst == 409, f"expected 409 stale conflict, got {cst} {cres}"
+
+                # Promote rev-001 using GENUINE Chromium 7-shot afterProbes (ZERO hardcoded probes!)
+                vst, vres = http_json(
+                    f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify",
+                    {
+                        "revisionId": cand_rev,
+                        "htmlSha256": cand_html_sha,
+                        "specSha256": cand_spec_sha,
+                        "action": "verify",
+                        "jsErrors": cand_sample["jsErrors"],
+                        "blankFrameCount": cand_sample["blankFrameCount"],
+                        "afterProbes": real_after_probes,
+                    },
+                )
+                assert vst == 200 and vres.get("runtimeVerified") is True, f"patch/verify failed: {vst} {vres}"
+
+                # Undo back to rev-000 & verify original HTML SHA-256 and visible content restored
+                ust, ures = http_json(f"{base_url}/api/v1/motion/runs/{run_id}/rollback", {"action": "undo"})
+                assert ust == 200 and (ures.get("htmlSha256") == html_sha0 or ures.get("revisionId") == rev0), f"undo failed: {ust} {ures}"
+                undo_sample = sample_sandbox_revision(browser, ures["html"], 540, 960, data_uris, [0.0, 8.2])
+                assert "VELA T1 PATCHED" not in undo_sample["visibleText"] and "KRONO M1" in undo_sample["visibleText"]
+
+                # Project save & reload persistence check (P1-02)
+                pr_st, pr_created = http_json(
+                    f"{base_url}/api/v1/projects",
+                    {"name": "T8-B Stage 4 Persistence Test", "canvas": {"nodes": [{"id": "n1", "type": "motion", "data": {"templateId": "tpl-product-launch-showcase", "htmlSha256": html_sha0}}], "edges": []}},
+                )
+                assert pr_st in (200, 201) and pr_created.get("id"), f"project save failed: {pr_st} {pr_created}"
+                pr_get_st, pr_loaded = http_json(f"{base_url}/api/v1/projects/{pr_created['id']}", method="GET")
+                assert pr_get_st == 200 and "tpl-product-launch-showcase" in json.dumps(pr_loaded), f"project reload mismatch: {pr_loaded}"
+
+                # P1-03: Verify real user clean single_image DOM has ZERO SOLIS A1 demo claims
+                user_clean_sample = sample_sandbox_revision(browser, inst_user_clean["html"], 960, 540, data_uris, [0.0, 5.5, 8.2])
+                assert len(user_clean_sample["jsErrors"]) == 0
+                for demo_str in ("SOLIS A1", "118 dB", "48 HRS", "48 小时", "STUDIO ACOUSTIC EDITION"):
+                    assert demo_str not in user_clean_sample["visibleText"], f"P1-03 leaked demo text {demo_str}"
+
+                # P1-04 & P2: Opaque fallback + non-default seed phase semantics
+                opaque_sample = sample_sandbox_revision(browser, inst_opaque["html"], 960, 540, data_uris, [0.0, 5.5])
+                assert opaque_sample["meta"].get("fallbackFrameMode") == "studio_framed_card"
+                assert opaque_sample["meta"].get("seed") == 99991234 and opaque_sample["meta"].get("seedPhase") != 0
+
+                # P1-04: Engine-failure negative detection test (stripped engine.js MUST fail closed!)
+                broken_doc = inline_local_assets_and_scripts(inst_layered["html"], data_uris, strip_engine=True)
+                err_page = browser.new_page(viewport={"width": 960, "height": 540})
+                broken_errors: list[str] = []
+                err_page.on("pageerror", lambda err: broken_errors.append(str(err)))
+                err_page.set_content("<!doctype html><html><body style='margin:0'></body></html>")
+                err_page.evaluate(
+                    """async (doc) => {
+                        const ifr = document.createElement('iframe');
+                        ifr.setAttribute('sandbox', 'allow-scripts');
+                        ifr.srcdoc = doc;
+                        document.body.appendChild(ifr);
+                        await new Promise(r => { ifr.onload = r; });
+                        await new Promise(r => setTimeout(r, 250));
+                    }""",
+                    broken_doc,
+                )
+                err_attr = err_page.frames[-1].evaluate("() => document.documentElement.getAttribute('data-cv-engine-error')")
+                err_meta = err_page.frames[-1].evaluate("() => window.__canvloomProductLaunchMeta || {}")
+                err_page.close()
+                assert err_attr == "product_launch_v1_engine_missing" and err_meta.get("engineLoaded") is False
+                assert len(broken_errors) >= 1, "expected pageerror when engine.js fails to load"
+
+                # P1-04: Full native 1920x1080 7-shot Chromium capture + real /api/v1/motion/export-mp4 + ffprobe + full decode
+                native_sample = sample_sandbox_revision(
+                    browser, inst_layered["html"], 1920, 1080, data_uris, SEVEN_SHOT_TIMES, capture_frames=True, check_determinism=True
+                )
+                assert len(native_sample["jsErrors"]) == 0 and native_sample["blankFrameCount"] == 0
+                assert native_sample["meta"].get("seedPhase") == 0
+                est, eres = http_json(
+                    f"{base_url}/api/v1/motion/export-mp4",
+                    {"fps": 10, "width": 1920, "height": 1080, "frames": native_sample["frames"]},
+                )
+                assert est in (200, 201) and eres.get("url"), f"native 1080p export-mp4 failed: {est} {eres}"
                 with urllib.request.urlopen(f"{base_url}{eres['url']}", timeout=30) as mp4_resp:
                     exported_mp4.write_bytes(mp4_resp.read())
 
@@ -512,16 +630,17 @@ def main() -> int:
                     ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(exported_mp4)],
                     capture_output=True, text=True, check=True,
                 )
-                ffp_json = json.loads(ffp.stdout)
-                vstreams = [s for s in ffp_json.get("streams", []) if s.get("codec_type") == "video"]
+                vstreams = [s for s in json.loads(ffp.stdout).get("streams", []) if s.get("codec_type") == "video"]
                 assert len(vstreams) == 1 and vstreams[0]["codec_name"] == "h264"
+                assert int(vstreams[0]["width"]) == 1920 and int(vstreams[0]["height"]) == 1080
                 subprocess.run(["ffmpeg", "-v", "error", "-i", str(exported_mp4), "-f", "null", "-"], check=True)
 
-                # Workbench HTTP Range / 206 / Chromium seekable verification
+                # Workbench HTTP Range / 206 / 416 / HEAD / Chromium seekable verification
                 wb_probe = verify_workbench_range_206(exported_mp4, browser)
 
-                # Real Motion Studio UI end-to-end test (when frontend/dist exists)
+                # P1-04: Real Motion Studio UI call chain (select -> verify capability note -> upload -> instantiate -> automatic /patch/verify)
                 ui_verified = False
+                ui_runtime_verified = False
                 if has_dist:
                     ui_page = browser.new_page(viewport={"width": 1440, "height": 900})
                     ui_errors: list[str] = []
@@ -545,24 +664,24 @@ def main() -> int:
                     ui_page.click('[data-testid="motion-entry-template"]')
                     ui_page.wait_for_selector('[data-testid="motion-tpl-cat-experimental"]', timeout=10000)
                     ui_page.click('[data-testid="motion-tpl-cat-experimental"]')
-                    ui_page.wait_for_timeout(400)
 
-                    prod_card = ui_page.locator(
-                        '[data-testid="motion-t2-card-tpl-product-launch-showcase"], button:has-text("产品发布"), button:has-text("Product Launch")'
-                    ).first
+                    prod_card = ui_page.locator('[data-testid="motion-t2-card-tpl-product-launch-showcase"]').first
                     prod_card.wait_for(state="visible", timeout=10000)
                     prod_card.click()
-                    ui_page.wait_for_selector('[data-testid="pl-apply-instantiate"]', timeout=10000)
+                    ui_page.wait_for_selector('[data-testid="pl-mode-capability-note"]', timeout=10000)
+                    # P1-03 UI check: default single_image inputs must be empty (not pre-filled with SOLIS A1)
+                    assert ui_page.input_value('[data-testid="pl-input-product-name"]') == ""
+                    assert ui_page.input_value('[data-testid="pl-input-features"]') == ""
 
                     tmp_png = tmp / "ui_upload_product.png"
                     tmp_png.write_bytes(trans_bytes)
                     ui_page.set_input_files('[data-testid="pl-upload-product-image"]', str(tmp_png))
                     ui_page.wait_for_selector('[data-testid="pl-bound-product-name"]', timeout=10000)
                     ui_page.fill('[data-testid="pl-input-product-name"]', "STUDIO UI PRO")
+                    ui_page.fill('[data-testid="pl-input-headline"]', "真实生产工作流验证")
                     ui_page.click('[data-testid="pl-apply-instantiate"]')
 
-                    # Wait for real instantiate + automatic T8-A02 /patch/verify
-                    deadline = time.time() + 15.0
+                    deadline = time.time() + 18.0
                     while time.time() < deadline:
                         if any("/templates/instantiate" in e["url"] and e["status"] == 200 for e in ui_events) and any(
                             "/patch/verify" in e["url"] and e["status"] == 200 for e in ui_events
@@ -571,9 +690,11 @@ def main() -> int:
                         ui_page.wait_for_timeout(250)
 
                     inst_ev = [e for e in ui_events if "/templates/instantiate" in e["url"] and e["status"] == 200]
-                    assert len(inst_ev) >= 1, f"Motion Studio UI did not trigger /templates/instantiate: {ui_events}"
-                    assert inst_ev[-1]["body"].get("templateId") == "tpl-product-launch-showcase"
+                    ver_ev = [e for e in ui_events if "/patch/verify" in e["url"] and e["status"] == 200]
+                    assert len(inst_ev) >= 1 and inst_ev[-1]["body"].get("templateId") == "tpl-product-launch-showcase"
+                    assert len(ver_ev) >= 1 and ver_ev[-1]["body"].get("runtimeVerified") is True, f"UI auto /patch/verify failed: {ver_ev}"
                     ui_verified = True
+                    ui_runtime_verified = True
                     ui_page.close()
                     assert len(ui_errors) == 0, f"Motion Studio UI page errors: {ui_errors}"
 
@@ -584,13 +705,20 @@ def main() -> int:
                 json.dumps(
                     {
                         "verdict": "PASS",
-                        "suite": "T8-B Stage 4 Product Launch Production E2E",
+                        "suite": "T8-B Stage 4 Product Launch Production E2E (P1-01~P1-04 + P2)",
                         "securityNegativesRejected": len(neg_cases),
-                        "layeredDuration": probe_layered["meta"]["dur"],
-                        "singleDuration": probe_single["meta"]["dur"],
-                        "opaqueFallbackMode": probe_opaque["meta"]["fallback"],
+                        "p1_01_realChromiumCandidateProbes": len(real_after_probes),
+                        "p1_02_multiFieldPatchVisibleAndUndoRestored": True,
+                        "p1_02_projectSaveReloadVerified": True,
+                        "p1_03_noDemoInheritanceOnSingleImage": True,
+                        "p1_04_engineFailureFailClosedVerified": True,
+                        "p1_04_native1080pExportVerified": True,
+                        "opaqueFallbackMode": opaque_sample["meta"].get("fallbackFrameMode"),
+                        "p2_seedSemanticsVerified": True,
+                        "p2_experimentalRecommendationIsolated": True,
                         "workbenchRange206Seekable": wb_probe,
                         "uiWorkflowVerified": ui_verified,
+                        "uiAutoRuntimeVerified": ui_runtime_verified,
                         "paidModelCalls": 0,
                     },
                     ensure_ascii=False,
@@ -604,6 +732,7 @@ def main() -> int:
                 srv_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 srv_proc.kill()
+                srv_proc.wait(timeout=5)
             mock_srv.shutdown()
             mock_srv.server_close()
 

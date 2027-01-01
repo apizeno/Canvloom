@@ -298,14 +298,24 @@
     const designW = isPortrait ? 1080 : 1920;
     const designH = isPortrait ? 1920 : 1080;
     const isLayered = cfg.assetMode === 'layered_hardware';
-    const rng = mulberry32(cfg.seed || 20270801);
-    void rng;
+    const seedVal = Number(cfg.seed) > 0 ? Number(cfg.seed) : 20270801;
+    const rng = (global.CanvloomMotion && typeof global.CanvloomMotion.createRng === 'function')
+      ? global.CanvloomMotion.createRng(seedVal)
+      : mulberry32(seedVal);
+    // Keep default seed 20270801 at exact 0.0 phase so accepted Stage 4 films remain bit-equivalent;
+    // non-default seeds deterministically modulate subtle ambient specular/ring phase.
+    const seedPhase = seedVal === 20270801 ? 0 : (rng() - 0.5) * 0.4;
 
     injectStyles(isPortrait, designW, designH);
 
     const f1 = (cfg.features && cfg.features[0]) || null;
     const f2 = (cfg.features && cfg.features[1]) || null;
     const f3 = (cfg.features && cfg.features[2]) || null;
+    const bgTitleText = (cfg.bgTitle && String(cfg.bgTitle).trim()) ? cfg.bgTitle : cfg.productName;
+    const climaxHeadlineText = (cfg.climaxHeadline && String(cfg.climaxHeadline).trim())
+      ? cfg.climaxHeadline
+      : (isLayered ? '四层精密声学解构' : cfg.launchHeadline);
+    const lockupBrandText = (cfg.lockupBrand && String(cfg.lockupBrand).trim()) ? cfg.lockupBrand : cfg.productName;
     const hasCustomProductImg = !isLayered && Boolean(cfg.productImageUrl);
     const hasBrandLogo = Boolean(cfg.brandLogoUrl);
 
@@ -315,7 +325,7 @@
         <div id="grid-bg"></div>
         <div id="studio-horizon"></div>
         <div id="bg-monument-wrap" data-cv-obj="obj-bg-title" data-cv-role="text">
-          <div id="bg-monument-text">${esc(cfg.productName)}</div>
+          <div id="bg-monument-text">${esc(bgTitleText)}</div>
         </div>
         <canvas id="fx-canvas" width="${designW}" height="${designH}" data-cv-obj="obj-studio-optics" data-cv-role="vfx"></canvas>
 
@@ -359,7 +369,7 @@
         <div class="shot-ui" id="s03-ui" data-cv-obj="obj-s03-climax" data-cv-role="text">
           <div id="s03-header">
             <div class="kicker"><span class="kicker-dot"></span>${esc(cfg.productName)}</div>
-            <h2>${isLayered ? '四层精密声学解构' : esc(cfg.launchHeadline)}</h2>
+            <h2>${esc(climaxHeadlineText)}</h2>
           </div>
         </div>
 
@@ -393,7 +403,7 @@
                 : `<svg width="56" height="56" viewBox="0 0 56 56"><rect x="4" y="4" width="48" height="48" rx="14" fill="none" stroke="#141518" stroke-width="3"/><circle cx="28" cy="28" r="11" fill="none" stroke="#D94625" stroke-width="3"/><circle cx="39" cy="17" r="3.5" fill="#D94625"/></svg>`
               }
             </div>
-            <div class="s07-brand">${esc(cfg.productName)}</div>
+            <div class="s07-brand">${esc(lockupBrandText)}</div>
             <div class="s07-slogan">${esc(cfg.launchHeadline)}</div>
           </div>
           ${cfg.ctaText ? `<div class="s07-cta"><span class="kicker-dot"></span>${esc(cfg.ctaText)}</div>` : ''}
@@ -415,15 +425,19 @@
     const canvas = document.getElementById('fx-canvas');
     const ctx = canvas.getContext('2d');
 
-    // Runtime metadata for transparent vs non-transparent fallback audit
+    // Runtime metadata for transparent vs non-transparent fallback, seed semantics & engine health audit
     const runtimeMeta = {
+      engineLoaded: true,
       assetMode: cfg.assetMode,
       aspectRatio: cfg.aspectRatio,
+      seed: seedVal,
+      seedPhase: Number(seedPhase.toFixed(6)),
       transparencyDetected: isLayered ? true : null,
       fallbackFrameMode: 'none',
       dynamicInitialScale: isPortrait ? 0.92 : 1.0,
     };
     global.__canvloomProductLaunchMeta = runtimeMeta;
+    global.__t8bRuntimeMeta = runtimeMeta;
 
     if (isLayered) {
       const svgs = buildSolisLayers();
@@ -606,7 +620,7 @@
 
       if (state.s06Rings > 0.01) {
         const k = state.s06Rings;
-        const r = (isPortrait ? 320 : 350) + Math.sin(t * 4.0) * 10;
+        const r = (isPortrait ? 320 : 350) + Math.sin(t * 4.0 + seedPhase * 6.0) * 10;
         ctx.save();
         ctx.strokeStyle = `rgba(217,70,37,${(0.24 * k).toFixed(3)})`;
         ctx.lineWidth = 1.8;

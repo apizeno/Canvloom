@@ -31,19 +31,32 @@ export function ProductLaunchTemplatePanel({
   const isZh = locale === 'zh'
   const [assetMode, setAssetMode] = useState<'single_image' | 'layered_hardware'>('single_image')
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>(initialAspectRatio)
-  const [productName, setProductName] = useState('SOLIS A1')
-  const [launchHeadline, setLaunchHeadline] = useState(isZh ? '声学雕塑 · 随行而至' : 'Sculptural Audio, Everywhere')
-  const [subtitle, setSubtitle] = useState('STUDIO EDITION')
-  const [featuresText, setFeaturesText] = useState(
-    isZh ? '118 dB 无损声场, 48 小时随行续航, 12ms 低延迟直连' : '118 dB Lossless, 48h Battery, 12ms Low-Latency',
-  )
-  const [ctaText, setCtaText] = useState('DISCOVER MORE')
+  const [productName, setProductName] = useState('')
+  const [launchHeadline, setLaunchHeadline] = useState('')
+  const [subtitle, setSubtitle] = useState('')
+  const [featuresText, setFeaturesText] = useState('')
+  const [ctaText, setCtaText] = useState('')
   const [productImageUrl, setProductImageUrl] = useState('')
   const [productImageName, setProductImageName] = useState('')
   const [brandLogoUrl, setBrandLogoUrl] = useState('')
   const [brandLogoName, setBrandLogoName] = useState('')
   const [uploadingKind, setUploadingKind] = useState<'product' | 'logo' | null>(null)
   const [localErr, setLocalErr] = useState<string | null>(null)
+
+  const handleModeChange = (nextMode: 'single_image' | 'layered_hardware') => {
+    setAssetMode(nextMode)
+    if (nextMode === 'layered_hardware' && !productName && !launchHeadline && !featuresText) {
+      setProductName('SOLIS A1')
+      setLaunchHeadline(isZh ? '四层精密声学解构' : 'Precision Acoustic Architecture')
+      setSubtitle('STUDIO ACOUSTIC EDITION')
+      setFeaturesText(
+        isZh
+          ? '118 dB · 无损母带声场, 48 HRS · 9.4mm 超薄续航, 超低延迟直连 · 全场景声学协同'
+          : '118 dB Lossless, 48 HRS Battery, Ultra-Low Latency',
+      )
+      setCtaText('DISCOVER SOLIS A1')
+    }
+  }
 
   const handleUpload = async (file: File, kind: 'product' | 'logo') => {
     setLocalErr(null)
@@ -83,7 +96,7 @@ export function ProductLaunchTemplatePanel({
         <button
           type="button"
           data-testid="pl-mode-single"
-          onClick={() => setAssetMode('single_image')}
+          onClick={() => handleModeChange('single_image')}
           className={`rounded-lg border px-2 py-1.5 text-[12px] font-medium transition ${
             assetMode === 'single_image'
               ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
@@ -95,7 +108,7 @@ export function ProductLaunchTemplatePanel({
         <button
           type="button"
           data-testid="pl-mode-layered"
-          onClick={() => setAssetMode('layered_hardware')}
+          onClick={() => handleModeChange('layered_hardware')}
           className={`rounded-lg border px-2 py-1.5 text-[12px] font-medium transition ${
             assetMode === 'layered_hardware'
               ? 'border-[var(--cv-accent)] bg-[var(--cv-accent-soft)] text-[var(--cv-accent-text)]'
@@ -104,6 +117,19 @@ export function ProductLaunchTemplatePanel({
         >
           {isZh ? '分层硬件演示' : 'Layered Hardware'}
         </button>
+      </div>
+
+      <div
+        data-testid="pl-mode-capability-note"
+        className="rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[12px] text-[var(--cv-text-secondary)]"
+      >
+        {assetMode === 'single_image'
+          ? (isZh
+            ? '适用任意产品主图：透明 PNG 支持轮廓光扫，实底图自动画框承载；未填卖点自动隐藏，不编造参数。'
+            : 'Works with your product photo: transparent PNG uses silhouette glint; opaque images use a framed card. Empty highlights stay hidden.')
+          : (isZh
+            ? '内置原创 SOLIS A1 四层硬件拆解演示（不自动拆解外部单图）。'
+            : 'Built-in original SOLIS A1 4-layer hardware demo (does not auto-disassemble external single images).')}
       </div>
 
       <div className="grid grid-cols-2 gap-1.5">
@@ -140,6 +166,7 @@ export function ProductLaunchTemplatePanel({
             data-testid="pl-input-product-name"
             type="text"
             maxLength={24}
+            placeholder={isZh ? '例如：KRONO M1 / 产品名称' : 'e.g. KRONO M1'}
             value={productName}
             onChange={(e) => setProductName(e.target.value)}
             className="mt-1 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[12px] text-[var(--cv-text)]"
@@ -151,6 +178,7 @@ export function ProductLaunchTemplatePanel({
             data-testid="pl-input-headline"
             type="text"
             maxLength={28}
+            placeholder={isZh ? '例如：光学雕塑 · 真实定格' : 'e.g. Precision Optics'}
             value={launchHeadline}
             onChange={(e) => setLaunchHeadline(e.target.value)}
             className="mt-1 w-full rounded-lg border border-[var(--cv-border)] bg-[var(--cv-well)] px-2.5 py-1.5 text-[12px] text-[var(--cv-text)]"

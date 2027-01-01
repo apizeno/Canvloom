@@ -12,6 +12,9 @@ import (
 const (
 	ProductLaunchAssetModeSingleImage     = "single_image"
 	ProductLaunchAssetModeLayeredHardware = "layered_hardware"
+	// ProductLaunchEngineJSSHA256 is the real LF-normalized SHA-256 of
+	// frontend/public/motion/templates/product_launch_v1/engine.js (verified by unit test).
+	ProductLaunchEngineJSSHA256 = "f514daaba1dd1b60f5dda1ef9e4b314609791c650e72f55a6f7eab4bffc4cc13"
 )
 
 // ProductLaunchShowcaseSpec returns the authoritative TemplateSpec for the T8-B flagship
@@ -39,12 +42,12 @@ func ProductLaunchShowcaseSpec() TemplateSpec {
 			DefaultDurationSec:    13,
 		},
 		Slots: []TemplateSlot{
-			{SlotID: "productName", Kind: "text", Required: true, MaxChars: 24, DefaultValue: "SOLIS A1", SceneIDs: []string{"s01", "s02", "s03", "s07"}, EditableProps: []string{"text"}},
-			{SlotID: "launchHeadline", Kind: "text", Required: true, MaxChars: 28, DefaultValue: "声学雕塑 · 随行而至", SceneIDs: []string{"s02", "s03", "s07"}, EditableProps: []string{"text"}},
-			{SlotID: "subtitle", Kind: "text", Required: false, MaxChars: 48, DefaultValue: "STUDIO ACOUSTIC EDITION", SceneIDs: []string{"s01", "s02", "s05"}, EditableProps: []string{"text"}},
+			{SlotID: "productName", Kind: "text", Required: true, MaxChars: 24, DefaultValue: "NEW PRODUCT", SceneIDs: []string{"s01", "s02", "s03", "s07"}, EditableProps: []string{"text"}},
+			{SlotID: "launchHeadline", Kind: "text", Required: true, MaxChars: 28, DefaultValue: "新品发布", SceneIDs: []string{"s02", "s03", "s07"}, EditableProps: []string{"text"}},
+			{SlotID: "subtitle", Kind: "text", Required: false, MaxChars: 48, DefaultValue: "", SceneIDs: []string{"s01", "s02", "s05"}, EditableProps: []string{"text"}},
 			{SlotID: "assetMode", Kind: "text", Required: false, MaxChars: 24, DefaultValue: ProductLaunchAssetModeSingleImage, SceneIDs: []string{"s01", "s03", "s05"}, EditableProps: []string{"text"}},
 			{SlotID: "ctaText", Kind: "text", Required: false, MaxChars: 32, DefaultValue: "DISCOVER MORE", SceneIDs: []string{"s07"}, EditableProps: []string{"text"}},
-			{SlotID: "features", Kind: "list", Required: false, MaxChars: 28, DefaultValue: "无损母带声场,超薄随行续航,全场景零感直连", SceneIDs: []string{"s03", "s04", "s05", "s06"}, EditableProps: []string{"text"}},
+			{SlotID: "features", Kind: "list", Required: false, MaxChars: 28, DefaultValue: "", SceneIDs: []string{"s03", "s04", "s05", "s06"}, EditableProps: []string{"text"}},
 			{SlotID: "productImageUrl", Kind: "image_asset", Required: false, RequiredUsageClass: "production_asset", RequireVerifiedGovernance: true, SceneIDs: []string{"s01", "s02", "s03", "s04", "s05", "s06", "s07"}, EditableProps: []string{"asset"}},
 			{SlotID: "brandLogoUrl", Kind: "image_asset", Required: false, RequiredUsageClass: "production_asset", RequireVerifiedGovernance: true, SceneIDs: []string{"s07"}, EditableProps: []string{"asset"}},
 			{SlotID: "palette", Kind: "palette", Required: false, DefaultValue: "daylight_studio", SceneIDs: []string{"s01", "s02", "s03", "s04", "s05", "s06", "s07"}, EditableProps: []string{"palette"}},
@@ -122,7 +125,7 @@ func ProductLaunchShowcaseSpec() TemplateSpec {
 				AssetID: "product_launch_v1_engine",
 				Kind:    "inline_svg_fallback",
 				License: "MIT",
-				SHA256:  sha256Hex("canvloom:product_launch_v1:engine.js:1.0.0-stage4"),
+				SHA256:  ProductLaunchEngineJSSHA256,
 				Note:    "Canvloom original modular product launch engine (SOLIS A1 layered fallback + universal single-image stage)",
 			},
 		},
@@ -180,18 +183,30 @@ func RenderProductLaunchShowcase(params RenderParams) *RenderResult {
 		fallbackUsed = true
 	}
 
-	productName, truncName := clampTextWithFlag(params.TextSlots["productName"], "SOLIS A1", 24)
+	// P1-03: Strictly distinguish built-in SOLIS A1 layered demo from real user single_image products.
+	// Real user products MUST NEVER silently inherit SOLIS A1 fictional commercial specs (118 dB, 48h, 12ms).
+	isLayeredDemo := assetMode == ProductLaunchAssetModeLayeredHardware
+	defaultProductName := "NEW PRODUCT"
+	defaultHeadline := "新品发布"
+	defaultSubtitle := ""
+	if isLayeredDemo {
+		defaultProductName = "SOLIS A1"
+		defaultHeadline = "四层精密声学解构"
+		defaultSubtitle = "STUDIO ACOUSTIC EDITION"
+	}
+
+	productName, truncName := clampTextWithFlag(params.TextSlots["productName"], defaultProductName, 24)
 	if truncName {
 		degraded = append(degraded, "productName_truncated_to_24_chars")
 		fallbackUsed = true
 	}
-	launchHeadline, truncHead := clampTextWithFlag(params.TextSlots["launchHeadline"], "声学雕塑 · 随行而至", 28)
+	launchHeadline, truncHead := clampTextWithFlag(params.TextSlots["launchHeadline"], defaultHeadline, 28)
 	if truncHead {
 		degraded = append(degraded, "launchHeadline_truncated_to_28_chars")
 		fallbackUsed = true
 	}
 	subtitleRaw, hasSubtitleKey := params.TextSlots["subtitle"]
-	subtitleFallback := "STUDIO ACOUSTIC EDITION"
+	subtitleFallback := defaultSubtitle
 	if hasSubtitleKey && strings.TrimSpace(subtitleRaw) == "" {
 		subtitleFallback = ""
 	}
@@ -211,7 +226,8 @@ func RenderProductLaunchShowcase(params RenderParams) *RenderResult {
 		fallbackUsed = true
 	}
 
-	// Structured features (0..3 items). Explicit empty list hides highlights cleanly without empty cards.
+	// Structured features (0..3 items). Explicit empty list or omitted features on single_image
+	// hides highlights cleanly without empty cards or fictional demo specs.
 	features := make([]string, 0, 3)
 	if params.Keywords != nil {
 		for _, kw := range params.Keywords {
@@ -251,8 +267,8 @@ func RenderProductLaunchShowcase(params RenderParams) *RenderResult {
 				}
 			}
 		}
-	} else {
-		features = []string{"118 dB 无损母带声场", "48 小时超薄随行续航", "12ms 全场景零感直连"}
+	} else if isLayeredDemo {
+		features = []string{"118 dB · 无损母带声场", "48 HRS · 9.4mm 超薄续航", "超低延迟直连 · 全场景声学协同"}
 	}
 
 	productImageURL := sanitizeLocalAssetURL(params.AssetSlots["productImageUrl"])
@@ -301,6 +317,21 @@ func RenderProductLaunchShowcase(params RenderParams) *RenderResult {
 		governedImgs += `<div id="cv-governed-logo-fallback" data-cv-obj="obj-brand-logo" data-cv-role="logo" style="display:none;"></div>`
 	}
 
+	f1Text, f2Text, f3Text := "", "", ""
+	if len(features) > 0 {
+		f1Text = features[0]
+	}
+	if len(features) > 1 {
+		f2Text = features[1]
+	}
+	if len(features) > 2 {
+		f3Text = features[2]
+	}
+	climaxInit := launchHeadline
+	if isLayeredDemo {
+		climaxInit = "四层精密声学解构"
+	}
+
 	htmlDoc := fmt.Sprintf(`<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -317,11 +348,12 @@ func RenderProductLaunchShowcase(params RenderParams) *RenderResult {
 <div id="cv-governed-assets" aria-hidden="true" style="display:none;">
   %s
   <span data-cv-obj="obj-s01-title" data-cv-role="headline">%s</span>
+  <span data-cv-obj="obj-bg-title" data-cv-role="headline">%s</span>
   <span data-cv-obj="obj-s02-title" data-cv-role="headline">%s</span>
   <span data-cv-obj="obj-s03-climax" data-cv-role="headline">%s</span>
-  <span data-cv-obj="obj-s04-feature" data-cv-role="body"></span>
-  <span data-cv-obj="obj-s05-feature" data-cv-role="body"></span>
-  <span data-cv-obj="obj-s06-feature" data-cv-role="headline"></span>
+  <span data-cv-obj="obj-s04-feature" data-cv-role="body">%s</span>
+  <span data-cv-obj="obj-s05-feature" data-cv-role="body">%s</span>
+  <span data-cv-obj="obj-s06-feature" data-cv-role="headline">%s</span>
   <span data-cv-obj="obj-s07-lockup" data-cv-role="headline">%s</span>
 </div>
 <div id="cv-root"></div>
@@ -329,24 +361,45 @@ func RenderProductLaunchShowcase(params RenderParams) *RenderResult {
 (function () {
   'use strict';
   var cfg = %s;
+  function readSpan(objId) {
+    var el = document.querySelector('#cv-governed-assets [data-cv-obj="' + objId + '"]');
+    return el && typeof el.textContent === 'string' ? el.textContent.trim() : '';
+  }
   var prodEl = document.getElementById('cv-governed-product');
   if (prodEl && prodEl.getAttribute('src')) cfg.productImageUrl = prodEl.getAttribute('src');
   var logoEl = document.getElementById('cv-governed-logo');
   if (logoEl && logoEl.getAttribute('src')) cfg.brandLogoUrl = logoEl.getAttribute('src');
-  var s01 = document.querySelector('#cv-governed-assets [data-cv-obj="obj-s01-title"]');
-  if (s01 && s01.textContent && s01.textContent.trim()) cfg.productName = s01.textContent.trim();
-  var s02 = document.querySelector('#cv-governed-assets [data-cv-obj="obj-s02-title"]');
-  if (s02 && s02.textContent && s02.textContent.trim()) cfg.launchHeadline = s02.textContent.trim();
+  var s01 = readSpan('obj-s01-title');
+  if (s01) cfg.productName = s01;
+  var bgT = readSpan('obj-bg-title');
+  if (bgT && bgT !== cfg.productName) cfg.bgTitle = bgT;
+  var s02 = readSpan('obj-s02-title');
+  if (s02) cfg.launchHeadline = s02;
+  var s03 = readSpan('obj-s03-climax');
+  if (s03) cfg.climaxHeadline = s03;
+  var fSpans = [readSpan('obj-s04-feature'), readSpan('obj-s05-feature'), readSpan('obj-s06-feature')];
+  if (fSpans[0] || fSpans[1] || fSpans[2]) {
+    var nextFeatures = [];
+    for (var fi = 0; fi < fSpans.length; fi++) {
+      if (fSpans[fi]) nextFeatures.push(fSpans[fi]);
+    }
+    cfg.features = nextFeatures;
+  }
+  var s07 = readSpan('obj-s07-lockup');
+  if (s07 && s07 !== cfg.productName) cfg.lockupBrand = s07;
   if (window.CanvloomProductLaunchV1 && typeof window.CanvloomProductLaunchV1.mount === 'function') {
+    // Delegates deterministic gsap.timeline & CanvloomMotion.registerTimeline(tl, 13) to product_launch_v1/engine.js
     window.CanvloomProductLaunchV1.mount(cfg);
-  } else if (window.gsap && window.CanvloomMotion && typeof window.CanvloomMotion.registerTimeline === 'function') {
-    var fallbackTl = window.gsap.timeline({ paused: true });
-    window.CanvloomMotion.registerTimeline(fallbackTl, 13);
+  } else {
+    document.documentElement.setAttribute('data-cv-engine-error', 'product_launch_v1_engine_missing');
+    window.__canvloomProductLaunchMeta = { engineLoaded: false, engineError: 'product_launch_v1_engine_missing' };
+    window.__t8bRuntimeMeta = window.__canvloomProductLaunchMeta;
+    throw new Error('CanvloomProductLaunchV1 engine failed to load');
   }
 })();
 </script>
 </body>
-</html>`, StrictCSPMetaTag, escHTML(productName), governedImgs, escHTML(productName), escHTML(launchHeadline), escHTML(launchHeadline), escHTML(productName), safeCfgJSON)
+</html>`, StrictCSPMetaTag, escHTML(productName), governedImgs, escHTML(productName), escHTML(productName), escHTML(launchHeadline), escHTML(climaxInit), escHTML(f1Text), escHTML(f2Text), escHTML(f3Text), escHTML(productName), safeCfgJSON)
 
 	ts := ProductLaunchShowcaseSpec()
 	ms := &spec.MotionSpec{

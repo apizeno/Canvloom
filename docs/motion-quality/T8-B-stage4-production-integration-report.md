@@ -4,7 +4,7 @@
 > **基线分支与版本**：基于已验证 `main`（`48cfc6893964436a0caa982457d5ab4c76f8712e`）创建独立分支 `antigravity/motion-t8b-template-integration`；产品版本保持 `0.5.0`；默认运行策略保持 `Static Compatibility`
 > **保护基线**：`motion-m8-quality-baseline` 指向 `95592a3403943779755f6af807ec2935e3f146df` 未改动，8 个 M8 冻结示例零差异
 > **新增直接费用**：`$0`（真实付费文本/图像/视频/音频及其他外部 API 调用全部为 `0`；历史未知费用永久保持 `unknown`）
-> **当前准入状态**：**工程生产集成完成（Draft PR 待审查）**；生产集成版成片艺术质量与商业可用性保持 **`NOT_EVALUATED / PENDING_REVIEW`**（不自动继承 Stage 3 原型 4.975/5 评分，不提前标记为已通过 Stage 5 精品准入）；静音视觉候选版音频质量保持 **`NOT_EVALUATED`**
+> **当前准入状态**：**Stage 4 五条生产成片维护者人工视觉验收 `PASS`（批次 `t8b-stage4-production-integration`：`5/5` 有效样本、`5.00/5.00` 均分、累计 `200/200`、40/40 项满分，`audioQualityStatus: NOT_EVALUATED`）+ 独立技术顾问 PR #54 四项 P1 与 P2 工程整改完成（Draft PR 待复审）**；本次 `PASS` 仅适用于已人工评测的五条静音视觉成片，不扩大解释为所有产品的普遍质量、完整商业可用性或音频质量通过，尚未启动 Stage 5 正式精选库准入
 
 ---
 
@@ -85,7 +85,25 @@
 
 ---
 
-## 6. 自动化测试与 CI 验证
+## 6. 自动化测试、PR #54 审查整改（P1-01～P1-04 & P2）与 CI 验证
+
+### 6.1 独立技术顾问 PR #54 审查整改逐项落地
+
+| 编号 | 整改内容 | 源码与测试证据 |
+|---|---|---|
+| **P1-01** | 彻底消除真实 E2E 中硬编码的 `afterProbes`，改为在真实 `sandbox="allow-scripts"` Chromium 中加载候选 revision HTML 并采集全部 7 镜头实时 DOM/几何快照提交 `/patch/verify` | `scripts/test_t8b_product_launch_e2e.py`（`sample_sandbox_revision` + `p1_01_realChromiumCandidateProbes: 7`） |
+| **P1-02** | 补齐全部 10 个已声明可编辑对象（含 `obj-bg-title`、`obj-s03-climax`、`obj-s04-feature`～`obj-s06-feature`、`obj-s07-lockup`）在 `#cv-governed-assets` 与引导脚本及 `engine.js` 中的同步；E2E 实测多字段 Local Patch 可见画面像素变化、Undo 精确还原与项目保存恢复 | `internal/motion/templates/product_launch.go`、`frontend/public/motion/templates/product_launch_v1/engine.js`、`scripts/test_t8b_product_launch_e2e.py` |
+| **P1-03** | 严格区分内置 `SOLIS A1` 分层演示与真实用户单图产品：`single_image` 模式下未填项绝不静默继承 `SOLIS A1` / `118 dB` / `48 HRS` / `STUDIO ACOUSTIC EDITION` 等虚构商业卖点；前端面板默认留空并明确双模式素材能力边界 | `internal/motion/templates/product_launch.go`、`frontend/src/features/motion/ProductLaunchTemplatePanel.tsx`、`internal/motion/templates/product_launch_test.go` |
+| **P1-04** | 增强 7 镜头运行时验证、确定性画面验证、引擎缺失 fail-closed 负向检测、真实 Motion Studio UI 点击→上传→实例化→自动 `/patch/verify` 闭环及原生 `1920×1080` 生产导出 `ffprobe` + 全解码验证 | `internal/motion/templates/product_launch.go`、`scripts/test_t8b_product_launch_e2e.py` |
+| **P2** | ① 嵌入并单元测试校验 `engine.js` 真实 LF 归一化内容 SHA-256（`f514daaba1dd1b60f5dda1ef9e4b314609791c650e72f55a6f7eab4bffc4cc13`）；② 落实 `seed` 确定性语义（默认 `20270801` 保持 `seedPhase=0` 零视觉变化，非默认 seed 产生确定性微光相位）；③ 在 `SelectAndValidateTemplate` 中强制隔离 `experimental_product_launch` 候选模板，禁止未显式指定 `preferredTemplateId` 时的自动推荐 | `internal/motion/templates/product_launch.go`、`internal/motion/templates/selector.go`、`frontend/public/motion/templates/product_launch_v1/engine.js`、`internal/motion/templates/product_launch_test.go` |
+
+### 6.2 Stage 4 正式维护者人工视觉验收结果
+
+- **评测批次**：`t8b-stage4-production-integration`（`completed: true`，独立技术顾问 ChatGPT 已复核原始评分 JSON 并重新计算）
+- **实测结果**：有效评分样本 **`5/5`**，总体均分 **`5.00/5.00`**，累计评分 **`200/200`**，全部 40 项评分均为满分，五条样本评语均为「可以，没有什么意见了」；`audioQualityStatus: NOT_EVALUATED`。
+- **范围声明**：本次 **`PASS`** 仅适用于已人工评测的五条静音视觉成片（`T8B4-L01`、`T8B4-L02`、`T8B4-P01`、`T8B4-P02`、`T8B4-R01`），不扩大解释为所有产品的普遍质量、完整商业可用性或音频质量通过；原始评分 JSON、解盲映射、MP4 与 SHA-256 完整冻结保留于本地非生产目录，整改后视觉等价性核验保存在独立目录 `data/motion-quality/t8b-stage4-production-integration-rev2/`。
+
+### 6.3 自动化测试与 CI 验证矩阵
 
 | 检查项 | 命令 | 结果 |
 |---|---|---|
@@ -102,7 +120,7 @@
 
 - **P0**：无。
 - **P1**：
-  1. 生产集成版 5 条成片尚未经过维护者人工复核与 Stage 5 正式准入，**生产版艺术质量与商业可用性保持 `NOT_EVALUATED / PENDING_REVIEW`**。
+  1. Stage 4 五条静音视觉成片已获维护者人工验收 **`PASS`（5.00/5.00，200/200，40/40 项满分）**，但本次 `PASS` 仅适用于该五条静音成片，**所有产品的普遍商业可用性与 Stage 5 正式精品准入仍保持 `NOT_EVALUATED / PENDING_REVIEW`**。
   2. 当前模板为静音视觉候选版本，**音频质量保持 `NOT_EVALUATED`**（静音作品音视频时长差门禁记为 `NOT_APPLICABLE`；原有有声模板 `template_strict_0.15s` 门禁完整保留未降级）。
   3. 真实用户复杂摄影图泛化能力标记为 `NOT_VERIFIED`。
 - **P2**：

@@ -1,7 +1,11 @@
 package templates
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -168,5 +172,78 @@ func TestProductLaunchParameterBoundsInjectionAndPatchUndo(t *testing.T) {
 	})
 	if crossErr == nil {
 		t.Fatalf("expected cross_template_slot_forbidden when patching productName onto seaside template")
+	}
+}
+
+func TestProductLaunchP103NoFictionalDemoInheritanceAndP2Guards(t *testing.T) {
+	reg := DefaultRegistry()
+
+	// P1-03: Single-image real user product with omitted optional copy MUST NOT inherit SOLIS A1 demo specs.
+	resUser, err := reg.ResolveTemplateInstance(TemplateIDProductLaunchShowcase, RenderParams{
+		AspectRatio: "16:9",
+		TextSlots:   map[string]string{"assetMode": ProductLaunchAssetModeSingleImage},
+		AssetSlots:  map[string]string{"productImageUrl": "/api/v1/assets/ast-real-user/content"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("single_image render failed: %v", err)
+	}
+	for _, forbidden := range []string{"SOLIS A1", "118 dB", "48 小时", "48 HRS", "12ms", "STUDIO ACOUSTIC EDITION", "四层精密声学解构"} {
+		if strings.Contains(resUser.HTML, forbidden) {
+			t.Fatalf("P1-03 violation: single_image user product silently inherited demo claim %q", forbidden)
+		}
+	}
+	if resUser.ResolvedParams["features"] != "" || resUser.ResolvedParams["subtitle"] != "" {
+		t.Fatalf("P1-03 violation: expected omitted optional features/subtitle to stay empty on single_image, got %+v", resUser.ResolvedParams)
+	}
+
+	// P1-02: All declared editable text spans must be present in #cv-governed-assets and read by bootstrap script.
+	for _, objID := range []string{
+		"obj-s01-title", "obj-bg-title", "obj-s02-title", "obj-s03-climax",
+		"obj-s04-feature", "obj-s05-feature", "obj-s06-feature", "obj-s07-lockup",
+	} {
+		if !strings.Contains(resUser.HTML, fmt.Sprintf(`data-cv-obj="%s"`, objID)) {
+			t.Fatalf("P1-02 violation: missing governed span for declared editable object %s", objID)
+		}
+		if !strings.Contains(resUser.HTML, fmt.Sprintf(`readSpan('%s')`, objID)) {
+			t.Fatalf("P1-02 violation: bootstrap script does not read patched span %s", objID)
+		}
+	}
+
+	// P2: Real engine.js LF-normalized content SHA-256 must match ProductLaunchShowcaseSpec().AssetManifest[0].SHA256.
+	enginePath := filepath.Join("..", "..", "..", "frontend", "public", "motion", "templates", "product_launch_v1", "engine.js")
+	rawBytes, readErr := os.ReadFile(enginePath)
+	if readErr != nil {
+		t.Fatalf("read engine.js for P2 SHA-256 check: %v", readErr)
+	}
+	normalized := strings.ReplaceAll(string(rawBytes), "\r\n", "\n")
+	sum := sha256.Sum256([]byte(normalized))
+	actualSHA := hex.EncodeToString(sum[:])
+	specSHA := ProductLaunchShowcaseSpec().AssetManifest[0].SHA256
+	if actualSHA != specSHA {
+		t.Fatalf("P2 engine.js SHA-256 mismatch: spec=%s actual=%s", specSHA, actualSHA)
+	}
+
+	// P2: Experimental candidate MUST NOT be auto-recommended by prompt heuristics or unrequested mock proposal.
+	autoRes := SelectAndValidateTemplate(reg, TemplateSelectionRequest{
+		Prompt: "制作一个高端科技产品发布与核心功能亮点展示宣传短片",
+	})
+	if autoRes.TemplateID == TemplateIDProductLaunchShowcase {
+		t.Fatalf("P2 violation: experimental candidate was auto-recommended by prompt heuristic")
+	}
+
+	mockUnrequested := SelectAndValidateTemplate(reg, TemplateSelectionRequest{
+		Prompt:           "产品发布短片",
+		MockProposalJSON: `{"templateId":"tpl-product-launch-showcase","confidence":0.95,"reason":"auto"}`,
+	})
+	if mockUnrequested.Accepted || mockUnrequested.TemplateID == TemplateIDProductLaunchShowcase {
+		t.Fatalf("P2 violation: unrequested mock proposal should not select experimental candidate: %+v", mockUnrequested)
+	}
+
+	explicitRes := SelectAndValidateTemplate(reg, TemplateSelectionRequest{
+		Prompt:              "产品发布短片",
+		PreferredTemplateID: TemplateIDProductLaunchShowcase,
+	})
+	if !explicitRes.Accepted || explicitRes.TemplateID != TemplateIDProductLaunchShowcase {
+		t.Fatalf("expected explicit PreferredTemplateID selection of experimental candidate to succeed, got %+v", explicitRes)
 	}
 }
