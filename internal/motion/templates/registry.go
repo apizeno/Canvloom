@@ -274,6 +274,18 @@ func ValidateRenderParams(ts TemplateSpec, p RenderParams) ([]string, error) {
 		return nil, &TemplateError{Code: "invalid_seed", Field: "seed", Message: "seed must be non-negative"}
 	}
 
+	// Stage 5-A2: Layered hardware mode only supports built-in/compatible layered assets and
+	// MUST fail closed if an arbitrary single-image productImageUrl is bound.
+	if ts.TemplateID == TemplateIDProductLaunchShowcase &&
+		strings.TrimSpace(p.TextSlots["assetMode"]) == ProductLaunchAssetModeLayeredHardware &&
+		strings.TrimSpace(p.AssetSlots["productImageUrl"]) != "" {
+		return nil, &TemplateError{
+			Code:    "layered_mode_incompatible_single_image",
+			Field:   "assetSlots.productImageUrl",
+			Message: "layered_hardware mode only supports compatible layered assets / built-in SOLIS A1 demo and rejects arbitrary single-image productImageUrl; switch to single_image mode for user product photos",
+		}
+	}
+
 	for _, slot := range ts.Slots {
 		switch slot.Kind {
 		case "text":

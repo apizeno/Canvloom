@@ -45,6 +45,11 @@ export function ProductLaunchTemplatePanel({
 
   const handleModeChange = (nextMode: 'single_image' | 'layered_hardware') => {
     setAssetMode(nextMode)
+    if (nextMode === 'layered_hardware') {
+      // Stage 5-A2: Clear incompatible single-image binding when switching to layered hardware demo.
+      setProductImageUrl('')
+      setProductImageName('')
+    }
     if (nextMode === 'layered_hardware' && !productName && !launchHeadline && !featuresText) {
       setProductName('SOLIS A1')
       setLaunchHeadline(isZh ? '四层精密声学解构' : 'Precision Acoustic Architecture')

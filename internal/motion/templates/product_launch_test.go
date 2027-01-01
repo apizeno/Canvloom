@@ -144,9 +144,19 @@ func TestProductLaunchParameterBoundsInjectionAndPatchUndo(t *testing.T) {
 
 	newName := "KRONO M2 PRO"
 	newMode := ProductLaunchAssetModeLayeredHardware
-	patchedParams, undoSnap, err := ApplyTemplatePatch(ProductLaunchShowcaseSpec(), baseParams, TemplatePatch{
+	// Stage 5-A2: Switching to layered_hardware while single-image productImageUrl is still bound MUST be rejected.
+	if _, _, incompatErr := ApplyTemplatePatch(ProductLaunchShowcaseSpec(), baseParams, TemplatePatch{
 		ProductName: &newName,
 		AssetMode:   &newMode,
+	}); incompatErr == nil {
+		t.Fatalf("Stage 5-A2 violation: expected layered_mode_incompatible_single_image when productImageUrl remains bound")
+	}
+
+	emptyImg := ""
+	patchedParams, undoSnap, err := ApplyTemplatePatch(ProductLaunchShowcaseSpec(), baseParams, TemplatePatch{
+		ProductName:     &newName,
+		AssetMode:       &newMode,
+		ProductImageURL: &emptyImg,
 	})
 	if err != nil {
 		t.Fatalf("ApplyTemplatePatch failed: %v", err)
@@ -204,7 +214,8 @@ func TestProductLaunchP103NoFictionalDemoInheritanceAndP2Guards(t *testing.T) {
 		if !strings.Contains(resUser.HTML, fmt.Sprintf(`data-cv-obj="%s"`, objID)) {
 			t.Fatalf("P1-02 violation: missing governed span for declared editable object %s", objID)
 		}
-		if !strings.Contains(resUser.HTML, fmt.Sprintf(`readSpan('%s')`, objID)) {
+		if !strings.Contains(resUser.HTML, fmt.Sprintf(`readSpan('%s')`, objID)) &&
+			!strings.Contains(resUser.HTML, fmt.Sprintf(`#cv-governed-assets [data-cv-obj="%s"]`, objID)) {
 			t.Fatalf("P1-02 violation: bootstrap script does not read patched span %s", objID)
 		}
 	}

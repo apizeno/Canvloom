@@ -377,13 +377,17 @@ func RenderProductLaunchShowcase(params RenderParams) *RenderResult {
   if (s02) cfg.launchHeadline = s02;
   var s03 = readSpan('obj-s03-climax');
   if (s03) cfg.climaxHeadline = s03;
-  var fSpans = [readSpan('obj-s04-feature'), readSpan('obj-s05-feature'), readSpan('obj-s06-feature')];
-  if (fSpans[0] || fSpans[1] || fSpans[2]) {
-    var nextFeatures = [];
-    for (var fi = 0; fi < fSpans.length; fi++) {
-      if (fSpans[fi]) nextFeatures.push(fSpans[fi]);
-    }
-    cfg.features = nextFeatures;
+  // Stage 5-A1: Preserve strict 1:1 positional slot binding (s04->0, s05->1, s06->2).
+  // Clearing one slot hides that shot without shifting subsequent features; clearing all 3 hides all 3.
+  var f0El = document.querySelector('#cv-governed-assets [data-cv-obj="obj-s04-feature"]');
+  var f1El = document.querySelector('#cv-governed-assets [data-cv-obj="obj-s05-feature"]');
+  var f2El = document.querySelector('#cv-governed-assets [data-cv-obj="obj-s06-feature"]');
+  if (f0El || f1El || f2El) {
+    cfg.features = [
+      f0El && typeof f0El.textContent === 'string' ? f0El.textContent.trim() : '',
+      f1El && typeof f1El.textContent === 'string' ? f1El.textContent.trim() : '',
+      f2El && typeof f2El.textContent === 'string' ? f2El.textContent.trim() : ''
+    ];
   }
   var s07 = readSpan('obj-s07-lockup');
   if (s07 && s07 !== cfg.productName) cfg.lockupBrand = s07;

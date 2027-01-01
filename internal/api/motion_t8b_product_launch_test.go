@@ -224,4 +224,70 @@ func TestT8BProductLaunchProductionLifecycleGovernanceAndPatchUndo(t *testing.T)
 	if staleW.Code != http.StatusConflict {
 		t.Fatalf("expected 409 Conflict for unpromoted/stale revisionId, got %d %s", staleW.Code, staleW.Body.String())
 	}
+
+	// 7. Stage 5-A1: Required field cannot be cleared to empty (422), locked object rejects set_text (422),
+	//    while optional feature slots (obj-s04-feature..obj-s06-feature) can be explicitly cleared (200).
+	reqClearW := postJSON("/api/v1/motion/runs/"+runID+"/patch", map[string]any{
+		"baseRevisionId": rev0ID,
+		"baseHtmlSha256": html0Sha,
+		"baseSpecSha256": spec0Sha,
+		"ops":            []map[string]any{{"op": "set_text", "objectId": "obj-s01-title", "text": ""}},
+	})
+	if reqClearW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("Stage 5-A1: expected 422 rejecting empty required obj-s01-title, got %d %s", reqClearW.Code, reqClearW.Body.String())
+	}
+	lockedTextW := postJSON("/api/v1/motion/runs/"+runID+"/patch", map[string]any{
+		"baseRevisionId": rev0ID,
+		"baseHtmlSha256": html0Sha,
+		"baseSpecSha256": spec0Sha,
+		"ops":            []map[string]any{{"op": "set_text", "objectId": "obj-studio-optics", "text": "illegal"}},
+	})
+	if lockedTextW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("Stage 5-A1: expected 422 rejecting set_text on locked obj-studio-optics, got %d %s", lockedTextW.Code, lockedTextW.Body.String())
+	}
+	optClearW := postJSON("/api/v1/motion/runs/"+runID+"/patch", map[string]any{
+		"baseRevisionId": rev0ID,
+		"baseHtmlSha256": html0Sha,
+		"baseSpecSha256": spec0Sha,
+		"ops": []map[string]any{
+			{"op": "set_text", "objectId": "obj-s04-feature", "text": ""},
+			{"op": "set_text", "objectId": "obj-s05-feature", "text": ""},
+			{"op": "set_text", "objectId": "obj-s06-feature", "text": ""},
+		},
+	})
+	if optClearW.Code != http.StatusOK {
+		t.Fatalf("Stage 5-A1: expected 200 clearing optional features, got %d %s", optClearW.Code, optClearW.Body.String())
+	}
+
+	// 8. Stage 5-A2: layered_hardware rejects incompatible single-image on BOTH /instantiate and /patch replace_asset
+	badLayerInstW := postJSON("/api/v1/motion/templates/instantiate", map[string]any{
+		"templateId":            templates.TemplateIDProductLaunchShowcase,
+		"aspectRatio":           "16:9",
+		"strictAssetGovernance": true,
+		"textSlots":             map[string]string{"assetMode": "layered_hardware"},
+		"assetSlots":            map[string]string{"productImageUrl": "/api/v1/assets/" + prod1Meta.ID + "/content"},
+	})
+	if badLayerInstW.Code != http.StatusUnprocessableEntity && badLayerInstW.Code != http.StatusBadRequest {
+		t.Fatalf("Stage 5-A2: expected 400/422 rejecting productImageUrl in layered_hardware instantiate, got %d %s", badLayerInstW.Code, badLayerInstW.Body.String())
+	}
+
+	layerInstW := postJSON("/api/v1/motion/templates/instantiate", map[string]any{
+		"templateId":  templates.TemplateIDProductLaunchShowcase,
+		"aspectRatio": "16:9",
+		"textSlots":   map[string]string{"assetMode": "layered_hardware"},
+	})
+	if layerInstW.Code != http.StatusOK {
+		t.Fatalf("layered_hardware instantiate failed: %d %s", layerInstW.Code, layerInstW.Body.String())
+	}
+	var layerResp map[string]any
+	_ = json.Unmarshal(layerInstW.Body.Bytes(), &layerResp)
+	badLayerPatchW := postJSON("/api/v1/motion/runs/"+layerResp["runId"].(string)+"/patch", map[string]any{
+		"baseRevisionId": layerResp["revisionId"].(string),
+		"baseHtmlSha256": layerResp["htmlSha256"].(string),
+		"baseSpecSha256": layerResp["specSha256"].(string),
+		"ops":            []map[string]any{{"op": "replace_asset", "objectId": "obj-product-hero", "assetId": prod1Meta.ID}},
+	})
+	if badLayerPatchW.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("Stage 5-A2: expected 422 rejecting single-image replace_asset in layered_hardware mode, got %d %s", badLayerPatchW.Code, badLayerPatchW.Body.String())
+	}
 }

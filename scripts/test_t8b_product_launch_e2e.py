@@ -147,6 +147,26 @@ def inline_local_assets_and_scripts(html_doc: str, asset_data_uris: dict[str, st
     return out
 
 
+def check_png_pixels_non_blank(png_bytes: bytes) -> dict:
+    """Real pixel-level luma/variance inspection via FFmpeg RGB24 decode (no byte-size heuristic)."""
+    proc = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-f", "image2pipe", "-vcodec", "png", "-i", "-",
+            "-vf", "scale=160:-2", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+        ],
+        input=png_bytes,
+        capture_output=True,
+        check=True,
+    )
+    raw = proc.stdout
+    assert len(raw) >= 300, f"unexpectedly small decoded RGB buffer: {len(raw)}"
+    samples = [0.299 * raw[i] + 0.587 * raw[i + 1] + 0.114 * raw[i + 2] for i in range(0, len(raw) - 2, 12)]
+    mean_l = sum(samples) / len(samples)
+    var_l = sum((x - mean_l) ** 2 for x in samples) / len(samples)
+    is_blank = var_l < 1.5 or mean_l < 4.0 or mean_l > 251.0
+    return {"meanLuma": round(mean_l, 2), "lumaVar": round(var_l, 2), "blank": is_blank}
+
+
 def sample_sandbox_revision(
     browser,
     html_doc: str,
@@ -227,7 +247,8 @@ def sample_sandbox_revision(
         probes.append(probe)
         png_buf = page.screenshot(type="png")
         shot_hashes[str(t_val)] = hashlib.sha256(png_buf).hexdigest()
-        if len(png_buf) < 1500:
+        px = check_png_pixels_non_blank(png_buf)
+        if px["blank"]:
             blank_count += 1
         if capture_frames:
             frames_b64.append("data:image/png;base64," + base64.b64encode(png_buf).decode("ascii"))
@@ -421,6 +442,19 @@ def main() -> int:
                 )
                 assert nst in (400, 422), f"security negative {name} unexpectedly succeeded: {nst} {nres}"
 
+            # 3b. Stage 5-A2: layered_hardware MUST reject arbitrary single-image productImageUrl on instantiate
+            lst_bad, lres_bad = http_json(
+                f"{base_url}/api/v1/motion/templates/instantiate",
+                {
+                    "templateId": "tpl-product-launch-showcase",
+                    "aspectRatio": "16:9",
+                    "strictAssetGovernance": True,
+                    "textSlots": {"assetMode": "layered_hardware"},
+                    "assetSlots": {"productImageUrl": trans_asset["url"]},
+                },
+            )
+            assert lst_bad in (400, 422), f"Stage 5-A2: layered_hardware accepted single image: {lst_bad} {lres_bad}"
+
             # 4. Instantiate cases: layered 16:9, single_image real-user clean (P1-03), single_image 9:16 + patch/undo, opaque, custom seed
             st, inst_layered = http_json(
                 f"{base_url}/api/v1/motion/templates/instantiate",
@@ -459,7 +493,7 @@ def main() -> int:
                         "launchHeadline": xss_title,
                         "ctaText": "探索新品",
                     },
-                    "keywords": ["初始卖点一", "初始卖点二"],
+                    "keywords": ["初始卖点一", "初始卖点二", "初始卖点三"],
                     "assetSlots": {
                         "productImageUrl": trans_asset["url"],
                         "brandLogoUrl": logo_asset["url"],
@@ -569,14 +603,105 @@ def main() -> int:
                 undo_sample = sample_sandbox_revision(browser, ures["html"], 540, 960, data_uris, [0.0, 8.2])
                 assert "VELA T1 PATCHED" not in undo_sample["visibleText"] and "KRONO M1" in undo_sample["visibleText"]
 
-                # Project save & reload persistence check (P1-02)
-                pr_st, pr_created = http_json(
-                    f"{base_url}/api/v1/projects",
-                    {"name": "T8-B Stage 4 Persistence Test", "canvas": {"nodes": [{"id": "n1", "type": "motion", "data": {"templateId": "tpl-product-launch-showcase", "htmlSha256": html_sha0}}], "edges": []}},
+                # Stage 5-A1 Real Chromium Regression:
+                # 1) Required field clear rejected (422), locked object set_text rejected (422)
+                rc_st, _ = http_json(
+                    f"{base_url}/api/v1/motion/runs/{run_id}/patch",
+                    {"baseRevisionId": rev0, "baseHtmlSha256": html_sha0, "baseSpecSha256": spec_sha0, "ops": [{"op": "set_text", "objectId": "obj-s01-title", "text": ""}]},
                 )
+                assert rc_st == 422, f"Stage 5-A1: expected 422 clearing required title, got {rc_st}"
+                lk_st, _ = http_json(
+                    f"{base_url}/api/v1/motion/runs/{run_id}/patch",
+                    {"baseRevisionId": rev0, "baseHtmlSha256": html_sha0, "baseSpecSha256": spec_sha0, "ops": [{"op": "set_text", "objectId": "obj-studio-optics", "text": "x"}]},
+                )
+                assert lk_st == 422, f"Stage 5-A1: expected 422 on locked obj-studio-optics, got {lk_st}"
+
+                # 2) Clear ONLY obj-s04-feature -> s04 hidden, obj-s05-feature stays bound to s05-ui (NEVER shifted to s04-ui!)
+                sc_st, sc_res = http_json(
+                    f"{base_url}/api/v1/motion/runs/{run_id}/patch",
+                    {"baseRevisionId": rev0, "baseHtmlSha256": html_sha0, "baseSpecSha256": spec_sha0, "ops": [{"op": "set_text", "objectId": "obj-s04-feature", "text": ""}]},
+                )
+                assert sc_st == 200
+                sc_sample = sample_sandbox_revision(browser, sc_res["html"], 540, 960, data_uris, [8.2, 9.8])
+                s04_obj = next((o for o in sc_sample["probes"][0]["objects"] if o["objectId"] == "obj-s04-feature"), None)
+                s05_obj = next((o for o in sc_sample["probes"][1]["objects"] if o["objectId"] == "obj-s05-feature"), None)
+                assert s04_obj is not None and s04_obj["text"] == "", f"Stage 5-A1: s04 was not cleared or shifted: {s04_obj}"
+                assert s05_obj is not None and "初始卖点二" in s05_obj["text"], f"Stage 5-A1: s05 lost binding after s04 clear: {s05_obj}"
+                # Reject single-clear candidate cleanly so rev0 returns as active base for all-3-clear test
+                http_json(
+                    f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify",
+                    {
+                        "revisionId": sc_res.get("revisionId") or sc_res.get("newRevisionId"),
+                        "htmlSha256": sc_res.get("htmlSha256") or sc_res.get("newHtmlSha256"),
+                        "specSha256": sc_res.get("specSha256") or sc_res.get("newSpecSha256"),
+                        "action": "reject",
+                    },
+                )
+
+                # 3) Clear ALL 3 optional features -> all 3 genuinely hidden (NEVER revert to original features!)
+                ac_st, ac_res = http_json(
+                    f"{base_url}/api/v1/motion/runs/{run_id}/patch",
+                    {
+                        "baseRevisionId": rev0, "baseHtmlSha256": html_sha0, "baseSpecSha256": spec_sha0,
+                        "ops": [
+                            {"op": "set_text", "objectId": "obj-s04-feature", "text": ""},
+                            {"op": "set_text", "objectId": "obj-s05-feature", "text": ""},
+                            {"op": "set_text", "objectId": "obj-s06-feature", "text": ""},
+                        ],
+                    },
+                )
+                assert ac_st == 200, f"all-3-clear failed: {ac_st} {ac_res}"
+                ac_sample = sample_sandbox_revision(browser, ac_res["html"], 540, 960, data_uris, [5.5, 8.2, 9.8])
+                assert "初始卖点一" not in ac_sample["visibleText"] and "初始卖点二" not in ac_sample["visibleText"], f"Stage 5-A1: clearing all features reverted to original: {ac_sample['visibleText']}"
+
+                # Stage 5-A2: layered_hardware run MUST reject single-image replace_asset (422)
+                lp_st, _ = http_json(
+                    f"{base_url}/api/v1/motion/runs/{inst_layered['runId']}/patch",
+                    {
+                        "baseRevisionId": inst_layered["revisionId"],
+                        "baseHtmlSha256": inst_layered["htmlSha256"],
+                        "baseSpecSha256": inst_layered["specSha256"],
+                        "ops": [{"op": "replace_asset", "objectId": "obj-product-hero", "assetId": trans_asset["id"]}],
+                    },
+                )
+                assert lp_st == 422, f"Stage 5-A2: layered_hardware accepted replace_asset: {lp_st}"
+
+                # Stage 5-A3: Authentic full project save -> reload -> restore HTML/spec/assets -> real Chromium render + MP4 export!
+                pr_payload = {
+                    "name": "T8-B Stage 5 Full Recovery Test",
+                    "canvas": {
+                        "nodes": [
+                            {
+                                "id": "n-motion-1",
+                                "type": "motion",
+                                "data": {
+                                    "templateId": "tpl-product-launch-showcase",
+                                    "runId": run_id,
+                                    "revisionId": rev0,
+                                    "htmlSha256": html_sha0,
+                                    "html": ures["html"],
+                                    "spec": inst_single["spec"],
+                                    "assetManifest": inst_single.get("authorizedAssets", []),
+                                },
+                            }
+                        ],
+                        "edges": [],
+                    },
+                }
+                pr_st, pr_created = http_json(f"{base_url}/api/v1/projects", pr_payload)
                 assert pr_st in (200, 201) and pr_created.get("id"), f"project save failed: {pr_st} {pr_created}"
                 pr_get_st, pr_loaded = http_json(f"{base_url}/api/v1/projects/{pr_created['id']}", method="GET")
-                assert pr_get_st == 200 and "tpl-product-launch-showcase" in json.dumps(pr_loaded), f"project reload mismatch: {pr_loaded}"
+                assert pr_get_st == 200
+                restored_node = pr_loaded["canvas"]["nodes"][0]["data"]
+                assert restored_node["revisionId"] == rev0 and restored_node["htmlSha256"] == html_sha0
+                assert len(restored_node.get("assetManifest", [])) >= 1
+                restored_sample = sample_sandbox_revision(browser, restored_node["html"], 540, 960, data_uris, [0.0, 5.5, 12.4], capture_frames=True)
+                assert len(restored_sample["jsErrors"]) == 0 and restored_sample["blankFrameCount"] == 0 and "KRONO M1" in restored_sample["visibleText"]
+                r_est, r_eres = http_json(
+                    f"{base_url}/api/v1/motion/export-mp4",
+                    {"fps": 10, "width": 540, "height": 960, "frames": restored_sample["frames"]},
+                )
+                assert r_est in (200, 201) and r_eres.get("url"), f"restored project export failed: {r_est} {r_eres}"
 
                 # P1-03: Verify real user clean single_image DOM has ZERO SOLIS A1 demo claims
                 user_clean_sample = sample_sandbox_revision(browser, inst_user_clean["html"], 960, 540, data_uris, [0.0, 5.5, 8.2])
@@ -693,6 +818,12 @@ def main() -> int:
                     ver_ev = [e for e in ui_events if "/patch/verify" in e["url"] and e["status"] == 200]
                     assert len(inst_ev) >= 1 and inst_ev[-1]["body"].get("templateId") == "tpl-product-launch-showcase"
                     assert len(ver_ev) >= 1 and ver_ev[-1]["body"].get("runtimeVerified") is True, f"UI auto /patch/verify failed: {ver_ev}"
+                    if "--save-ui-screenshot" in sys.argv:
+                        idx_arg = sys.argv.index("--save-ui-screenshot")
+                        if idx_arg + 1 < len(sys.argv):
+                            shot_out = Path(sys.argv[idx_arg + 1])
+                            shot_out.parent.mkdir(parents=True, exist_ok=True)
+                            ui_page.screenshot(path=str(shot_out), full_page=False)
                     ui_verified = True
                     ui_runtime_verified = True
                     ui_page.close()
@@ -709,7 +840,9 @@ def main() -> int:
                         "securityNegativesRejected": len(neg_cases),
                         "p1_01_realChromiumCandidateProbes": len(real_after_probes),
                         "p1_02_multiFieldPatchVisibleAndUndoRestored": True,
-                        "p1_02_projectSaveReloadVerified": True,
+                        "stage5_a1_singleAndAllFeatureClearPositionalVerified": True,
+                        "stage5_a2_layeredModeSingleImageRejected": True,
+                        "stage5_a3_realPixelBlankCheckAndFullProjectRecoveryExport": True,
                         "p1_03_noDemoInheritanceOnSingleImage": True,
                         "p1_04_engineFailureFailClosedVerified": True,
                         "p1_04_native1080pExportVerified": True,
