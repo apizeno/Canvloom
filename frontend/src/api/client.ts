@@ -1785,6 +1785,101 @@ export interface MotionTemplateSelectionResponse {
   }
 }
 
+export interface MotionTemplateAIFieldState {
+  mode: 'unset' | 'user_input' | 'user_cleared' | 'allow_ai_override'
+  value?: string
+  listValue?: string[]
+  locked?: boolean
+}
+
+export interface MotionTemplateAIParamRequest {
+  requestId?: string
+  enableAiParameterization: boolean
+  confirmModelCall: boolean
+  templateId: string
+  templateVersion?: string
+  prompt: string
+  language?: 'zh' | 'en'
+  aspectRatio?: '16:9' | '9:16'
+  aspectRatioLocked?: boolean
+  palette?: string
+  paletteLocked?: boolean
+  seed?: number
+  fieldStates?: Record<string, MotionTemplateAIFieldState>
+  authorizedAssetBindings?: Record<string, string>
+  routeMode?: 'manual'
+  providerId: string
+  channelId?: string
+  model: string
+  maxOutputTokens?: number
+  maxTotalTokens?: number
+  maxCostUsd?: number
+  timeoutSeconds?: number
+  strictModelMatch?: boolean
+}
+
+export interface MotionTemplateAIParamLedger {
+  executionMode: string
+  simulatedProviderRequests: number
+  realTextCalls: number
+  realImageCalls: number
+  realVideoCalls: number
+  realAudioCalls: number
+  providerId?: string
+  channelId?: string
+  protocolType?: string
+  requestedModel?: string
+  resolvedModel?: string
+  returnedModel?: string
+  modelMismatch?: boolean
+  maxOutputTokens: number
+  maxTotalTokens: number
+  promptTokens?: number
+  completionTokens?: number
+  totalTokens?: number
+  estimatedCostUsd: number | null
+  actualCostUsd: number | null
+  costStatus: string
+  durationMs: number
+}
+
+export interface MotionTemplateAIParamResponse {
+  accepted: boolean
+  requiresUserConfirmation: boolean
+  requestId?: string
+  templateId: string
+  templateVersion: string
+  aspectRatio: '16:9' | '9:16'
+  palette: string
+  assetMode: 'single_image' | 'layered_hardware'
+  fieldValues: Record<string, string>
+  features: string[]
+  assetBindings: Record<string, string>
+  fieldProvenance: Record<string, string>
+  blockedClaims?: string[]
+  missingInfo?: string[]
+  unsupportedRequests?: string[]
+  notes?: string
+  fallbackUsed: boolean
+  fallbackReason?: string
+  validationIssues: Array<{ code: string; field?: string; severity: string; message: string; action: string }>
+  runtimeVerified: boolean
+  artisticQualityStatus: string
+  commercialUsabilityStatus: string
+  ledger: MotionTemplateAIParamLedger
+}
+
+export async function parameterizeMotionTemplateApi(
+  params: MotionTemplateAIParamRequest,
+  signal?: AbortSignal,
+): Promise<MotionTemplateAIParamResponse> {
+  return apiJson<MotionTemplateAIParamResponse>('/api/v1/motion/templates/parameterize', {
+    method: 'POST',
+    body: JSON.stringify(params),
+    signal,
+  })
+}
+
 export async function selectMotionTemplateApi(
   params: MotionTemplateSelectionRequest,
 ): Promise<MotionTemplateSelectionResponse> {

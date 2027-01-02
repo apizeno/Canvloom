@@ -250,7 +250,7 @@ export function buildInstantiatePayloadFromSelection(
     seed: sel.renderParams?.seed,
     palette: sel.palette || undefined,
     textSlots: sel.fieldValues && Object.keys(sel.fieldValues).length > 0 ? sel.fieldValues : undefined,
-    keywords: sel.keywords && sel.keywords.length > 0 ? sel.keywords : undefined,
+    keywords: Array.isArray(sel.keywords) ? sel.keywords : undefined,
     assetSlots: hasAssets ? sel.assetBindings : undefined,
   }
 }

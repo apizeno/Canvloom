@@ -152,6 +152,7 @@ jobs:
           python scripts/test_q8_t2_templates_e2e.py
           python scripts/test_q8_t3_studio_selection_e2e.py
           python scripts/test_t8b_product_launch_e2e.py
+          python scripts/test_real_ai_parameterization_e2e.py
           python scripts/test_motion_studio_user_html_templates_e2e.py
           python scripts/test_motion_card_product_show_preview_e2e.py --self-host
           python scripts/test_q7_p029_p030_render_validity.py

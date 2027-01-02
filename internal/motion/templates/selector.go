@@ -361,7 +361,7 @@ func SelectAndValidateTemplate(reg *TemplateRegistry, req TemplateSelectionReque
 		}
 	}
 
-	// Validate declared text slots: required defaults & maxChars clamping.
+	// Validate declared text slots: required defaults, enum constraints & maxChars clamping.
 	for _, s := range ts.Slots {
 		if s.Kind != "text" {
 			continue
@@ -381,6 +381,23 @@ func SelectAndValidateTemplate(reg *TemplateRegistry, req TemplateSelectionReque
 			res.FieldValues[s.SlotID] = s.DefaultValue
 			continue
 		}
+		// Enforce constrained enum for product launch assetMode slot.
+		if ts.TemplateID == TemplateIDProductLaunchShowcase && s.SlotID == "assetMode" &&
+			val != ProductLaunchAssetModeSingleImage && val != ProductLaunchAssetModeLayeredHardware {
+			res.FallbackUsed = true
+			res.ValidationIssues = append(res.ValidationIssues, TemplateValidationIssue{
+				Code:     "invalid_asset_mode",
+				Field:    "fieldValues.assetMode",
+				Severity: "error",
+				Message:  fmt.Sprintf("assetMode %q is unsupported; allowed values are %q or %q", val, ProductLaunchAssetModeSingleImage, ProductLaunchAssetModeLayeredHardware),
+				Action:   "fallback_default",
+			})
+			if req.StrictMode {
+				res.Accepted = false
+			}
+			res.FieldValues[s.SlotID] = ProductLaunchAssetModeSingleImage
+			continue
+		}
 		if s.MaxChars > 0 && utf8.RuneCountInString(val) > s.MaxChars {
 			res.FallbackUsed = true
 			clamped := clampText(val, s.DefaultValue, s.MaxChars)
@@ -397,18 +414,64 @@ func SelectAndValidateTemplate(reg *TemplateRegistry, req TemplateSelectionReque
 		res.FieldValues[s.SlotID] = val
 	}
 
-	// Keywords list (bounded to max 5 items, max 16 runes each).
+	// Structured list slot bounds:
+	// - tpl-product-launch-showcase uses `features` (max 3 items, max 28 runes each), never generic 5x16 Keywords.
+	// - Historical templates preserve the legacy Keywords list (max 5 items, max 16 runes each).
 	kw := req.Keywords
 	if hasProposal && len(prop.Keywords) > 0 {
 		kw = prop.Keywords
 	}
-	for i, item := range kw {
-		if i >= 5 {
-			break
+	if ts.TemplateID == TemplateIDProductLaunchShowcase {
+		maxItems, maxRunes := 3, 28
+		for _, s := range ts.Slots {
+			if s.SlotID == "features" && s.MaxChars > 0 {
+				maxRunes = s.MaxChars
+				break
+			}
 		}
-		cleaned := clampText(item, "", 16)
-		if cleaned != "" {
-			res.Keywords = append(res.Keywords, cleaned)
+		if kw != nil {
+			res.Keywords = make([]string, 0, minInt(len(kw), maxItems))
+			if len(kw) > maxItems {
+				res.FallbackUsed = true
+				res.ValidationIssues = append(res.ValidationIssues, TemplateValidationIssue{
+					Code:     "features_clamped_max_3",
+					Field:    "features",
+					Severity: "warning",
+					Message:  fmt.Sprintf("features list had %d items; clamped to template max %d", len(kw), maxItems),
+					Action:   "clamped",
+				})
+			}
+			for _, item := range kw {
+				if len(res.Keywords) >= maxItems {
+					break
+				}
+				rawItem := strings.TrimSpace(item)
+				if rawItem == "" {
+					continue
+				}
+				cleaned, trunc := clampTextWithFlag(rawItem, "", maxRunes)
+				if trunc {
+					res.FallbackUsed = true
+					res.ValidationIssues = append(res.ValidationIssues, TemplateValidationIssue{
+						Code:     "text_clamped_max_chars",
+						Field:    "features",
+						Severity: "warning",
+						Message:  fmt.Sprintf("feature item exceeded maxChars=%d and was clamped", maxRunes),
+						Action:   "clamped",
+					})
+				}
+				res.Keywords = append(res.Keywords, cleaned)
+			}
+		}
+	} else {
+		for i, item := range kw {
+			if i >= 5 {
+				break
+			}
+			cleaned := clampText(item, "", 16)
+			if cleaned != "" {
+				res.Keywords = append(res.Keywords, cleaned)
+			}
 		}
 	}
 

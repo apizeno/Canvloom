@@ -50,6 +50,8 @@ type Handlers struct {
 	knowledge        *knowledge.Store
 	knowledgeSyncMu  sync.Mutex
 	knowledgeSyncGen atomic.Uint64
+	aiParamMu        sync.Mutex
+	aiParamInFlight  map[string]bool
 	qualityRuns      *motionagent.QualityRunStore
 	blenderWorker    *motionblender.Worker
 	chat             *openai.ChatAdapter
@@ -77,26 +79,27 @@ func NewHandlers(
 	falAdapter := fal.NewQueueAdapter(nil)
 	imgAdapter := openai.NewImageAdapter(nil)
 	return &Handlers{
-		db:            db,
-		projects:      projects,
-		providers:     providers,
-		models:        models,
-		routing:       routing,
-		usage:         usageSvc,
-		assets:        assets,
-		subjects:      subjects,
-		scheduler:     sched,
-		knowledge:     knowledgeStore,
-		qualityRuns:   motionagent.NewQualityRunStore(0, 0),
-		blenderWorker: motionblender.NewWorker(),
-		chat:          openai.NewChatAdapter(nil),
-		responses:     openai.NewResponsesAdapter(nil),
-		anthropic:     anthropic.NewMessagesAdapter(nil),
-		gemini:        gemini.NewGenerateAdapter(nil),
-		fal:           falAdapter,
-		images:        imgAdapter,
-		imageGen:      imagegen.NewService(routing, imgAdapter, falAdapter, assets, usageSvc),
-		audio:         openai.NewAudioAdapter(nil),
+		db:              db,
+		projects:        projects,
+		providers:       providers,
+		models:          models,
+		routing:         routing,
+		usage:           usageSvc,
+		assets:          assets,
+		subjects:        subjects,
+		scheduler:       sched,
+		knowledge:       knowledgeStore,
+		aiParamInFlight: map[string]bool{},
+		qualityRuns:     motionagent.NewQualityRunStore(0, 0),
+		blenderWorker:   motionblender.NewWorker(),
+		chat:            openai.NewChatAdapter(nil),
+		responses:       openai.NewResponsesAdapter(nil),
+		anthropic:       anthropic.NewMessagesAdapter(nil),
+		gemini:          gemini.NewGenerateAdapter(nil),
+		fal:             falAdapter,
+		images:          imgAdapter,
+		imageGen:        imagegen.NewService(routing, imgAdapter, falAdapter, assets, usageSvc),
+		audio:           openai.NewAudioAdapter(nil),
 	}
 }
 
