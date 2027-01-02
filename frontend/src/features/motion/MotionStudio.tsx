@@ -3271,6 +3271,13 @@ export function MotionStudio({
               locale={locale === 'en' ? 'en' : 'zh'}
               busy={loadingT2TemplateId === 'tpl-product-launch-showcase'}
               initialAspectRatio={scene.aspectRatio === '9:16' ? '9:16' : '16:9'}
+              availableTextModels={textRegisteredModels.map((m) => ({
+                key: `${m.providerId}::${m.channelId ?? ''}::${m.providerModelId}`,
+                label: `${m.displayName || m.providerModelId} (${m.providerModelId})`,
+                providerId: m.providerId,
+                channelId: m.channelId || undefined,
+                model: m.providerModelId,
+              }))}
               onApply={async (vals: ProductLaunchFormValues) => {
                 setLoadingT2TemplateId('tpl-product-launch-showcase')
                 setMotionErr(null)
