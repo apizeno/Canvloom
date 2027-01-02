@@ -22,7 +22,7 @@
 
 | 整改项 | 问题根因与整改方案 | 源码与自动化回归证据 |
 |---|---|---|
-| **A1：Local Patch 空值与稳定 1:1 镜头槽位绑定** | 修复原引导脚本在三个卖点全部清空时回退到初始 JSON 卖点、以及清空 `obj-s04-feature` 时将 `obj-s05-feature` 错误前移到 Shot 04 的问题；改为严格 1:1 位置绑定（`s04→0`、`s05→1`、`s06→2`）。同时在后端 `PatchMotionRun` 中显式区分允许清空的可选卖点（`obj-s04-feature`～`obj-s06-feature`）与不可清空的必填标题（422 `required_field_cannot_be_empty`）及锁定非文本对象（422 `locked_or_non_text_object`） | `internal/motion/templates/product_launch.go`、`internal/api/motion_patch.go`、`internal/api/motion_t8b_product_launch_test.go`、`scripts/test_t8b_product_launch_e2e.py`（`stage5_a1_singleAndAllFeatureClearPositionalVerified: true`） |
+| **A1：Local Patch 空值与稳定 1:1 镜头槽位绑定** | 修复原引导脚本在三个卖点全部清空时回退到初始 JSON 卖点、以及清空 `obj-s04-feature` 时将 `obj-s05-feature` 错误前移到 Shot 04 的问题；改为严格 1:1 位置绑定（`s04→0`、`s05→1`、`s06→2`）。同时在后端 `PatchMotionRun` 中显式区分允许清空的可选卖点（`obj-s04-feature`～`obj-s06-feature`）与不可清空的必填标题（422 `required_field_cannot_be_empty`）及锁定非文本对象（422 `locked_or_non_text_object`）。另在合并前连续产品操作核验中捕获并修复一处真实 P1：移除 `engine.js` 中未在 `MotionSpec` 声明的派生容器 `data-cv-obj="obj-s03-left"` / `obj-s03-right`（改为 `data-cv-derived-from`），消除全部卖点清空后正式 `/patch/verify`（`action="verify"`）误判非目标对象消失而错误回滚的问题 | `internal/motion/templates/product_launch.go`、`frontend/public/motion/templates/product_launch_v1/engine.js`、`internal/api/motion_patch.go`、`internal/api/motion_t8b_product_launch_test.go`、`scripts/test_t8b_product_launch_e2e.py`（`stage5_a1_singleAndAllFeatureClearPositionalVerified: true`） |
 | **A2：分层模式素材兼容性 fail-closed** | 明确 `layered_hardware` 模式仅支持内置原创 `SOLIS A1` / 未来兼容分层资产，在 `ValidateRenderParams`（实例化入口）与 `PatchMotionRun`（`replace_asset` 入口）双重强制拒绝任意单图 `productImageUrl`（HTTP 422 `layered_mode_incompatible_single_image`），禁止资产已绑定却被引擎静默忽略；前端切换至 `layered_hardware` 时自动清空单图绑定并提示用户真实产品优先使用 `single_image` 模式 | `internal/motion/templates/registry.go`、`internal/api/motion_patch.go`、`frontend/src/features/motion/ProductLaunchTemplatePanel.tsx`、`internal/motion/templates/product_launch_test.go`、`internal/api/motion_t8b_product_launch_test.go`、`scripts/test_t8b_product_launch_e2e.py`（`stage5_a2_layeredModeSingleImageRejected: true`） |
 | **A3：测试证据真实性升级** | ① 将 E2E 空白帧检测由 PNG 字节数启发式升级为真实 FFmpeg RGB24 像素解码亮度/方差检测（`check_png_pixels_non_blank`）；② 将项目持久化测试升级为完整 Motion Studio 节点保存（含 `html`、`spec`、`assetManifest`、`revisionId`、`runId`）→ 重新加载读取 → 在真实 Chromium 中还原渲染 → 真实调用 `/api/v1/motion/export-mp4` 导出并验证；③ 如实区分 CI 快速冒烟与本地全 390 帧生产验证 | `scripts/test_t8b_product_launch_e2e.py`（`stage5_a3_realPixelBlankCheckAndFullProjectRecoveryExport: true`） |
 
@@ -63,7 +63,7 @@
    - **模式 B（`single_image`，真实用户默认）**：推荐透明背景 PNG（启用轮廓内光学扫光）；非透明白底/实底 JPG 通过离屏 Canvas Alpha 采样诚实回退为 `studio_framed_card` 干净画框卡片承载，绝不伪造透明抠图；未填卖点诚实隐藏，绝不继承内置演示产品的虚构参数。
    - **模式 A（`layered_hardware`，内置演示 / 兼容分层资产）**：展示原创 `SOLIS A1` 四层精密声学硬件拆解，不自动拆解任意外部单图，保留未来扩展至其他兼容分层资产的架构能力。
 5. **资产来源、许可与完整性记录**：
-   - 模板引擎：`frontend/public/motion/templates/product_launch_v1/engine.js`（Canvloom 原创 MIT，LF 归一化内容 SHA-256 = `f514daaba1dd1b60f5dda1ef9e4b314609791c650e72f55a6f7eab4bffc4cc13`，受 Go 单元测试持续校验）。
+   - 模板引擎：`frontend/public/motion/templates/product_launch_v1/engine.js`（Canvloom 原创 MIT，LF 归一化内容 SHA-256 = `cbb9f0633ab0fff496d9389475f1e895d02523e51fc155cc62b2628c7fa6ea87`，受 Go 单元测试持续校验）。
    - 内置演示几何：`SOLIS A1` 纯程序化原创 SVG 矢量资产（MIT，零外部受保护素材）。
    - 私人测试素材与审片产物（`KRONO M1`、`VELA T1`、`PULSE D1`、MP4、评分 JSON、解盲映射）均严格隔离在 `.gitignore` 忽略的 `data/motion-quality/` 目录，绝不进入公开仓库。
 6. **运行时、安全性与导出验证证据**：

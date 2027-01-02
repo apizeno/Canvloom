@@ -14,7 +14,7 @@ const (
 	ProductLaunchAssetModeLayeredHardware = "layered_hardware"
 	// ProductLaunchEngineJSSHA256 is the real LF-normalized SHA-256 of
 	// frontend/public/motion/templates/product_launch_v1/engine.js (verified by unit test).
-	ProductLaunchEngineJSSHA256 = "f514daaba1dd1b60f5dda1ef9e4b314609791c650e72f55a6f7eab4bffc4cc13"
+	ProductLaunchEngineJSSHA256 = "cbb9f0633ab0fff496d9389475f1e895d02523e51fc155cc62b2628c7fa6ea87"
 )
 
 // ProductLaunchShowcaseSpec returns the authoritative TemplateSpec for the T8-B flagship

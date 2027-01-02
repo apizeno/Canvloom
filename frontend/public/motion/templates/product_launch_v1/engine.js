@@ -373,12 +373,12 @@
           </div>
         </div>
 
-        ${isLayered ? `<svg id="callout-svg" viewBox="0 0 ${designW} ${designH}" data-cv-obj="obj-s03-callouts" data-cv-role="annotation"></svg>` : `
-          <div id="s03-left" data-cv-obj="obj-s03-left" data-cv-role="annotation" style="${f1 || f2 ? '' : 'display:none;'}">
+        ${isLayered ? `<svg id="callout-svg" viewBox="0 0 ${designW} ${designH}" data-cv-role="annotation"></svg>` : `
+          <div id="s03-left" data-cv-derived-from="obj-s04-feature,obj-s05-feature" style="${f1 || f2 ? '' : 'display:none;'}">
             ${f1 ? `<div class="ed-item" id="ed-1"><div class="ed-tag">01</div><div class="ed-val">${esc(f1)}</div><div class="ed-rule"></div></div>` : ''}
             ${f2 ? `<div class="ed-item" id="ed-2"><div class="ed-tag">02</div><div class="ed-val">${esc(f2)}</div><div class="ed-rule"></div></div>` : ''}
           </div>
-          <div id="s03-right" data-cv-obj="obj-s03-right" data-cv-role="annotation" style="${f3 ? '' : 'display:none;'}">
+          <div id="s03-right" data-cv-derived-from="obj-s06-feature" style="${f3 ? '' : 'display:none;'}">
             ${f3 ? `<div class="ed-item" id="ed-3"><div class="ed-tag">03</div><div class="ed-val">${esc(f3)}</div><div class="ed-rule"></div></div>` : ''}
           </div>
         `}

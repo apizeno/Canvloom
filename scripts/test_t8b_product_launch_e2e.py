@@ -617,42 +617,58 @@ def main() -> int:
                 assert lk_st == 422, f"Stage 5-A1: expected 422 on locked obj-studio-optics, got {lk_st}"
 
                 # 2) Clear ONLY obj-s04-feature -> s04 hidden, obj-s05-feature stays bound to s05-ui (NEVER shifted to s04-ui!)
+                #    AND formally promote via POST /patch/verify (action="verify") with real beforeProbes + afterProbes!
                 sc_st, sc_res = http_json(
                     f"{base_url}/api/v1/motion/runs/{run_id}/patch",
                     {"baseRevisionId": rev0, "baseHtmlSha256": html_sha0, "baseSpecSha256": spec_sha0, "ops": [{"op": "set_text", "objectId": "obj-s04-feature", "text": ""}]},
                 )
                 assert sc_st == 200
-                sc_sample = sample_sandbox_revision(browser, sc_res["html"], 540, 960, data_uris, [8.2, 9.8])
-                s04_obj = next((o for o in sc_sample["probes"][0]["objects"] if o["objectId"] == "obj-s04-feature"), None)
-                s05_obj = next((o for o in sc_sample["probes"][1]["objects"] if o["objectId"] == "obj-s05-feature"), None)
+                sc_rev = sc_res.get("revisionId") or sc_res.get("newRevisionId")
+                sc_hsha = sc_res.get("htmlSha256") or sc_res.get("newHtmlSha256")
+                sc_ssha = sc_res.get("specSha256") or sc_res.get("newSpecSha256")
+                sc_before_7 = sample_sandbox_revision(browser, inst_single["html"], 540, 960, data_uris, SEVEN_SHOT_TIMES)
+                sc_sample = sample_sandbox_revision(browser, sc_res["html"], 540, 960, data_uris, SEVEN_SHOT_TIMES)
+                s04_obj = next((o for o in sc_sample["probes"][3]["objects"] if o["objectId"] == "obj-s04-feature"), None)
+                s05_obj = next((o for o in sc_sample["probes"][4]["objects"] if o["objectId"] == "obj-s05-feature"), None)
                 assert s04_obj is not None and s04_obj["text"] == "", f"Stage 5-A1: s04 was not cleared or shifted: {s04_obj}"
                 assert s05_obj is not None and "初始卖点二" in s05_obj["text"], f"Stage 5-A1: s05 lost binding after s04 clear: {s05_obj}"
-                # Reject single-clear candidate cleanly so rev0 returns as active base for all-3-clear test
-                http_json(
+                strip_p = lambda prs: [{"timeSec": pr["timeSec"], "viewportWidth": pr["viewportWidth"], "viewportHeight": pr["viewportHeight"], "objects": [{k: v for k, v in o.items() if k != "text"} for o in pr["objects"]]} for pr in prs]
+                sc_vst, sc_vres = http_json(
                     f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify",
                     {
-                        "revisionId": sc_res.get("revisionId") or sc_res.get("newRevisionId"),
-                        "htmlSha256": sc_res.get("htmlSha256") or sc_res.get("newHtmlSha256"),
-                        "specSha256": sc_res.get("specSha256") or sc_res.get("newSpecSha256"),
-                        "action": "reject",
+                        "revisionId": sc_rev, "htmlSha256": sc_hsha, "specSha256": sc_ssha,
+                        "action": "verify", "jsErrors": sc_sample["jsErrors"], "blankFrameCount": sc_sample["blankFrameCount"],
+                        "beforeProbes": strip_p(sc_before_7["probes"]), "afterProbes": strip_p(sc_sample["probes"]),
                     },
                 )
+                assert sc_vst == 200 and sc_vres.get("runtimeVerified") is True, f"Stage 5-A1 formal verify on 1-feature clear failed: {sc_vst} {sc_vres}"
 
-                # 3) Clear ALL 3 optional features -> all 3 genuinely hidden (NEVER revert to original features!)
+                # 3) Clear ALL remaining optional features -> all 3 genuinely hidden AND formally pass /patch/verify (no false non-target disappearance!)
                 ac_st, ac_res = http_json(
                     f"{base_url}/api/v1/motion/runs/{run_id}/patch",
                     {
-                        "baseRevisionId": rev0, "baseHtmlSha256": html_sha0, "baseSpecSha256": spec_sha0,
+                        "baseRevisionId": sc_rev, "baseHtmlSha256": sc_hsha, "baseSpecSha256": sc_ssha,
                         "ops": [
-                            {"op": "set_text", "objectId": "obj-s04-feature", "text": ""},
                             {"op": "set_text", "objectId": "obj-s05-feature", "text": ""},
                             {"op": "set_text", "objectId": "obj-s06-feature", "text": ""},
                         ],
                     },
                 )
                 assert ac_st == 200, f"all-3-clear failed: {ac_st} {ac_res}"
-                ac_sample = sample_sandbox_revision(browser, ac_res["html"], 540, 960, data_uris, [5.5, 8.2, 9.8])
-                assert "初始卖点一" not in ac_sample["visibleText"] and "初始卖点二" not in ac_sample["visibleText"], f"Stage 5-A1: clearing all features reverted to original: {ac_sample['visibleText']}"
+                ac_rev = ac_res.get("revisionId") or ac_res.get("newRevisionId")
+                ac_hsha = ac_res.get("htmlSha256") or ac_res.get("newHtmlSha256")
+                ac_ssha = ac_res.get("specSha256") or ac_res.get("newSpecSha256")
+                ac_sample = sample_sandbox_revision(browser, ac_res["html"], 540, 960, data_uris, SEVEN_SHOT_TIMES)
+                assert "初始卖点一" not in ac_sample["visibleText"] and "初始卖点二" not in ac_sample["visibleText"] and "初始卖点三" not in ac_sample["visibleText"], f"Stage 5-A1: clearing all features reverted to original: {ac_sample['visibleText']}"
+                ac_vst, ac_vres = http_json(
+                    f"{base_url}/api/v1/motion/runs/{run_id}/patch/verify",
+                    {
+                        "revisionId": ac_rev, "htmlSha256": ac_hsha, "specSha256": ac_ssha,
+                        "action": "verify", "jsErrors": ac_sample["jsErrors"], "blankFrameCount": ac_sample["blankFrameCount"],
+                        "beforeProbes": strip_p(sc_sample["probes"]), "afterProbes": strip_p(ac_sample["probes"]),
+                    },
+                )
+                assert ac_vst == 200 and ac_vres.get("runtimeVerified") is True, f"Stage 5-A1 formal verify on all-3-feature clear failed: {ac_vst} {ac_vres}"
 
                 # Stage 5-A2: layered_hardware run MUST reject single-image replace_asset (422)
                 lp_st, _ = http_json(
