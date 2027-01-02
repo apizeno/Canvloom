@@ -56,6 +56,7 @@ func DefaultRegistry() *TemplateRegistry {
 		_ = reg.Register(SeasideBirthdayPostcardSpec(), RenderSeasideBirthdayPostcard)
 		_ = reg.Register(StarRainNewYearSpec(), RenderStarRainNewYear)
 		_ = reg.Register(ChristmasCodeLetterSpec(), RenderChristmasCodeLetter)
+		_ = reg.Register(ProductLaunchShowcaseSpec(), RenderProductLaunchShowcase)
 		defaultRegistry = reg
 	})
 	return defaultRegistry
@@ -271,6 +272,18 @@ func ValidateRenderParams(ts TemplateSpec, p RenderParams) ([]string, error) {
 
 	if p.Seed < 0 {
 		return nil, &TemplateError{Code: "invalid_seed", Field: "seed", Message: "seed must be non-negative"}
+	}
+
+	// Stage 5-A2: Layered hardware mode only supports built-in/compatible layered assets and
+	// MUST fail closed if an arbitrary single-image productImageUrl is bound.
+	if ts.TemplateID == TemplateIDProductLaunchShowcase &&
+		strings.TrimSpace(p.TextSlots["assetMode"]) == ProductLaunchAssetModeLayeredHardware &&
+		strings.TrimSpace(p.AssetSlots["productImageUrl"]) != "" {
+		return nil, &TemplateError{
+			Code:    "layered_mode_incompatible_single_image",
+			Field:   "assetSlots.productImageUrl",
+			Message: "layered_hardware mode only supports compatible layered assets / built-in SOLIS A1 demo and rejects arbitrary single-image productImageUrl; switch to single_image mode for user product photos",
+		}
 	}
 
 	for _, slot := range ts.Slots {
@@ -721,10 +734,57 @@ func ApplyTemplatePatch(ts TemplateSpec, base RenderParams, patch TemplatePatch)
 	}
 	if patch.LogoURL != nil {
 		val := strings.TrimSpace(*patch.LogoURL)
+		logoKey := "logoUrl"
+		if hasSlot("brandLogoUrl") {
+			logoKey = "brandLogoUrl"
+		}
 		if val == "" {
-			delete(patched.AssetSlots, "logoUrl")
+			delete(patched.AssetSlots, logoKey)
 		} else {
-			patched.AssetSlots["logoUrl"] = val
+			patched.AssetSlots[logoKey] = val
+		}
+	}
+	if patch.ProductName != nil {
+		if err := setIsolatedSlot("productName", *patch.ProductName); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.LaunchHeadline != nil {
+		if err := setIsolatedSlot("launchHeadline", *patch.LaunchHeadline); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.AssetMode != nil {
+		modeVal := strings.TrimSpace(*patch.AssetMode)
+		if modeVal != ProductLaunchAssetModeSingleImage && modeVal != ProductLaunchAssetModeLayeredHardware {
+			return RenderParams{}, undoSnapshot, &TemplateError{
+				Code:    "invalid_asset_mode",
+				Field:   "assetMode",
+				Message: fmt.Sprintf("unsupported assetMode %q (allowed: single_image, layered_hardware)", modeVal),
+			}
+		}
+		if err := setIsolatedSlot("assetMode", modeVal); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.CTAText != nil {
+		if err := setIsolatedSlot("ctaText", *patch.CTAText); err != nil {
+			return RenderParams{}, undoSnapshot, err
+		}
+	}
+	if patch.ProductImageURL != nil {
+		if !hasSlot("productImageUrl") {
+			return RenderParams{}, undoSnapshot, &TemplateError{
+				Code:    "cross_template_slot_forbidden",
+				Field:   "productImageUrl",
+				Message: fmt.Sprintf("slot productImageUrl is not declared by template %s", ts.TemplateID),
+			}
+		}
+		val := strings.TrimSpace(*patch.ProductImageURL)
+		if val == "" {
+			delete(patched.AssetSlots, "productImageUrl")
+		} else {
+			patched.AssetSlots["productImageUrl"] = val
 		}
 	}
 	if patch.AudioPlan != nil {

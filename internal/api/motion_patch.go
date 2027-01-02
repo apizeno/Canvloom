@@ -12,6 +12,7 @@ import (
 	"github.com/apizeno/Canvloom/internal/motion/critic"
 	motionpatch "github.com/apizeno/Canvloom/internal/motion/patch"
 	"github.com/apizeno/Canvloom/internal/motion/spec"
+	"github.com/apizeno/Canvloom/internal/motion/templates"
 	"github.com/gin-gonic/gin"
 )
 
@@ -193,6 +194,51 @@ func (h *Handlers) PatchMotionRun(c *gin.Context) {
 
 	for i := range resolvedOps {
 		resolvedOps[i].ResolvedAsset = nil
+		// Stage 5-A1 & A2: Enforce template-specific field clearability and layered-mode asset compatibility.
+		if run.TemplateID == templates.TemplateIDProductLaunchShowcase {
+			oid := strings.TrimSpace(resolvedOps[i].ObjectID)
+			if resolvedOps[i].Op == motionpatch.OpSetText {
+				if oid == "obj-product-hero" || oid == "obj-brand-logo" || oid == "obj-studio-optics" {
+					c.JSON(http.StatusUnprocessableEntity, gin.H{
+						"status":         motionagent.RunStatusFailed,
+						"applied":        false,
+						"fallbackReason": "locked_or_non_text_object",
+						"error":          fmt.Sprintf("op[%d]: object %q does not accept set_text", i, oid),
+						"llmCallsUsed":   0,
+						"imageCallsUsed": 0,
+					})
+					return
+				}
+				if resolvedOps[i].Text != nil && strings.TrimSpace(*resolvedOps[i].Text) == "" {
+					switch oid {
+					case "obj-s04-feature", "obj-s05-feature", "obj-s06-feature":
+						// Optional feature slots are explicitly clearable to empty string.
+					default:
+						c.JSON(http.StatusUnprocessableEntity, gin.H{
+							"status":         motionagent.RunStatusFailed,
+							"applied":        false,
+							"fallbackReason": "required_field_cannot_be_empty",
+							"error":          fmt.Sprintf("op[%d]: required text object %q cannot be cleared to empty", i, oid),
+							"llmCallsUsed":   0,
+							"imageCallsUsed": 0,
+						})
+						return
+					}
+				}
+			}
+			if resolvedOps[i].Op == motionpatch.OpReplaceAsset && oid == "obj-product-hero" &&
+				strings.Contains(activeRev.HTML, `"assetMode":"layered_hardware"`) {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"status":         motionagent.RunStatusFailed,
+					"applied":        false,
+					"fallbackReason": "layered_mode_incompatible_single_image",
+					"error":          fmt.Sprintf("op[%d]: layered_hardware mode rejects arbitrary single-image replace_asset on %q; switch to single_image mode for user product photos", i, oid),
+					"llmCallsUsed":   0,
+					"imageCallsUsed": 0,
+				})
+				return
+			}
+		}
 		if resolvedOps[i].Op != motionpatch.OpReplaceAsset {
 			continue
 		}

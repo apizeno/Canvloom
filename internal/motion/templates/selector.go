@@ -211,6 +211,29 @@ func SelectAndValidateTemplate(reg *TemplateRegistry, req TemplateSelectionReque
 		res.Reason = "matched registered template " + ts.TemplateID
 	}
 
+	// Experimental candidate isolation: templates in experimental_product_launch MUST ONLY be selected
+	// when explicitly requested via PreferredTemplateID (never auto-recommended by prompt heuristics
+	// or unrequested mock proposals before formal Stage 5 curated admission).
+	if ts.Category == "experimental_product_launch" && strings.TrimSpace(req.PreferredTemplateID) != ts.TemplateID {
+		res.Accepted = false
+		res.FallbackUsed = true
+		res.ValidationIssues = append(res.ValidationIssues, TemplateValidationIssue{
+			Code:     "experimental_template_requires_explicit_selection",
+			Field:    "templateId",
+			Severity: "error",
+			Message:  fmt.Sprintf("templateId %q is an experimental candidate pending curated admission and cannot be auto-recommended without explicit preferredTemplateId", ts.TemplateID),
+			Action:   "rejected",
+		})
+		if fallbackSpec, ok := reg.Get(TemplateIDNewYearCodeRainFireworks); ok {
+			res.TemplateID = fallbackSpec.TemplateID
+			res.TemplateVersion = fallbackSpec.Version
+			res.LockedConstraints = buildLockedConstraints(fallbackSpec)
+		}
+		res.Confidence = 0
+		res.Reason = "experimental candidate requires explicit user selection; blocked from automatic recommendation"
+		return res
+	}
+
 	// 5. Template version compatibility check.
 	reqVer := strings.TrimSpace(req.TemplateVersion)
 	if hasProposal && strings.TrimSpace(prop.TemplateVersion) != "" {
